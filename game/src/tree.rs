@@ -150,6 +150,25 @@ impl Tree {
         writes
     }
 
+    /// Finds the species for a cell that the player made: a living one that is close enough, or a new one.
+    /// Returns its slot, and its table entry if it is new. None if the table is full.
+    pub fn settle(&mut self, age: f64, genes: &Genes, parent: Option<usize>) -> Option<(u32, Option<Genes>)> {
+        let near = self.lines.iter().filter(|l| l.slot != NONE).map(|l| (distance(&l.genes, genes), l.slot)).min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((d, slot)) = near {
+            if d < SPLIT {
+                return Some((slot, None));
+            }
+        }
+        let slot = (0..TABLE as u32).find(|n| !self.closing.contains(n) && self.in_slot(*n).is_none())?;
+        let parent = parent.filter(|n| *n < self.lines.len());
+        let old = parent.map(|n| &self.lines[n]);
+        let genes = Genes { home: old.filter(|l| l.slot != NONE).map_or(-1.0, |l| l.slot as f32), ..*genes };
+        let taken = |t: &str| self.lines.iter().any(|l| l.name() == t);
+        let name = descendant_name(old.map_or("", |l| l.name()), old.is_none_or(|l| l.genes.kind != genes.kind), self.lines.len() as u32 ^ genes.size.to_bits(), taken);
+        self.lines.push(Line::new(&name, genes, parent.map_or(NONE, |n| n as u32), slot, age));
+        Some((slot, Some(genes)))
+    }
+
     /// Forgets extinct twigs that never got going, so that worlds can run for days.
     fn prune(&mut self) {
         let mut keep: Vec<bool> = self.lines.iter().map(|l| l.alive() || l.notable()).collect();

@@ -1,6 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! NexEvolution: a living world you watch as a god.
 mod app;
+// The new screens will use it.
+#[allow(dead_code)]
+mod god;
 mod lang;
 mod map;
 mod pictures;

@@ -67,6 +67,17 @@ fn take(at: u32, what: u32, n: i32) -> i32 {
 }
 
 // ---- creating a world ----
+// A young cell with all its parts, and enough stores to begin with.
+fn build(to: ptr<function, Cell>, sp: Species) {
+  var c = *to;
+  let b = sp.size * (0.5 + 0.35 * roll());
+  for (var k = 0u; k < PARTS; k++) { c.org[k] = i32(b * sp.want[k / 4u][k % 4u] + 0.5); }
+  c.sugar = i32(b * 0.4); c.lipid = i32(b * 0.3); c.amino = i32(b * 0.12); c.ammonium = i32(b * 0.05);
+  c.phosphate = i32(b * 0.06); c.nucleo = i32(b * 0.05); c.mrna = i32(b * 0.04); c.dna = GENOME;
+  c.k = i32(b * 0.4); c.na = i32(b * 0.05); c.o2 = i32(b * 0.3); c.co2 = i32(b * 0.3);
+  c.atp = b * 0.6; c.volume = b; c.voltage = -50.0;
+  *to = c;
+}
 @compute @workgroup_size(64)
 fn init_cells(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
@@ -98,12 +109,7 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
   c.prev = c.pos;
   c.angle = roll() * 6.2831853;
   c.alive = 1u; c.species = s; c.seed = dice; c.health = 1.0; c.generation = 1u;
-  let b = sp.size * (0.5 + 0.35 * roll());
-  for (var k = 0u; k < PARTS; k++) { c.org[k] = i32(b * sp.want[k / 4u][k % 4u] + 0.5); }
-  c.sugar = i32(b * 0.4); c.lipid = i32(b * 0.3); c.amino = i32(b * 0.12); c.ammonium = i32(b * 0.05);
-  c.phosphate = i32(b * 0.06); c.nucleo = i32(b * 0.05); c.mrna = i32(b * 0.04); c.dna = GENOME;
-  c.k = i32(b * 0.4); c.na = i32(b * 0.05); c.o2 = i32(b * 0.3); c.co2 = i32(b * 0.3);
-  c.atp = b * 0.6; c.volume = b; c.voltage = -50.0;
+  build(&c, sp);
   species[TABLE + i] = sp;
   c.age = roll() * 60.0;
   c.radius = radius_of(body(&c));
@@ -1023,6 +1029,98 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // ---- counting everything ----
+// ---- what the player does, see god.rs ----
+// The tray lies where the links of the first cells were: what to do and to whom, a place, genes, then links.
+const HEAL = 1u; const BREED = 2u; const REMOVE = 3u; const EDIT = 4u; const COPY = 5u;
+const TRAY_HEAD = 20u;
+fn tray_genes() -> Species {
+  var v: array<f32, 32>;
+  for (var n = 0u; n < 16u; n++) { let q = founder_links[4u + n]; v[n * 2u] = bitcast<f32>(q.x); v[n * 2u + 1u] = bitcast<f32>(q.y); }
+  var g: Species;
+  for (var n = 0u; n < 6u; n++) { g.want[n] = vec4f(v[n * 4u], v[n * 4u + 1u], v[n * 4u + 2u], v[n * 4u + 3u]); }
+  g.size = v[24]; g.hue = v[25]; g.life = v[26]; g.kind = bitcast<u32>(v[27]);
+  g.skin_light = v[28]; g.skin_vent = v[29]; g.taste = v[30]; g.home = v[31];
+  return g;
+}
+@compute @workgroup_size(64)
+fn touch_cells(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= P.capacity) { return; }
+  if (cells[i].alive == 0u) { return; }
+  let what = founder_links[0].x;
+  let slot = founder_links[0].y;
+  if (slot == 0xffffffffu) {
+    var d = cells[i].pos - bitcast<vec2f>(founder_links[2]);
+    d.x -= P.world.x * round(d.x / P.world.x);
+    if (length(d) > bitcast<f32>(founder_links[3].x)) { return; }
+  } else if (i != slot || cells[i].seed != founder_links[1].x) { return; }
+  var c = cells[i];
+  let b = body(&c);
+  if (what == HEAL) {
+    cells[i].health = 1.0;
+    cells[i].atp = f32(b);
+    cells[i].peroxide = 0.0;
+    cells[i].rest = 0.0;
+    cells[i].age = min(c.age, 0.3 * species[TABLE + i].life);
+  } else if (what == BREED) {
+    if (c.divide <= 0.0 && b >= 40) { cells[i].divide = 0.001; cells[i].rest = 0.0; }
+  } else if (what == REMOVE) {
+    cells[i].health = -1.0;
+  } else if (what == EDIT) {
+    species[TABLE + i] = tray_genes();
+    cells[i].species = founder_links[1].y;
+  }
+}
+@compute @workgroup_size(1)
+fn add_cells() {
+  let copy = founder_links[0].x == COPY;
+  let source = founder_links[0].y;
+  var model: Cell;
+  var genes: Species;
+  if (copy) {
+    if (source >= P.capacity) { return; }
+    model = cells[source];
+    if (model.alive == 0u || model.seed != founder_links[1].x) { return; }
+    genes = species[TABLE + source];
+  } else { genes = tray_genes(); }
+  let at = bitcast<vec2f>(founder_links[2]);
+  let radius = bitcast<f32>(founder_links[3].x);
+  dice = pcg(P.tick * 2654435769u + founder_links[2].x + founder_links[2].y * 31u);
+  for (var n = 0u; n < founder_links[3].y; n++) {
+    var p = at;
+    for (var t = 0u; t < 30u; t++) {
+      let a = roll() * 6.2831853;
+      p = at + vec2f(cos(a), sin(a)) * radius * sqrt(roll());
+      p = vec2f(clamp(p.x - P.world.x * floor(p.x / P.world.x), 0.0, P.world.x - 0.001), clamp(p.y, 2.0, P.world.y - 2.0));
+      if (!solid(p)) { break; }
+    }
+    // Nobody can live inside rock.
+    if (solid(p)) { continue; }
+    let left = atomicSub(&free[0], 1);
+    if (left <= 0) { atomicAdd(&free[0], 1); return; }
+    let slot = u32(atomicLoad(&free[u32(left)]));
+    var c = model;
+    if (!copy) {
+      build(&c, genes);
+      c.species = founder_links[1].y;
+      c.radius = radius_of(body(&c));
+    }
+    c.pos = p; c.prev = p;
+    c.alive = 1u; c.health = 1.0; c.divide = 0.0; c.rest = 0.0; c.age = 0.0;
+    c.angle = roll() * 6.2831853;
+    c.generation = 1u; c.parent = model.seed;
+    c.seed = pcg(dice + n);
+    species[TABLE + slot] = genes;
+    cells[slot] = c;
+    for (var k = 0u; k < SIGNALS; k++) { var v = 0.0; if (copy) { v = signals[source * SIGNALS + k]; } signals[slot * SIGNALS + k] = v; }
+    for (var k = 0u; k < LINKS; k++) {
+      var l = founder_links[TRAY_HEAD + k];
+      if (copy) { l = links[source * LINKS + k]; }
+      links[slot * LINKS + k] = l;
+    }
+  }
+}
+
 @compute @workgroup_size(256)
 fn stats_clear(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= S_BORN) { return; }

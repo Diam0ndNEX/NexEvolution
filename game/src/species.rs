@@ -111,6 +111,34 @@ pub struct Genes {
     /// In the table of species: the slot of the parent species, or -1.
     pub home: f32,
 }
+impl Genes {
+    /// Makes genes livable, whatever was asked for: every cell needs a membrane and ribosomes, all shares
+    /// together make one body, and the way of life follows from the parts. The end of `mutate` in life.wgsl
+    /// does the same.
+    pub fn tidy(mut self) -> Self {
+        let number = |v: f32| if v.is_finite() { v } else { 0.0 };
+        self.want = self.want.map(|w| number(w).clamp(0.0, 1.0));
+        self.want[0] = self.want[0].max(0.05);
+        self.want[4] = self.want[4].max(0.04);
+        let total: f32 = self.want.iter().sum();
+        self.want.iter_mut().for_each(|w| *w /= total);
+        self.size = number(self.size).clamp(40.0, 1150.0);
+        self.hue = number(self.hue).rem_euclid(1.0);
+        self.life = number(self.life).clamp(30.0, 5000.0);
+        self.skin_light = number(self.skin_light).clamp(0.0, 0.5);
+        self.skin_vent = number(self.skin_vent).clamp(0.0, 1.0);
+        self.taste = number(self.taste).clamp(0.0, 1.0);
+        self.kind = if self.want[12] > 0.03 && self.want[10] > 0.03 {
+            if self.taste > 0.5 { 2 } else { 1 }
+        } else if self.want[9] > 0.01 {
+            0
+        } else {
+            3
+        };
+        self.home = -1.0;
+        self
+    }
+}
 
 pub struct Founder {
     pub name: String,
@@ -177,19 +205,34 @@ const PLANS: [(Kind, usize, f32, [f32; PARTS]); 5] = [
     (Kind::Simple, 2, 130.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
 ];
 
+// Signals 0 to 15 are senses, 28 swims, 29 turns, 30 opens the mouth.
+const WIRING: [&[(u32, u32, f32)]; 4] = [
+    &[(0, 28, 0.25), (1, 28, -0.8), (3, 28, 0.8), (2, 29, 1.8), (8, 29, -1.0), (15, 29, 0.5), (0, 30, -1.5)],
+    &[(0, 28, 0.55), (13, 28, -0.4), (5, 28, 0.7), (7, 28, 0.5), (4, 29, 1.2), (6, 29, 1.0), (8, 29, -1.6), (9, 28, -0.7), (2, 29, 0.6), (0, 30, 1.0), (15, 29, 0.5)],
+    &[(0, 28, 0.75), (7, 28, 0.7), (6, 29, 1.9), (4, 29, 0.2), (2, 29, 0.5), (0, 30, 1.2), (12, 28, -0.4), (15, 29, 0.6), (14, 29, 0.25)],
+    &[(0, 28, 0.2), (1, 28, -0.6), (5, 28, 0.6), (4, 29, 0.8), (15, 29, 0.8)],
+];
+
+/// The control network that cells of a kind start with. The rest of it is weak and random: raw material for evolution.
+fn wired(kind: usize, d: &mut Dice) -> Vec<[u32; 2]> {
+    let mut links: Vec<[u32; 2]> = WIRING[kind].iter().map(|&(a, b, w)| link(a, b, w * (0.85 + 0.3 * d.roll()))).collect();
+    while links.len() < LINKS {
+        let (a, b) = ((d.roll() * 32.0) as u32 % 32, 16 + (d.roll() * 16.0) as u32 % 16);
+        links.push(link(a, b, (d.roll() - 0.5) * 0.25));
+    }
+    links
+}
+/// The same for cells that the player makes.
+pub fn instincts(kind: u32) -> Vec<[u32; 2]> {
+    wired(kind.min(3) as usize, &mut Dice(kind + 1))
+}
+
 pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
     let mut d = Dice(seed.wrapping_mul(2654435761).wrapping_add(7));
     let allowed = match start {
         Start::Pick(bits) => bits | ESSENTIAL,
         _ => u32::MAX,
     };
-    // Signals 0 to 15 are senses, 28 swims, 29 turns, 30 opens the mouth.
-    let wiring: [&[(u32, u32, f32)]; 4] = [
-        &[(0, 28, 0.25), (1, 28, -0.8), (3, 28, 0.8), (2, 29, 1.8), (8, 29, -1.0), (15, 29, 0.5), (0, 30, -1.5)],
-        &[(0, 28, 0.55), (13, 28, -0.4), (5, 28, 0.7), (7, 28, 0.5), (4, 29, 1.2), (6, 29, 1.0), (8, 29, -1.6), (9, 28, -0.7), (2, 29, 0.6), (0, 30, 1.0), (15, 29, 0.5)],
-        &[(0, 28, 0.75), (7, 28, 0.7), (6, 29, 1.9), (4, 29, 0.2), (2, 29, 0.5), (0, 30, 1.2), (12, 28, -0.4), (15, 29, 0.6), (14, 29, 0.25)],
-        &[(0, 28, 0.2), (1, 28, -0.6), (5, 28, 0.6), (4, 29, 0.8), (15, 29, 0.8)],
-    ];
     // Around the colour circle: plants green to turquoise, grazers yellow to red, hunters violet to pink, simple cells blue.
     let hues = [[0.48, 0.72], [0.80, 0.97], [0.12, 0.24], [0.36, 0.50]];
     let mut out = Vec::new();
@@ -206,12 +249,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             let total: f32 = want.iter().sum();
             want.iter_mut().for_each(|w| *w /= total);
-            let mut links: Vec<[u32; 2]> = wiring[k].iter().map(|&(a, b, w)| link(a, b, w * (0.85 + 0.3 * d.roll()))).collect();
-            // The rest starts weak and random: raw material for evolution.
-            while links.len() < LINKS {
-                let (a, b) = ((d.roll() * 32.0) as u32 % 32, 16 + (d.roll() * 16.0) as u32 % 16);
-                links.push(link(a, b, (d.roll() - 0.5) * 0.25));
-            }
+            let links = wired(k, &mut d);
             let spread = i as f32 / (count - 1) as f32;
             // Vent cells glow in a deep blue of their own.
             let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread - if vents { 0.06 } else { 0.0 };

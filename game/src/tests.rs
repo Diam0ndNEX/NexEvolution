@@ -1,4 +1,5 @@
 use crate::{
+    god::{Act, Cells, Who},
     map::{generate, MapPlan, Wish},
     soak::Soak,
     species::{Genes, Start, ESSENTIAL, TABLE},
@@ -90,6 +91,53 @@ fn bodies_bend_where_they_are_pressed() {
     let (pressed, alone) = (mean(true), mean(false));
     assert!(pressed > alone * 1.5 && pressed > 0.02, "{pressed} {alone}");
     assert!(cells.iter().any(|c| c.alive == 1 && c.grab > 0.3), "some hold on to others");
+}
+
+#[test]
+fn the_player_can_change_cells() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 30, 1);
+    let look = |w: &mut World, slot: u32| {
+        w.ask_cell(&s.device, &s.queue, slot);
+        s.wait();
+        w.cell().unwrap()
+    };
+    let slot = (0..200).find(|n| look(&mut w, *n).1.alive == 1).unwrap();
+    let (_, cell, genes, _) = look(&mut w, slot);
+    let who = Who::new(slot, &cell);
+    let act = |w: &mut World, a: Act| w.act(&s.device, &s.queue, &s.pipes, a);
+    let before = s.count(&mut w);
+    // Healing, editing and removing never make matter.
+    act(&mut w, Act::Heal(Cells::One(who)));
+    let healed = look(&mut w, slot).1;
+    assert!(healed.health == 1.0 && healed.atp == cell.body() as f32);
+    let lines = w.tree.lines.len();
+    let mut wish = genes;
+    wish.want[20] += 0.3;
+    wish.want[9] = 0.0;
+    wish.size *= 1.5;
+    act(&mut w, Act::Edit(who, wish));
+    let (_, c, g, _) = look(&mut w, slot);
+    assert_eq!((w.tree.lines.len(), g), (lines + 1, wish.tidy()));
+    assert_eq!(w.tree.lines[lines].slot, c.species, "a very different cell is a species of its own");
+    act(&mut w, Act::Heal(Cells::One(Who { seed: who.seed + 1, ..who })));
+    // Copies and new cells do.
+    let middle = [w.size[0] / 2.0, w.size[1] * 0.2];
+    act(&mut w, Act::Copy { who, at: middle, radius: 8.0, count: 5 });
+    act(&mut w, Act::Place { genes, parent: None, at: middle, radius: 8.0, count: 20 });
+    let more = s.count(&mut w);
+    assert_eq!(more.alive, before.alive + 25);
+    assert!(more.matter() != before.matter());
+    act(&mut w, Act::Breed(Cells::One(who)));
+    assert!(look(&mut w, slot).1.divide > 0.0);
+    act(&mut w, Act::Remove(Cells::Around { at: middle, radius: 9.0 }));
+    s.steps(&mut w, 2, 1);
+    let after = s.count(&mut w);
+    assert!(after.alive + 24 <= more.alive, "{} {}", after.alive, more.alive);
+    assert_eq!(after.matter(), more.matter());
+    s.steps(&mut w, 600, 1);
+    assert_eq!(s.count(&mut w).matter(), more.matter());
 }
 
 #[test]

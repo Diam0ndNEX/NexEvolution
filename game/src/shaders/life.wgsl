@@ -284,10 +284,11 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
 // Both sides work out the same number, so matter only moves. The four sides round up at different
 // times, so a patch never sends more than it has.
 fn sent(from_patch: u32, base: u32, what: u32, side: u32) -> i32 {
-  let v = f32(max(atomicLoad(&water[(base + from_patch) * CHANNELS + what]), 0)) * P.leak;
-  let h = rnd(from_patch * 16u + what + P.tick * 7919u) + f32(side) * 0.25;
-  return i32(floor(v)) + select(0, 1, fract(v) > fract(h));
+  let have = atomicLoad(&water[(base + from_patch) * CHANNELS + what]);
+  if (have <= 0) { return 0; }
+  return share(f32(have) * P.leak, rnd(from_patch * 16u + what + P.tick * 7919u), side);
 }
+fn share(v: f32, luck: f32, side: u32) -> i32 { return i32(floor(v)) + select(0, 1, fract(v) > fract(luck + f32(side) * 0.25)); }
 // Rock stops everything. Brine is heavy, so its salt stays in its pool.
 fn joined(a: u32, b: u32, what: u32) -> bool {
   if (rock_of(a) + rock_of(b) > 0.0) { return false; }
@@ -314,13 +315,19 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   let mr = ground[y * w + (x + hop / 2u) % w];
   let ma = ground[select(id.x, id.x - hop / 2u * w, up)];
   let mb = ground[select(id.x, id.x + hop / 2u * w, down)];
+  let gl = ground[left]; let gr = ground[right]; let ga = ground[above]; let gb = ground[below];
+  let open_all = vec4<bool>(joined(g, ml, CO2) && joined(ml, gl, CO2), joined(g, mr, CO2) && joined(mr, gr, CO2), up && joined(g, ma, CO2) && joined(ma, ga, CO2), down && joined(g, mb, CO2) && joined(mb, gb, CO2));
+  let open_salt = vec4<bool>(joined(g, ml, SALT) && joined(ml, gl, SALT), joined(g, mr, SALT) && joined(mr, gr, SALT), up && joined(g, ma, SALT) && joined(ma, ga, SALT), down && joined(g, mb, SALT) && joined(mb, gb, SALT));
   var v: array<i32, 12>;
   for (var k = 0u; k < CHANNELS; k++) {
     var a = max(atomicLoad(&water[(base + id.x) * CHANNELS + k]), 0);
-    if (joined(g, ml, k) && joined(ml, ground[left], k)) { a += sent(left, base, k, 1u) - sent(id.x, base, k, 0u); }
-    if (joined(g, mr, k) && joined(mr, ground[right], k)) { a += sent(right, base, k, 0u) - sent(id.x, base, k, 1u); }
-    if (up && joined(g, ma, k) && joined(ma, ground[above], k)) { a += sent(above, base, k, 3u) - sent(id.x, base, k, 2u); }
-    if (down && joined(g, mb, k) && joined(mb, ground[below], k)) { a += sent(below, base, k, 2u) - sent(id.x, base, k, 3u); }
+    let out = f32(a) * P.leak;
+    let luck = rnd(id.x * 16u + k + P.tick * 7919u);
+    let open = select(open_all, open_salt, k == SALT);
+    if (open.x) { a += sent(left, base, k, 1u) - share(out, luck, 0u); }
+    if (open.y) { a += sent(right, base, k, 0u) - share(out, luck, 1u); }
+    if (open.z) { a += sent(above, base, k, 3u) - share(out, luck, 2u); }
+    if (open.w) { a += sent(below, base, k, 2u) - share(out, luck, 3u); }
     v[k] = a;
   }
   // Decay: dead matter dissolves, and part of it burns with oxygen.

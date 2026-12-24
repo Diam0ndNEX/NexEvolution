@@ -46,15 +46,31 @@ pub fn timing(recipe: Recipe, minutes: u32, out: Option<&std::path::Path>) -> Re
     s.steps(&mut w, minutes * 1800, 8);
     let alive = s.count(&mut w).alive;
     let mut sums = Vec::new();
-    const TIMES: usize = 200;
-    for _ in 0..TIMES {
-        w.timed_step(&s.device, &s.queue, &s.pipes, 8.0, &mut sums);
+    // Bundles as the game sends them, for a while, because a card that has rested runs faster at first.
+    const BUNDLES: usize = 150;
+    const STEPS: u32 = 8;
+    let mut whole = 0.0;
+    for i in 0..BUNDLES * 2 {
+        if i == BUNDLES {
+            (whole, sums) = (0.0, Vec::new());
+        }
+        whole += w.timed_steps(&s.device, &s.queue, &s.pipes, STEPS, 8.0, &mut sums);
     }
+    let each = 1.0 / (BUNDLES as u32 * STEPS) as f64;
     let mut text = format!("{}, {alive} cells, milliseconds for each long step\n", s.card);
     for (name, t) in &sums {
-        text += &format!("{name:<12}{:.4}\n", t / TIMES as f64);
+        text += &format!("{name:<12}{:.4}\n", t * each);
     }
-    text += &format!("{:<12}{:.4}\n", "all", sums.iter().map(|t| t.1).sum::<f64>() / TIMES as f64);
+    let parts = sums.iter().map(|t| t.1).sum::<f64>();
+    text += &format!("{:<12}{:.4}\n{:<12}{:.4}\n", "between", (whole - parts) * each, "all", whole * each);
+    // The same without the clock, all in one go.
+    let clock = std::time::Instant::now();
+    const PLAIN: u32 = 100;
+    for _ in 0..PLAIN {
+        w.steps(&s.device, &s.queue, &s.pipes, 16, 8.0);
+        s.wait();
+    }
+    text += &format!("{:<12}{:.4}, with {} cells at the end\n", "plain", clock.elapsed().as_secs_f64() * 1000.0 / (PLAIN * 16) as f64, s.count(&mut w).alive);
     print!("{text}");
     out.map_or(Ok(()), |p| std::fs::write(p, &text).map_err(|e| e.to_string()))
 }

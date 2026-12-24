@@ -240,6 +240,9 @@ impl LifePipelines {
     }
 }
 
+/// Parts of a step that share their settings, and where those are.
+type Work<'a> = (u32, &'a [(&'static str, wgpu::ComputePipeline)]);
+
 /// A buffer copied back to the processor without making the picture wait.
 pub struct Readback {
     pub buf: wgpu::Buffer,
@@ -535,22 +538,16 @@ impl World {
         }
     }
 
-    /// Runs one long step part by part, and adds how many milliseconds the card took for each.
-    pub fn timed_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, stride: f32, sums: &mut Vec<(&'static str, f64)>) {
-        self.params.stride = stride;
-        self.params.dt = stride / STEPS_PER_SECOND as f32;
-        (self.params.hop, self.params.leak) = (1, 0.125);
-        self.put(queue, 0);
-        // The second half looks at the other side of the water.
-        self.params.water_side ^= 1;
-        self.put(queue, 1);
-        self.params.tick += 1;
-        self.age += stride as f64 / STEPS_PER_SECOND;
-        self.params.time = (self.age % 100_000.0) as f32;
-        let work: Vec<_> = p.first.iter().map(|w| (0, w)).chain(p.second.iter().map(|w| (1, w))).collect();
-        let n = work.len() as u32 * 2;
-        let marks = device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: n });
-        let buf = |usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size: n as u64 * 8, usage, mapped_at_creation: false });
+    /// Runs `n` long steps one part at a time, and adds how many milliseconds the card took for each part.
+    /// Returns the milliseconds from start to end, which hold the time between the parts as well.
+    pub fn timed_steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32, sums: &mut Vec<(&'static str, f64)>) -> f64 {
+        if self.halfway {
+            self.half_step(device, queue, p);
+        }
+        let work: Vec<_> = (0..n * 2).flat_map(|i| self.half(queue, p, i * SLOTS, stride)).flat_map(|(slot, parts)| parts.iter().map(move |one| (slot, one))).collect();
+        let count = work.len() as u32 * 2;
+        let marks = device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count });
+        let buf = |usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size: count as u64 * 8, usage, mapped_at_creation: false });
         let (raw, back) = (buf(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC), buf(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST));
         let mut enc = device.create_command_encoder(&Default::default());
         for (i, (slot, one)) in work.iter().enumerate() {
@@ -561,31 +558,36 @@ impl World {
             });
             self.passes(&mut pass, *slot, std::slice::from_ref(*one));
         }
-        enc.resolve_query_set(&marks, 0..n, &raw, 0);
-        enc.copy_buffer_to_buffer(&raw, 0, &back, 0, n as u64 * 8);
+        enc.resolve_query_set(&marks, 0..count, &raw, 0);
+        enc.copy_buffer_to_buffer(&raw, 0, &back, 0, count as u64 * 8);
         queue.submit([enc.finish()]);
         back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let Ok(raw) = back.slice(..).get_mapped_range() else { return };
+        let Ok(raw) = back.slice(..).get_mapped_range() else { return 0.0 };
         let times: Vec<u64> = bytemuck::pod_collect_to_vec(&raw[..]);
-        sums.resize(work.len(), ("", 0.0));
-        for ((sum, (_, one)), t) in sums.iter_mut().zip(&work).zip(times.chunks(2)) {
-            *sum = (one.0, sum.1 + t[1].wrapping_sub(t[0]) as f64 * queue.get_timestamp_period() as f64 / 1e6);
+        let ms = |from: u64, to: u64| to.wrapping_sub(from) as f64 * queue.get_timestamp_period() as f64 / 1e6;
+        sums.resize(work.len() / n as usize, ("", 0.0));
+        for (i, ((_, one), t)) in work.iter().zip(times.chunks(2)).enumerate() {
+            let sum = &mut sums[i % (work.len() / n as usize)];
+            *sum = (one.0, sum.1 + ms(t[0], t[1]));
         }
+        ms(times[0], times[times.len() - 1])
     }
 
     /// Runs half a step. Two halves make one step, which spreads the work over frames.
     /// Returns true when a whole step is done.
     pub fn half_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines) -> bool {
         let mut enc = device.create_command_encoder(&Default::default());
-        self.half(queue, p, 0, 1.0, &mut enc.begin_compute_pass(&Default::default()));
+        let work = self.half(queue, p, 0, 1.0);
+        self.run(&mut enc.begin_compute_pass(&Default::default()), work);
         queue.submit([enc.finish()]);
         !self.halfway
     }
 
     /// Sets up how the water spreads in this step. Scents and gases must reach as far in one long
     /// step as in many short ones, so a long step first lets everything jump two patches at once.
-    fn spread(&mut self, queue: &wgpu::Queue, p: &LifePipelines, slot: u32, stride: f32, pass: &mut wgpu::ComputePass) {
+    fn spread<'a>(&mut self, queue: &wgpu::Queue, p: &'a LifePipelines, slot: u32, stride: f32) -> Option<Work<'a>> {
+        let mut first = None;
         if stride <= 1.0 {
             (self.params.hop, self.params.leak) = (1, 0.125);
         } else {
@@ -596,23 +598,26 @@ impl World {
             // Other numbers for the dice.
             self.params.tick = !tick;
             self.put(queue, slot);
-            self.passes(pass, slot, &p.flow);
+            first = Some((slot, &p.flow[..]));
             self.params.tick = tick;
             self.params.water_side ^= 1;
             self.params.hop = 1;
         }
         self.params.stride = stride / if stride <= 1.0 { 1.0 } else { 2.0 };
+        first
     }
 
-    fn half(&mut self, queue: &wgpu::Queue, p: &LifePipelines, slot: u32, stride: f32, pass: &mut wgpu::ComputePass) {
+    /// Writes down the settings for the next half of a step, and says what the card has to do for it.
+    fn half<'a>(&mut self, queue: &wgpu::Queue, p: &'a LifePipelines, slot: u32, stride: f32) -> impl Iterator<Item = Work<'a>> + use<'a> {
+        let mut first = None;
         if !self.halfway {
-            self.spread(queue, p, slot + 1, stride, pass);
+            first = self.spread(queue, p, slot + 1, stride);
         } else {
             self.params.stride = stride;
             self.params.dt = stride / STEPS_PER_SECOND as f32;
         }
         self.put(queue, slot);
-        self.passes(pass, slot, if self.halfway { &p.second } else { &p.first });
+        let rest = (slot, if self.halfway { &p.second[..] } else { &p.first[..] });
         if self.halfway {
             self.params.tick += 1;
             self.age += self.params.stride as f64 / STEPS_PER_SECOND;
@@ -622,6 +627,12 @@ impl World {
             self.params.water_side ^= 1;
         }
         self.halfway = !self.halfway;
+        first.into_iter().chain([rest])
+    }
+    fn run<'a>(&self, pass: &mut wgpu::ComputePass, work: impl Iterator<Item = Work<'a>>) {
+        for (slot, parts) in work {
+            self.passes(pass, slot, parts);
+        }
     }
 
     /// Sends up to `BATCH` whole steps to the card in one go. With a `stride` above 1 each step
@@ -632,11 +643,13 @@ impl World {
             let mut pass = enc.begin_compute_pass(&Default::default());
             let mut slot = 0;
             if self.halfway {
-                self.half(queue, p, slot, 1.0, &mut pass);
+                let work = self.half(queue, p, slot, 1.0);
+                self.run(&mut pass, work);
                 slot += SLOTS;
             }
             for _ in 0..n.min(BATCH - 1) * 2 {
-                self.half(queue, p, slot, stride, &mut pass);
+                let work = self.half(queue, p, slot, stride);
+                self.run(&mut pass, work);
                 slot += SLOTS;
             }
         }

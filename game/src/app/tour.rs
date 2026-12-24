@@ -1,5 +1,6 @@
 //! Walks through every screen in both languages and saves a picture of each, to check the menus.
 use super::*;
+use crate::god::{Act, Cells};
 
 #[derive(Default)]
 pub struct Tour {
@@ -9,8 +10,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 26] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-story", "book-species", "book-web", "book-stories", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 28] = [
+    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-story", "book-species", "book-web", "book-stories", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -120,9 +121,11 @@ impl App {
                 self.menus.told = self.menus.told.saturating_sub(3);
                 self.show(Page::World);
                 self.stand("find");
+                self.mark_here();
                 (self.goal, self.zoom) = (26.0, 26.0);
                 let l = self.live.as_mut().unwrap();
                 (l.selected, l.looked_at) = (None, None);
+                self.mark_here();
             }
             "brush" => {
                 self.menus.brush = Some(powers::Brush::new(powers::Hand::Heal));
@@ -179,6 +182,29 @@ impl App {
             "history" => self.show(Page::Past),
             "history-earlier" => self.menus.moment = Some(self.moments.len() / 3),
             "family-tree" => self.show(Page::Tree),
+            "story-over" => {
+                // A disaster, so that there are endings to tell.
+                let live = self.live.as_mut().unwrap();
+                let (half, high) = (live.world.size[0] / 2.0, live.world.size[1]);
+                for n in 0..3 {
+                    self.act(Act::Remove(Cells::Around { at: [half * n as f32 * 0.6, high * 0.2], radius: half * 0.3 }));
+                }
+                for _ in 0..6 {
+                    let (g, l) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
+                    l.world.steps(&g.device, &g.queue, &g.life, 5, 1.0);
+                    for _ in 0..2 {
+                        let _ = self.gfx.as_ref().unwrap().device.poll(wgpu::PollType::wait_indefinitely());
+                        self.listen();
+                    }
+                }
+                self.menus.book.tab = book::Tab::Stories;
+                self.menus.book.life = Some(0);
+                self.show(Page::Book);
+            }
+            "book-gone" => {
+                self.menus.book.tab = book::Tab::Species;
+                (self.menus.book.gone, self.menus.book.line) = (true, None);
+            }
             "away" => {
                 self.show(Page::World);
                 if let Some(m) = &mut self.mark {

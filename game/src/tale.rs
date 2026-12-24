@@ -27,6 +27,7 @@ pub const BURST: usize = 4;
 pub const REMOVED: usize = 5;
 pub const CROWDED: usize = 6;
 pub const BORN: usize = 12;
+#[allow(dead_code)] // the card counts them, and the tests check them
 pub const FED: usize = 13;
 pub const JOINED: usize = 14;
 /// How many of these numbers are deaths.

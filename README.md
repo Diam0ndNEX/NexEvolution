@@ -89,6 +89,13 @@ cargo run --release -p nexevolution -- --tour screens --size 1600x1000 --cells 2
 - `cull.wgsl` sorts cells into these three lists. For near cells it also arranges the parts so that they don't overlap, and notes which parts reach which tile of the cell, so each pixel only draws what is there.
 - `cells.wgsl` holds the look. Parts have the same colours in every species, and the body has the colour of its species.
 
+## How the watching tools work
+
+- `tale.rs` remembers the lives of the cells you click, who ate whom, and why species died out. The card writes these notes behind the counts in the `stats` buffer (see `log_it` in `life.wgsl`), and `stats()` reads them.
+- `census.wgsl` looks at every cell about once a second, outside the steps, a quarter of the cells at a time. It finds the largest, fastest, oldest and so on, and where a species lives.
+- `app/book.rs` is the field book, `app/portrait.rs` draws the living portraits, and `app/marks.rs` keeps the marks and follows the chosen cell.
+- The notes are saved next to each saved moment as `.tale`. Without that file a world still opens, only its stories are gone.
+
 ## How the menus are made
 
 - `game/src/ui/` has the pieces: fonts, colors, icons, buttons, gauges and the history layers. `game/src/app/` has one file per screen.

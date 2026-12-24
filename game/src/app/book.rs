@@ -292,7 +292,7 @@ impl App {
                 tr("In the deep")
             };
             k.words(pos2(tx, at.y - 52.0), LEFT, t, text(19.0), SOFT);
-            for (i, (t, v)) in [(tr("Size"), format!("{:.0}", s.traits[0])), (tr("Top speed"), crate::lang::tenths(s.traits[1])), (tr("Armor"), whole_percent(s.traits[2])), (tr("Generation"), thousands(s.traits[7] as u32))].into_iter().enumerate() {
+            for (i, (t, v)) in [(tr("Size"), thousands(s.traits[0] as u32)), (tr("Top speed"), crate::lang::tenths(s.traits[1])), (tr("Armor"), whole_percent(s.traits[2])), (tr("Generation"), thousands(s.traits[7] as u32))].into_iter().enumerate() {
                 let y = at.y - 16.0 + 28.0 * i as f32;
                 k.words(pos2(tx, y), LEFT, t, text(19.0), SOFT);
                 k.words(pos2(tx + 220.0, y), RIGHT, v, bold(19.0), BONE);
@@ -444,7 +444,7 @@ impl App {
             1 => 1,
             _ => 2,
         };
-        let (top, low) = (230.0, k.size.y - 170.0);
+        let (top, low) = (250.0, k.size.y - 170.0);
         let mut spots: HashMap<u32, (Pos2, f32)> = HashMap::new();
         let mut hidden = 0;
         for row in 0..3 {
@@ -461,7 +461,7 @@ impl App {
         }
         k.words(pos2(100.0, 124.0), LEFT, tr("Dots flow from the eaten to their eaters. The larger they are, the more was eaten lately."), text(19.0), SOFT);
         if hidden > 0 {
-            k.words(pos2(100.0, 150.0), LEFT, fill("{} smaller species are left out", &[&hidden]), text(17.0), faint(SOFT, 0.8));
+            k.words(pos2(100.0, 150.0), LEFT, fill("Smaller species left out: {}", &[&hidden]), text(17.0), faint(SOFT, 0.8));
         }
         let mouse = k.mouse();
         let hot = spots.iter().find(|(_, (p, r))| mouse.is_some_and(|m| m.distance(*p) < r + 8.0)).map(|s| *s.0);
@@ -494,8 +494,14 @@ impl App {
             k.dot(*p, *r, faint(color, if on { 0.4 } else { 0.12 }));
             k.ring(*p, *r, if a.hovered() { 3.5 } else { 2.0 }, faint(color, if on { 1.0 } else { 0.35 }));
             let bright = if on { 1.0 } else { 0.35 };
-            k.words(*p + vec2(0.0, r + 18.0), MID, l.name(), italic(18.0), faint(BONE, bright));
-            k.words(*p + vec2(0.0, r + 38.0), MID, thousands(l.now), bold(16.0), faint(SOFT, bright));
+            // Where no line runs: above the hunters, beside the grazers and below the rest.
+            let (name, count, side) = match row_of(*n as usize) {
+                0 => (vec2(0.0, -r - 36.0), vec2(0.0, -r - 16.0), MID),
+                1 => (vec2(r + 14.0, -10.0), vec2(r + 14.0, 11.0), LEFT),
+                _ => (vec2(0.0, r + 18.0), vec2(0.0, r + 38.0), MID),
+            };
+            k.words(*p + name, side, l.name(), italic(18.0), faint(BONE, bright));
+            k.words(*p + count, side, thousands(l.now), bold(16.0), faint(SOFT, bright));
             if a.clicked() {
                 go = Some(*n as usize);
             }

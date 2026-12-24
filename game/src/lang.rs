@@ -429,7 +429,7 @@ const WORDS: &[(&str, &str)] = &[
     ("You removed it", "Du hast sie entfernt"),
     ("Died", "Gestorben"),
     ("Dots flow from the eaten to their eaters. The larger they are, the more was eaten lately.", "Punkte fließen von den Gefressenen zu ihren Fressern. Je größer sie sind, desto mehr wurde zuletzt gefressen."),
-    ("{} smaller species are left out", "{} kleinere Arten fehlen hier"),
+    ("Smaller species left out: {}", "Kleinere Arten, die hier fehlen: {}"),
     ("Nobody has eaten anybody since this world was opened.", "Seit diese Welt geöffnet wurde, hat noch niemand jemanden gefressen."),
     ("Click a cell, and its story begins: what it eats, whom it escapes, its children and how it dies.", "Klicke eine Zelle an, und ihre Geschichte beginnt: was sie frisst, wem sie entkommt, ihre Kinder und wie sie stirbt."),
     ("died", "gestorben"),

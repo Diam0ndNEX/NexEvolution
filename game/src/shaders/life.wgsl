@@ -397,16 +397,24 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   s[14] = sin(P.time * 1.7 + f32(c.seed & 1023u) * 0.0061);
   s[15] = roll() * 2.0 - 1.0;
   var acc: array<f32, 32>;
-  for (var n = 0u; n < LINKS; n++) {
-    let q = links[id.x * LINKS + n];
-    let learned = unpack2x16snorm(q.y);
-    let src = q.x & 31u;
-    let dst = (q.x >> 8u) & 31u;
-    let v = s[src];
-    acc[dst] += (unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3) * v;
-    let trace = learned.y * 0.9 + 0.1 * v * s[dst];
-    let change = clamp(learned.x * 0.999 + 0.002 * trace * clamp(c.atp / b - 0.4, -1.0, 1.0), -1.0, 1.0);
-    links[id.x * LINKS + n].y = pack2x16snorm(vec2f(change, trace));
+  let first = id.x * LINKS;
+  // Links learn on every fourth step, each cell in its own turn, and four times as much at once.
+  if (((id.x + P.tick) & 3u) == 0u) {
+    let mood = 0.008 * clamp(c.atp / b - 0.4, -1.0, 1.0);
+    for (var n = first; n < first + LINKS; n++) {
+      let q = links[n];
+      let learned = unpack2x16snorm(q.y);
+      let dst = (q.x >> 8u) & 31u;
+      let v = s[q.x & 31u];
+      acc[dst] += (unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3) * v;
+      let trace = learned.y * 0.656 + 0.344 * v * s[dst];
+      links[n].y = pack2x16snorm(vec2f(clamp(learned.x * 0.996 + mood * trace, -1.0, 1.0), trace));
+    }
+  } else {
+    for (var n = first; n < first + LINKS; n++) {
+      let q = links[n];
+      acc[(q.x >> 8u) & 31u] += (unpack2x16snorm(q.x).y * 2.0 + unpack2x16snorm(q.y).x * 0.3) * s[q.x & 31u];
+    }
   }
   for (var n = 0u; n < 16u; n++) { signals[base + n] = s[n]; }
   for (var n = 16u; n < SIGNALS; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), min(0.5 * P.stride, 1.0)); }
@@ -737,7 +745,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (c.age > sp.life) { c.health -= dt * 0.05; }
   // In a sea that is nearly full, waste and touch wear everyone down, and the hungriest first.
   let packed = 1.0 - clamp(f32(atomicLoad(&free[0])) / (0.12 * f32(P.capacity)), 0.0, 1.0);
-  c.health -= dt * 0.05 * packed * (0.35 + hungry) * pace;
+  // Animals live thinly spread, so it hardly reaches them.
+  c.health -= dt * 0.05 * packed * (0.35 + hungry) * pace * select(1.0, 0.2, animal);
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
   if (c.divide > 0.0) { c.divide += dt / 5.0 * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }

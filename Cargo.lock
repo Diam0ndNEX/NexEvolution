@@ -1092,6 +1092,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexevolution"
+version = "0.2.0"
+dependencies = [
+ "bytemuck",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
+ "pollster",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "nexevolution_speedtest"
 version = "0.1.0"
 dependencies = [

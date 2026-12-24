@@ -1,0 +1,49 @@
+use crate::{soak::Soak, world::World};
+
+fn world(s: &Soak, cells: u32, one: bool, seed: u32) -> World {
+    let w = World::new(&s.device, &s.queue, &s.pipes, cells, one, seed);
+    s.wait();
+    w
+}
+
+#[test]
+fn matter_is_never_made_or_lost() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 4000, false, 3);
+    let a = s.count(&mut w);
+    assert!(a.alive > 1000 && a.carbon > 0 && a.nitrogen > 0);
+    for _ in 0..6 {
+        s.steps(&mut w, 150);
+        let b = s.count(&mut w);
+        assert_eq!((a.carbon, a.nitrogen, a.gases), (b.carbon, b.nitrogen, b.gases));
+        // Everyone alive was a founder or was born, and has not died.
+        assert_eq!(b.alive, a.alive + b.born - b.starved - b.eaten - b.old);
+    }
+    let b = s.count(&mut w);
+    assert!(b.born > 100 && b.eaten > 100, "life happens: {b:?}");
+}
+
+#[test]
+fn one_cell_fills_the_water() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, true, 1);
+    assert_eq!(s.count(&mut w).alive, 1);
+    s.steps(&mut w, 30 * 240);
+    let b = s.count(&mut w);
+    assert!(b.alive > 60, "only {} cells after four minutes", b.alive);
+}
+
+#[test]
+fn a_cell_can_be_picked_and_read() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, true, 1);
+    let at = [w.size[0] * 0.5, w.size[1] * 0.12];
+    assert!(w.ask_stats(&s.device, &s.queue, &s.pipes, Some(at)));
+    s.wait();
+    let slot = w.stats().unwrap().nearest.expect("a cell under the mouse");
+    w.ask_cell(&s.device, &s.queue, slot);
+    s.wait();
+    let (from, c, signals) = w.cell().unwrap();
+    assert_eq!((from, c.alive, signals.len()), (slot, 1, 32));
+    assert!(c.body() > 50 && (c.pos[0] - at[0]).abs() < 1.0);
+}

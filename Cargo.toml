@@ -1,5 +1,5 @@
 [workspace]
-members = ["speed-test"]
+members = ["game", "speed-test"]
 resolver = "2"
 
 [profile.dev]

@@ -1,0 +1,407 @@
+//! The living world on the graphics card.
+use crate::species::{Founder, Genes, LINKS};
+use bytemuck::{Pod, Zeroable};
+use std::sync::mpsc;
+
+pub const COMMON: &str = include_str!("shaders/common.wgsl");
+pub const STEPS_PER_SECOND: f64 = 30.0;
+const MAX_CELLS: u32 = 1 << 18;
+const STATS: u64 = 84;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Params {
+    capacity: u32,
+    grid_w: u32,
+    grid_h: u32,
+    water_w: u32,
+    water_h: u32,
+    water_side: u32,
+    tick: u32,
+    time: f32,
+    world: [f32; 2],
+    pick: [f32; 2],
+    founders: u32,
+    species: u32,
+    pad: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug, Default)]
+pub struct Cell {
+    pub pos: [f32; 2],
+    pub prev: [f32; 2],
+    pub angle: f32,
+    pub radius: f32,
+    pub atp: f32,
+    pub health: f32,
+    pub alive: u32,
+    pub species: u32,
+    pub seed: u32,
+    pub age: f32,
+    pub divide: f32,
+    pub thrust: f32,
+    pub turn: f32,
+    pub mouth: f32,
+    pub squash: [f32; 2],
+    pub touched: f32,
+    pub light: f32,
+    pub org: [i32; 12],
+    pub sugar: i32,
+    pub nitro: i32,
+    pub fat: i32,
+    pub gut_c: i32,
+    pub gut_n: i32,
+    pub generation: u32,
+    pub meals: u32,
+    pub parent: u32,
+}
+impl Cell {
+    pub fn body(&self) -> i32 {
+        self.org.iter().sum()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Stats {
+    pub tick: u32,
+    pub alive: u32,
+    pub carbon: u32,
+    pub nitrogen: u32,
+    /// Oxygen plus carbon dioxide. Photosynthesis and breathing only swap one for the other.
+    pub gases: u32,
+    pub oxygen: u32,
+    pub free_nitrogen: u32,
+    pub species: Vec<u32>,
+    pub born: u32,
+    pub starved: u32,
+    pub eaten: u32,
+    pub old: u32,
+    pub nearest: Option<u32>,
+}
+
+pub fn storage(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: vis,
+        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None },
+        count: None,
+    }
+}
+pub fn uniform(vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: vis,
+        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+        count: None,
+    }
+}
+pub fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu::Buffer]) -> wgpu::BindGroup {
+    let entries: Vec<_> = bufs.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() }).collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
+}
+
+/// Finds the dedicated card. Laptops have two graphics chips, and the default can be the slow one.
+pub async fn best_adapter(instance: &wgpu::Instance, backends: wgpu::Backends, surface: Option<&wgpu::Surface<'_>>) -> Option<wgpu::Adapter> {
+    let mut list = instance.enumerate_adapters(backends).await;
+    list.retain(|a| surface.is_none_or(|s| a.is_surface_supported(s)));
+    list.sort_by_key(|a| match a.get_info().device_type {
+        wgpu::DeviceType::DiscreteGpu => 0,
+        wgpu::DeviceType::IntegratedGpu => 1,
+        wgpu::DeviceType::VirtualGpu => 2,
+        _ => 3,
+    });
+    list.into_iter().next()
+}
+pub async fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
+    let limits = adapter.limits();
+    if limits.max_storage_buffers_per_shader_stage < 13 {
+        return Err(format!("{} cannot run this game.", adapter.get_info().name));
+    }
+    adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() }).await.map_err(|e| e.to_string())
+}
+
+pub struct LifePipelines {
+    layout: wgpu::BindGroupLayout,
+    init: Vec<wgpu::ComputePipeline>,
+    first: Vec<(&'static str, wgpu::ComputePipeline)>,
+    second: Vec<(&'static str, wgpu::ComputePipeline)>,
+    count: Vec<(&'static str, wgpu::ComputePipeline)>,
+}
+impl LifePipelines {
+    pub fn new(device: &wgpu::Device) -> Self {
+        let cs = wgpu::ShaderStages::COMPUTE;
+        let entries: Vec<_> = std::iter::once(uniform(cs)).chain((1..=13).map(|i| storage(i, false, cs))).collect();
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("life"), entries: &entries });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("life"),
+            source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{}", include_str!("shaders/life.wgsl")).into()),
+        });
+        let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+        let make = |entry: &'static str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pl),
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let named = |n: &[&'static str]| n.iter().map(|e| (*e, make(e))).collect::<Vec<_>>();
+        Self {
+            init: vec![make("init_cells"), make("init_water")],
+            first: named(&["grid_count", "sum1", "sum2", "scan2", "scan1", "scan0", "scatter", "contacts", "flow"]),
+            second: named(&["decide", "swallow", "live", "swim", "divide", "die"]),
+            count: named(&["stats_clear", "stats_cells", "stats_water"]),
+            layout,
+        }
+    }
+}
+
+/// A buffer copied back to the processor without making the picture wait.
+struct Readback {
+    buf: wgpu::Buffer,
+    rx: Option<mpsc::Receiver<bool>>,
+    tag: u32,
+}
+impl Readback {
+    fn new(device: &wgpu::Device, size: u64) -> Self {
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self { buf, rx: None, tag: 0 }
+    }
+    fn start(&mut self, tag: u32) {
+        let (tx, rx) = mpsc::channel();
+        self.buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r.is_ok());
+        });
+        self.rx = Some(rx);
+        self.tag = tag;
+    }
+    fn finish(&mut self) -> Option<Vec<u8>> {
+        let ok = self.rx.as_ref()?.try_recv().ok()?;
+        self.rx = None;
+        if !ok {
+            return None;
+        }
+        let out = self.buf.slice(..).get_mapped_range().ok().map(|v| v[..].to_vec());
+        self.buf.unmap();
+        out
+    }
+}
+
+pub struct World {
+    params: Params,
+    params_buf: wgpu::Buffer,
+    group: wgpu::BindGroup,
+    pub cells: wgpu::Buffer,
+    pub water: wgpu::Buffer,
+    pub species: wgpu::Buffer,
+    signals: wgpu::Buffer,
+    stats: wgpu::Buffer,
+    stats_back: Readback,
+    cell_back: Readback,
+    pub size: [f32; 2],
+    pub bytes: u64,
+    halfway: bool,
+    pub founders: Vec<Founder>,
+}
+
+impl World {
+    /// `scale` is the number of cells the water can feed, roughly.
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, scale: u32, one_cell: bool, seed: u32) -> Self {
+        let founders = crate::species::founders(seed);
+        let capacity = (scale + scale / 4).clamp(1024, MAX_CELLS).next_multiple_of(64);
+        let area = scale as f32 * 13.0;
+        let water_w = ((area * 16.0 / 9.0).sqrt() / 2.0).ceil() as u32;
+        let water_h = ((area * 9.0 / 16.0).sqrt() / 2.0).ceil() as u32;
+        let size = [water_w as f32 * 2.0, water_h as f32 * 2.0];
+        let grid = size.map(|s| (s / 3.2).ceil() as u32);
+        let squares = (grid[0] * grid[1]) as u64;
+        let l1 = squares.div_ceil(256);
+        let l2 = l1.div_ceil(256);
+        let (n, w) = (capacity as u64, (water_w * water_h) as u64);
+        let mut bytes = 0;
+        let mut buf = |label: &str, size: u64, extra: wgpu::BufferUsages| {
+            bytes += size;
+            let usage = extra | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
+            device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
+        };
+        let st = wgpu::BufferUsages::STORAGE;
+        let params_buf = buf("params", size_of::<Params>() as u64, wgpu::BufferUsages::UNIFORM);
+        let cells = buf("cells", n * size_of::<Cell>() as u64, st);
+        let push = buf("contacts", n * 16, st);
+        let counts = buf("grid counts", squares * 4, st);
+        let starts = buf("grid starts", (squares + 1 + l1 + l2) * 4, st);
+        let sorted = buf("sorted", n * 16, st);
+        let signals = buf("signals", n * 32 * 4, st);
+        let links = buf("links", n * LINKS as u64 * 8, st);
+        let water = buf("water", w * 8 * 4 * 2, st);
+        let meals = buf("meals", n * 8, st);
+        let free = buf("free slots", (n + 1) * 4, st);
+        let stats = buf("stats", STATS * 4, st);
+        let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
+        let species = buf("species", 64 * size_of::<Genes>() as u64, st);
+        queue.write_buffer(&species, 0, bytemuck::cast_slice(&genes));
+        let wiring: Vec<[u32; 2]> = founders.iter().flat_map(|f| f.links.iter().copied()).collect();
+        let founder_links = buf("founder links", (wiring.len() * 8) as u64, st);
+        queue.write_buffer(&founder_links, 0, bytemuck::cast_slice(&wiring));
+        let group = bind(
+            device,
+            &p.layout,
+            &[&params_buf, &cells, &push, &counts, &starts, &sorted, &signals, &links, &water, &meals, &free, &stats, &species, &founder_links],
+        );
+        let params = Params {
+            capacity,
+            grid_w: grid[0],
+            grid_h: grid[1],
+            water_w,
+            water_h,
+            water_side: 0,
+            tick: 0,
+            time: 0.0,
+            world: size,
+            pick: [-1e6; 2],
+            founders: if one_cell { 1 } else { scale * 2 / 5 },
+            species: founders.len() as u32,
+            pad: [seed, 0],
+        };
+        queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_bind_group(0, &group, &[]);
+            pass.set_pipeline(&p.init[0]);
+            pass.dispatch_workgroups(capacity.div_ceil(64), 1, 1);
+            pass.set_pipeline(&p.init[1]);
+            pass.dispatch_workgroups((water_w * water_h).div_ceil(256), 1, 1);
+        }
+        queue.submit([enc.finish()]);
+        Self {
+            stats_back: Readback::new(device, STATS * 4),
+            cell_back: Readback::new(device, size_of::<Cell>() as u64 + 32 * 4),
+            params,
+            params_buf,
+            group,
+            cells,
+            water,
+            species,
+            signals,
+            stats,
+            size,
+            bytes,
+            halfway: false,
+            founders,
+        }
+    }
+
+    pub fn capacity(&self) -> u32 {
+        self.params.capacity
+    }
+    pub fn water_size(&self) -> [u32; 2] {
+        [self.params.water_w, self.params.water_h]
+    }
+    pub fn water_offset(&self) -> u32 {
+        self.params.water_side * self.params.water_w * self.params.water_h
+    }
+    /// Seconds that have passed inside the world.
+    pub fn age(&self) -> f64 {
+        self.params.tick as f64 / STEPS_PER_SECOND
+    }
+
+    fn run(&self, device: &wgpu::Device, queue: &wgpu::Queue, passes: &[(&'static str, wgpu::ComputePipeline)], copy: impl FnOnce(&mut wgpu::CommandEncoder)) {
+        queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
+        let squares = self.params.grid_w * self.params.grid_h;
+        let l1 = squares.div_ceil(256);
+        let l2 = l1.div_ceil(256);
+        let water = (self.params.water_w * self.params.water_h).div_ceil(256);
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_bind_group(0, &self.group, &[]);
+            for (name, pipe) in passes {
+                let groups = match *name {
+                    "sum1" | "scan0" => l1.div_ceil(64),
+                    "sum2" | "scan1" => l2.div_ceil(64),
+                    "scan2" | "stats_clear" => 1,
+                    "flow" | "stats_water" => water,
+                    "grid_count" | "scatter" | "contacts" => self.params.capacity.div_ceil(256),
+                    _ => self.params.capacity.div_ceil(64),
+                };
+                pass.set_pipeline(pipe);
+                pass.dispatch_workgroups(groups, 1, 1);
+            }
+        }
+        copy(&mut enc);
+        queue.submit([enc.finish()]);
+    }
+
+    /// Runs half a step. Two halves make 1/30 second of life, which spreads the work
+    /// over frames. Returns true when a whole step is done.
+    pub fn half_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines) -> bool {
+        self.run(device, queue, if self.halfway { &p.second } else { &p.first }, |_| {});
+        if self.halfway {
+            self.params.tick += 1;
+            // Kept small so that motion stays smooth in worlds that run for days.
+            self.params.time = (self.age() % 100_000.0) as f32;
+        } else {
+            self.params.water_side ^= 1;
+        }
+        self.halfway = !self.halfway;
+        !self.halfway
+    }
+
+    /// Counts the world, and looks for the cell nearest to `pick`. The answer comes from `stats`.
+    pub fn ask_stats(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, pick: Option<[f32; 2]>) -> bool {
+        // Between two halves nothing is being handed over, but swallowed matter may be: count only whole steps.
+        if self.stats_back.rx.is_some() || self.halfway {
+            return false;
+        }
+        self.params.pick = pick.unwrap_or([-1e6; 2]);
+        self.run(device, queue, &p.count, |enc| enc.copy_buffer_to_buffer(&self.stats, 0, &self.stats_back.buf, 0, STATS * 4));
+        let tick = self.params.tick;
+        self.stats_back.start(tick);
+        true
+    }
+    pub fn stats(&mut self) -> Option<Stats> {
+        let raw = self.stats_back.finish()?;
+        let v: Vec<u32> = bytemuck::pod_collect_to_vec(&raw);
+        Some(Stats {
+            tick: self.stats_back.tag,
+            alive: v[0],
+            carbon: v[1],
+            nitrogen: v[2],
+            gases: v[3],
+            oxygen: v[5],
+            free_nitrogen: v[6],
+            species: v[16..16 + self.founders.len()].to_vec(),
+            born: v[80],
+            starved: v[81],
+            eaten: v[82],
+            old: v[83],
+            nearest: (v[4] != u32::MAX).then_some(v[4] & 0x3ffff),
+        })
+    }
+
+    pub fn ask_cell(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, slot: u32) {
+        if self.cell_back.rx.is_some() {
+            return;
+        }
+        let size = size_of::<Cell>() as u64;
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.cells, slot as u64 * size, &self.cell_back.buf, 0, size);
+        enc.copy_buffer_to_buffer(&self.signals, slot as u64 * 128, &self.cell_back.buf, size, 128);
+        queue.submit([enc.finish()]);
+        self.cell_back.start(slot);
+    }
+    pub fn cell(&mut self) -> Option<(u32, Cell, Vec<f32>)> {
+        let raw = self.cell_back.finish()?;
+        let n = size_of::<Cell>();
+        Some((self.cell_back.tag, bytemuck::pod_read_unaligned(&raw[..n]), bytemuck::pod_collect_to_vec(&raw[n..])))
+    }
+}

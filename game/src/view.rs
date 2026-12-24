@@ -1,0 +1,241 @@
+//! Drawing the world, and the glow around everything bright.
+use crate::world::{bind, storage, uniform, World, COMMON};
+use bytemuck::{Pod, Zeroable};
+
+const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const GLOW_LEVELS: usize = 6;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Camera {
+    pub center: [f32; 2],
+    pub zoom: f32,
+    pub alpha: f32,
+    pub screen: [f32; 2],
+    pub world: [f32; 2],
+    pub time: f32,
+    pub capacity: u32,
+    pub water_w: u32,
+    pub water_h: u32,
+    pub water_offset: u32,
+    pub selected: u32,
+    pub pad: [u32; 2],
+}
+
+pub struct ViewPipelines {
+    cull_layout: wgpu::BindGroupLayout,
+    draw_layout: wgpu::BindGroupLayout,
+    post_layout: wgpu::BindGroupLayout,
+    cull: [wgpu::ComputePipeline; 2],
+    water: wgpu::RenderPipeline,
+    far: wgpu::RenderPipeline,
+    tail: wgpu::RenderPipeline,
+    cell: wgpu::RenderPipeline,
+    down: wgpu::RenderPipeline,
+    up: wgpu::RenderPipeline,
+    finish: wgpu::RenderPipeline,
+    sampler: wgpu::Sampler,
+}
+
+impl ViewPipelines {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let cs = wgpu::ShaderStages::COMPUTE;
+        let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let layout = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
+        let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs)]);
+        let draw_layout = layout(&[uniform(vf), storage(1, true, vf), storage(2, true, vf), storage(3, true, vf), storage(4, true, vf)]);
+        let tex = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let post_layout = layout(&[
+            tex(0),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            tex(2),
+        ]);
+        let module = |label, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let pl = |l: &wgpu::BindGroupLayout| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(l)], immediate_size: 0 });
+        let cull_m = module("cull", format!("{COMMON}\n{}", include_str!("shaders/cull.wgsl")));
+        let cull_pl = pl(&cull_layout);
+        let compute = |entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&cull_pl),
+                module: &cull_m,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let render = |m: &wgpu::ShaderModule, l: &wgpu::PipelineLayout, vs: &str, fs: &str, format, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(fs),
+                layout: Some(l),
+                vertex: wgpu::VertexState { module: m, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: m,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let draw_m = module("draw", format!("{COMMON}\n{}", include_str!("shaders/draw.wgsl")));
+        let draw_pl = pl(&draw_layout);
+        let post_m = module("post", include_str!("shaders/post.wgsl").into());
+        let post_pl = pl(&post_layout);
+        let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        Self {
+            cull: [compute("reset"), compute("cull")],
+            water: render(&draw_m, &draw_pl, "water_vs", "water_fs", HDR, None),
+            far: render(&draw_m, &draw_pl, "far_vs", "far_fs", HDR, over),
+            tail: render(&draw_m, &draw_pl, "tail_vs", "tail_fs", HDR, over),
+            cell: render(&draw_m, &draw_pl, "cell_vs", "cell_fs", HDR, over),
+            down: render(&post_m, &post_pl, "vs", "down", HDR, None),
+            up: render(&post_m, &post_pl, "vs", "up", HDR, Some(wgpu::BlendState { color: add, alpha: add })),
+            finish: render(&post_m, &post_pl, "vs", "finish", format, None),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            cull_layout,
+            draw_layout,
+            post_layout,
+        }
+    }
+}
+
+/// Textures that depend on the window size.
+pub struct Screen {
+    scene: wgpu::TextureView,
+    glow: Vec<wgpu::TextureView>,
+    down: Vec<wgpu::BindGroup>,
+    up: Vec<wgpu::BindGroup>,
+    finish: wgpu::BindGroup,
+}
+impl Screen {
+    pub fn new(device: &wgpu::Device, p: &ViewPipelines, w: u32, h: u32) -> Self {
+        let target = |w: u32, h: u32| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("scene"),
+                    size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: HDR,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let scene = target(w, h);
+        let glow: Vec<_> = (1..=GLOW_LEVELS).map(|i| target(w >> i, h >> i)).collect();
+        let group = |src: &wgpu::TextureView, extra: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &p.post_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&p.sampler) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(extra) },
+                ],
+            })
+        };
+        Self {
+            down: (0..GLOW_LEVELS).map(|i| if i == 0 { group(&scene, &scene) } else { group(&glow[i - 1], &glow[i - 1]) }).collect(),
+            up: (0..GLOW_LEVELS - 1).map(|i| group(&glow[i + 1], &glow[i + 1])).collect(),
+            finish: group(&scene, &glow[0]),
+            scene,
+            glow,
+        }
+    }
+}
+
+/// The buffers that connect one world to the drawing.
+pub struct View {
+    camera: wgpu::Buffer,
+    args: wgpu::Buffer,
+    cull: wgpu::BindGroup,
+    draw: wgpu::BindGroup,
+}
+impl View {
+    pub fn new(device: &wgpu::Device, p: &ViewPipelines, w: &World) -> Self {
+        let buf = |size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
+        let camera = buf(size_of::<Camera>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        let list = buf(w.capacity() as u64 * 4, wgpu::BufferUsages::STORAGE);
+        let args = buf(32, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
+        Self {
+            cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args]),
+            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species]),
+            camera,
+            args,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&self, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, p: &ViewPipelines, s: &Screen, w: &World, mut cam: Camera, out: &wgpu::TextureView) {
+        cam.world = w.size;
+        cam.capacity = w.capacity();
+        [cam.water_w, cam.water_h] = w.water_size();
+        cam.water_offset = w.water_offset();
+        queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&cam));
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_bind_group(0, &self.cull, &[]);
+            pass.set_pipeline(&p.cull[0]);
+            pass.dispatch_workgroups(1, 1, 1);
+            pass.set_pipeline(&p.cull[1]);
+            pass.dispatch_workgroups(w.capacity().div_ceil(64), 1, 1);
+        }
+        let full = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, keep: bool, work: &mut dyn FnMut(&mut wgpu::RenderPass)| {
+            let load = if keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })],
+                ..Default::default()
+            });
+            work(&mut pass);
+        };
+        full(enc, &s.scene, false, &mut |pass| {
+            pass.set_bind_group(0, &self.draw, &[]);
+            pass.set_pipeline(&p.water);
+            pass.draw(0..3, 0..1);
+            for (pipe, offset) in [(&p.far, 0), (&p.tail, 16), (&p.cell, 16)] {
+                pass.set_pipeline(pipe);
+                pass.draw_indirect(&self.args, offset);
+            }
+        });
+        let mut step = |view: &wgpu::TextureView, keep: bool, pipe: &wgpu::RenderPipeline, group: &wgpu::BindGroup| {
+            full(enc, view, keep, &mut |pass| {
+                pass.set_pipeline(pipe);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..3, 0..1);
+            });
+        };
+        for i in 0..GLOW_LEVELS {
+            step(&s.glow[i], false, &p.down, &s.down[i]);
+        }
+        for i in (0..GLOW_LEVELS - 1).rev() {
+            step(&s.glow[i], true, &p.up, &s.up[i]);
+        }
+        step(out, false, &p.finish, &s.finish);
+    }
+}

@@ -1,0 +1,703 @@
+//! The window, the camera and the menus.
+use crate::species::{Kind, JOBS, ORGANELLES};
+use crate::view::{Camera, Screen, View, ViewPipelines};
+use crate::world::{best_adapter, open_device, Cell, LifePipelines, Stats, World, STEPS_PER_SECOND};
+use crate::Options;
+use egui::{Color32, RichText};
+use std::{collections::VecDeque, sync::Arc, time::Instant};
+use winit::{
+    application::ApplicationHandler,
+    dpi::PhysicalPosition,
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{Fullscreen, Window, WindowId},
+};
+
+const SPEEDS: [u32; 5] = [1, 2, 4, 8, 16];
+const TEAL: Color32 = Color32::from_rgb(110, 225, 205);
+const SOFT: Color32 = Color32::from_rgb(165, 185, 195);
+const HISTORY: usize = 600;
+
+struct Gfx {
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    life: LifePipelines,
+    view: ViewPipelines,
+    screen: Screen,
+    egui: egui::Context,
+    egui_state: egui_winit::State,
+    egui_render: egui_wgpu::Renderer,
+    card: String,
+}
+
+struct Live {
+    world: World,
+    view: View,
+    first: Option<Stats>,
+    now: Option<Stats>,
+    history: VecDeque<[u32; 3]>,
+    history_every: u32,
+    history_next: u32,
+    selected: Option<(u32, u32)>,
+    looked_at: Option<(Cell, Vec<f32>)>,
+    ended: Option<&'static str>,
+}
+
+struct App {
+    options: Options,
+    gfx: Option<Gfx>,
+    live: Option<Live>,
+    menu: bool,
+    center: [f32; 2],
+    zoom: f32,
+    goal: f32,
+    follow: bool,
+    speed: u32,
+    paused: bool,
+    last: Instant,
+    owed: f64,
+    since_step: f64,
+    fps: f64,
+    real_speed: f64,
+    dragging: bool,
+    moved: f64,
+    cursor: PhysicalPosition<f64>,
+    click: Option<[f32; 2]>,
+    cells: u32,
+    one_cell: bool,
+    seed: u32,
+    shown: bool,
+}
+
+impl Gfx {
+    async fn new(window: Arc<Window>, event_loop: &ActiveEventLoop) -> Result<Self, String> {
+        let mut found: Option<(wgpu::Surface<'static>, wgpu::Adapter)> = None;
+        for backends in [wgpu::Backends::VULKAN, wgpu::Backends::DX12] {
+            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            desc.backends = backends;
+            let instance = wgpu::Instance::new(desc);
+            let Ok(surface) = instance.create_surface(window.clone()) else { continue };
+            if let Some(a) = best_adapter(&instance, backends, Some(&surface)).await {
+                let dedicated = a.get_info().device_type == wgpu::DeviceType::DiscreteGpu;
+                if found.is_none() || dedicated {
+                    found = Some((surface, a));
+                }
+                if dedicated {
+                    break;
+                }
+            }
+        }
+        let (surface, adapter) = found.ok_or("No graphics card with Vulkan or DirectX 12 was found. Please update the graphics driver.")?;
+        let (device, queue) = open_device(&adapter).await?;
+        let size = window.inner_size();
+        let caps = surface.get_capabilities(&adapter);
+        let mut config = surface.get_default_config(&adapter, size.width.max(1), size.height.max(1)).ok_or("This screen is not supported.")?;
+        config.format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(config.format);
+        config.present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) { wgpu::PresentMode::Mailbox } else { wgpu::PresentMode::Fifo };
+        surface.configure(&device, &config);
+        let egui = egui::Context::default();
+        egui.set_visuals(egui::Visuals::dark());
+        let egui_state = egui_winit::State::new(egui.clone(), egui::ViewportId::ROOT, event_loop, Some(window.scale_factor() as f32), None, None);
+        let view = ViewPipelines::new(&device, config.format);
+        Ok(Self {
+            egui_render: egui_wgpu::Renderer::new(&device, config.format, Default::default()),
+            life: LifePipelines::new(&device),
+            screen: Screen::new(&device, &view, config.width, config.height),
+            card: adapter.get_info().name,
+            view,
+            window,
+            surface,
+            config,
+            device,
+            queue,
+            egui,
+            egui_state,
+        })
+    }
+    fn resize(&mut self, w: u32, h: u32) {
+        self.config.width = w;
+        self.config.height = h;
+        self.surface.configure(&self.device, &self.config);
+        self.screen = Screen::new(&self.device, &self.view, w, h);
+    }
+}
+
+fn thousands(n: u32) -> String {
+    let s = n.to_string();
+    let mut o = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            o.push(',');
+        }
+        o.push(c);
+    }
+    o
+}
+fn clock(s: f64) -> String {
+    let s = s as u64;
+    if s >= 3600 {
+        format!("{} h {:02} min", s / 3600, s / 60 % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+fn kind_color(k: Kind) -> Color32 {
+    match k {
+        Kind::Plant => Color32::from_rgb(90, 220, 110),
+        Kind::Grazer => Color32::from_rgb(255, 150, 95),
+        Kind::Hunter => Color32::from_rgb(195, 125, 255),
+    }
+}
+fn panel() -> egui::Frame {
+    egui::Frame::new().fill(Color32::from_rgba_unmultiplied(6, 14, 24, 215)).corner_radius(14).inner_margin(14)
+}
+fn main_button(t: &str) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(t).size(17.0).color(Color32::from_rgb(5, 30, 32))).fill(TEAL).corner_radius(9).min_size([170.0, 42.0].into())
+}
+fn small_button(t: &str, on: bool) -> egui::Button<'_> {
+    let (fill, text) = if on { (TEAL, Color32::from_rgb(5, 30, 32)) } else { (Color32::from_rgb(28, 42, 54), Color32::WHITE) };
+    egui::Button::new(RichText::new(t).size(15.0).color(text)).fill(fill).corner_radius(8).min_size([40.0, 32.0].into())
+}
+fn bar(ui: &mut egui::Ui, label: &str, value: f32, text: String, color: Color32) {
+    ui.horizontal(|ui| {
+        ui.add_sized([92.0, 16.0], egui::Label::new(RichText::new(label).size(13.0).color(SOFT)).halign(egui::Align::Min));
+        let (r, _) = ui.allocate_exact_size([120.0, 9.0].into(), egui::Sense::hover());
+        ui.painter().rect_filled(r, 4.0, Color32::from_rgb(28, 42, 54));
+        let mut f = r;
+        f.set_width(r.width() * value.clamp(0.0, 1.0));
+        ui.painter().rect_filled(f, 4.0, color);
+        ui.label(RichText::new(text).size(13.0));
+    });
+}
+
+impl App {
+    fn begin(&mut self) {
+        let g = self.gfx.as_ref().unwrap();
+        self.live = None;
+        let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+        let world = World::new(&g.device, &g.queue, &g.life, self.cells, self.one_cell, self.seed);
+        let fit = (g.config.width as f32 / world.size[0]).min(g.config.height as f32 / world.size[1]);
+        self.center = [world.size[0] / 2.0, world.size[1] / 2.0];
+        self.zoom = fit;
+        self.goal = fit;
+        if self.one_cell {
+            // Start close to the very first cell.
+            self.center[1] = world.size[1] * 0.12;
+            self.zoom = 40.0;
+            self.goal = 40.0;
+        }
+        let view = View::new(&g.device, &g.view, &world);
+        self.live = Some(Live {
+            world,
+            view,
+            first: None,
+            now: None,
+            history: VecDeque::new(),
+            history_every: 30,
+            history_next: 0,
+            selected: None,
+            looked_at: None,
+            ended: None,
+        });
+        self.follow = false;
+        self.owed = 0.0;
+        self.since_step = 0.0;
+        self.last = Instant::now();
+    }
+
+    fn step_world(&mut self, dt: f64) {
+        let (g, live) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
+        if self.paused {
+            self.real_speed = 0.0;
+            return;
+        }
+        let half = 0.5 / STEPS_PER_SECOND / self.speed as f64;
+        self.owed += dt;
+        self.since_step += dt;
+        // At high speed the picture comes first: stop once this frame has used its share.
+        let begin = Instant::now();
+        let most = if self.speed == 1 { 2 } else { self.speed * 2 };
+        let mut done = 0;
+        while self.owed >= half && done < most {
+            if live.world.half_step(&g.device, &g.queue, &g.life) {
+                self.since_step = self.owed - half;
+            }
+            self.owed -= half;
+            done += 1;
+            if begin.elapsed().as_secs_f64() > 0.012 {
+                break;
+            }
+        }
+        let kept = self.owed.min(half);
+        self.owed = kept;
+        let ran = done as f64 * 0.5 / STEPS_PER_SECOND / dt.max(1e-4);
+        self.real_speed += (ran - self.real_speed) * 0.04;
+    }
+
+    fn listen(&mut self) {
+        let (g, live) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
+        let had_click = self.click;
+        if live.world.ask_stats(&g.device, &g.queue, &g.life, self.click) {
+            self.click = None;
+        }
+        if had_click.is_some() && self.click.is_none() {
+            // The answer to this click arrives with the next count.
+            live.selected = Some((u32::MAX, 0));
+        }
+        if let Some(s) = live.world.stats() {
+            if let Some((u32::MAX, _)) = live.selected {
+                live.selected = s.nearest.map(|n| (n, 0));
+                live.looked_at = None;
+                self.follow = live.selected.is_some() && self.follow;
+            }
+            if s.tick >= live.history_next {
+                live.history_next = s.tick + live.history_every;
+                let mut k = [0; 3];
+                for (n, f) in s.species.iter().zip(&live.world.founders) {
+                    k[f.genes.kind as usize] += n;
+                }
+                live.history.push_back(k);
+                if live.history.len() > HISTORY {
+                    // Keep the whole story: drop every second point and note them half as often.
+                    live.history = live.history.iter().copied().step_by(2).collect();
+                    live.history_every *= 2;
+                }
+            }
+            live.first.get_or_insert_with(|| s.clone());
+            live.now = Some(s);
+        }
+        if let Some((slot, seed)) = live.selected.filter(|s| s.0 != u32::MAX) {
+            live.world.ask_cell(&g.device, &g.queue, slot);
+            if let Some((from, c, signals)) = live.world.cell() {
+                if from == slot {
+                    if seed == 0 {
+                        live.selected = Some((slot, c.seed));
+                        live.ended = None;
+                    }
+                    if c.alive == 0 {
+                        live.ended = Some("This cell has died.");
+                    } else if seed != 0 && c.seed != seed {
+                        // After a division, keep watching the daughter in the same place.
+                        if c.parent == seed {
+                            live.selected = Some((slot, c.seed));
+                        } else {
+                            live.ended = Some("This cell has died.");
+                        }
+                    }
+                    if live.ended.is_some() {
+                        live.selected = None;
+                        self.follow = false;
+                    } else {
+                        live.looked_at = Some((c, signals));
+                    }
+                }
+            }
+        }
+    }
+
+    fn frame(&mut self, event_loop: &ActiveEventLoop) {
+        let now = Instant::now();
+        let dt = (now - self.last).as_secs_f64();
+        self.last = now;
+        self.fps += (1.0 / dt.max(1e-4) - self.fps) * 0.05;
+        self.step_world(dt.min(0.1));
+        self.listen();
+        self.zoom *= (self.goal / self.zoom).powf(1.0 - (-12.0 * dt as f32).exp());
+        let alpha = (self.since_step * STEPS_PER_SECOND * self.speed as f64).clamp(0.0, 1.0) as f32;
+        if let (true, Some((c, _))) = (self.follow, self.live.as_ref().and_then(|l| l.looked_at.as_ref())) {
+            let k = 1.0 - (-8.0 * dt as f32).exp();
+            self.center[0] += (c.pos[0] - self.center[0]) * k;
+            self.center[1] += (c.pos[1] - self.center[1]) * k;
+        }
+
+        let g = self.gfx.as_mut().unwrap();
+        let target = match g.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t) => t,
+            wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
+                drop(t);
+                g.surface.configure(&g.device, &g.config);
+                return;
+            }
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                g.surface.configure(&g.device, &g.config);
+                return;
+            }
+            _ => return,
+        };
+        let input = g.egui_state.take_egui_input(&g.window);
+        let ctx = g.egui.clone();
+        let out = ctx.run_ui(input, |ui| self.ui(ui.ctx(), event_loop));
+        let g = self.gfx.as_mut().unwrap();
+        g.egui_state.handle_platform_output(&g.window, out.platform_output);
+        let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
+        let live = self.live.as_ref().unwrap();
+        let view = target.texture.create_view(&Default::default());
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        let cam = Camera {
+            center: self.center,
+            zoom: self.zoom,
+            alpha: if self.paused { 1.0 } else { alpha },
+            screen: [g.config.width as f32, g.config.height as f32],
+            time: (live.world.age() % 100_000.0) as f32 + if self.paused { 0.0 } else { (self.since_step * self.speed as f64) as f32 },
+            selected: live.selected.map_or(u32::MAX, |s| s.0),
+            ..bytemuck::Zeroable::zeroed()
+        };
+        live.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &live.world, cam, &view);
+        for (id, deltas) in &out.textures_delta.set {
+            for delta in deltas {
+                g.egui_render.update_texture(&g.device, &g.queue, *id, delta);
+            }
+        }
+        let desc = egui_wgpu::ScreenDescriptor { size_in_pixels: [g.config.width, g.config.height], pixels_per_point: out.pixels_per_point };
+        let extra = g.egui_render.update_buffers(&g.device, &g.queue, &mut enc, &jobs, &desc);
+        {
+            let mut pass = enc
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("menus"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            g.egui_render.render(&mut pass, &jobs, &desc);
+        }
+        for id in &out.textures_delta.free {
+            g.egui_render.free_texture(id);
+        }
+        g.queue.submit(extra.into_iter().chain([enc.finish()]));
+        g.window.pre_present_notify();
+        g.queue.present(target);
+        let _ = g.device.poll(wgpu::PollType::Poll);
+        if !self.shown {
+            self.shown = true;
+            g.window.set_visible(true);
+        }
+    }
+
+    fn ui(&mut self, ctx: &egui::Context, event_loop: &ActiveEventLoop) {
+        if self.menu {
+            return self.start_menu(ctx, event_loop);
+        }
+        self.overview(ctx);
+        self.time_bar(ctx);
+        self.inspector(ctx);
+    }
+
+    fn start_menu(&mut self, ctx: &egui::Context, event_loop: &ActiveEventLoop) {
+        egui::Area::new(egui::Id::unique("start")).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            panel().inner_margin(26).show(ui, |ui| {
+                ui.set_max_width(430.0);
+                ui.label(RichText::new("NexEvolution").size(34.0).color(Color32::WHITE));
+                ui.label(RichText::new("Watch life feed, divide and die in a glowing drop of water.").size(16.0).color(SOFT));
+                ui.add_space(14.0);
+                ui.label(RichText::new("How should life begin?").size(15.0));
+                ui.horizontal(|ui| {
+                    if ui.add(small_button("Many cells", !self.one_cell)).clicked() {
+                        self.one_cell = false;
+                        self.begin();
+                    }
+                    if ui.add(small_button("One single cell", self.one_cell)).clicked() {
+                        self.one_cell = true;
+                        self.begin();
+                    }
+                });
+                ui.add_space(8.0);
+                ui.label(RichText::new("World size, by how many cells it can feed").size(15.0));
+                ui.horizontal(|ui| {
+                    for (n, t) in [(20_000, "20,000"), (50_000, "50,000"), (100_000, "100,000"), (200_000, "200,000")] {
+                        if ui.add(small_button(t, self.cells == n)).clicked() {
+                            self.cells = n;
+                            self.begin();
+                        }
+                    }
+                });
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    if ui.add(main_button("Start this world")).clicked() {
+                        self.menu = false;
+                    }
+                    if ui.add(small_button("Other world", false).min_size([110.0, 42.0].into())).clicked() {
+                        self.seed = self.seed.wrapping_add(1);
+                        self.begin();
+                    }
+                    if ui.add(small_button("Quit", false).min_size([70.0, 42.0].into())).clicked() {
+                        event_loop.exit();
+                    }
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new(&self.gfx.as_ref().unwrap().card).size(12.0).color(Color32::GRAY));
+            });
+        });
+    }
+
+    fn overview(&mut self, ctx: &egui::Context) {
+        let live = self.live.as_ref().unwrap();
+        let Some(s) = &live.now else { return };
+        egui::Area::new(egui::Id::unique("overview")).anchor(egui::Align2::LEFT_TOP, [16.0, 16.0]).show(ctx, |ui| {
+            panel().show(ui, |ui| {
+                ui.set_width(250.0);
+                ui.label(RichText::new(format!("{} cells", thousands(s.alive))).size(24.0).color(Color32::WHITE));
+                ui.label(RichText::new(format!("World age {}", clock(live.world.age()))).size(14.0).color(SOFT));
+                if s.alive == 0 {
+                    ui.label(RichText::new("All life has died. The water lives on.").size(14.0).color(Color32::from_rgb(255, 190, 90)));
+                }
+                ui.add_space(6.0);
+                let (r, _) = ui.allocate_exact_size([250.0, 80.0].into(), egui::Sense::hover());
+                let top = live.history.iter().flatten().copied().max().unwrap_or(1).max(1) as f32;
+                for (k, kind) in [Kind::Plant, Kind::Grazer, Kind::Hunter].into_iter().enumerate() {
+                    let n = (live.history.len().max(2) - 1) as f32;
+                    let pts: Vec<egui::Pos2> =
+                        live.history.iter().enumerate().map(|(i, h)| [r.left() + r.width() * i as f32 / n, r.bottom() - 2.0 - (r.height() - 4.0) * h[k] as f32 / top].into()).collect();
+                    ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.8, kind_color(kind))));
+                }
+                ui.add_space(4.0);
+                for (k, kind) in [Kind::Plant, Kind::Grazer, Kind::Hunter].into_iter().enumerate() {
+                    let of: Vec<u32> = s.species.iter().zip(&live.world.founders).filter(|(_, f)| f.genes.kind == k as u32).map(|(n, _)| *n).collect();
+                    let kinds = of.iter().filter(|n| **n > 0).count();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(kind.name()).size(14.0).color(kind_color(kind)));
+                        ui.label(RichText::new(format!("{} in {} species", thousands(of.iter().sum()), kinds)).size(14.0));
+                    });
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("Born {}   Eaten {}   Starved {}   Old age {}", thousands(s.born), thousands(s.eaten), thousands(s.starved), thousands(s.old))).size(12.5).color(SOFT));
+                let first = live.first.as_ref().unwrap_or(s);
+                let same = (s.carbon, s.nitrogen, s.gases) == (first.carbon, first.nitrogen, first.gases);
+                ui.label(
+                    RichText::new(if same { "Matter: every atom accounted for" } else { "Matter: the count has changed" })
+                        .size(12.5)
+                        .color(if same { SOFT } else { Color32::from_rgb(255, 120, 100) }),
+                );
+            });
+        });
+    }
+
+    fn time_bar(&mut self, ctx: &egui::Context) {
+        egui::Area::new(egui::Id::unique("time")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0]).show(ctx, |ui| {
+            panel().inner_margin(10).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.add(small_button(if self.paused { "Play" } else { "Pause" }, self.paused).min_size([64.0, 32.0].into())).clicked() {
+                        self.paused = !self.paused;
+                    }
+                    for s in SPEEDS {
+                        if ui.add(small_button(&format!("{s}x"), self.speed == s && !self.paused)).clicked() {
+                            self.speed = s;
+                            self.paused = false;
+                            self.owed = 0.0;
+                        }
+                    }
+                    if ui.add(small_button("New world", false)).clicked() {
+                        self.menu = true;
+                    }
+                    let mut t = format!("{:.0} fps", self.fps);
+                    if !self.paused && self.speed > 1 && self.real_speed < self.speed as f64 * 0.9 {
+                        t += &format!(", running at {:.1}x", self.real_speed);
+                    }
+                    ui.label(RichText::new(t).size(14.0).color(TEAL));
+                });
+            });
+        });
+    }
+
+    fn inspector(&mut self, ctx: &egui::Context) {
+        let live = self.live.as_mut().unwrap();
+        let hint = if self.zoom < 8.0 { "Scroll to zoom in on life" } else { "Click a cell to look inside" };
+        let mut close = false;
+        egui::Area::new(egui::Id::unique("inspector")).anchor(egui::Align2::RIGHT_TOP, [-16.0, 16.0]).show(ctx, |ui| {
+            let (Some(_), Some((c, signals))) = (live.selected, &live.looked_at) else {
+                panel().inner_margin(10).show(ui, |ui| ui.label(RichText::new(live.ended.unwrap_or(hint)).size(14.0).color(SOFT)));
+                return;
+            };
+            let f = &live.world.founders[c.species as usize % live.world.founders.len()];
+            let b = c.body().max(1) as f32;
+            panel().show(ui, |ui| {
+                ui.set_width(290.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&f.name).size(21.0).color(kind_color(f.kind)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = ui.add(small_button("Close", false)).clicked();
+                        if ui.add(small_button("Follow", self.follow)).clicked() {
+                            self.follow = !self.follow;
+                            if self.follow && self.goal < 45.0 {
+                                self.goal = 45.0;
+                            }
+                        }
+                    });
+                });
+                ui.label(RichText::new(format!("{}, generation {}, {} old", f.kind.name(), thousands(c.generation), clock(c.age as f64))).size(13.0).color(SOFT));
+                let doing = if c.divide > 0.0 {
+                    "Dividing"
+                } else if c.atp <= b * 0.02 {
+                    "Starving"
+                } else if c.gut_c > 20 {
+                    "Digesting a meal"
+                } else if c.thrust > 0.4 {
+                    "Swimming"
+                } else {
+                    "Drifting"
+                };
+                ui.label(RichText::new(doing).size(15.0));
+                ui.add_space(4.0);
+                bar(ui, "Energy", c.atp / b, format!("{:.0}%", c.atp / b * 100.0), Color32::from_rgb(255, 205, 90));
+                bar(ui, "Health", c.health, format!("{:.0}%", c.health * 100.0), Color32::from_rgb(240, 95, 115));
+                bar(ui, "Growth", b / f.genes.size, format!("{:.0}%", (b / f.genes.size * 100.0).min(100.0)), TEAL);
+                bar(ui, "Sugar", c.sugar as f32 / b, format!("{}", c.sugar), Color32::from_rgb(120, 190, 255));
+                bar(ui, "Nitrogen", c.nitro as f32 / (b * 0.4), format!("{}", c.nitro), Color32::from_rgb(150, 140, 255));
+                bar(ui, "Fat", c.fat as f32 / (b * 0.6), format!("{}", c.fat), Color32::from_rgb(225, 200, 150));
+                ui.add_space(6.0);
+                ui.label(RichText::new("Organelles").size(15.0));
+                let most = c.org.iter().copied().max().unwrap_or(1).max(1) as f32;
+                for (i, n) in ORGANELLES.iter().enumerate() {
+                    ui.scope(|ui| bar(ui, n, c.org[i] as f32 / most, format!("{}", c.org[i]), kind_color(f.kind).gamma_multiply(0.85))).response.on_hover_text(JOBS[i]);
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("Chemical signals").size(15.0));
+                let (r, _) = ui.allocate_exact_size([288.0, 34.0].into(), egui::Sense::hover());
+                for (i, v) in signals.iter().enumerate() {
+                    let at = [r.left() + 9.0 + (i % 16) as f32 * 18.0, r.top() + 8.0 + (i / 16) as f32 * 18.0];
+                    let color = if *v >= 0.0 { Color32::from_rgb(110, 225, 205) } else { Color32::from_rgb(255, 120, 130) };
+                    ui.painter().circle_filled(at.into(), 6.5, Color32::from_rgb(28, 42, 54));
+                    ui.painter().circle_filled(at.into(), 6.5 * v.abs().sqrt().min(1.0), color);
+                }
+                ui.label(RichText::new("Top row: senses. Bottom row: decisions.").size(12.0).color(SOFT));
+            });
+        });
+        if close {
+            live.selected = None;
+            live.looked_at = None;
+            self.follow = false;
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.gfx.is_some() {
+            return;
+        }
+        let mut attrs = Window::default_attributes().with_title("NexEvolution").with_visible(false).with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
+        if !self.options.windowed {
+            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        let gfx = event_loop.create_window(attrs).map_err(|e| e.to_string()).and_then(|w| pollster::block_on(Gfx::new(Arc::new(w), event_loop)));
+        match gfx {
+            Ok(g) => self.gfx = Some(g),
+            Err(e) => {
+                crate::report_error(&e);
+                event_loop.exit();
+                return;
+            }
+        }
+        self.begin();
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(g) = self.gfx.as_mut() else { return };
+        let used = g.egui_state.on_window_event(&g.window, &event).consumed;
+        let screen = [g.config.width as f32, g.config.height as f32];
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => g.resize(s.width, s.height),
+            WindowEvent::KeyboardInput { event: k, .. } if k.state == ElementState::Pressed && !k.repeat => match k.physical_key {
+                PhysicalKey::Code(KeyCode::Escape) if self.menu => event_loop.exit(),
+                PhysicalKey::Code(KeyCode::Escape) => self.menu = true,
+                PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
+                PhysicalKey::Code(KeyCode::KeyF) => self.follow = !self.follow && self.live.as_ref().is_some_and(|l| l.selected.is_some()),
+                PhysicalKey::Code(KeyCode::F11) => {
+                    let full = g.window.fullscreen().is_some();
+                    g.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
+                }
+                _ => {}
+            },
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                let down = state == ElementState::Pressed;
+                if self.dragging && !down && self.moved < 5.0 && !self.menu {
+                    self.click = Some([
+                        self.center[0] + (self.cursor.x as f32 - screen[0] / 2.0) / self.zoom,
+                        self.center[1] + (self.cursor.y as f32 - screen[1] / 2.0) / self.zoom,
+                    ]);
+                }
+                self.dragging = down && !used;
+                self.moved = 0.0;
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if self.dragging {
+                    let d = [position.x - self.cursor.x, position.y - self.cursor.y];
+                    self.moved += d[0].abs() + d[1].abs();
+                    if self.moved >= 5.0 {
+                        self.center[0] -= d[0] as f32 / self.zoom;
+                        self.center[1] -= d[1] as f32 / self.zoom;
+                        self.follow = false;
+                    }
+                }
+                self.cursor = position;
+            }
+            WindowEvent::MouseWheel { delta, .. } if !used => {
+                let d = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
+                };
+                let old = self.goal;
+                self.goal = (old * 1.25f32.powf(d)).clamp(0.2, 500.0);
+                if !self.follow {
+                    // Zoom toward the mouse.
+                    let k = 1.0 / old - 1.0 / self.goal;
+                    self.center[0] += (self.cursor.x as f32 - screen[0] / 2.0) * k;
+                    self.center[1] += (self.cursor.y as f32 - screen[1] / 2.0) * k;
+                }
+            }
+            WindowEvent::RedrawRequested => self.frame(event_loop),
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        if let (Some(g), true) = (&self.gfx, self.live.is_some()) {
+            // A hidden window gets no redraw events on some systems.
+            if !self.shown {
+                g.window.set_visible(true);
+                self.shown = true;
+            }
+            g.window.request_redraw();
+        }
+    }
+}
+
+pub fn run(options: Options) {
+    let event_loop = EventLoop::new().expect("window system");
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = App {
+        cells: options.cells,
+        one_cell: options.one_cell,
+        seed: options.seed,
+        menu: !options.start,
+        options,
+        gfx: None,
+        live: None,
+        center: [0.0; 2],
+        zoom: 1.0,
+        goal: 1.0,
+        follow: false,
+        speed: 1,
+        paused: false,
+        last: Instant::now(),
+        owed: 0.0,
+        since_step: 0.0,
+        fps: 60.0,
+        real_speed: 1.0,
+        dragging: false,
+        moved: 0.0,
+        cursor: PhysicalPosition::new(0.0, 0.0),
+        click: None,
+        shown: false,
+    };
+    event_loop.run_app(&mut app).expect("event loop");
+}

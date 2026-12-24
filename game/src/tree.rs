@@ -1,0 +1,234 @@
+//! The tree of life: which species there are, where they came from and what became of them.
+use crate::species::{descendant_name, distance, Genes, SPLIT, TABLE};
+use bytemuck::{Pod, Zeroable};
+
+pub const NONE: u32 = u32::MAX;
+/// A species counts as real once this many of its cells were alive together.
+pub const NOTABLE: u32 = 20;
+/// Seconds a newly found species has to get its first member.
+const PATIENCE: f64 = 240.0;
+
+/// Something worth telling, with the age of the world when it happened.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
+pub struct Event {
+    pub age: f64,
+    pub what: u32,
+    /// Its place in `Tree::lines`.
+    pub species: u32,
+}
+pub const SPECIES_GONE: u32 = 0;
+pub const LIFE_GONE: u32 = 1;
+pub const SPECIES_NEW: u32 = 2;
+/// A swallowed cell stayed alive inside its eater, for the first time.
+pub const JOINED: u32 = 3;
+
+/// One species, living or extinct.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
+pub struct Line {
+    pub born: f64,
+    /// Below zero while it lives.
+    pub ended: f64,
+    /// The genes of its first member. Others are compared with these.
+    pub genes: Genes,
+    name: [u8; 32],
+    /// The species it came from, or `NONE` for the first ones.
+    pub parent: u32,
+    /// Its place in the table on the graphics card, or `NONE` when it is extinct.
+    pub slot: u32,
+    pub peak: u32,
+    pub now: u32,
+}
+impl Line {
+    pub fn new(name: &str, genes: Genes, parent: u32, slot: u32, born: f64) -> Self {
+        let mut n = [0; 32];
+        for (to, from) in n.iter_mut().zip(name.bytes()) {
+            *to = from;
+        }
+        Self { born, ended: -1.0, genes, name: n, parent, slot, peak: 0, now: 0 }
+    }
+    pub fn name(&self) -> &str {
+        let end = self.name.iter().position(|b| *b == 0).unwrap_or(32);
+        std::str::from_utf8(&self.name[..end]).unwrap_or("?")
+    }
+    pub fn alive(&self) -> bool {
+        self.ended < 0.0
+    }
+    pub fn notable(&self) -> bool {
+        self.peak >= NOTABLE || self.parent == NONE
+    }
+}
+
+/// A cell that no longer fits its species, as reported by the graphics card.
+#[derive(Clone, Copy)]
+pub struct Stray {
+    pub slot: u32,
+    pub genes: Genes,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Tree {
+    pub lines: Vec<Line>,
+    pub events: Vec<Event>,
+    /// Slots that were just emptied. They are used again once nobody turned up in them.
+    closing: Vec<u32>,
+    joined: bool,
+    over: bool,
+}
+impl Tree {
+    pub fn new(lines: Vec<Line>, events: Vec<Event>) -> Self {
+        Self { joined: events.iter().any(|e| e.what == JOINED), over: events.iter().any(|e| e.what == LIFE_GONE), lines, events, closing: Vec::new() }
+    }
+
+    fn in_slot(&self, slot: u32) -> Option<usize> {
+        self.lines.iter().position(|l| l.slot == slot)
+    }
+
+    /// Takes in a new count. Returns the table entries that must change on the graphics card.
+    pub fn update(&mut self, age: f64, alive: u32, joined: u32, counts: &[u32], strays: &[Stray]) -> Vec<(u32, Genes)> {
+        let mut writes = Vec::new();
+        for s in std::mem::take(&mut self.closing) {
+            if counts[s as usize] > 0 {
+                // Someone was born into it at the last moment.
+                self.closing.push(s);
+                continue;
+            }
+            // Children keep their place in the tree, but the card must not take the next owner of the slot for their parent.
+            for l in self.lines.iter_mut().filter(|l| l.slot != NONE && l.genes.home == s as f32) {
+                l.genes.home = -1.0;
+                writes.push((l.slot, l.genes));
+            }
+        }
+        for n in 0..self.lines.len() {
+            let l = &mut self.lines[n];
+            if l.slot == NONE {
+                continue;
+            }
+            l.now = counts[l.slot as usize];
+            let before = l.notable();
+            l.peak = l.peak.max(l.now);
+            if !before && l.notable() {
+                self.events.push(Event { age, what: SPECIES_NEW, species: n as u32 });
+            }
+            if l.now == 0 && (l.peak > 0 || age - l.born > PATIENCE) {
+                if l.notable() && l.peak > 0 {
+                    self.events.push(Event { age, what: SPECIES_GONE, species: n as u32 });
+                }
+                l.ended = age;
+                // A size of zero closes the entry.
+                writes.push((l.slot, Genes { size: 0.0, ..l.genes }));
+                self.closing.push(l.slot);
+                l.slot = NONE;
+            }
+        }
+        for s in strays {
+            let Some(parent) = self.in_slot(s.slot) else { continue };
+            // The same news often comes from several cousins.
+            if self.lines.iter().any(|l| l.slot != NONE && (l.slot == s.slot || l.parent == parent as u32) && distance(&l.genes, &s.genes) < SPLIT) {
+                continue;
+            }
+            let Some(slot) = (0..TABLE as u32).find(|n| !self.closing.contains(n) && self.in_slot(*n).is_none()) else { break };
+            let genes = Genes { home: s.slot as f32, ..s.genes };
+            let old = &self.lines[parent];
+            let taken = |t: &str| self.lines.iter().any(|l| l.name() == t);
+            let name = descendant_name(old.name(), old.genes.kind != genes.kind, self.lines.len() as u32 ^ genes.size.to_bits(), taken);
+            self.lines.push(Line::new(&name, genes, parent as u32, slot, age));
+            writes.push((slot, genes));
+        }
+        if joined > 0 && !self.joined {
+            self.joined = true;
+            self.events.push(Event { age, what: JOINED, species: NONE });
+        }
+        if alive == 0 && !self.over && !self.lines.is_empty() {
+            self.events.push(Event { age, what: LIFE_GONE, species: NONE });
+        }
+        self.over = alive == 0;
+        if self.lines.len() % 512 == 511 {
+            self.prune();
+        }
+        writes
+    }
+
+    /// Forgets extinct twigs that never got going, so that worlds can run for days.
+    fn prune(&mut self) {
+        let mut keep: Vec<bool> = self.lines.iter().map(|l| l.alive() || l.notable()).collect();
+        // Everyone's ancestors stay. Parents always come before their children.
+        for n in (0..self.lines.len()).rev() {
+            if keep[n] && self.lines[n].parent != NONE {
+                keep[self.lines[n].parent as usize] = true;
+            }
+        }
+        let mut place = vec![NONE; keep.len()];
+        let mut next = 0;
+        for (p, k) in place.iter_mut().zip(&keep) {
+            if *k {
+                *p = next;
+                next += 1;
+            }
+        }
+        let new = |n: u32| if n == NONE { NONE } else { place[n as usize] };
+        let mut n = 0;
+        self.lines.retain(|_| {
+            n += 1;
+            keep[n - 1]
+        });
+        self.lines.iter_mut().for_each(|l| l.parent = new(l.parent));
+        self.events.iter_mut().for_each(|e| e.species = new(e.species));
+    }
+
+    /// The nearest ancestor that was more than a twig.
+    pub fn real_parent(&self, n: usize) -> Option<usize> {
+        let mut p = self.lines[n].parent;
+        while p != NONE && !self.lines[p as usize].notable() {
+            p = self.lines[p as usize].parent;
+        }
+        (p != NONE).then_some(p as usize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn genes(size: f32) -> Genes {
+        let mut g = Genes::zeroed();
+        g.want[0] = 1.0;
+        g.size = size;
+        g.home = -1.0;
+        g
+    }
+
+    #[test]
+    fn species_split_and_die_out() {
+        let mut t = Tree::new(vec![Line::new("Lumimonas", genes(100.0), NONE, 0, 0.0)], vec![]);
+        let mut counts = vec![0; TABLE];
+        counts[0] = 50;
+        let stray = Stray { slot: 0, genes: genes(300.0) };
+        let w = t.update(10.0, 50, 0, &counts, &[stray, stray]);
+        assert_eq!((t.lines.len(), w.len(), w[0].0), (2, 1, 1), "cousins make one species, not two");
+        assert!(t.lines[1].name().starts_with("Lumimonas ") && t.lines[1].parent == 0);
+        // No members yet, but it gets some time.
+        t.update(20.0, 50, 0, &counts, &[]);
+        assert!(t.lines[1].alive() && t.events.is_empty());
+        counts[1] = 30;
+        t.update(30.0, 80, 0, &counts, &[]);
+        assert_eq!(t.events, [Event { age: 30.0, what: SPECIES_NEW, species: 1 }]);
+        // The first species dies out. Its slot is free again one count later, and its child forgets the slot.
+        counts[0] = 0;
+        let w = t.update(40.0, 30, 0, &counts, &[]);
+        assert!(!t.lines[0].alive() && w == [(0, Genes { size: 0.0, ..genes(100.0) })]);
+        let w = t.update(50.0, 30, 0, &counts, &[]);
+        assert_eq!((w.len(), w[0].0, w[0].1.home), (1, 1, -1.0));
+        t.update(60.0, 30, 0, &counts, &[Stray { slot: 1, genes: genes(900.0) }]);
+        assert_eq!((t.lines[2].slot, t.lines[2].parent), (0, 1));
+        // It never gets a member, and pruning forgets it.
+        t.update(400.0, 30, 0, &counts, &[]);
+        assert!(!t.lines[2].alive());
+        t.prune();
+        assert_eq!(t.lines.len(), 2);
+        counts[1] = 0;
+        t.update(500.0, 0, 0, &counts, &[]);
+        assert_eq!(t.events.last().unwrap().what, LIFE_GONE);
+    }
+}

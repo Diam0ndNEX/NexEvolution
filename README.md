@@ -27,7 +27,7 @@ Speeds go from 1x to 100x. Turbo runs as fast as the graphics card can and draws
 
 The game is in English and German. A world saves itself every two minutes and when you leave it, and Rewind goes back to a saved moment. Saves are in `%LOCALAPPDATA%\NexEvolution`. After turbo or a longer break, a recap shows what you missed.
 
-Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--speed 16` (0 is turbo), `--windowed`, and `--start` to skip the menu.
+Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--speed 16` (0 is turbo), `--mutation 0.3` (0 to 1), `--windowed`, and `--start` to skip the menu.
 
 ## How the world works
 
@@ -38,6 +38,9 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Energy comes from light and from hot vents, and is lost as cells live.
 - Each cell decides through its own network of 32 chemical signals and 128 links.
 - Hungry cells rest in a cyst until food returns.
+- Every cell has its own genes: how much of each organelle it builds, its size, diet, colour and control network. Copying mistakes change them at division, and there is no goal or score.
+- A cell whose genes drift too far from its species starts a new one. The family tree shows them all.
+- Very rarely a swallowed cell lives on inside its eater, as mitochondria and chloroplasts once did.
 
 ## Check it
 

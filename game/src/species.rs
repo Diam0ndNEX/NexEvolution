@@ -71,6 +71,10 @@ pub enum Start {
     Pick(u32),
 }
 pub const LINKS: usize = 128;
+/// How many species can live at the same time.
+pub const TABLE: usize = 512;
+/// How far genes may drift before a cell counts as another species. The same number is in life.wgsl.
+pub const SPLIT: f32 = 0.22;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -92,7 +96,7 @@ impl Kind {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
 pub struct Genes {
     pub want: [f32; PARTS],
     pub size: f32,
@@ -102,12 +106,14 @@ pub struct Genes {
     /// Light-catching membranes, as in the first cells that lived from sunlight.
     pub skin_light: f32,
     pub skin_vent: f32,
-    pub pad: [f32; 2],
+    /// What an eater hunts: plants below a half, grazers above.
+    pub taste: f32,
+    /// In the table of species: the slot of the parent species, or -1.
+    pub home: f32,
 }
 
 pub struct Founder {
     pub name: String,
-    pub kind: Kind,
     pub genes: Genes,
     pub links: Vec<[u32; 2]>,
 }
@@ -127,6 +133,31 @@ fn name(d: &mut Dice) -> String {
     const A: [&str; 16] = ["Lumi", "Vela", "Nyxo", "Aure", "Coro", "Thalo", "Miro", "Phae", "Oru", "Zeli", "Kyma", "Ruba", "Elio", "Sira", "Dino", "Hydra"];
     const B: [&str; 12] = ["monas", "phora", "cella", "spira", "theca", "plax", "nema", "cystis", "gyra", "morpha", "saria", "derma"];
     format!("{}{}", A[(d.roll() * 16.0) as usize % 16], B[(d.roll() * 12.0) as usize % 12])
+}
+
+/// A name for a new species. It keeps the first word of its parent, unless it changed its way of life.
+pub fn descendant_name(parent: &str, new_life: bool, seed: u32, taken: impl Fn(&str) -> bool) -> String {
+    const LAST: [&str; 48] = [
+        "alba", "rubra", "viridis", "aurea", "minor", "major", "gracilis", "robusta", "velox", "lenta", "profunda", "alta", "pallida", "nigra", "lucens", "ornata", "simplex", "nova", "vaga", "ferox", "mitis", "rapax",
+        "tenuis", "crassa", "maritima", "borealis", "australis", "cava", "rotunda", "elegans", "vivax", "parva", "magna", "serena", "ignea", "glacialis", "mira", "audax", "fulgens", "tarda", "levis", "densa", "vera", "bella",
+        "callida", "umbra", "solaris", "salina",
+    ];
+    let mut d = Dice(seed.wrapping_mul(2654435761));
+    let first = if new_life { name(&mut d) } else { parent.split(' ').next().unwrap_or("Vita").to_string() };
+    for _ in 0..40 {
+        let n = format!("{first} {}", LAST[(d.roll() * 48.0) as usize % 48]);
+        if !taken(&n) {
+            return n;
+        }
+    }
+    (2..).map(|k| format!("{first} {} {k}", LAST[(d.roll() * 48.0) as usize % 48])).find(|n| !taken(n)).unwrap()
+}
+
+/// How different two sets of genes are. The graphics card uses the same sum, `far` in life.wgsl.
+pub fn distance(a: &Genes, b: &Genes) -> f32 {
+    let parts: f32 = a.want.iter().zip(&b.want).map(|(a, b)| (a - b).abs()).sum();
+    let life = if a.kind == b.kind { 0.0 } else { 0.15 };
+    parts + 0.5 * (a.size.max(1.0) / b.size.max(1.0)).ln().abs() + 0.5 * ((a.skin_light - b.skin_light).abs() + (a.skin_vent - b.skin_vent).abs()) + life
 }
 
 fn link(from: u32, to: u32, w: f32) -> [u32; 2] {
@@ -190,8 +221,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             out.push(Founder {
                 name: n,
-                kind,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, pad: [0.0; 2] },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste: if kind == Kind::Hunter { 0.85 } else { 0.15 }, home: -1.0 },
                 links,
             });
         }

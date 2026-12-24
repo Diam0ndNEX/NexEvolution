@@ -7,6 +7,7 @@ mod pictures;
 mod save;
 mod soak;
 mod species;
+mod tree;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -18,6 +19,7 @@ pub struct Options {
     plan: species::Start,
     seed: u32,
     balance: world::Balance,
+    mutation: f32,
     /// How many normal steps each step of a soak stands for.
     stride: u32,
     windowed: bool,
@@ -45,12 +47,12 @@ pub struct Options {
 
 impl Options {
     fn recipe(&self) -> world::Recipe {
-        world::Recipe { scale: self.cells, one_cell: self.one_cell, start: self.plan, map: self.areas, seed: self.seed, balance: self.balance }
+        world::Recipe { scale: self.cells, one_cell: self.one_cell, start: self.plan, map: self.areas, seed: self.seed, balance: self.balance, mutation: self.mutation }
     }
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, out: None, bench: None, tune: None, pictures: None, only: String::new(), size: [1920, 1200], warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, out: None, bench: None, tune: None, pictures: None, only: String::new(), size: [1920, 1200], warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -63,6 +65,7 @@ fn options() -> Options {
                     o.balance = v;
                 }
             }
+            "--mutation" => o.mutation = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.mutation).clamp(0.0, 1.0),
             "--early" => o.plan = species::Start::Early,
             "--windowed" => o.windowed = true,
             "--areas" => {

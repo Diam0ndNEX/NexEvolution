@@ -1,10 +1,11 @@
 //! The window, the camera and the menus.
 use crate::lang::{fill, german, set_german, tenths, thousands, tr};
 use crate::map::{MapPlan, Wish, ABOUT, AREAS};
-use crate::save::{self, Count, Event, Moment, Saved, Story};
-use crate::species::{Kind, Start, ESSENTIAL, JOBS, ORGANELLES};
+use crate::save::{self, Count, Moment, Saved, Story};
+use crate::tree::{self, Tree};
+use crate::species::{Genes, Kind, Start, ESSENTIAL, JOBS, ORGANELLES};
 use crate::view::{Camera, Screen, View, ViewPipelines};
-use crate::world::{best_adapter, open_device, Cell, LifePipelines, Recipe, Stats, World, BATCH, STEPS_PER_SECOND};
+use crate::world::{best_adapter, open_device, Cell, LifePipelines, Recipe, Stats, World, BATCH, MUTATION, STEPS_PER_SECOND};
 use crate::Options;
 use egui::{Color32, RichText};
 use std::{
@@ -63,9 +64,8 @@ struct Live {
     history_every: u32,
     history_next: u32,
     selected: Option<(u32, u32)>,
-    looked_at: Option<(Cell, Vec<f32>)>,
+    looked_at: Option<(Cell, Genes, Vec<f32>)>,
     ended: Option<&'static str>,
-    events: Vec<Event>,
     /// Where this world is saved. A world seen behind the menu has no place yet.
     folder: Option<PathBuf>,
     saved: Instant,
@@ -78,7 +78,6 @@ struct Mark {
     age: f64,
     stats: Stats,
     kinds: [u32; 4],
-    events: usize,
     turbo: bool,
 }
 
@@ -94,7 +93,9 @@ struct Recap {
     history: Vec<Count>,
     /// Born, eaten, starved, old.
     counts: [u32; 4],
-    events: Vec<Event>,
+    /// Species that appeared and died out, then the last things that happened.
+    news: [usize; 2],
+    events: Vec<(bool, String)>,
 }
 
 /// Steps that the card is still working on.
@@ -149,6 +150,8 @@ struct App {
     /// The world whose delete button was pressed once.
     doomed: Option<PathBuf>,
     moments: Option<Vec<Moment>>,
+    family: bool,
+    mutation: f32,
     mark: Option<Mark>,
     recap: Option<Recap>,
     trouble: Option<String>,
@@ -228,13 +231,27 @@ fn ago(when: u64) -> String {
         m => fill("{} days ago", &[&(m / 1440)]),
     }
 }
-/// The living cells of each kind.
-fn kinds_of(s: &Stats, world: &World) -> [u32; 4] {
-    let mut k = [0; 4];
-    for (n, f) in s.species.iter().zip(&world.founders) {
-        k[f.genes.kind as usize] += n;
+/// Says what happened, for lists.
+fn tell(tree: &Tree, e: &tree::Event) -> String {
+    let at = clock(e.age);
+    let line = tree.lines.get(e.species as usize);
+    match (e.what, line) {
+        (tree::SPECIES_GONE, Some(l)) => fill("At {}: {} died out ({})", &[&at, &l.name(), &tr(Kind::ALL[l.genes.kind as usize % 4].name())]),
+        (tree::SPECIES_NEW, Some(l)) => {
+            let from = tree.real_parent(e.species as usize).map_or("?", |p| tree.lines[p].name());
+            fill("At {}: {} evolved from {}", &[&at, &l.name(), &from])
+        }
+        (tree::JOINED, _) => fill("At {}: a swallowed cell lived on inside its eater", &[&at]),
+        _ => fill("At {}: the last living cell died", &[&at]),
     }
-    k
+}
+/// The colour that cells with this gene have in the water.
+fn hue_color(h: f32) -> Color32 {
+    let c = |shift: f32| {
+        let v = 0.5 + 0.5 * (std::f32::consts::TAU * (shift + h)).cos();
+        (70.0 + 185.0 * (v * v * 1.3).min(1.0)) as u8
+    };
+    Color32::from_rgb(c(0.0), c(0.33), c(0.67))
 }
 /// Draws one line for each kind of cell.
 fn chart(ui: &mut egui::Ui, size: [f32; 2], history: &[Count]) {
@@ -295,7 +312,7 @@ impl App {
         let g = self.gfx.as_ref().unwrap();
         self.live = None;
         let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
-        let recipe = Recipe { scale: self.cells, one_cell: self.one_cell, start: self.plan, map: self.map, seed: self.seed, balance: self.options.balance };
+        let recipe = Recipe { scale: self.cells, one_cell: self.one_cell, start: self.plan, map: self.map, seed: self.seed, balance: self.options.balance, mutation: self.mutation };
         let world = World::new(&g.device, &g.queue, &g.life, recipe);
         self.enter(world, None);
     }
@@ -326,7 +343,6 @@ impl App {
             selected: alone.then_some((0, 0)),
             looked_at: None,
             ended: None,
-            events: Vec::new(),
             folder: None,
             saved: Instant::now(),
             saved_age: -1.0,
@@ -335,7 +351,6 @@ impl App {
             l.history_next = s.history.last().map_or(0, |h| h[0] + s.history_every);
             l.history = s.history;
             l.history_every = s.history_every.max(1);
-            l.events = s.events;
             l.folder = Some(folder);
             l.saved_age = s.age;
         }
@@ -360,7 +375,7 @@ impl App {
             let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
             self.trouble = saved(w.join());
         }
-        let kinds = kinds_of(now, &live.world);
+        let kinds = now.kinds;
         let export = live.world.export(&g.device, &g.queue, &g.life);
         let story = Story {
             recipe: live.world.recipe,
@@ -369,7 +384,7 @@ impl App {
             kinds,
             history: live.history.clone(),
             history_every: live.history_every,
-            events: live.events.clone(),
+            tree: live.world.tree.clone(),
         };
         live.saved = Instant::now();
         live.saved_age = story.age;
@@ -398,7 +413,7 @@ impl App {
         let Some(now) = &live.now else { return };
         // The very start is worth keeping. A dead world is saved once, so it never pushes out the living past.
         let due = live.saved_age < 0.0 || (live.saved.elapsed().as_secs_f64() > SAVE_EVERY && !self.paused);
-        let over = now.alive == 0 && live.events.iter().any(|e| e.what == save::LIFE_GONE && e.age <= live.saved_age);
+        let over = now.alive == 0 && live.world.tree.events.iter().any(|e| e.what == tree::LIFE_GONE && e.age <= live.saved_age);
         if due && !over && !self.menu && self.writer.is_none() {
             self.save();
         }
@@ -409,17 +424,17 @@ impl App {
         self.save();
         self.finish_saving();
         let g = self.gfx.as_ref().unwrap();
-        let back = save::read(path).map_err(|e| e.to_string()).and_then(|(story, raw)| {
+        let back = save::read(path).map_err(|e| e.to_string()).and_then(|(mut story, raw)| {
             // Make room on the card before the other world comes in.
             self.live = None;
             let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
-            let world = World::restore(&g.device, &g.queue, &g.life, story.recipe, story.age, story.tick, &raw);
+            let world = World::restore(&g.device, &g.queue, &g.life, story.recipe, story.age, story.tick, std::mem::take(&mut story.tree), &raw);
             world.map(|w| (w, story)).ok_or_else(|| tr("the save is damaged").to_string())
         });
         match back {
             Ok((world, story)) => {
                 let r = story.recipe;
-                (self.cells, self.one_cell, self.plan, self.map, self.seed) = (r.scale, r.one_cell, r.start, r.map, r.seed);
+                (self.cells, self.one_cell, self.plan, self.map, self.seed, self.mutation) = (r.scale, r.one_cell, r.start, r.map, r.seed, r.mutation);
                 if let Start::Pick(bits) = r.start {
                     self.picked = bits;
                 }
@@ -445,6 +460,7 @@ impl App {
         self.doomed = None;
         self.moments = None;
         self.recap = None;
+        self.family = false;
         self.worlds = save::worlds(&self.home);
     }
 
@@ -456,7 +472,7 @@ impl App {
             self.mark = None;
             return;
         };
-        let kinds = kinds_of(now, &live.world);
+        let kinds = now.kinds;
         if let Some(m) = &self.mark {
             let away = m.at.elapsed().as_secs_f64();
             if away > if m.turbo { AWAY / 5.0 } else { AWAY } && live.world.age() - m.age > 60.0 {
@@ -479,11 +495,12 @@ impl App {
                     high,
                     history,
                     counts: [now.born - s.born, now.eaten - s.eaten, now.starved - s.starved, now.old - s.old],
-                    events: live.events.get(m.events..).unwrap_or_default().to_vec(),
+                    news: [tree::SPECIES_NEW, tree::SPECIES_GONE].map(|w| live.world.tree.events.iter().filter(|e| e.what == w && e.age > m.age).count()),
+                    events: live.world.tree.events.iter().rev().filter(|e| e.age > m.age).take(6).map(|e| (e.what == tree::SPECIES_GONE || e.what == tree::LIFE_GONE, tell(&live.world.tree, e))).collect(),
                 });
             }
         }
-        self.mark = Some(Mark { at: Instant::now(), age: live.world.age(), stats: now.clone(), kinds, events: live.events.len(), turbo });
+        self.mark = Some(Mark { at: Instant::now(), age: live.world.age(), stats: now.clone(), kinds, turbo });
     }
 
     fn step_world(&mut self, dt: f64) {
@@ -587,7 +604,7 @@ impl App {
             // The answer to this click arrives with the next count.
             live.selected = Some((u32::MAX, 0));
         }
-        if let Some(s) = live.world.stats() {
+        if let Some(s) = live.world.stats(&g.queue) {
             if let Some((u32::MAX, _)) = live.selected {
                 live.selected = s.nearest.map(|n| (n, 0));
                 live.looked_at = None;
@@ -595,7 +612,7 @@ impl App {
             }
             if s.tick >= live.history_next {
                 live.history_next = s.tick + live.history_every;
-                let [a, b, c, d] = kinds_of(&s, &live.world);
+                let [a, b, c, d] = s.kinds;
                 live.history.push([s.tick, a, b, c, d]);
                 if live.history.len() > HISTORY {
                     // Keep the whole story: drop every second point and note them half as often.
@@ -603,21 +620,12 @@ impl App {
                     live.history_every *= 2;
                 }
             }
-            if let Some(old) = &live.now {
-                let age = s.tick as f64 / STEPS_PER_SECOND;
-                for (n, _) in old.species.iter().zip(&s.species).enumerate().filter(|(_, (a, b))| **a > 0 && **b == 0) {
-                    live.events.push(Event { age, what: save::SPECIES_GONE, species: n as u32 });
-                }
-                if old.alive > 0 && s.alive == 0 {
-                    live.events.push(Event { age, what: save::LIFE_GONE, species: 0 });
-                }
-            }
             live.first.get_or_insert_with(|| s.clone());
             live.now = Some(s);
         }
         if let Some((slot, seed)) = live.selected.filter(|s| s.0 != u32::MAX) {
             live.world.ask_cell(&g.device, &g.queue, slot);
-            if let Some((from, c, signals)) = live.world.cell() {
+            if let Some((from, c, genes, signals)) = live.world.cell() {
                 if from == slot {
                     if seed == 0 {
                         live.selected = Some((slot, c.seed));
@@ -637,7 +645,7 @@ impl App {
                         live.selected = None;
                         self.follow = false;
                     } else {
-                        live.looked_at = Some((c, signals));
+                        live.looked_at = Some((c, genes, signals));
                     }
                 }
             }
@@ -650,6 +658,9 @@ impl App {
         self.last = now;
         self.step_world(dt.min(0.1));
         self.listen();
+        if self.mark.is_none() {
+            self.touched();
+        }
         self.autosave();
         // Pictures nobody can see would only take power from the world. At high speeds the world
         // gets nearly everything, and turbo draws just now and then.
@@ -678,7 +689,7 @@ impl App {
         self.center[1] = self.center[1].clamp(0.0, size[1]);
         self.zoom *= (self.goal / self.zoom).powf(1.0 - (-12.0 * dt as f32).exp());
         let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
-        if let (true, Some((c, _))) = (self.follow, self.live.as_ref().and_then(|l| l.looked_at.as_ref())) {
+        if let (true, Some((c, _, _))) = (self.follow, self.live.as_ref().and_then(|l| l.looked_at.as_ref())) {
             let k = 1.0 - (-8.0 * dt as f32).exp();
             let wide = self.live.as_ref().unwrap().world.size[0];
             let ahead = c.pos[0] - self.center[0];
@@ -762,6 +773,7 @@ impl App {
         self.time_bar(ctx);
         self.rewind(ctx);
         self.recap(ctx);
+        self.family_tree(ctx);
         self.inspector(ctx);
     }
 
@@ -839,6 +851,16 @@ impl App {
                     for n in [20_000, 50_000, 100_000, 200_000] {
                         if ui.add(small_button(&thousands(n), self.cells == n)).clicked() {
                             self.cells = n;
+                            self.begin();
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                ui.label(RichText::new(tr("How fast genes change")).size(15.0));
+                ui.horizontal(|ui| {
+                    for (rate, t) in [(0.0, "Never"), (0.1, "Slowly"), (MUTATION, "Normal"), (0.9, "Wildly")] {
+                        if ui.add(small_button(tr(t), self.mutation == rate)).clicked() {
+                            self.mutation = rate;
                             self.begin();
                         }
                     }
@@ -975,7 +997,7 @@ impl App {
     }
 
     fn recap(&mut self, ctx: &egui::Context) {
-        let (Some(r), Some(live)) = (&self.recap, &self.live) else { return };
+        let Some(r) = &self.recap else { return };
         let (mut close, mut rewind) = (false, false);
         egui::Area::new(egui::Id::unique("recap")).anchor(egui::Align2::CENTER_CENTER, [0.0, -20.0]).show(ctx, |ui| {
             panel().inner_margin(24).show(ui, |ui| {
@@ -1003,20 +1025,9 @@ impl App {
                 let [born, eaten, starved, old] = r.counts.map(thousands);
                 ui.label(RichText::new(fill("{} were born. {} were eaten, {} starved and {} died of old age.", &[&born, &eaten, &starved, &old])).size(14.0));
                 ui.add_space(4.0);
-                if r.events.is_empty() {
-                    ui.label(RichText::new(tr("No species died out.")).size(14.0));
-                }
-                const MOST: usize = 6;
-                for e in r.events.iter().take(MOST) {
-                    let at = clock(e.age);
-                    let text = match live.world.founders.get(e.species as usize) {
-                        Some(f) if e.what == save::SPECIES_GONE => fill("At {}: {} died out ({})", &[&at, &f.name, &tr(f.kind.name())]),
-                        _ => fill("At {}: the last living cell died", &[&at]),
-                    };
-                    ui.label(RichText::new(text).size(14.0).color(WARN));
-                }
-                if r.events.len() > MOST {
-                    ui.label(RichText::new(fill("and {} more species died out", &[&(r.events.len() - MOST)])).size(14.0).color(WARN));
+                ui.label(RichText::new(fill("New species: {}. Species that died out: {}.", &[&r.news[0], &r.news[1]])).size(14.0));
+                for (sad, text) in &r.events {
+                    ui.label(RichText::new(text).size(14.0).color(if *sad { WARN } else { TEAL }));
                 }
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
@@ -1030,6 +1041,86 @@ impl App {
         }
         if rewind {
             self.moments = self.live.as_ref().and_then(|l| l.folder.as_ref()).map(|f| save::moments(f));
+        }
+    }
+
+    /// Every species as a line through time, branching off from the one it came from.
+    fn family_tree(&mut self, ctx: &egui::Context) {
+        let (true, Some(live)) = (self.family, &self.live) else { return };
+        const MOST: usize = 150;
+        const ROW: f32 = 19.0;
+        let tree = &live.world.tree;
+        let age = live.world.age().max(1.0);
+        // The largest ones, if there are too many, together with everyone they came from.
+        let mut show: Vec<usize> = (0..tree.lines.len()).filter(|n| tree.lines[*n].notable()).collect();
+        let total = show.len();
+        show.sort_by_key(|n| std::cmp::Reverse((tree.lines[*n].alive(), tree.lines[*n].peak)));
+        show.truncate(MOST);
+        let mut n = 0;
+        while n < show.len() {
+            if let Some(p) = tree.real_parent(show[n]).filter(|p| !show.contains(p)) {
+                show.push(p);
+            }
+            n += 1;
+        }
+        show.sort_unstable();
+        // Children go right below their parent, the youngest first, so that branches never cross.
+        let mut rows: Vec<(usize, usize)> = Vec::new();
+        let parents: Vec<Option<usize>> = show.iter().map(|n| tree.real_parent(*n)).collect();
+        let mut open: Vec<(usize, usize)> = show.iter().zip(&parents).filter(|(_, p)| p.is_none()).map(|(n, _)| (*n, usize::MAX)).rev().collect();
+        while let Some((n, above)) = open.pop() {
+            let row = rows.len();
+            rows.push((n, above));
+            open.extend(show.iter().zip(&parents).filter(|(_, p)| **p == Some(n)).map(|(c, _)| (*c, row)));
+        }
+        let room = ctx.content_rect();
+        let mut close = false;
+        egui::Area::new(egui::Id::unique("family")).anchor(egui::Align2::CENTER_CENTER, [0.0, -24.0]).show(ctx, |ui| {
+            panel().fill(Color32::from_rgba_unmultiplied(6, 14, 24, 240)).inner_margin(20).show(ui, |ui| {
+                let width = (room.width() - 120.0).min(1100.0);
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(tr("Family tree")).size(24.0).color(Color32::WHITE));
+                    let alive = tree.lines.iter().filter(|l| l.now > 0).count();
+                    ui.label(RichText::new(fill("{} species alive, {} in the whole story", &[&alive, &total])).size(14.0).color(SOFT));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| close = ui.add(small_button(tr("Close"), false)).clicked());
+                });
+                ui.label(RichText::new(tr("Time runs from left to right. A line ends where its species died out, and the number is how many cells live now.")).size(12.5).color(SOFT));
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().max_height(room.height() - 260.0).auto_shrink([false, true]).show(ui, |ui| {
+                    let (r, _) = ui.allocate_exact_size([width - 14.0, rows.len() as f32 * ROW + 6.0].into(), egui::Sense::hover());
+                    let end = r.width() - 230.0;
+                    let x = |t: f64| r.left() + 4.0 + (t / age) as f32 * end;
+                    let y = |row: usize| r.top() + (row as f32 + 0.5) * ROW;
+                    let paint = ui.painter();
+                    for (row, (n, above)) in rows.iter().enumerate() {
+                        let l = &tree.lines[*n];
+                        let color = hue_color(l.genes.hue);
+                        let faint = if l.alive() { color } else { color.gamma_multiply(0.5) };
+                        let until = if l.alive() { age } else { l.ended };
+                        let thick = 1.0 + (l.peak as f32 + 1.0).log10();
+                        if *above != usize::MAX {
+                            paint.line_segment([[x(l.born), y(*above)].into(), [x(l.born), y(row)].into()], egui::Stroke::new(1.0, faint));
+                        }
+                        paint.line_segment([[x(l.born), y(row)].into(), [x(until).max(x(l.born) + 2.0), y(row)].into()], egui::Stroke::new(thick, faint));
+                        let text = if l.alive() { format!("{}  {}", l.name(), thousands(l.now)) } else { l.name().to_string() };
+                        paint.text([x(until) + 8.0, y(row)].into(), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(12.5), if l.alive() { Color32::WHITE } else { Color32::GRAY });
+                        let area = egui::Rect::from_min_max([x(l.born), y(row) - ROW / 2.0].into(), [r.right(), y(row) + ROW / 2.0].into());
+                        ui.interact(area, egui::Id::unique(("line", *n)), egui::Sense::hover()).on_hover_ui(|ui| {
+                            ui.label(RichText::new(l.name()).size(16.0).color(color));
+                            ui.label(tr(Kind::ALL[l.genes.kind as usize % 4].name()));
+                            ui.label(fill("Appeared at {}", &[&clock(l.born)]));
+                            if !l.alive() {
+                                ui.label(fill("Died out at {}", &[&clock(l.ended)]));
+                            }
+                            ui.label(fill("At most {} cells at once", &[&thousands(l.peak)]));
+                        });
+                    }
+                });
+            });
+        });
+        if close {
+            self.family = false;
         }
     }
 
@@ -1048,14 +1139,13 @@ impl App {
                 chart(ui, [250.0, 80.0], &live.history);
                 ui.add_space(4.0);
                 for (k, kind) in Kind::ALL.into_iter().enumerate() {
-                    if !live.world.founders.iter().any(|f| f.kind == kind) {
+                    let species = live.world.tree.lines.iter().filter(|l| l.now > 0 && l.genes.kind == k as u32).count();
+                    if s.kinds[k] == 0 && !live.history.iter().any(|h| h[k + 1] > 0) {
                         continue;
                     }
-                    let of: Vec<u32> = s.species.iter().zip(&live.world.founders).filter(|(_, f)| f.genes.kind == k as u32).map(|(n, _)| *n).collect();
-                    let kinds = of.iter().filter(|n| **n > 0).count();
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(tr(kind.name())).size(14.0).color(kind_color(kind)));
-                        ui.label(RichText::new(if kinds == 1 { fill("{} in 1 species", &[&thousands(of.iter().sum())]) } else { fill("{} in {} species", &[&thousands(of.iter().sum()), &kinds]) }).size(14.0));
+                        ui.label(RichText::new(if species == 1 { fill("{} in 1 species", &[&thousands(s.kinds[k])]) } else { fill("{} in {} species", &[&thousands(s.kinds[k]), &species]) }).size(14.0));
                     });
                 }
                 ui.add_space(4.0);
@@ -1097,6 +1187,9 @@ impl App {
                             None => self.live.as_ref().and_then(|l| l.folder.as_ref()).map(|f| save::moments(f)),
                         };
                     }
+                    if ui.add(small_button(tr("Family tree"), self.family)).clicked() {
+                        self.family = !self.family;
+                    }
                     if ui.add(small_button(tr("Menu"), false)).clicked() {
                         self.open_menu();
                     }
@@ -1123,16 +1216,17 @@ impl App {
         let hint = if self.zoom < 8.0 { tr("Scroll to zoom in on life") } else { tr("Click a cell to look inside") };
         let mut close = false;
         egui::Area::new(egui::Id::unique("inspector")).anchor(egui::Align2::RIGHT_TOP, [-16.0, 16.0]).show(ctx, |ui| {
-            let (Some(_), Some((c, signals))) = (live.selected, &live.looked_at) else {
+            let (Some(_), Some((c, genes, signals))) = (live.selected, &live.looked_at) else {
                 panel().inner_margin(10).show(ui, |ui| ui.label(RichText::new(live.ended.map_or(hint, tr)).size(14.0).color(SOFT)));
                 return;
             };
-            let f = &live.world.founders[c.species as usize % live.world.founders.len()];
+            let line = live.world.tree.lines.iter().find(|l| l.slot == c.species);
+            let kind = Kind::ALL[genes.kind as usize % 4];
             let b = c.body().max(1) as f32;
             panel().show(ui, |ui| {
                 ui.set_width(290.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&f.name).size(21.0).color(kind_color(f.kind)));
+                    ui.label(RichText::new(line.map_or("?", |l| l.name())).size(21.0).color(kind_color(kind)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         close = ui.add(small_button(tr("Close"), false)).clicked();
                         if ui.add(small_button(tr("Follow"), self.follow)).clicked() {
@@ -1143,7 +1237,7 @@ impl App {
                         }
                     });
                 });
-                ui.label(RichText::new(fill("{}, generation {}, {} old", &[&tr(f.kind.name()), &thousands(c.generation), &clock(c.age as f64)])).size(13.0).color(SOFT));
+                ui.label(RichText::new(fill("{}, generation {}, {} old", &[&tr(kind.name()), &thousands(c.generation), &clock(c.age as f64)])).size(13.0).color(SOFT));
                 let doing = if c.rest > 0.0 {
                     "Resting in a cyst until food comes"
                 } else if c.divide > 0.0 {
@@ -1172,7 +1266,7 @@ impl App {
                     0 => {
                         bar(ui, "Energy (ATP)", c.atp / b, format!("{:.0}%", c.atp / b * 100.0), Color32::from_rgb(255, 205, 90));
                         bar(ui, "Health", c.health, format!("{:.0}%", c.health * 100.0), Color32::from_rgb(240, 95, 115));
-                        bar(ui, "Growth", b / f.genes.size, format!("{:.0}%", (b / f.genes.size * 100.0).min(100.0)), TEAL);
+                        bar(ui, "Growth", b / genes.size, format!("{:.0}%", (b / genes.size * 100.0).min(100.0)), TEAL);
                         bar(ui, "DNA copied", (c.dna - 24) as f32 / 24.0, format!("{:.0}%", (c.dna - 24).max(0) as f32 / 0.24), Color32::from_rgb(190, 130, 255));
                         bar(ui, "Voltage", -c.voltage / 90.0, format!("{:.0} mV", c.voltage), Color32::from_rgb(255, 240, 120));
                         bar(ui, "Water inside", c.volume / b / 1.5, format!("{:.0}%", c.volume / b * 100.0), blue);
@@ -1181,7 +1275,7 @@ impl App {
                     1 => {
                         let most = c.org.iter().copied().max().unwrap_or(1).max(1) as f32;
                         for (i, n) in ORGANELLES.iter().enumerate().filter(|(i, _)| c.org[*i] > 0) {
-                            let color = kind_color(f.kind).gamma_multiply(0.85);
+                            let color = kind_color(kind).gamma_multiply(0.85);
                             ui.scope(|ui| bar(ui, n, c.org[i] as f32 / most, format!("{}", c.org[i]), color)).response.on_hover_text(tr(JOBS[i]));
                         }
                     }
@@ -1345,6 +1439,7 @@ pub fn run(options: Options) {
         picked: u32::MAX,
         map: options.areas,
         seed: options.seed,
+        mutation: options.mutation,
         menu: !options.start,
         options,
         gfx: None,
@@ -1376,6 +1471,7 @@ pub fn run(options: Options) {
         worlds: Vec::new(),
         doomed: None,
         moments: None,
+        family: false,
         mark: None,
         recap: None,
         trouble: None,

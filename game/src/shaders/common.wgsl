@@ -31,8 +31,11 @@ struct Species {
   size: f32, hue: f32, life: f32, kind: u32,
   skin_light: f32,                 // light-catching membranes, as in the first photosynthesisers
   skin_vent: f32,                  // lives from the chemicals of hot vents
-  pad0: f32, pad1: f32,
+  taste: f32,                      // what an eater hunts: plants below a half, grazers above
+  home: f32,                       // in the table: slot of the parent species, or -1
 }
+// The first entries of the species buffer are the table of species. After it come the genes of every cell.
+const TABLE = 512u;
 struct Params {
   capacity: u32, grid_w: u32, grid_h: u32, water_w: u32,
   water_h: u32, water_side: u32, tick: u32, time: f32,
@@ -46,6 +49,8 @@ struct Params {
   shade: f32,                      // how strongly crowded plants shade each other: lower is stronger
   dt: f32, stride: f32,            // seconds in this step, and how many normal steps it stands for
   hop: u32, leak: f32,             // how many patches water spreads at once, and the share that goes to each side
+  mutation: f32,                   // chance that a daughter gets a changed gene
+  pad1: f32, pad2: f32, pad3: f32,
 }
 // Water channels. Each patch of water holds 12 numbers.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;

@@ -3,7 +3,7 @@
 @group(0) @binding(2) var<storage, read_write> push: array<vec4f>;      // contact push xy, touch, eater slot + 1
 @group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> starts: array<u32>;
-@group(0) @binding(5) var<storage, read_write> sorted: array<vec4f>;    // xy, slot|species|radius bits, power|defence bits
+@group(0) @binding(5) var<storage, read_write> sorted: array<vec4f>;    // xy, slot|kind|radius bits, power|defence bits
 @group(0) @binding(6) var<storage, read_write> signals: array<f32>;     // 32 per cell
 @group(0) @binding(7) var<storage, read_write> links: array<vec2u>;     // 128 per cell: from|to|strength, learned
 @group(0) @binding(8) var<storage, read_write> water: array<atomic<i32>>;
@@ -16,7 +16,12 @@
 
 const SIGNALS = 32u;
 const LINKS = 128u;
-const S_BORN = 80u; const S_STARVED = 81u; const S_EATEN = 82u; const S_OLD = 83u;
+// Counts: 0 to 10 matter, 11 to 14 kinds, then every species, then what lasts for the whole life of a world.
+const S_KINDS = 11u; const S_SPECIES = 16u;
+const S_BORN = 528u; const S_STARVED = 529u; const S_EATEN = 530u; const S_OLD = 531u; const S_JOINED = 532u;
+// Cells that no longer fit their species: how many, then the slot of the old species and the genes.
+const S_STRAYS = 536u; const STRAYS = 8u;
+const SPLIT = 0.22;
 
 var<private> dice: u32;
 fn roll() -> f32 { dice = pcg(dice); return f32(dice >> 8u) / 16777216.0; }
@@ -99,6 +104,7 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
   c.phosphate = i32(b * 0.06); c.nucleo = i32(b * 0.05); c.mrna = i32(b * 0.04); c.dna = GENOME;
   c.k = i32(b * 0.4); c.na = i32(b * 0.05); c.o2 = i32(b * 0.3); c.co2 = i32(b * 0.3);
   c.atp = b * 0.6; c.volume = b; c.voltage = -50.0;
+  species[TABLE + i] = sp;
   c.age = roll() * 60.0;
   c.radius = radius_of(body(&c));
   cells[i] = c;
@@ -188,7 +194,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   var power = 4.0 * f32(c.org[LYSOSOMES] + c.org[ACTIN] + c.org[FOOD_VACUOLES]) / b;
   if (c.mouth < 0.0 || c.divide > 0.0 || c.rest > 0.0 || c.org[FOOD_VACUOLES] == 0 || f32(c.gut_c) > b * 0.3 || f32(c.sugar + c.lipid) > b * 1.1) { power = 0.0; }
   let defence = 1.5 * c.rest + (2.6 * f32(c.org[MEMBRANE]) + 3.2 * f32(c.org[WALL]) + 1.2 * f32(c.org[FILAMENTS])) / b;
-  let key = id.x | (c.species << 18u) | (u32(clamp(c.radius * 100.0, 0.0, 255.0)) << 24u);
+  let key = id.x | (species[TABLE + id.x].kind << 18u) | (u32(clamp(c.radius * 100.0, 0.0, 255.0)) << 24u);
   sorted[at] = vec4f(c.pos, bitcast<f32>(key), bitcast<f32>(pack2x16float(vec2f(power, defence))));
 }
 
@@ -234,8 +240,8 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       let l = sqrt(max(l2, 1e-8));
       let theirs = unpack2x16float(bitcast<u32>(o.w));
       // Cells read the proteins on each other's skin: grazers take plants, hunters take grazers.
-      let my_kind = species[(key >> 18u) & 63u].kind;
-      let their_kind = species[(ok >> 18u) & 63u].kind;
+      let my_kind = (key >> 18u) & 63u;
+      let their_kind = (ok >> 18u) & 63u;
       let they_eat = food_for(their_kind, my_kind) && or > r * 1.1 && theirs.x > mine.y;
       let i_eat = food_for(my_kind, their_kind) && r > or * 1.1 && mine.x > theirs.y;
       touch += reach - l;
@@ -340,7 +346,7 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   let food = look(here, SUGAR) + look(here, DEBRIS_C);
   let fl = look(l, SUGAR) + look(l, DEBRIS_C); let fr = look(r, SUGAR) + look(r, DEBRIS_C);
   // Grazers follow plants and hunters follow grazers. Everyone notices who hunts them.
-  let kind = species[c.species].kind;
+  let kind = species[TABLE + id.x].kind;
   let prey = select(SCENT_PLANT, SCENT_GRAZER, kind == 2u);
   let foe = select(SCENT_HUNTER, SCENT_GRAZER, kind == 0u || kind == 3u);
   let gh = look(here, prey); let gl = look(l, prey); let gr = look(r, prey);
@@ -407,7 +413,7 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   dice = pcg(c.seed ^ (P.tick * 83492791u));
   if (eater == 0u) { return; }
   // Scattered prey is hard to catch: below a certain density animals hardly feed (a type III response).
-  let hunted = species[cells[eater - 1u].species].kind == 2u;
+  let hunted = species[TABLE + eater - 1u].kind == 2u;
   let crowd = max(look(spot(c.pos), select(SCENT_PLANT, SCENT_GRAZER, hunted)) - 0.25 * f32(body(&c)), 3.0) / P.prey_smell;
   if (roll() > P.grip[u32(hunted)] * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
   // Eating is messy: part of the prey spills into the water as scraps.
@@ -421,6 +427,16 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   atomicAdd(&meals[(eater - 1u) * 3u + 1u], all_n - spill_n);
   atomicAdd(&meals[(eater - 1u) * 3u + 2u], all_p - all_p / 4);
   atomicAdd(&stats[S_EATEN], 1u);
+  // Very rarely a swallowed cell stays alive inside and becomes part of its eater, as mitochondria
+  // and chloroplasts once did.
+  if (roll() < 0.002 * P.mutation) {
+    let e = TABLE + eater - 1u;
+    let g = species[TABLE + id.x];
+    let breathes = g.want[2].x > 0.02 || g.kind == 3u;
+    let green = g.want[2].y > 0.02 || g.skin_light > 0.1;
+    if (green && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; atomicAdd(&stats[S_JOINED], 1u); }
+    else if (breathes && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.04; atomicAdd(&stats[S_JOINED], 1u); }
+  }
   release_slot(id.x);
 }
 
@@ -449,7 +465,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   dice = pcg(c.seed ^ (P.tick * 668265263u));
   c.gut_c += got_c; c.gut_n += got_n; c.gut_p += got_p;
-  let sp = species[c.species];
+  let sp = species[TABLE + id.x];
   // Chemistry runs faster in warm water and slower in the cold.
   let here = ground[patch_of(c.pos)];
   let dt = P.dt * warmth_of(here);
@@ -685,6 +701,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.atp = min(c.atp, atp_max);
   c.age += dt * pace;
   if (c.age > sp.life) { c.health -= dt * 0.05; }
+  // In a sea that is nearly full, waste and touch wear everyone down, and the hungriest first.
+  let packed = 1.0 - clamp(f32(atomicLoad(&free[0])) / (0.12 * f32(P.capacity)), 0.0, 1.0);
+  c.health -= dt * 0.05 * packed * (0.35 + hungry) * pace;
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
   if (c.divide > 0.0) { c.divide += dt / 5.0 * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }
@@ -719,7 +738,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let jitter = (vec2f(roll(), roll()) - 0.5) * 0.05 * sqrt(P.stride) / c.radius;
   let hit = push[id.x];
   // Cysts of animals are light and drift up to where plants live, until they are near the surface.
-  let rise = vec2f(0.0, -1.5) * c.rest * smoothstep(0.06, 0.2, c.pos.y / P.world.y) * f32(species[c.species].kind == 1u || species[c.species].kind == 2u);
+  let rise = vec2f(0.0, -1.5) * c.rest * smoothstep(0.06, 0.2, c.pos.y / P.world.y) * f32(species[TABLE + id.x].kind == 1u || species[TABLE + id.x].kind == 2u);
   let p = c.pos + (fwd * speed + current(c.pos) + rise) * P.dt + jitter + hit.xy;
   var turn = c.turn * (0.13 + clamp(f32(c.org[CILIA]) / b, 0.0, 0.1)) * strong * P.stride + (roll() - 0.5) * 0.1 * sqrt(P.stride);
   if (c.pos.y < 4.0 || c.pos.y > P.world.y - 4.0) {
@@ -746,6 +765,75 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // ---- 8. division: every pool is split between the two daughters ----
+// Small mistakes in copying the genes. Which of them last is up to the world.
+fn mutate(g: ptr<function, Species>) {
+  let what = roll();
+  let k = u32(roll() * f32(PARTS)) % PARTS;
+  let had = (*g).want[k / 4u][k % 4u];
+  if (what < 0.62) {
+    // More or less of one part. If the cell doesn't have it, nothing happens, as with most mistakes.
+    (*g).want[k / 4u][k % 4u] = had * exp((roll() - 0.5) * 1.2);
+  } else if (what < 0.74) {
+    (*g).size = clamp((*g).size * exp((roll() - 0.5) * 0.5), 40.0, 1150.0);
+  } else if (what < 0.80) {
+    (*g).taste = clamp((*g).taste + (roll() - 0.5) * 0.5, 0.0, 1.0);
+  } else if (what < 0.86) {
+    // A copied gene that drifted apart makes something new.
+    if (had == 0.0) { (*g).want[k / 4u][k % 4u] = 0.012; }
+  } else if (what < 0.91) {
+    if (had < 0.02) { (*g).want[k / 4u][k % 4u] = 0.0; }
+  } else if (what < 0.955) {
+    if ((*g).skin_light > 0.0) { (*g).skin_light = min((*g).skin_light * exp((roll() - 0.5) * 0.5), 0.5); }
+    else if (roll() < 0.1) { (*g).skin_light = 0.06; }
+  } else {
+    if ((*g).skin_vent > 0.0) { (*g).skin_vent = min((*g).skin_vent * exp((roll() - 0.5) * 0.5), 1.0); }
+    else if (roll() < 0.1) { (*g).skin_vent = 0.1; }
+  }
+  (*g).hue = fract((*g).hue + (roll() - 0.5) * 0.02);
+  // No cell lives without a membrane and ribosomes. All shares together make one body.
+  (*g).want[0].x = max((*g).want[0].x, 0.05);
+  (*g).want[1].x = max((*g).want[1].x, 0.04);
+  var total = 0.0;
+  for (var n = 0u; n < 6u; n++) { total += dot((*g).want[n], vec4f(1.0)); }
+  for (var n = 0u; n < 6u; n++) { (*g).want[n] /= total; }
+  // The way of life follows from the parts: eaters need food vacuoles and lysosomes.
+  if ((*g).want[3].x > 0.01 && (*g).want[2].z > 0.01) { (*g).kind = select(1u, 2u, (*g).taste > 0.5); }
+  else { (*g).kind = select(3u, 0u, (*g).want[2].y > 0.01); }
+}
+// How different two sets of genes are. The same sum as `distance` in species.rs.
+fn far(a: ptr<function, Species>, t: u32) -> f32 {
+  var d = select(0.15, 0.0, (*a).kind == species[t].kind);
+  for (var n = 0u; n < 6u; n++) { d += dot(abs((*a).want[n] - species[t].want[n]), vec4f(1.0)); }
+  d += 0.5 * abs(log(max((*a).size, 1.0) / max(species[t].size, 1.0)));
+  return d + 0.5 * (abs((*a).skin_light - species[t].skin_light) + abs((*a).skin_vent - species[t].skin_vent));
+}
+// The species of a newborn: that of its mother, unless it drifted too far from it.
+fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
+  if (far(g, mother) < SPLIT) { return mother; }
+  var best = mother;
+  var least = SPLIT;
+  for (var t = 0u; t < TABLE; t++) {
+    if (species[t].size > 0.0 && species[t].home == f32(mother)) {
+      let d = far(g, t);
+      if (d < least) { least = d; best = t; }
+    }
+  }
+  if (best == mother) {
+    // Nobody like it yet: tell the tree of life.
+    let n = atomicAdd(&stats[S_STRAYS], 1u);
+    if (n < STRAYS) {
+      let at = S_STRAYS + 4u + n * 36u;
+      atomicStore(&stats[at], mother);
+      for (var k = 0u; k < PARTS; k++) { atomicStore(&stats[at + 4u + k], bitcast<u32>((*g).want[k / 4u][k % 4u])); }
+      atomicStore(&stats[at + 28u], bitcast<u32>((*g).size)); atomicStore(&stats[at + 29u], bitcast<u32>((*g).hue));
+      atomicStore(&stats[at + 30u], bitcast<u32>((*g).life)); atomicStore(&stats[at + 31u], (*g).kind);
+      atomicStore(&stats[at + 32u], bitcast<u32>((*g).skin_light)); atomicStore(&stats[at + 33u], bitcast<u32>((*g).skin_vent));
+      atomicStore(&stats[at + 34u], bitcast<u32>((*g).taste)); atomicStore(&stats[at + 35u], bitcast<u32>(-1.0));
+    }
+  }
+  return best;
+}
+
 @compute @workgroup_size(64)
 fn divide(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
@@ -798,10 +886,24 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   c.prev = c.pos; d.prev = d.pos;
   c.radius = r; d.radius = r;
   d.angle = c.angle + 3.1415927;
+  // One daughter keeps the genes as they were, the other may carry a mistake.
+  var g = species[TABLE + id.x];
+  if (roll() < P.mutation) { mutate(&g); mutate(&g); }
+  species[TABLE + slot] = g;
+  d.species = sort_out(&g, c.species);
   cells[id.x] = c;
   cells[slot] = d;
   for (var n = 0u; n < SIGNALS; n++) { signals[slot * SIGNALS + n] = signals[id.x * SIGNALS + n]; }
   for (var n = 0u; n < LINKS; n++) { links[slot * LINKS + n] = vec2u(links[id.x * LINKS + n].x, 0u); }
+  if (roll() < P.mutation) {
+    // The control network changes too: a link gets stronger or weaker, or connects something else.
+    let at = slot * LINKS + u32(roll() * f32(LINKS)) % LINKS;
+    let old = links[at].x;
+    var ends = old & 0xffffu;
+    if (roll() < 0.25) { ends = u32(roll() * 32.0) % 32u | ((16u + u32(roll() * 16.0) % 16u) << 8u); }
+    let strength = unpack2x16snorm(old).y + (roll() + roll() - 1.0) * 0.2;
+    links[at].x = ends | (pack2x16snorm(vec2f(0.0, strength)) & 0xffff0000u);
+  }
   atomicAdd(&stats[S_BORN], 1u);
 }
 
@@ -816,13 +918,14 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   give(at, DEBRIS_N, nitrogen(&c));
   give(at, PHOSPHATE, phosphorus(&c));
   spill(&c, at);
-  atomicAdd(&stats[select(S_STARVED, S_OLD, c.age > species[c.species].life)], 1u);
+  atomicAdd(&stats[select(S_STARVED, S_OLD, c.age > species[TABLE + id.x].life)], 1u);
   release_slot(id.x);
 }
 
 // ---- counting everything ----
-@compute @workgroup_size(80)
+@compute @workgroup_size(256)
 fn stats_clear(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= S_BORN) { return; }
   atomicStore(&stats[id.x], select(0u, 0xffffffffu, id.x == 4u));
 }
 @compute @workgroup_size(64)
@@ -838,7 +941,8 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
   atomicAdd(&stats[8], u32(phosphorus(&c)));
   atomicAdd(&stats[9], u32(c.na));
   atomicAdd(&stats[10], u32(c.k));
-  atomicAdd(&stats[16u + c.species], 1u);
+  atomicAdd(&stats[S_SPECIES + c.species], 1u);
+  atomicAdd(&stats[S_KINDS + species[TABLE + id.x].kind], 1u);
   if (c.rest > 0.0) { atomicAdd(&stats[7], 1u); }
   // The cell nearest to where the player clicked.
   let d = distance(c.pos, P.pick) - c.radius;

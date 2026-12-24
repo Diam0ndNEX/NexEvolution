@@ -28,7 +28,7 @@ const HALO = 2.2;
   let size = max(r, 0.8 / C.zoom);
   // Dots smaller than a pixel are dimmed instead, so crowds stay readable.
   let cover = min(pow(r * C.zoom / 0.8, 2.0), 1.0);
-  let sp = cells[id].species;
+  let sp = TABLE + id;
   let heat = energy_of(cells[id].atp, cells[id].rest) * (0.3 + 0.7 * cover);
   return Far(clip(place_at(cells[id].prev, cells[id].pos) + q * size), q, hue(species[sp].hue) * heat, 0.05 * heat);
 }
@@ -60,7 +60,7 @@ fn tail(v: u32, id: u32) -> Tail {
   let root = r * (0.9 + 0.75 * pinch(cells[id].divide));
   let local = vec2f(-root - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
   let p = place_at(cells[id].prev, cells[id].pos) + rot(cells[id].angle) * local;
-  return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), hue(species[cells[id].species].hue) * energy_of(cells[id].atp, cells[id].rest),
+  return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), hue(species[TABLE + id].hue) * energy_of(cells[id].atp, cells[id].rest),
     vec4f(C.time * (3.0 + 16.0 * cells[id].thrust) + f32(cells[id].seed & 63u), r, len, select(1.0, 2.0, units > 45)));
 }
 @vertex fn tail_mid_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Tail { return tail(v, in_list(n, 1u)); }
@@ -106,7 +106,7 @@ fn body_vs(v: u32, id: u32, slot: u32) -> Body {
   let q = corner(v) * vec2f(mix(1.45, 2.2, t), 1.45);
   let unit = unit_of(b);
   let p = place_at(cells[id].prev, cells[id].pos) + rot(cells[id].angle) * q * r;
-  return Body(clip(p), q, vec2u(id, slot), hue(species[cells[id].species].hue),
+  return Body(clip(p), q, vec2u(id, slot), hue(species[TABLE + id].hue),
     vec4f(energy_of(cells[id].atp, cells[id].rest), nucleus_of(cells[id].org[NUCLEUS], b), t, b),
     vec4f(f32(cells[id].org[CHLOROPLASTS]) / unit, f32(cells[id].org[MITOCHONDRIA]) / unit, f32(cells[id].org[LYSOSOMES]) / (unit * 0.9), 1.22 * sqrt(0.42 * unit / b)),
     vec4f(r * C.zoom, cells[id].light, cells[id].rest, clamp(f32(cells[id].org[WALL]) / b * 14.0, 0.0, 1.0)));
@@ -596,7 +596,7 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     o += vec3f(0.85, 0.32, 0.75) * barrel * smoothstep(0.08, 0.13, deep) * 0.8 * fine;
   }
   // The first cells catch light, or the chemicals of vents, with folds of their own skin.
-  let sp = cells[id].species;
+  let sp = TABLE + id;
   let catches = max(species[sp].skin_light, species[sp].skin_vent);
   if (catches > 0.0 && deep > 0.07 && deep < 0.34) {
     let k = (deep + 0.02 * sin(turn * 5.0 + sf) + 0.02 * fog) * 22.0;

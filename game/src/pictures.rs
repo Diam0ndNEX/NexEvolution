@@ -1,9 +1,10 @@
 //! Takes pictures of the world without a window, to check how it looks at every zoom.
 use crate::map::MapPlan;
 use crate::soak::Soak;
-use crate::species::{Dice, Founder, Kind, Start};
+use crate::species::{Dice, Kind, Start};
+use crate::tree::Line;
 use crate::view::{Camera, Screen, View, ViewPipelines};
-use crate::world::{Cell, Recipe, World, BALANCE};
+use crate::world::{Cell, Recipe, World, BALANCE, MUTATION};
 use std::path::Path;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -62,15 +63,15 @@ impl Studio {
 }
 
 /// A healthy grown cell, built from the genes of its species.
-fn grown(f: &Founder, species: u32, seed: u32, pos: [f32; 2], angle: f32, size: f32) -> Cell {
+fn grown(f: &Line, species: u32, seed: u32, pos: [f32; 2], angle: f32, size: f32) -> Cell {
     let b = f.genes.size * size;
     let part = |share: f32| (b * share) as i32;
     let mut c = Cell { pos, prev: pos, angle, species, seed, alive: 1, health: 1.0, light: 0.8, atp: b * 1.2, volume: b, dna: 24, thrust: 0.4, peroxide: b * 0.02, ..Default::default() };
     for (o, w) in c.org.iter_mut().zip(f.genes.want) {
         *o = (b * w + 0.5) as i32;
     }
-    (c.sugar, c.lipid, c.starch) = (part(0.3), part(0.35), if f.kind == Kind::Plant { part(0.35) } else { 0 });
-    (c.packed, c.folded, c.gut_c) = (part(0.04), part(0.04), if f.kind == Kind::Plant { 0 } else { part(0.3) });
+    (c.sugar, c.lipid, c.starch) = (part(0.3), part(0.35), if f.genes.kind == Kind::Plant as u32 { part(0.35) } else { 0 });
+    (c.packed, c.folded, c.gut_c) = (part(0.04), part(0.04), if f.genes.kind == Kind::Plant as u32 { 0 } else { part(0.3) });
     c.radius = (0.045 * (c.body() as f32).sqrt()).clamp(0.25, 1.59);
     c
 }
@@ -83,7 +84,7 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
     let pipes = ViewPipelines::new(&soak.device, FORMAT);
     let s = Studio { soak, pipes };
     let new = |cells, start| {
-        let recipe = Recipe { scale: cells, one_cell: false, start, map: MapPlan::default(), seed, balance: BALANCE };
+        let recipe = Recipe { scale: cells, one_cell: false, start, map: MapPlan::default(), seed, balance: BALANCE, mutation: MUTATION };
         World::new(&s.soak.device, &s.soak.queue, &s.soak.pipes, recipe)
     };
     let shoot = |name: &str, w: &World, v: &View, center, zoom, time| {
@@ -99,7 +100,7 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
     }
     let full = new(2000, Start::Full);
     let early = new(2000, Start::Early);
-    let find = |w: &World, k: Kind, n: usize| w.founders.iter().enumerate().filter(|f| f.1.kind == k).nth(n).map(|f| f.0).unwrap_or(0);
+    let find = |w: &World, k: Kind, n: usize| w.tree.lines.iter().enumerate().filter(|f| f.1.genes.kind == k as u32).nth(n).map(|f| f.0).unwrap_or(0);
     let middle = [full.size[0] * 0.5, full.size[1] * 0.2];
     let short = size[0].min(size[1]) as f32;
     // Puts these cells into an otherwise empty world.
@@ -107,6 +108,7 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
         let mut all = vec![Cell::default(); w.capacity() as usize];
         all[..list.len()].copy_from_slice(list);
         s.soak.queue.write_buffer(&w.cells, 0, bytemuck::cast_slice(&all));
+        w.give_genes(&s.soak.queue, list);
         View::new(&s.soak.device, &s.pipes, w)
     };
     for (name, w, kind, n, seed) in [
@@ -120,7 +122,7 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
             continue;
         }
         let k = find(w, kind, n);
-        let c = grown(&w.founders[k], k as u32, seed * 7919, middle, 0.35, 0.95);
+        let c = grown(&w.tree.lines[k], k as u32, seed * 7919, middle, 0.35, 0.95);
         let v = stage(w, &[c]);
         if name.contains(only) {
             shoot(name, w, &v, middle, short * 0.36 / c.radius, 3.0)?;
@@ -151,7 +153,7 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
         let name = format!("division-{}", i + 1);
         if name.contains(only) {
             let k = find(&full, Kind::Grazer, 1);
-            let mut c = grown(&full.founders[k], k as u32, 12 * 7919, middle, 0.0, 1.0);
+            let mut c = grown(&full.tree.lines[k], k as u32, 12 * 7919, middle, 0.0, 1.0);
             c.divide = divide;
             c.dna = 48;
             let v = stage(&full, &[c]);

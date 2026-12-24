@@ -2,7 +2,8 @@
 use crate::{
     map::{MapPlan, Wish},
     species::Start,
-    world::{Balance, Export, Recipe},
+    tree::{Event, Line, Tree},
+    world::{Balance, Export, Recipe, MUTATION},
 };
 use bytemuck::{Pod, Zeroable};
 use std::{
@@ -14,24 +15,14 @@ use std::{
 
 const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Goes up whenever a change to the game would make older saves behave wrongly.
-const VERSION: u32 = 1;
+/// Version 1, without genes and family tree, can still be read.
+const VERSION: u32 = 2;
 /// How many moments a world keeps.
 const KEEP: usize = 12;
 const CHUNK: usize = 4 << 20;
 
 /// The step it was taken at, then plants, grazers, hunters and simple cells.
 pub type Count = [u32; 5];
-
-/// Something worth telling, with the age of the world when it happened.
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
-pub struct Event {
-    pub age: f64,
-    pub what: u32,
-    pub species: u32,
-}
-pub const SPECIES_GONE: u32 = 0;
-pub const LIFE_GONE: u32 = 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -55,6 +46,13 @@ struct Head {
     history_every: u32,
     events: u32,
 }
+/// What version 2 added.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct More {
+    lines: u32,
+    mutation: f32,
+}
 
 /// Everything about a world except what is on the graphics card.
 #[derive(Clone, Debug, PartialEq)]
@@ -65,7 +63,8 @@ pub struct Story {
     pub kinds: [u32; 4],
     pub history: Vec<Count>,
     pub history_every: u32,
-    pub events: Vec<Event>,
+    /// Empty for worlds that were saved before species could change.
+    pub tree: Tree,
 }
 
 /// One saved moment, as shown in lists.
@@ -123,7 +122,7 @@ fn bad(e: impl ToString) -> io::Error {
 fn head(file: &mut impl Read) -> io::Result<Head> {
     let mut h = Head::zeroed();
     file.read_exact(bytemuck::bytes_of_mut(&mut h))?;
-    if h.magic != MAGIC || h.version != VERSION {
+    if h.magic != MAGIC || !(1..=VERSION).contains(&h.version) {
         return Err(bad("made by another version of the game"));
     }
     Ok(h)
@@ -203,15 +202,18 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<()> {
         kinds: story.kinds,
         history: story.history.len() as u32,
         history_every: story.history_every,
-        events: story.events.len() as u32,
+        events: story.tree.events.len() as u32,
     };
+    let more = More { lines: story.tree.lines.len() as u32, mutation: r.mutation };
     let last = fs::read_dir(folder)?.flatten().filter_map(|e| e.path().file_stem()?.to_str()?.parse::<u32>().ok()).max().unwrap_or(0);
     // Written under another name first, so a crash never leaves half a world behind.
     let half = folder.join("writing.tmp");
     let mut f = io::BufWriter::new(fs::File::create(&half)?);
     f.write_all(bytemuck::bytes_of(&h))?;
+    f.write_all(bytemuck::bytes_of(&more))?;
     f.write_all(bytemuck::cast_slice(&story.history))?;
-    f.write_all(bytemuck::cast_slice(&story.events))?;
+    f.write_all(bytemuck::cast_slice(&story.tree.events))?;
+    f.write_all(bytemuck::cast_slice(&story.tree.lines))?;
     for part in raw.chunks(CHUNK) {
         let small = lz4_flex::block::compress(part);
         f.write_all(&(small.len() as u32).to_le_bytes())?;
@@ -227,6 +229,14 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Reads up to `n` things. The number comes from the file, so it is not trusted with memory.
+fn list<T: Pod>(f: &mut impl Read, n: u32) -> io::Result<Vec<T>> {
+    let size = size_of::<T>();
+    let mut bytes = Vec::new();
+    f.take(n as u64 * size as u64).read_to_end(&mut bytes)?;
+    Ok(bytemuck::pod_collect_to_vec(&bytes[..bytes.len() / size * size]))
+}
+
 pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
     let mut f = io::BufReader::new(fs::File::open(path)?);
     let h = head(&mut f)?;
@@ -234,13 +244,15 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
     for (a, n) in areas.iter_mut().zip(h.areas) {
         *a = [Wish::Any, Wish::Always, Wish::Never][n as usize % 3];
     }
-    // The sizes come from the file, so read what is there rather than trust them with memory.
+    // Worlds from before evolution start to evolve now.
+    let mut more = More { lines: 0, mutation: MUTATION };
+    if h.version > 1 {
+        f.read_exact(bytemuck::bytes_of_mut(&mut more))?;
+    }
+    let history: Vec<Count> = list(&mut f, h.history)?;
+    let events: Vec<Event> = list(&mut f, h.events)?;
+    let lines: Vec<Line> = list(&mut f, more.lines)?;
     let mut bytes = Vec::new();
-    f.by_ref().take(h.history as u64 * size_of::<Count>() as u64).read_to_end(&mut bytes)?;
-    let history: Vec<Count> = bytemuck::pod_collect_to_vec(&bytes[..bytes.len() / size_of::<Count>() * size_of::<Count>()]);
-    bytes.clear();
-    f.by_ref().take(h.events as u64 * size_of::<Event>() as u64).read_to_end(&mut bytes)?;
-    let events: Vec<Event> = bytemuck::pod_collect_to_vec(&bytes[..bytes.len() / size_of::<Event>() * size_of::<Event>()]);
     let mut raw = Vec::new();
     while (raw.len() as u64) < h.raw {
         let mut size = [0; 4];
@@ -259,8 +271,8 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
         1 => Start::Full,
         _ => Start::Pick(h.picked),
     };
-    let recipe = Recipe { scale: h.scale, one_cell: h.one_cell != 0, start, map: MapPlan { areas }, seed: h.seed, balance: h.balance };
-    Ok((Story { recipe, age: h.age, tick: h.tick, kinds: h.kinds, history, history_every: h.history_every, events }, raw))
+    let recipe = Recipe { scale: h.scale, one_cell: h.one_cell != 0, start, map: MapPlan { areas }, seed: h.seed, balance: h.balance, mutation: more.mutation };
+    Ok((Story { recipe, age: h.age, tick: h.tick, kinds: h.kinds, history, history_every: h.history_every, tree: Tree::new(lines, events) }, raw))
 }
 
 /// Removes a saved world. Only files that the game made are deleted.
@@ -281,7 +293,7 @@ mod tests {
     #[test]
     fn a_story_survives_the_disk() {
         let folder = std::env::temp_dir().join(format!("nex-test-{}", std::process::id()));
-        let mut recipe = Recipe { scale: 5000, one_cell: true, start: Start::Pick(77), map: MapPlan::default(), seed: 9, balance: crate::world::BALANCE };
+        let mut recipe = Recipe { scale: 5000, one_cell: true, start: Start::Pick(77), map: MapPlan::default(), seed: 9, balance: crate::world::BALANCE, mutation: 0.1 };
         recipe.map.areas[2] = Wish::Never;
         let story = Story {
             recipe,
@@ -290,7 +302,7 @@ mod tests {
             kinds: [4, 3, 2, 1],
             history: vec![[0, 1, 2, 3, 4], [30, 5, 6, 7, 8]],
             history_every: 30,
-            events: vec![Event { age: 60.0, what: SPECIES_GONE, species: 3 }],
+            tree: Tree::new(vec![Line::new("Vela nova", bytemuck::Zeroable::zeroed(), 0, 1, 5.0)], vec![Event { age: 60.0, what: crate::tree::SPECIES_GONE, species: 0 }]),
         };
         let raw: Vec<u8> = (0..CHUNK + 12345).map(|n| (n / 7 % 251) as u8).collect();
         for _ in 0..KEEP + 3 {

@@ -2,11 +2,11 @@ use crate::{
     map::{generate, MapPlan, Wish},
     soak::Soak,
     species::{Start, ESSENTIAL},
-    world::{Recipe, World, BALANCE},
+    world::{Recipe, World, BALANCE, MUTATION},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
-    let w = World::new(&s.device, &s.queue, &s.pipes, Recipe { scale: cells, one_cell: one, start, map: MapPlan::default(), seed, balance: BALANCE });
+    let w = World::new(&s.device, &s.queue, &s.pipes, Recipe { scale: cells, one_cell: one, start, map: MapPlan::default(), seed, balance: BALANCE, mutation: MUTATION });
     s.wait();
     w
 }
@@ -37,9 +37,9 @@ fn a_saved_world_goes_on_as_before() {
     let copy = w.export(&s.device, &s.queue, &s.pipes);
     s.wait();
     let raw = copy.read().unwrap();
-    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), &raw).unwrap();
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &raw).unwrap();
     let b = s.count(&mut back);
-    assert_eq!((a.matter(), a.alive, &a.species, a.born), (b.matter(), b.alive, &b.species, b.born));
+    assert_eq!((a.matter(), a.alive, a.species, a.born), (b.matter(), b.alive, b.species, b.born));
     // Saving the restored world gives the same bytes, so nothing was left behind.
     let again = back.export(&s.device, &s.queue, &s.pipes);
     s.wait();
@@ -49,7 +49,7 @@ fn a_saved_world_goes_on_as_before() {
     assert_eq!(a.matter(), c.matter());
     assert_eq!(c.alive, c.born + a.alive - a.born - (c.starved - a.starved) - (c.eaten - a.eaten) - (c.old - a.old));
     assert!(c.born > a.born);
-    assert!(World::restore(&s.device, &s.queue, &s.pipes, w.recipe, 0.0, 0, &raw[4..]).is_none());
+    assert!(World::restore(&s.device, &s.queue, &s.pipes, w.recipe, 0.0, 0, w.tree.clone(), &raw[4..]).is_none());
 }
 
 #[test]
@@ -69,10 +69,10 @@ fn a_cell_can_be_picked_and_read() {
     let at = [w.size[0] * 0.5, w.size[1] * 0.12];
     assert!(w.ask_stats(&s.device, &s.queue, &s.pipes, Some(at)));
     s.wait();
-    let slot = w.stats().unwrap().nearest.expect("a cell under the mouse");
+    let slot = w.stats(&s.queue).unwrap().nearest.expect("a cell under the mouse");
     w.ask_cell(&s.device, &s.queue, slot);
     s.wait();
-    let (from, c, signals) = w.cell().unwrap();
+    let (from, c, _, signals) = w.cell().unwrap();
     assert_eq!((from, c.alive, signals.len()), (slot, 1, 32));
     assert!(c.body() > 50 && (c.pos[0] - at[0]).abs() < 1.0);
 }
@@ -88,7 +88,7 @@ fn simple_cells_and_picked_cells_live() {
     assert!(b.alive > a.alive && b.born > 100, "{b:?}");
     assert_eq!(a.matter(), b.matter());
     let w = world(&s, 2000, false, Start::Pick(0), 1);
-    for f in &w.founders {
+    for f in &w.tree.lines {
         for (n, want) in f.genes.want.iter().enumerate() {
             assert_eq!(*want > 0.0, ESSENTIAL >> n & 1 == 1);
         }
@@ -122,7 +122,7 @@ fn peek_inside_one_cell() {
         s.steps(&mut w, 300, 1);
         w.ask_cell(&s.device, &s.queue, 0);
         s.wait();
-        let (_, c, _) = w.cell().unwrap();
+        let (_, c, _, _) = w.cell().unwrap();
         let b = c.body() as f32;
         println!(
             "{:3.0}s gen {} body {b} atp {:.2} volume {:.2} light {:.2} sugar {} starch {} lipid {} pyruvate {} amino {} ammonium {} phosphate {} nucleotides {} rna {} dna {} raw {} folded {} packed {} co2 {} o2 {} {:?}",

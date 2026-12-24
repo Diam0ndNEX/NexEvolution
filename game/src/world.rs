@@ -1,5 +1,6 @@
 //! The living world on the graphics card.
-use crate::species::{Founder, Genes, Start, LINKS, PARTS};
+use crate::species::{Genes, Start, LINKS, PARTS, TABLE};
+use crate::tree::{Line, Stray, Tree, NONE};
 use crate::map::MapPlan;
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::mpsc};
@@ -7,7 +8,12 @@ use std::{mem::offset_of, sync::mpsc};
 pub const COMMON: &str = include_str!("shaders/common.wgsl");
 pub const STEPS_PER_SECOND: f64 = 30.0;
 const MAX_CELLS: u32 = 1 << 18;
-const STATS: u64 = 84;
+/// Counts that come back from the card, laid out as at the top of life.wgsl.
+const STATS: u64 = 1024;
+const S_SPECIES: usize = 16;
+const S_BORN: usize = 528;
+const S_STRAYS: usize = 536;
+const STRAYS: usize = 8;
 /// The most steps that go to the card at once.
 pub const BATCH: u32 = 64;
 /// Settings for each half of a step: its own, and those for the extra turn of the water.
@@ -40,11 +46,15 @@ struct Params {
     stride: f32,
     hop: u32,
     leak: f32,
+    mutation: f32,
+    pad3: [f32; 3],
 }
 
 /// The few numbers that decide whether plants, grazers and hunters can live side by side:
 /// cost, grip and crowding for grazers and hunters, then prey smell and shade. See common.wgsl.
 pub type Balance = [f32; 8];
+/// The chance that a newborn cell carries a changed gene.
+pub const MUTATION: f32 = 0.3;
 pub const BALANCE: Balance = [1.3, 1.3, 0.03, 0.03, 80.0, 40.0, 60.0, 150.0];
 
 /// All that is needed to make the same world again.
@@ -57,6 +67,7 @@ pub struct Recipe {
     pub map: MapPlan,
     pub seed: u32,
     pub balance: Balance,
+    pub mutation: f32,
 }
 
 #[repr(C)]
@@ -130,7 +141,10 @@ pub struct Stats {
     pub free_nitrogen: u32,
     /// Hungry cells waiting in cysts.
     pub resting: u32,
-    pub species: Vec<u32>,
+    /// Plants, grazers, hunters and simple cells.
+    pub kinds: [u32; 4],
+    /// Species with at least one living cell.
+    pub species: u32,
     pub born: u32,
     pub starved: u32,
     pub eaten: u32,
@@ -307,7 +321,7 @@ pub struct World {
     pub bytes: u64,
     halfway: bool,
     age: f64,
-    pub founders: Vec<Founder>,
+    pub tree: Tree,
 }
 
 impl Stats {
@@ -319,7 +333,7 @@ impl Stats {
 
 impl World {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe) -> Self {
-        let Recipe { scale, one_cell, start, map: plan, seed, balance } = recipe;
+        let Recipe { scale, one_cell, start, map: plan, seed, balance, mutation } = recipe;
         let founders = crate::species::founders(seed, start);
         let capacity = (scale + scale / 4).clamp(1024, MAX_CELLS).next_multiple_of(64);
         let area = scale as f32 * 13.0;
@@ -355,8 +369,10 @@ impl World {
         let ground = buf("ground", w * 4, st);
         queue.write_buffer(&ground, 0, bytemuck::cast_slice(&map.ground));
         let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
-        let species = buf("species", 64 * size_of::<Genes>() as u64, st);
+        // The table of species, then the genes of each cell.
+        let species = buf("species", (TABLE as u64 + n) * size_of::<Genes>() as u64, st);
         queue.write_buffer(&species, 0, bytemuck::cast_slice(&genes));
+        let lines = founders.iter().enumerate().map(|(n, f)| Line::new(&f.name, f.genes, NONE, n as u32, 0.0)).collect();
         let wiring: Vec<[u32; 2]> = founders.iter().flat_map(|f| f.links.iter().copied()).collect();
         let founder_links = buf("founder links", (wiring.len() * 8) as u64, st);
         queue.write_buffer(&founder_links, 0, bytemuck::cast_slice(&wiring));
@@ -386,6 +402,8 @@ impl World {
             stride: 1.0,
             hop: 1,
             leak: 0.125,
+            mutation,
+            pad3: [0.0; 3],
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
         let mut enc = device.create_command_encoder(&Default::default());
@@ -400,7 +418,7 @@ impl World {
         queue.submit([enc.finish()]);
         Self {
             stats_back: Readback::new(device, STATS * 4),
-            cell_back: Readback::new(device, size_of::<Cell>() as u64 + 32 * 4),
+            cell_back: Readback::new(device, size_of::<Cell>() as u64 + 32 * 4 + size_of::<Genes>() as u64),
             params,
             params_buf,
             group,
@@ -418,8 +436,14 @@ impl World {
             bytes,
             halfway: false,
             age: 0.0,
-            founders,
+            tree: Tree::new(lines, Vec::new()),
         }
+    }
+
+    /// Gives cells the genes of their species, for cells that were put into the world by hand.
+    pub fn give_genes(&self, queue: &wgpu::Queue, cells: &[Cell]) {
+        let genes: Vec<Genes> = cells.iter().map(|c| self.tree.lines[c.species as usize].genes).collect();
+        queue.write_buffer(&self.species, (TABLE * size_of::<Genes>()) as u64, bytemuck::cast_slice(&genes));
     }
 
     pub fn capacity(&self) -> u32 {
@@ -450,7 +474,8 @@ impl World {
             let groups = match *name {
                 "sum1" | "scan0" => l1.div_ceil(64),
                 "sum2" | "scan1" => l2.div_ceil(64),
-                "scan2" | "stats_clear" => 1,
+                "scan2" => 1,
+                "stats_clear" => 3,
                 "flow" | "stats_water" => water,
                 "grid_count" | "scatter" | "contacts" => self.params.capacity.div_ceil(256),
                 _ => self.params.capacity.div_ceil(64),
@@ -530,11 +555,11 @@ impl World {
     }
 
     /// What makes up a living world between two steps: the buffer, where to start and how much.
-    fn parts(&self) -> [(&wgpu::Buffer, u64, u64); 6] {
+    fn parts(&self) -> [(&wgpu::Buffer, u64, u64); 7] {
         let water = self.water.size() / 2;
         let all = |b| (b, 0, wgpu::Buffer::size(b));
         // The last part counts births and deaths.
-        [all(&self.cells), all(&self.signals), all(&self.links), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, 80 * 4, 16)]
+        [all(&self.cells), all(&self.signals), all(&self.links), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species)]
     }
 
     /// Copies the world as it is now, to be saved.
@@ -564,12 +589,38 @@ impl World {
     }
 
     /// Makes a world exactly as it was saved. Fails if the copy does not fit the recipe.
-    pub fn restore(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, age: f64, tick: u32, raw: &[u8]) -> Option<Self> {
+    pub fn restore(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, age: f64, tick: u32, tree: Tree, raw: &[u8]) -> Option<Self> {
         let mut w = Self::new(device, queue, p, recipe);
         let parts = w.parts();
-        if parts.iter().map(|p| p.2).sum::<u64>() != raw.len() as u64 {
+        let whole = parts.iter().map(|p| p.2).sum::<u64>() as usize;
+        let mut older = Vec::new();
+        if tree.lines.is_empty() {
+            // Saved before cells had genes of their own: everyone gets those of their species.
+            let cells = w.params.capacity as usize * size_of::<Cell>();
+            let genes = w.species.size() as usize;
+            if raw.len() + genes + 16 != whole {
+                return None;
+            }
+            older.extend_from_slice(raw);
+            older.extend([0; 16]);
+            let lines = &w.tree.lines;
+            let mut table = vec![Genes::zeroed(); TABLE];
+            for (t, l) in table.iter_mut().zip(lines) {
+                *t = l.genes;
+            }
+            older.extend_from_slice(bytemuck::cast_slice(&table));
+            for c in raw[..cells].chunks_exact(size_of::<Cell>()) {
+                let c: Cell = bytemuck::pod_read_unaligned(c);
+                older.extend_from_slice(bytemuck::bytes_of(&lines.get(c.species as usize)?.genes));
+            }
+        } else {
+            w.tree = tree;
+        }
+        let raw = if older.is_empty() { raw } else { &older };
+        if raw.len() != whole {
             return None;
         }
+        let parts = w.parts();
         let mut at = 0;
         for (to, start, size) in parts {
             queue.write_buffer(to, start, &raw[at..at + size as usize]);
@@ -594,14 +645,27 @@ impl World {
         let mut enc = device.create_command_encoder(&Default::default());
         self.passes(&mut enc.begin_compute_pass(&Default::default()), 0, &p.count);
         enc.copy_buffer_to_buffer(&self.stats, 0, &self.stats_back.buf, 0, STATS * 4);
+        // Room for the next strays.
+        enc.clear_buffer(&self.stats, S_STRAYS as u64 * 4, Some(4));
         queue.submit([enc.finish()]);
         let tick = (self.age * STEPS_PER_SECOND) as u32;
         self.stats_back.start(tick);
         true
     }
-    pub fn stats(&mut self) -> Option<Stats> {
+    /// The latest count, if it has arrived. New and lost species go into the tree of life.
+    pub fn stats(&mut self, queue: &wgpu::Queue) -> Option<Stats> {
         let raw = self.stats_back.finish()?;
         let v: Vec<u32> = bytemuck::pod_collect_to_vec(&raw);
+        let counts = &v[S_SPECIES..S_SPECIES + TABLE];
+        let strays: Vec<Stray> = v[S_STRAYS + 4..]
+            .chunks_exact(4 + size_of::<Genes>() / 4)
+            .take(STRAYS.min(v[S_STRAYS] as usize))
+            .map(|s| Stray { slot: s[0], genes: bytemuck::pod_read_unaligned(bytemuck::cast_slice(&s[4..])) })
+            .collect();
+        let age = self.stats_back.tag as f64 / STEPS_PER_SECOND;
+        for (slot, genes) in self.tree.update(age, v[0], v[S_BORN + 4], counts, &strays) {
+            queue.write_buffer(&self.species, slot as u64 * size_of::<Genes>() as u64, bytemuck::bytes_of(&genes));
+        }
         Some(Stats {
             tick: self.stats_back.tag,
             alive: v[0],
@@ -614,11 +678,12 @@ impl World {
             oxygen: v[5],
             free_nitrogen: v[6],
             resting: v[7],
-            species: v[16..16 + self.founders.len()].to_vec(),
-            born: v[80],
-            starved: v[81],
-            eaten: v[82],
-            old: v[83],
+            kinds: [v[11], v[12], v[13], v[14]],
+            species: counts.iter().filter(|n| **n > 0).count() as u32,
+            born: v[S_BORN],
+            starved: v[S_BORN + 1],
+            eaten: v[S_BORN + 2],
+            old: v[S_BORN + 3],
             nearest: (v[4] != u32::MAX).then_some(v[4] & 0x3ffff),
         })
     }
@@ -631,12 +696,14 @@ impl World {
         let mut enc = device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&self.cells, slot as u64 * size, &self.cell_back.buf, 0, size);
         enc.copy_buffer_to_buffer(&self.signals, slot as u64 * 128, &self.cell_back.buf, size, 128);
+        let genes = size_of::<Genes>() as u64;
+        enc.copy_buffer_to_buffer(&self.species, (TABLE as u64 + slot as u64) * genes, &self.cell_back.buf, size + 128, genes);
         queue.submit([enc.finish()]);
         self.cell_back.start(slot);
     }
-    pub fn cell(&mut self) -> Option<(u32, Cell, Vec<f32>)> {
+    pub fn cell(&mut self) -> Option<(u32, Cell, Genes, Vec<f32>)> {
         let raw = self.cell_back.finish()?;
         let n = size_of::<Cell>();
-        Some((self.cell_back.tag, bytemuck::pod_read_unaligned(&raw[..n]), bytemuck::pod_collect_to_vec(&raw[n..])))
+        Some((self.cell_back.tag, bytemuck::pod_read_unaligned(&raw[..n]), bytemuck::pod_read_unaligned(&raw[n + 128..]), bytemuck::pod_collect_to_vec(&raw[n..n + 128])))
     }
 }

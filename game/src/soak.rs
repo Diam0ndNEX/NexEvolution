@@ -32,7 +32,7 @@ impl Soak {
     pub fn count(&self, w: &mut World) -> Stats {
         assert!(w.ask_stats(&self.device, &self.queue, &self.pipes, None));
         self.wait();
-        w.stats().expect("stats")
+        w.stats(&self.queue).expect("stats")
     }
 }
 
@@ -57,10 +57,7 @@ pub fn run(recipe: Recipe, minutes: f64, stride: u32, out: Option<&std::path::Pa
     while w.age() < minutes * 60.0 - 1.0 {
         s.steps(&mut w, (every * 30.0) as u32, stride);
         last = s.count(&mut w);
-        let mut kinds = [0; 4];
-        for (n, f) in last.species.iter().zip(&w.founders) {
-            kinds[f.genes.kind as usize] += n;
-        }
+        let kinds = last.kinds;
         let same = last.matter() == start.matter();
         say(format!(
             "{:.2},{},{},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x",
@@ -71,7 +68,7 @@ pub fn run(recipe: Recipe, minutes: f64, stride: u32, out: Option<&std::path::Pa
             kinds[2],
             kinds[3],
             last.resting,
-            last.species.iter().filter(|n| **n > 0).count(),
+            last.species,
             last.born,
             last.starved,
             last.eaten,
@@ -90,16 +87,18 @@ pub fn run(recipe: Recipe, minutes: f64, stride: u32, out: Option<&std::path::Pa
             return Ok(false);
         }
     }
-    let groups = |s: &Stats| {
-        let mut k = [0u32; 4];
-        for (n, f) in s.species.iter().zip(&w.founders) {
-            k[f.genes.kind as usize] += n;
-        }
-        k.map(|n| n > 0)
-    };
+    let groups = |s: &Stats| s.kinds.map(|n| n > 0);
     if groups(&last) != groups(&start) {
         say("A whole group of life died out.".into());
         return Ok(false);
+    }
+    let new: Vec<_> = w.tree.lines.iter().filter(|l| l.parent != crate::tree::NONE && l.notable()).collect();
+    say(format!("{} new species, {} of them alive. {} found in all.", new.len(), new.iter().filter(|l| l.alive()).count(), w.tree.lines.len()));
+    let mut top: Vec<_> = w.tree.lines.iter().filter(|l| l.alive()).collect();
+    top.sort_by_key(|l| std::cmp::Reverse(l.now));
+    for l in top.iter().take(12) {
+        let from = if l.parent == crate::tree::NONE { "founder" } else { w.tree.lines[l.parent as usize].name() };
+        say(format!("{} x {}, from {from}, since minute {:.0}: kind {}, size {:.0}, want {:.2?}", l.now, l.name(), l.born / 60.0, l.genes.kind, l.genes.size, l.genes.want));
     }
     say(format!("Life survived {minutes} minutes with {} cells, and no matter was made or lost.", last.alive));
     Ok(true)
@@ -116,10 +115,7 @@ fn score(s: &Soak, o: &crate::Options, balance: Balance, seed: u32, minutes: u32
     for minute in 0..minutes {
         s.steps(&mut w, 1800, o.stride);
         let c = s.count(&mut w);
-        last = [0; 4];
-        for (n, f) in c.species.iter().zip(&w.founders) {
-            last[f.genes.kind as usize] += n;
-        }
+        last = c.kinds;
         resting = c.resting;
         if last[..3].contains(&0) {
             return (minute as f64 / minutes as f64, format!("lost a group in minute {minute}: {last:?}"));

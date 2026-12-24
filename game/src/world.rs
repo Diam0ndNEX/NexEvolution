@@ -538,9 +538,10 @@ impl World {
         }
     }
 
-    /// Runs `n` long steps one part at a time, and adds how many milliseconds the card took for each part.
+    /// Runs `n` long steps one part at a time, and adds how many milliseconds the card took
+    /// for each part, and how many passed until the next one began.
     /// Returns the milliseconds from start to end, which hold the time between the parts as well.
-    pub fn timed_steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32, sums: &mut Vec<(&'static str, f64)>) -> f64 {
+    pub fn timed_steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32, sums: &mut Vec<(&'static str, f64, f64)>) -> f64 {
         if self.halfway {
             self.half_step(device, queue, p);
         }
@@ -566,10 +567,11 @@ impl World {
         let Ok(raw) = back.slice(..).get_mapped_range() else { return 0.0 };
         let times: Vec<u64> = bytemuck::pod_collect_to_vec(&raw[..]);
         let ms = |from: u64, to: u64| to.wrapping_sub(from) as f64 * queue.get_timestamp_period() as f64 / 1e6;
-        sums.resize(work.len() / n as usize, ("", 0.0));
+        sums.resize(work.len() / n as usize, ("", 0.0, 0.0));
         for (i, ((_, one), t)) in work.iter().zip(times.chunks(2)).enumerate() {
             let sum = &mut sums[i % (work.len() / n as usize)];
-            *sum = (one.0, sum.1 + ms(t[0], t[1]));
+            let next = times.get(i * 2 + 2).map_or(0.0, |next| ms(t[1], *next));
+            *sum = (one.0, sum.1 + ms(t[0], t[1]), sum.2 + next);
         }
         ms(times[0], times[times.len() - 1])
     }

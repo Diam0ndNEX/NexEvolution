@@ -1,6 +1,6 @@
 //! Runs a world without a window, to check that life lasts and that no matter is made or lost.
 use crate::species::Dice;
-use crate::world::{best_adapter, open_device, Balance, LifePipelines, Recipe, Stats, World};
+use crate::world::{best_adapter, open_device, Balance, Cell, LifePipelines, Recipe, Stats, World};
 use std::{io::Write, time::Instant};
 
 pub struct Soak {
@@ -28,6 +28,28 @@ impl Soak {
             self.wait();
             left -= now;
         }
+    }
+    /// How tightly cells sit together: each has to look at everyone in the squares around it.
+    fn crowds(&self, w: &World) -> String {
+        let back = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: w.cells.size(), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&w.cells, 0, &back, 0, back.size());
+        self.queue.submit([enc.finish()]);
+        back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        self.wait();
+        let Ok(raw) = back.slice(..).get_mapped_range() else { return String::new() };
+        let [wide, high] = w.size.map(|s| (s / 3.2) as i32);
+        let square = |p: [f32; 2]| [((p[0] / w.size[0] * wide as f32) as i32).min(wide - 1), ((p[1] / w.size[1] * high as f32) as i32).min(high - 1)];
+        let mut squares = vec![0u32; (wide * high) as usize];
+        let places: Vec<_> = raw.chunks_exact(size_of::<Cell>()).map(bytemuck::pod_read_unaligned::<Cell>).filter(|c| c.alive == 1).map(|c| square(c.pos)).collect();
+        for [x, y] in &places {
+            squares[(y * wide + x) as usize] += 1;
+        }
+        let mut looks: Vec<u32> = places.iter().map(|[x, y]| ((y - 1).max(0)..(y + 2).min(high)).map(|y| (x - 1..x + 2).map(|x| squares[(y * wide + x.rem_euclid(wide)) as usize]).sum::<u32>()).sum()).collect();
+        looks.sort_unstable();
+        let at = |q: f64| looks.get((looks.len() as f64 * q) as usize).copied().unwrap_or(0);
+        let all = looks.iter().map(|n| *n as u64).sum::<u64>() as f64;
+        format!("neighbours  {:.1} on average, half up to {}, 99% up to {}, most {}\n", all / looks.len().max(1) as f64, at(0.5), at(0.99), looks.last().unwrap_or(&0))
     }
     pub fn count(&self, w: &mut World) -> Stats {
         assert!(w.ask_stats(&self.device, &self.queue, &self.pipes, None));
@@ -58,8 +80,8 @@ pub fn timing(recipe: Recipe, minutes: u32, out: Option<&std::path::Path>) -> Re
     }
     let each = 1.0 / (BUNDLES as u32 * STEPS) as f64;
     let mut text = format!("{}, {alive} cells, milliseconds for each long step\n", s.card);
-    for (name, t) in &sums {
-        text += &format!("{name:<12}{:.4}\n", t * each);
+    for (name, t, after) in &sums {
+        text += &format!("{name:<12}{:.4}, then {:.4}\n", t * each, after * each);
     }
     let parts = sums.iter().map(|t| t.1).sum::<f64>();
     text += &format!("{:<12}{:.4}\n{:<12}{:.4}\n", "between", (whole - parts) * each, "all", whole * each);
@@ -71,6 +93,7 @@ pub fn timing(recipe: Recipe, minutes: u32, out: Option<&std::path::Path>) -> Re
         s.wait();
     }
     text += &format!("{:<12}{:.4}, with {} cells at the end\n", "plain", clock.elapsed().as_secs_f64() * 1000.0 / (PLAIN * 16) as f64, s.count(&mut w).alive);
+    text += &s.crowds(&w);
     print!("{text}");
     out.map_or(Ok(()), |p| std::fs::write(p, &text).map_err(|e| e.to_string()))
 }

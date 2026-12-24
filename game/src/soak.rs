@@ -49,7 +49,7 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, seed: u32, out: Option<&std
     s.wait();
     let start = s.count(&mut w);
     say(format!("{}, room for {} cells, {:.0} MB, seed {seed}", s.card, w.capacity(), w.bytes as f64 / 1e6));
-    say(format!("minute,alive,plants,grazers,hunters,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed"));
+    say("minute,alive,plants,grazers,hunters,resting,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed".into());
     let clock = Instant::now();
     let every = if minutes > 12.0 { 60.0 } else { 15.0 };
     let mut last = start.clone();
@@ -62,12 +62,13 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, seed: u32, out: Option<&std
         }
         let same = (last.carbon, last.nitrogen, last.gases) == (start.carbon, start.nitrogen, start.gases);
         say(format!(
-            "{:.2},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x",
+            "{:.2},{},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x",
             w.age() / 60.0,
             last.alive,
             kinds[0],
             kinds[1],
             kinds[2],
+            last.resting,
             last.species.iter().filter(|n| **n > 0).count(),
             last.born,
             last.starved,
@@ -83,7 +84,7 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, seed: u32, out: Option<&std
             return Ok(false);
         }
         if last.alive == 0 {
-            say(format!("Life died out."));
+            say("Life died out.".into());
             return Ok(false);
         }
     }

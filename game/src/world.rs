@@ -53,7 +53,7 @@ pub struct Cell {
     pub gut_c: i32,
     pub gut_n: i32,
     pub generation: u32,
-    pub meals: u32,
+    pub rest: f32,
     pub parent: u32,
 }
 impl Cell {
@@ -72,6 +72,8 @@ pub struct Stats {
     pub gases: u32,
     pub oxygen: u32,
     pub free_nitrogen: u32,
+    /// Hungry cells waiting in cysts.
+    pub resting: u32,
     pub species: Vec<u32>,
     pub born: u32,
     pub starved: u32,
@@ -379,6 +381,7 @@ impl World {
             gases: v[3],
             oxygen: v[5],
             free_nitrogen: v[6],
+            resting: v[7],
             species: v[16..16 + self.founders.len()].to_vec(),
             born: v[80],
             starved: v[81],

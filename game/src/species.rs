@@ -89,7 +89,8 @@ pub fn founders(seed: u32) -> Vec<Founder> {
         &[(0, 28, 0.55), (13, 28, -0.4), (5, 28, 0.7), (7, 28, 0.5), (4, 29, 1.2), (6, 29, 1.0), (8, 29, -1.6), (9, 28, -0.7), (0, 30, 1.0), (15, 29, 0.5)],
         &[(0, 28, 0.75), (7, 28, 0.7), (6, 29, 1.9), (4, 29, 0.2), (0, 30, 1.2), (12, 28, -0.4), (15, 29, 0.6), (14, 29, 0.25)],
     ];
-    let hues = [[0.30, 0.42], [0.08, 0.95], [0.78, 0.90]];
+    // Around the colour circle: plants green to turquoise, grazers yellow to red, hunters violet to pink.
+    let hues = [[0.48, 0.72], [0.80, 0.97], [0.12, 0.24]];
     let mut out = Vec::new();
     for (k, (kind, count, size, share)) in kinds.into_iter().enumerate() {
         for i in 0..count {
@@ -106,11 +107,7 @@ pub fn founders(seed: u32) -> Vec<Founder> {
                 links.push(link(a, b, (d.roll() - 0.5) * 0.25));
             }
             let spread = i as f32 / (count - 1) as f32;
-            // Hues run around the colour circle; grazers cross from yellow back to orange.
-            let hue = match kind {
-                Kind::Grazer => (0.95 + 0.17 * spread).fract(),
-                _ => hues[k][0] + (hues[k][1] - hues[k][0]) * spread + if kind == Kind::Plant { 0.12 * spread } else { 0.0 },
-            };
+            let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread;
             let mut n = name(&mut d);
             while out.iter().any(|f: &Founder| f.name == n) {
                 n = name(&mut d);

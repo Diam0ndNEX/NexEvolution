@@ -39,7 +39,7 @@ fn patch_at(x: i32, y: i32) -> vec3f {
   let t = smoothstep(vec2f(0.0), vec2f(1.0), fract(f));
   let w = mix(mix(patch_at(i.x, i.y), patch_at(i.x + 1, i.y), t.x), mix(patch_at(i.x, i.y + 1), patch_at(i.x + 1, i.y + 1), t.x), t.y);
   let sun = exp(-2.2 * uv.y);
-  var c = mix(vec3f(0.001, 0.0035, 0.012), vec3f(0.004, 0.034, 0.055), sun);
+  var c = mix(vec3f(0.0008, 0.0025, 0.009), vec3f(0.002, 0.018, 0.034), sun);
   let slant = uv.x * 14.0 + uv.y * 3.5;
   let rays = pow(0.5 + 0.5 * sin(slant + C.time * 0.12), 6.0) + 0.6 * pow(0.5 + 0.5 * sin(slant * 2.3 - C.time * 0.09), 8.0);
   c += vec3f(0.006, 0.02, 0.024) * rays * sun * sun;
@@ -60,7 +60,7 @@ fn patch_at(x: i32, y: i32) -> vec3f {
 
 // ---- far away ----
 struct Far { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) color: vec3f }
-fn glow(c: Cell) -> f32 { return 0.35 + 0.65 * clamp(c.atp / 300.0, 0.0, 1.0); }
+fn glow(c: Cell) -> f32 { return 0.35 * (1.0 - 0.4 * c.rest) + 0.65 * clamp(c.atp / 300.0, 0.0, 1.0); }
 @vertex fn far_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Far {
   let c = cells[list[n]];
   let q = corner(v);
@@ -126,12 +126,12 @@ fn outline(p: vec2f, c: Cell) -> f32 {
   let wob = loose * (sin(a * 3.0 + C.time * 1.3 + s) + 0.7 * sin(a * 5.0 - C.time * 1.7 + s * 1.7));
   let press = transpose(rot(c.angle)) * c.squash;
   let flat_side = 0.12 * clamp(dot(normalize(p + 1e-5), -press), 0.0, 1.0);
-  let swim = 0.1 * c.thrust * p.x * p.x * 0.5;
+  let swim = 0.05 * c.thrust * (p.y * p.y - 0.6 * p.x * p.x);
   let t = clamp(c.divide, 0.0, 1.0);
   let far = t * 0.95;
   let r = mix(1.0, 0.8, t);
   let d = smin(length(p - vec2f(far, 0.0)), length(p + vec2f(far, 0.0)), 0.001 + 0.55 * (1.0 - t) * step(0.001, t)) - r;
-  return d - wob + flat_side + swim * select(-0.4, 0.6, abs(p.y) > abs(p.x));
+  return d - wob + flat_side + swim;
 }
 fn blob(p: vec2f, at: vec2f, size: vec2f, a: f32) -> f32 {
   let q = transpose(rot(a)) * (p - at) / size;
@@ -154,6 +154,8 @@ fn blob(p: vec2f, at: vec2f, size: vec2f, a: f32) -> f32 {
   let thick = 0.05 + 0.1 * clamp(f32(c.org[MEMBRANE]) / 90.0, 0.0, 1.0);
   let wall = smoothstep(thick + px, thick * 0.3, deep);
   o += (base * 0.9 + 0.06) * wall * g * 0.75;
+  // A resting cell has a second, thick wall.
+  o += (base * 0.35 + vec3f(0.12, 0.1, 0.07)) * c.rest * (1.0 - smoothstep(0.05, 0.05 + 2.0 * px, abs(deep - 0.2)));
 
   let detail = smoothstep(9.0, 22.0, 1.0 / px);
   if (detail > 0.0 && inside > 0.0) {

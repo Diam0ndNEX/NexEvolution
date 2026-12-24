@@ -16,6 +16,7 @@
 const SIGNALS = 32u;
 const LINKS = 128u;
 const GRID = 3.2;
+const PREY_SMELL = 90.0;        // how much prey must be near before a hungry animal goes hunting
 const DT = 0.0333333;
 const S_BORN = 80u; const S_STARVED = 81u; const S_EATEN = 82u; const S_OLD = 83u;
 
@@ -157,7 +158,9 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   // Swallowing needs lysosomes and a cytoskeleton; membrane and cytoskeleton resist it.
   var power = 4.0 * f32(c.org[LYSOSOMES] + c.org[CYTOSKELETON]) / b;
   if (c.mouth < 0.0 || c.divide > 0.0 || f32(c.gut_c) > b * 0.3 || f32(c.sugar + c.fat) > b * 0.8) { power = 0.0; }
-  let defence = (2.6 * f32(c.org[MEMBRANE]) + 1.2 * f32(c.org[CYTOSKELETON])) / b;
+  // A resting cell sits in a tough shell and does not eat others.
+  if (c.rest > 0.0) { power = 0.0; }
+  let defence = 1.5 * c.rest + (2.6 * f32(c.org[MEMBRANE]) + 1.2 * f32(c.org[CYTOSKELETON])) / b;
   let key = id.x | (c.species << 18u) | (u32(clamp(c.radius * 100.0, 0.0, 255.0)) << 24u);
   sorted[at] = vec4f(c.pos, bitcast<f32>(key), bitcast<f32>(pack2x16float(vec2f(power, defence))));
 }
@@ -256,6 +259,10 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
   var c = cells[id.x];
   if (c.alive == 0u) { return; }
+  if (c.rest > 0.0) {
+    cells[id.x].thrust = 0.0; cells[id.x].turn = 0.0; cells[id.x].mouth = -1.0;
+    return;
+  }
   dice = pcg(c.seed ^ (P.tick * 2654435769u));
   let b = f32(max(body(&c), 1));
   let base = id.x * SIGNALS;
@@ -356,7 +363,6 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   dice = pcg(c.seed ^ (P.tick * 668265263u));
   c.gut_c += got_c; c.gut_n += got_n;
-  if (got_c > 0) { c.meals += 1u; }
   let sp = species[c.species];
   let b = body(&c);
   let bf = f32(max(b, 1));
@@ -412,7 +418,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.nitro -= extra; give(at, NITROGEN, extra);
 
   // Ribosomes read the genes in the nucleus and build; ER folds and Golgi ships the parts.
-  if (c.divide <= 0.0 && c.atp > atp_max * 0.15) {
+  if (c.divide <= 0.0 && c.rest <= 0.0 && c.atp > atp_max * 0.15) {
     let genes = clamp(f32(c.org[NUCLEUS]) / bf * 14.0, 0.1, 1.0);
     let fold = clamp(f32(c.org[ER]) / bf * 14.0, 0.1, 1.1);
     let ship = clamp(f32(c.org[GOLGI]) / bf * 22.0, 0.1, 1.1);
@@ -431,30 +437,38 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
+  // Hungry cells do what real ones do: they form a cyst and rest, almost without cost.
+  // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
+  let prey = sp.kind > 0u && look(at, SCENT_FOOD) > PREY_SMELL;
+  if (c.rest <= 0.0) {
+    if (!prey && c.divide <= 0.0 && c.gut_c == 0 && c.sugar < i32(bf * 0.05) && c.atp < atp_max * 0.2) { c.rest = 1.0; }
+  } else if (c.atp > 0.35 * atp_max || prey) { c.rest = 0.0; }
+  let pace = select(1.0, 0.05, c.rest > 0.0);
+
   // Everything costs energy: staying alive, and swimming most of all.
-  c.atp -= DT * (0.06 * bf + 2.0 * c.thrust * f32(c.org[FLAGELLA]) + 0.02 * f32(c.org[CYTOSKELETON]));
+  c.atp -= DT * pace * (0.06 * bf + 2.0 * c.thrust * f32(c.org[FLAGELLA]) + 0.02 * f32(c.org[CYTOSKELETON]));
   if (c.atp <= 0.0) {
     // Starving: the cell digests its own parts to stay alive.
     c.atp = 0.0;
-    c.health -= DT * 0.12;
+    c.health -= DT * 0.12 * pace;
     var most = 0u;
     var size = 0;
     for (var k = 0u; k < 12u; k++) { if (c.org[k] > size) { size = c.org[k]; most = k; } }
-    let n = min(whole(DT * bf * 0.006), size - 1);
+    let n = min(whole(DT * bf * 0.006 * pace * pace), size - 1);
     if (n > 0) { c.org[most] -= n; c.sugar += n * 3; c.nitro += n; }
   } else if (c.atp > 0.25 * atp_max) {
     c.health = min(c.health + DT * 0.02, 1.0);
   }
   c.atp = min(c.atp, atp_max);
-  c.age += DT;
+  c.age += DT * pace;
   if (c.age > sp.life) { c.health -= DT * 0.05; }
 
   // Growing up: a cell that has doubled its parts copies its genes and divides.
   if (c.divide > 0.0) { c.divide += DT / 2.5; }
   else if (bf >= sp.size && c.atp > 0.35 * atp_max && c.health > 0.5) { c.divide = 0.001; }
 
-  give(at, SCENT_FOOD, whole(bf * 0.05));
-  give(at, SCENT_HUNTER, whole(max(4.0 * f32(c.org[LYSOSOMES] + c.org[CYTOSKELETON]) - 0.8 * bf, 0.0) * 0.15));
+  give(at, SCENT_FOOD, whole(pace * bf * 0.05));
+  give(at, SCENT_HUNTER, whole(pace * max(4.0 * f32(c.org[LYSOSOMES] + c.org[CYTOSKELETON]) - 0.8 * bf, 0.0) * 0.15));
   c.radius = mix(c.radius, radius_of(body(&c)), 0.1);
   cells[id.x] = c;
 }
@@ -508,7 +522,6 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   c.age = 0.0; d.age = 0.0;
   c.generation += 1u; d.generation = c.generation;
   d.parent = c.seed; c.parent = c.seed;
-  d.meals = 0u; c.meals = 0u;
   dice = pcg(c.seed ^ P.tick);
   d.seed = pcg(dice + 1u); c.seed = pcg(dice + 2u);
   let r = radius_of(body(&c));
@@ -553,6 +566,7 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
   atomicAdd(&stats[1], u32(carbon(&c)));
   atomicAdd(&stats[2], u32(nitrogen(&c)));
   atomicAdd(&stats[16u + c.species], 1u);
+  if (c.rest > 0.0) { atomicAdd(&stats[7], 1u); }
   // The cell nearest to where the player clicked.
   let d = distance(c.pos, P.pick) - c.radius;
   if (d < 6.0) { atomicMin(&stats[4], (u32((d + 2.0) * 1000.0) << 18u) | id.x); }

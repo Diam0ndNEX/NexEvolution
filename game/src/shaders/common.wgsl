@@ -13,7 +13,7 @@ struct Cell {
   squash: vec2f, touched: f32, light: f32,
   org: array<i32, 12>,
   sugar: i32, nitro: i32, fat: i32, gut_c: i32,
-  gut_n: i32, generation: u32, meals: u32, parent: u32,
+  gut_n: i32, generation: u32, rest: f32, parent: u32,
 }
 struct Species {
   want: array<vec4f, 3>,           // share of the body for each organelle

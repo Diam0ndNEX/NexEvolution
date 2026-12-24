@@ -164,7 +164,8 @@ fn small_button(t: &str, on: bool) -> egui::Button<'_> {
 }
 fn bar(ui: &mut egui::Ui, label: &str, value: f32, text: String, color: Color32) {
     ui.horizontal(|ui| {
-        ui.add_sized([92.0, 16.0], egui::Label::new(RichText::new(label).size(13.0).color(SOFT)).halign(egui::Align::Min));
+        let (r, _) = ui.allocate_exact_size([92.0, 16.0].into(), egui::Sense::hover());
+        ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(13.0), SOFT);
         let (r, _) = ui.allocate_exact_size([120.0, 9.0].into(), egui::Sense::hover());
         ui.painter().rect_filled(r, 4.0, Color32::from_rgb(28, 42, 54));
         let mut f = r;
@@ -199,11 +200,11 @@ impl App {
             history: VecDeque::new(),
             history_every: 30,
             history_next: 0,
-            selected: None,
+            selected: self.one_cell.then_some((0, 0)),
             looked_at: None,
             ended: None,
         });
-        self.follow = false;
+        self.follow = self.one_cell;
         self.owed = 0.0;
         self.since_step = 0.0;
         self.last = Instant::now();
@@ -444,7 +445,7 @@ impl App {
         egui::Area::new(egui::Id::unique("overview")).anchor(egui::Align2::LEFT_TOP, [16.0, 16.0]).show(ctx, |ui| {
             panel().show(ui, |ui| {
                 ui.set_width(250.0);
-                ui.label(RichText::new(format!("{} cells", thousands(s.alive))).size(24.0).color(Color32::WHITE));
+                ui.label(RichText::new(format!("{} {}", thousands(s.alive), if s.alive == 1 { "cell" } else { "cells" })).size(24.0).color(Color32::WHITE));
                 ui.label(RichText::new(format!("World age {}", clock(live.world.age()))).size(14.0).color(SOFT));
                 if s.alive == 0 {
                     ui.label(RichText::new("All life has died. The water lives on.").size(14.0).color(Color32::from_rgb(255, 190, 90)));
@@ -469,6 +470,7 @@ impl App {
                 }
                 ui.add_space(4.0);
                 ui.label(RichText::new(format!("Born {}   Eaten {}   Starved {}   Old age {}", thousands(s.born), thousands(s.eaten), thousands(s.starved), thousands(s.old))).size(12.5).color(SOFT));
+                ui.label(RichText::new(format!("{} resting in cysts", thousands(s.resting))).size(12.5).color(SOFT));
                 let first = live.first.as_ref().unwrap_or(s);
                 let same = (s.carbon, s.nitrogen, s.gases) == (first.carbon, first.nitrogen, first.gases);
                 ui.label(
@@ -533,7 +535,9 @@ impl App {
                     });
                 });
                 ui.label(RichText::new(format!("{}, generation {}, {} old", f.kind.name(), thousands(c.generation), clock(c.age as f64))).size(13.0).color(SOFT));
-                let doing = if c.divide > 0.0 {
+                let doing = if c.rest > 0.0 {
+                    "Resting in a cyst until food comes"
+                } else if c.divide > 0.0 {
                     "Dividing"
                 } else if c.atp <= b * 0.02 {
                     "Starving"

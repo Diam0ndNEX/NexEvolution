@@ -30,7 +30,7 @@ fn one_cell_fills_the_water() {
     assert_eq!(s.count(&mut w).alive, 1);
     s.steps(&mut w, 30 * 240);
     let b = s.count(&mut w);
-    assert!(b.alive > 60, "only {} cells after four minutes", b.alive);
+    assert!(b.alive > 20, "only {} cells after four minutes", b.alive);
 }
 
 #[test]

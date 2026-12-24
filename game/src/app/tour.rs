@@ -10,8 +10,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 25] = [
-    "main-menu", "new-world", "type-code", "own-pick", "division", "world", "world-counts", "narrator", "hint", "red-green", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 27] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -95,6 +95,10 @@ impl App {
                 self.plan = Start::Pick(0x0fff_f3ff);
                 self.menus.picking = true;
             }
+            "challenges" => {
+                let _ = crate::challenge::record(&self.home, 0, 512.0);
+                self.show(Page::Challenges);
+            }
             "division" => {
                 self.plan = Start::Full;
                 self.show(Page::Split);
@@ -147,8 +151,13 @@ impl App {
                 self.paint_life();
             }
             "gene-bank" => self.show(Page::Bank),
-            "wheel" => {
+            "goal" => {
                 set_palette(Palette::Species);
+                self.menus.note = None;
+                self.live.as_mut().unwrap().trial = Some(goals::Trial::new(3, false));
+            }
+            "wheel" => {
+                self.live.as_mut().unwrap().trial = None;
                 self.menus.wheel = Some(egui::pos2(800.0, 480.0));
             }
             "cell-life" | "find" => {

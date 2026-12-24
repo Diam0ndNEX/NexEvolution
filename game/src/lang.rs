@@ -69,6 +69,30 @@ pub fn tenths(v: f32) -> String {
 
 #[rustfmt::skip]
 const WORDS: &[(&str, &str)] = &[
+    // Challenges
+    ("Challenges", "Herausforderungen"),
+    ("Seas with a goal. You may heal, remove and change genes, but not add or divide cells.", "Meere mit einem Ziel. Du darfst heilen, entfernen und Gene ändern, aber keine Zellen hinzufügen oder teilen."),
+    ("The first thousand", "Die ersten Tausend"),
+    ("A single cell is alone in the sea. Bring its family to 1,000 cells.", "Eine einzige Zelle ist allein im Meer. Bring ihre Familie auf 1.000 Zellen."),
+    ("Two become one", "Aus zwei wird eins"),
+    ("Wait for a swallowed cell to live on inside its eater, as mitochondria once did.", "Warte, bis eine verschluckte Zelle in ihrem Fresser weiterlebt, wie einst die Mitochondrien."),
+    ("Many branches", "Viele Zweige"),
+    ("Let 10 species that evolved in your sea live at the same time.", "Lass 10 Arten gleichzeitig leben, die in deinem Meer entstanden sind."),
+    ("Room for everyone", "Platz für alle"),
+    ("Keep plants, grazers, hunters and simple cells alive for 10 hours.", "Halte Pflanzen, Weidegänger, Jäger und einfache Zellen 10 Stunden lang am Leben."),
+    ("Hunters in the ice", "Jäger im Eis"),
+    ("An icy sea without warm shallows. Keep its hunters alive for 5 hours.", "Ein eisiges Meer ohne warmes Flachwasser. Halte seine Jäger 5 Stunden lang am Leben."),
+    ("Life without the sun", "Leben ohne Sonne"),
+    ("Only hot springs feed this dark sea. Keep its grazers alive for 3 hours.", "Nur heiße Quellen nähren dieses dunkle Meer. Halte seine Weidegänger 3 Stunden lang am Leben."),
+    ("{} of {} cells", "{} von {} Zellen"),
+    ("{} of {} species", "{} von {} Arten"),
+    ("{} of {}", "{} von {}"),
+    ("Not yet", "Noch nicht"),
+    ("Done in {}", "Geschafft in {}"),
+    ("Not in a challenge: here, life has to multiply on its own", "Nicht in einer Herausforderung: Hier muss sich das Leben selbst vermehren"),
+    ("{}: done in {}, your best time! All powers are free again.", "{}: geschafft in {}, deine Bestzeit! Alle Kräfte sind wieder frei."),
+    ("{}: done in {}! All powers are free again.", "{}: geschafft in {}! Alle Kräfte sind wieder frei."),
+    ("Lost. Go back in the history, or begin the challenge again.", "Verloren. Geh in der Geschichte zurück oder beginne die Herausforderung neu."),
     // Start menu
     ("Many cells", "Viele Zellen"),
     ("One single cell", "Eine einzige Zelle"),
@@ -456,7 +480,9 @@ mod tests {
         let code = concat!(
             include_str!("app.rs"),
             include_str!("app/cell.rs"),
+            include_str!("app/goals.rs"),
             include_str!("app/menu.rs"),
+            include_str!("challenge.rs"),
             include_str!("app/past.rs"),
             include_str!("app/powers.rs"),
             include_str!("app/story.rs"),
@@ -480,6 +506,7 @@ mod tests {
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&AREAS).chain(&ABOUT));
         wanted.extend(Kind::ALL.map(Kind::name));
         wanted.extend(SENSES);
+        wanted.extend(crate::challenge::ALL.iter().flat_map(|c| [c.name, c.about]));
         for t in wanted {
             assert!(known.contains_key(t), "no German for: {t}");
         }

@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! NexEvolution: a living world you watch as a god.
 mod app;
+mod challenge;
 mod drops;
 mod god;
 mod lang;
@@ -38,6 +39,8 @@ pub struct Options {
     start: bool,
     /// Run without a window for this many minutes of world time.
     soak: Option<f64>,
+    /// With a soak: run the sea of this challenge, and say when its goal is met.
+    challenge: Option<usize>,
     out: Option<std::path::PathBuf>,
     /// Measure the frame rate for this many seconds, then close.
     bench: Option<f64>,
@@ -63,7 +66,7 @@ impl Options {
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, size: [1920, 1200], warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, size: [1920, 1200], warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -93,6 +96,10 @@ fn options() -> Options {
             "--cells" => o.cells = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.cells).clamp(1000, 200_000),
             "--seed" => o.seed = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.seed),
             "--soak" => o.soak = it.next().and_then(|v| v.parse().ok()),
+            "--challenge" => {
+                let id = it.next().unwrap_or_default();
+                o.challenge = challenge::ALL.iter().position(|c| c.id == id);
+            }
             "--timing" => o.timing = it.next().and_then(|v| v.parse().ok()),
             "--check-saves" => o.check_saves = true,
             "--tune" => o.tune = it.next().and_then(|v| v.parse().ok()),
@@ -128,7 +135,7 @@ pub fn report_error(e: &str) {
 fn main() {
     let o = options();
     if let Some(minutes) = o.soak {
-        match soak::run(o.recipe(), minutes, o.stride, o.out.as_deref()) {
+        match soak::run(o.challenge.map_or_else(|| o.recipe(), |n| challenge::ALL[n].recipe()), o.challenge, minutes, o.stride, o.out.as_deref()) {
             Ok(true) => {}
             Ok(false) => std::process::exit(1),
             Err(e) => {

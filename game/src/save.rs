@@ -321,6 +321,7 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
 
 /// Removes a saved world. Only files that the game made are deleted.
 pub fn delete(folder: &Path) -> io::Result<()> {
+    crate::challenge::unmark(folder);
     for e in fs::read_dir(folder)?.flatten() {
         let p = e.path();
         if p.extension().is_some_and(|x| x == "nex" || x == "tmp" || x == "png") || p.ends_with(NAME) {

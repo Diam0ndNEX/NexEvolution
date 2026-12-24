@@ -1,5 +1,6 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
 pub mod cell;
+mod goals;
 mod menu;
 mod past;
 mod powers;
@@ -62,6 +63,7 @@ enum Page {
     Past,
     Tree,
     Bank,
+    Challenges,
 }
 /// What is behind the words of a screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,7 +76,7 @@ impl Page {
     fn scene(self) -> Scene {
         match self {
             Page::Menu | Page::Settings | Page::Split => Scene::Stage,
-            Page::New | Page::Worlds => Scene::Water,
+            Page::New | Page::Worlds | Page::Challenges => Scene::Water,
             _ => Scene::World,
         }
     }
@@ -123,6 +125,7 @@ struct Live {
     parts: Vec<Part>,
     /// Where this world is saved. A speed test has no place.
     folder: Option<PathBuf>,
+    trial: Option<goals::Trial>,
     saved: Instant,
     saved_age: f64,
 }
@@ -278,6 +281,12 @@ struct Menus {
     listen_at: f64,
     voice: Option<crate::voice::Voice>,
     guide: story::Guide,
+    /// The challenge that the next world will be.
+    trial: Option<usize>,
+    /// The seas of the challenges, with the moment each was made.
+    trials: Vec<(Instant, Arc<Sea>)>,
+    /// The best time of each challenge that was met.
+    records: [Option<f64>; crate::challenge::ALL.len()],
     /// The code of a world being typed.
     typed: Option<String>,
     /// A saved moment and the code of its world.
@@ -446,6 +455,11 @@ impl App {
         match page {
             Page::Menu | Page::Worlds => self.worlds = save::worlds(&self.home),
             Page::New => self.draft(None),
+            Page::Challenges => {
+                self.menus.draft = None;
+                self.menus.trial = None;
+                self.menus.records = crate::challenge::records(&self.home);
+            }
             Page::Past => {
                 self.moments = self.live.as_ref().and_then(|l| l.folder.as_ref()).map(|f| save::moments(f)).unwrap_or_default();
                 self.moments.sort_by(|a, b| a.age.total_cmp(&b.age));
@@ -506,6 +520,7 @@ impl App {
             looked_at: None,
             parts: Vec::new(),
             folder: None,
+            trial: None,
             saved: Instant::now(),
             saved_age: -1.0,
         });
@@ -513,6 +528,7 @@ impl App {
             l.history_next = s.history.last().map_or(0, |h| h[0] + s.history_every);
             l.history = s.history;
             l.history_every = s.history_every.max(1);
+            l.trial = crate::challenge::marked(&folder).map(|(n, met)| goals::Trial::new(n, met));
             l.folder = Some(folder);
             l.saved_age = s.age;
         }
@@ -1090,6 +1106,7 @@ impl App {
             Page::Menu => self.main_menu(k, event_loop),
             Page::New => self.new_world(k),
             Page::Worlds => self.your_worlds(k),
+            Page::Challenges => self.challenges(k),
             Page::Settings => self.settings(k),
             Page::Split => self.split(k),
             Page::World => self.watch(k),
@@ -1098,6 +1115,7 @@ impl App {
             Page::Tree => self.family_tree(k),
             Page::Bank => self.bank(k),
         }
+        self.judge();
         self.story(k);
         self.wheel(k);
         self.notes(k);

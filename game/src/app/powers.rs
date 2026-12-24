@@ -81,6 +81,9 @@ fn share(genes: &mut Genes, n: usize, v: f32) {
 impl App {
     /// Sends a wish to the world. Some bring in new matter, so the count begins anew.
     fn act(&mut self, act: Act) {
+        if self.forbidden(&act) {
+            return;
+        }
         let (Some(g), Some(live)) = (&self.gfx, &mut self.live) else { return };
         if matches!(act, Act::Copy { .. } | Act::Place { .. }) {
             live.recount = 2;

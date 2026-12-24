@@ -4,19 +4,23 @@ struct Camera {
 }
 @group(0) @binding(0) var<uniform> C: Camera;
 @group(0) @binding(1) var<storage, read> cells: array<Cell>;
+// Three lists, one after the other: dots, middle and near. Each has room for every cell.
 @group(0) @binding(2) var<storage, read_write> list: array<u32>;
 @group(0) @binding(3) var<storage, read_write> args: array<atomic<u32>>;
+@group(0) @binding(4) var<storage, read_write> parts: array<Part>;
+@group(0) @binding(5) var<storage, read_write> tiles: array<vec4u>;
 
 @compute @workgroup_size(1)
 fn reset() {
-  for (var i = 0u; i < 2u; i++) {
+  for (var i = 0u; i < 3u; i++) {
     atomicStore(&args[i * 4u], 6u);
     atomicStore(&args[i * 4u + 1u], 0u);
     atomicStore(&args[i * 4u + 2u], 0u);
     atomicStore(&args[i * 4u + 3u], 0u);
   }
+  atomicStore(&args[12], 0u);
 }
-// Far away every cell is one dot. Up close it gets a tail and organelles.
+// Each cell is drawn with only as much detail as its size on the screen can show.
 @compute @workgroup_size(64)
 fn cull(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= C.capacity) { return; }
@@ -25,6 +29,179 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
   var d = cells[id.x].pos - C.center;
   d.x -= C.world.x * round(d.x / C.world.x);
   if (any(abs(d) > half)) { return; }
-  let which = select(1u, 0u, C.zoom < 3.0);
-  list[atomicAdd(&args[which * 4u + 1u], 1u)] = id.x;
+  let size = cells[id.x].radius * C.zoom;
+  var which = select(1u, 0u, size < MID_AT);
+  if (size >= NEAR_AT) {
+    let n = atomicAdd(&args[12], 1u);
+    if (n < MAX_NEAR) {
+      atomicMax(&args[9], n + 1u);
+      list[2u * C.capacity + n] = id.x;
+      return;
+    }
+    which = 1u;
+  }
+  list[which * C.capacity + atomicAdd(&args[which * 4u + 1u], 1u)] = id.x;
+}
+
+// ---- arranging the parts of near cells ----
+const LOOSE = 56u;
+var<private> bag: array<Part, 56>;
+var<private> count: u32;
+fn put(p: Part) { if (count < LOOSE && p.fade > 0.01 && p.size > 0.004) { bag[count] = p; count++; } }
+
+// Parts of one kind: as many as the cell has built, the newest still growing.
+fn several(kind: u32, units: i32, unit: f32, most: u32, size: f32, lit: f32, seed: u32, first: u32) -> u32 {
+  let n = min(f32(units) / unit, f32(most));
+  for (var i = 0u; i < u32(ceil(n)); i++) {
+    let h = pcg((seed & 0xffffu) * 131u + kind * 977u + i);
+    let at = spot(seed, first + i) + 0.02 * vec2f(sin(C.time * 0.31 + f32(h & 63u)), cos(C.time * 0.27 + f32(h >> 26u)));
+    let grown = smoothstep(0.0, 1.0, n - f32(i));
+    put(Part(at, size * (0.86 + 0.28 * rnd(h + 1u)) * (0.4 + 0.6 * grown), atan2(at.y, at.x) + 1.5708 + (rnd(h + 2u) - 0.5) * 1.6 + 0.12 * sin(C.time * 0.4 + f32(h & 31u)), kind, grown, lit, h));
+  }
+  return first + u32(ceil(n));
+}
+fn reach_of(p: Part) -> f32 {
+  switch p.kind {
+    case K_CHLORO: { return p.size * 0.8; }
+    case K_MITO: { return p.size * 0.72; }
+    case K_GOLGI: { return p.size * 0.7; }
+    default: { return p.size; }
+  }
+}
+
+@compute @workgroup_size(8)
+fn arrange(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= atomicLoad(&args[9])) { return; }
+  let c = cells[list[2u * C.capacity + id.x]];
+  var units = 1;
+  for (var k = 0u; k < PARTS; k++) { units += c.org[k]; }
+  let b = f32(units);
+  let unit = unit_of(b);
+  let one = 1.22 * sqrt(0.42 * unit / b);        // size of one body that holds one unit
+  let t = pinch(c.divide);
+  let mitosis = mitosis_of(c.divide);
+  let energy = clamp(c.atp / (b * 1.2), 0.0, 1.0);
+  let nuc = nucleus_of(c.org[NUCLEUS], b);
+  let s = c.seed;
+  count = 0u;
+
+  // Large parts have fixed places around the nucleus.
+  let er = clamp(f32(c.org[ROUGH_ER]) / b * 12.0, 0.0, 1.0);
+  let er_out = nuc + 0.06 + 0.17 * er;
+  if (c.org[NUCLEUS] > 0) { put(Part(NUCLEUS_AT, er_out, 0.0, K_ROUGH, smoothstep(0.0, 0.2, er), nuc / er_out, s)); }
+  let ser = clamp(f32(c.org[SMOOTH_ER]) / b * 16.0, 0.0, 1.0);
+  put(Part(way(-0.85) * 0.6, 0.27 * sqrt(ser), 0.3, K_SMOOTH, smoothstep(0.0, 0.2, ser), energy, s));
+  let stored = clamp(f32(c.lipid + c.starch) / b, 0.0, 1.0);
+  let store = sqrt(f32(c.org[STORAGE_VACUOLE]) / b) * (0.75 + 0.5 * stored);
+  put(Part(way(2.45) * min(er_out + store * 0.85, 0.84 - store), store, 0.0, K_STORE, f32(c.org[STORAGE_VACUOLE] > 0), stored, s));
+  // Swallowed food shrinks as it is digested.
+  let meal = sqrt(clamp(f32(c.gut_c) / (b * 2.6), 0.0, 0.06));
+  if (c.org[FOOD_VACUOLES] > 0) { let bag_size = 0.07 + meal * 0.58; put(Part(way(0.95) * min(er_out + bag_size * 0.85, 0.84 - bag_size), bag_size, f32(s & 7u), K_FOOD, 1.0, clamp(meal * 5.0, 0.0, 1.0), s)); }
+  let gs = clamp(f32(c.org[GOLGI]) / b * 16.0, 0.0, 1.0);
+  put(Part(way(-1.95) * min(er_out + 0.15, 0.62), 0.23 * sqrt(gs), -1.95 - 1.5708, K_GOLGI, smoothstep(0.0, 0.1, gs), clamp(f32(c.packed + c.folded) / b * 20.0, 0.0, 1.0), s));
+  let whole = 1.0 - mitosis;
+  if (c.org[NUCLEUS] > 0) { put(Part(NUCLEUS_AT, nuc, 0.0, K_NUCLEUS, whole, f32(c.dna) / 24.0, s | select(0u, 0x80000000u, c.org[NUCLEOLUS] > 0))); }
+  else { put(Part(vec2f(0.0), 0.44, f32(s & 7u), K_LOOSE_DNA, whole, f32(c.dna) / 24.0, s)); }
+  if (c.org[EYESPOT] > 0) { put(Part(way(0.18) * 0.79, 0.075, 0.18, K_EYE, 1.0, c.light, s)); }
+  let big = count;
+
+  // Everything else floats in what room is left.
+  var n = several(K_CHLORO, c.org[CHLOROPLASTS], unit, 12u, one, 0.35 + 0.65 * c.light, s, 0u);
+  n = several(K_MITO, c.org[MITOCHONDRIA], unit, 12u, one, clamp(energy, 0.15, 1.0), s, n);
+  n = several(K_PEROX, c.org[PEROXISOMES], unit * 0.6, 4u, one * 0.42, clamp(c.peroxide / b * 20.0, 0.2, 1.0), s, n);
+  n = several(K_LYSO, c.org[LYSOSOMES], unit * 0.9, 8u, one * 0.5, clamp(meal * 5.0, 0.25, 1.0), s, n);
+  if (c.org[CONTRACTILE] > 0) {
+    // It fills slowly, then squeezes its water out.
+    let turn = fract(C.time * 0.3 + rnd(s + 9u));
+    let fill = select(smoothstep(0.0, 0.82, turn), 1.0 - smoothstep(0.82, 1.0, turn), turn > 0.82);
+    put(Part(way(3.25) * 0.72, 0.07 + clamp(sqrt(f32(c.org[CONTRACTILE]) / b) * 0.6, 0.0, 0.13), 0.0, K_PUMP, 1.0, fill, s));
+  }
+  n = several(K_STARCH, c.starch, b / 8.0, 5u, one * 0.36, 1.0, s, n);
+  n = several(K_FAT, c.lipid, b / 8.0, 5u, one * 0.32, 1.0, s, n);
+
+  // Push overlapping parts apart, and keep them inside.
+  for (var round = 0; round < 12; round++) {
+    for (var i = big; i < count; i++) {
+      if (bag[i].kind == K_PUMP) { continue; }
+      let mine = reach_of(bag[i]);
+      var at = bag[i].at;
+      for (var j = 0u; j < count; j++) {
+        if (j == i || bag[j].kind == K_ROUGH) { continue; }
+        let d = at - bag[j].at;
+        let gap = length(d) - (mine + reach_of(bag[j])) - 0.012;
+        if (gap < 0.0) { at -= (d + vec2f(1e-4, 0.0)) / (length(d) + 1e-4) * gap * select(0.5, 0.9, j < big); }
+      }
+      let far = length(at);
+      bag[i].at = at * min(1.0, max(0.85 - mine, 0.1) / max(far, 1e-4));
+    }
+  }
+
+  if (c.org[CENTROSOME] > 0) { put(Part(NUCLEUS_AT + way(0.35) * (nuc + 0.075), 0.05, 0.6, K_CENTRO, 1.0 - smoothstep(0.0, 0.5, mitosis), energy, s)); }
+  // Vesicles carry finished proteins from the Golgi to the places where parts are missing.
+  let trips = i32(clamp(f32(c.packed + c.folded) / b * 90.0, 0.0, 8.0)) * i32(c.org[GOLGI] > 0);
+  let from_at = way(-1.95) * min(er_out + 0.2, 0.68);
+  for (var i = 0; i < trips; i++) {
+    let when = C.time * 0.16 + f32(i) / 8.0 + rnd(s + u32(i));
+    let h = pcg(s + u32(i) * 77u + u32(floor(when)));
+    let go = fract(when);
+    let to = way(6.2831853 * rnd(h)) * 0.88;
+    let bend = vec2f(-to.y, to.x) * sin(go * 3.14159) * 0.4 * (rnd(h + 3u) - 0.5);
+    var at = mix(from_at, to, go * go * (3.0 - 2.0 * go)) + bend;
+    // They pass around the large bubbles.
+    for (var j = 0u; j < big; j++) {
+      if (bag[j].kind != K_STORE && bag[j].kind != K_FOOD && bag[j].kind != K_NUCLEUS) { continue; }
+      let d = at - bag[j].at;
+      at = bag[j].at + d / max(length(d), 1e-4) * max(length(d), bag[j].size + 0.035);
+    }
+    put(Part(at, 0.026 + 0.008 * rnd(h + 4u), 0.0, K_VESICLE, smoothstep(0.0, 0.08, go) * (1.0 - smoothstep(0.94, 1.0, go)), 1.0, h));
+  }
+
+  // While dividing, parts are shared out between both halves, and the large ones are doubled.
+  let base = id.x * PER_CELL;
+  var out = 0u;
+  let shrink = mix(1.0, 0.8, t);
+  let middle = vec2f(0.95 * t, 0.0);
+  var masks: array<vec4u, 144>;
+  let room = room_of(t);
+  for (var i = 0u; i < count + 7u; i++) {
+    // Chromosomes and their spindle come from here, not from the bag.
+    if (i >= count && mitosis <= 0.01) { break; }
+    for (var half = 0u; half < 2u; half++) {
+      let side = select(1.0, -1.0, half == 1u);
+      var p: Part;
+      if (i < count) {
+        p = bag[i];
+        if (i < big) { if (half == 1u && t <= 0.0) { continue; } }
+        else if ((i & 1u) != half) { continue; }
+        p.at = p.at * shrink + middle * side;
+        p.size *= shrink;
+        if (half == 1u) { p.fade *= select(1.0, smoothstep(0.0, 0.25, t), i < big); }
+      } else if (i == count) {
+        if (half == 1u) { continue; }
+        p = Part(vec2f(0.0), 1.0 + 0.8 * t, 0.0, K_SPINDLE, smoothstep(0.1, 0.34, c.divide) * mitosis, c.divide, s);
+      } else {
+        let k = i - count - 1u;
+        let h = pcg(s + k * 13u);
+        let lined = smoothstep(0.12, 0.34, c.divide);
+        let apart = smoothstep(0.42, 0.7, c.divide);
+        let start = (vec2f(rnd(h), rnd(h + 1u)) - 0.5) * 0.44;
+        let plate = apart * (0.36 + t * 0.55);
+        p = Part(mix(start, vec2f(side * (plate + 0.022), (f32(k) - 2.5) * 0.125 * (1.0 - 0.35 * apart)), lined),
+          0.066, mix(6.28 * rnd(h + 2u), 1.5708 + 0.12 * (rnd(h + 3u) - 0.5), lined), K_CHROMO, mitosis, apart * side, h);
+      }
+      if (out >= PER_CELL) { break; }
+      parts[base + out] = p;
+      // Note the part in every tile that its glow can reach.
+      let wide = p.size * select(1.5, 1.02, p.kind == K_ROUGH || p.kind == K_SPINDLE || p.kind == K_SMOOTH) + 0.02;
+      let lo = vec2i(floor((p.at - wide + room) / (2.0 * room) * f32(TILES)));
+      let hi = vec2i(floor((p.at + wide + room) / (2.0 * room) * f32(TILES)));
+      for (var y = max(lo.y, 0); y <= min(hi.y, i32(TILES) - 1); y++) {
+        for (var x = max(lo.x, 0); x <= min(hi.x, i32(TILES) - 1); x++) {
+          masks[u32(y) * TILES + u32(x)][out / 32u] |= 1u << (out % 32u);
+        }
+      }
+      out++;
+    }
+  }
+  for (var i = 0u; i < TILES * TILES; i++) { tiles[id.x * TILES * TILES + i] = masks[i]; }
 }

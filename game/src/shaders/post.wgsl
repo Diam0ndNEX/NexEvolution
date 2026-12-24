@@ -15,7 +15,8 @@ struct V { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
   c += textureSample(src, smp, in.uv + t * vec2f(1.0, -1.0));
   c += textureSample(src, smp, in.uv + t * vec2f(-1.0, 1.0));
   c += textureSample(src, smp, in.uv + t * vec2f(1.0, 1.0));
-  return vec4f(c.rgb / 8.0, 1.0);
+  // One broken pixel must never spread over the whole picture.
+  return vec4f(clamp(c.rgb / 8.0, vec3f(0.0), vec3f(200.0)), 1.0);
 }
 @fragment fn up(in: V) -> @location(0) vec4f {
   let t = 1.0 / vec2f(textureDimensions(src));
@@ -28,10 +29,13 @@ struct V { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
   c += textureSample(src, smp, in.uv + t * vec2f(0.0, 1.0)).rgb + textureSample(src, smp, in.uv - t * vec2f(0.0, 1.0)).rgb;
   return vec4f(c / 12.0 * 0.8, 1.0);
 }
+// Brightness is squeezed as a whole, so strong light keeps its colour and only the very brightest turns white.
 @fragment fn finish(in: V) -> @location(0) vec4f {
-  var c = textureSample(src, smp, in.uv).rgb + textureSample(glow, smp, in.uv).rgb * 0.32;
-  c *= 1.5;
-  c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+  var c = textureSample(src, smp, in.uv).rgb + textureSample(glow, smp, in.uv).rgb * 0.055;
+  c *= 1.25;
+  let top = max(max(c.r, c.g), max(c.b, 1e-5));
+  let low = (top * (2.51 * top + 0.03)) / (top * (2.43 * top + 0.59) + 0.14);
+  c = mix(c / top, vec3f(1.0), 0.55 * smoothstep(1.0, 7.0, top)) * low;
   c = pow(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
   let n = fract(sin(dot(in.clip.xy, vec2f(12.9898, 78.233))) * 43758.547) - 0.5;
   return vec4f(c + n / 255.0, 1.0);

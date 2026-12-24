@@ -1109,6 +1109,7 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "lz4_flex",
+ "png",
  "pollster",
  "sys-locale",
  "wgpu",

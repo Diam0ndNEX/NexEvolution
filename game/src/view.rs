@@ -4,6 +4,11 @@ use bytemuck::{Pod, Zeroable};
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const GLOW_LEVELS: usize = 6;
+const PARTS: &str = include_str!("shaders/parts.wgsl");
+/// These match parts.wgsl.
+const MAX_NEAR: u64 = 2048;
+const PART_BYTES: u64 = 96 * 32;
+const TILE_BYTES: u64 = 12 * 12 * 16;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -26,11 +31,12 @@ pub struct ViewPipelines {
     cull_layout: wgpu::BindGroupLayout,
     draw_layout: wgpu::BindGroupLayout,
     post_layout: wgpu::BindGroupLayout,
-    cull: [wgpu::ComputePipeline; 2],
+    cull: [wgpu::ComputePipeline; 3],
     water: wgpu::RenderPipeline,
     far: wgpu::RenderPipeline,
-    tail: wgpu::RenderPipeline,
-    cell: wgpu::RenderPipeline,
+    /// Tails and bodies of middle-sized cells, then of near ones.
+    mid: [wgpu::RenderPipeline; 2],
+    near: [wgpu::RenderPipeline; 2],
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
     finish: wgpu::RenderPipeline,
@@ -42,8 +48,8 @@ impl ViewPipelines {
         let cs = wgpu::ShaderStages::COMPUTE;
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let layout = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
-        let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs)]);
-        let draw_layout = layout(&[uniform(vf), storage(1, true, vf), storage(2, true, vf), storage(3, true, vf), storage(4, true, vf), storage(5, true, vf)]);
+        let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs), storage(4, false, cs), storage(5, false, cs)]);
+        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=7).map(|i| storage(i, true, vf))).collect::<Vec<_>>());
         let tex = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -66,7 +72,7 @@ impl ViewPipelines {
         ]);
         let module = |label, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
         let pl = |l: &wgpu::BindGroupLayout| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(l)], immediate_size: 0 });
-        let cull_m = module("cull", format!("{COMMON}\n{}", include_str!("shaders/cull.wgsl")));
+        let cull_m = module("cull", format!("{COMMON}\n{PARTS}\n{}", include_str!("shaders/cull.wgsl")));
         let cull_pl = pl(&cull_layout);
         let compute = |entry| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -96,18 +102,18 @@ impl ViewPipelines {
                 cache: None,
             })
         };
-        let draw_m = module("draw", format!("{COMMON}\n{}", include_str!("shaders/draw.wgsl")));
+        let draw_m = module("draw", format!("{COMMON}\n{PARTS}\n{}\n{}", include_str!("shaders/draw.wgsl"), include_str!("shaders/cells.wgsl")));
         let draw_pl = pl(&draw_layout);
         let post_m = module("post", include_str!("shaders/post.wgsl").into());
         let post_pl = pl(&post_layout);
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
         Self {
-            cull: [compute("reset"), compute("cull")],
+            cull: [compute("reset"), compute("cull"), compute("arrange")],
             water: render(&draw_m, &draw_pl, "water_vs", "water_fs", HDR, None),
             far: render(&draw_m, &draw_pl, "far_vs", "far_fs", HDR, over),
-            tail: render(&draw_m, &draw_pl, "tail_vs", "tail_fs", HDR, over),
-            cell: render(&draw_m, &draw_pl, "cell_vs", "cell_fs", HDR, over),
+            mid: [render(&draw_m, &draw_pl, "tail_mid_vs", "tail_fs", HDR, over), render(&draw_m, &draw_pl, "mid_vs", "mid_fs", HDR, over)],
+            near: [render(&draw_m, &draw_pl, "tail_near_vs", "tail_fs", HDR, over), render(&draw_m, &draw_pl, "near_vs", "near_fs", HDR, over)],
             down: render(&post_m, &post_pl, "vs", "down", HDR, None),
             up: render(&post_m, &post_pl, "vs", "up", HDR, Some(wgpu::BlendState { color: add, alpha: add })),
             finish: render(&post_m, &post_pl, "vs", "finish", format, None),
@@ -174,6 +180,7 @@ impl Screen {
 pub struct View {
     camera: wgpu::Buffer,
     args: wgpu::Buffer,
+    parts: wgpu::Buffer,
     cull: wgpu::BindGroup,
     draw: wgpu::BindGroup,
 }
@@ -181,14 +188,22 @@ impl View {
     pub fn new(device: &wgpu::Device, p: &ViewPipelines, w: &World) -> Self {
         let buf = |size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
         let camera = buf(size_of::<Camera>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
-        let list = buf(w.capacity() as u64 * 4, wgpu::BufferUsages::STORAGE);
-        let args = buf(32, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
+        // Three lists, one for each level of detail.
+        let list = buf(w.capacity() as u64 * 4 * 3, wgpu::BufferUsages::STORAGE);
+        let parts = buf(MAX_NEAR * PART_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let tiles = buf(MAX_NEAR * TILE_BYTES, wgpu::BufferUsages::STORAGE);
+        let args = buf(64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
-            cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args]),
-            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species, &w.ground]),
+            cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles]),
+            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species, &w.ground, &parts, &tiles]),
             camera,
             args,
+            parts,
         }
+    }
+    /// Where the parts of each near cell are, as laid out for the last picture.
+    pub fn parts(&self) -> &wgpu::Buffer {
+        &self.parts
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -205,6 +220,8 @@ impl View {
             pass.dispatch_workgroups(1, 1, 1);
             pass.set_pipeline(&p.cull[1]);
             pass.dispatch_workgroups(w.capacity().div_ceil(64), 1, 1);
+            pass.set_pipeline(&p.cull[2]);
+            pass.dispatch_workgroups(MAX_NEAR as u32 / 8, 1, 1);
         }
         let full = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, keep: bool, work: &mut dyn FnMut(&mut wgpu::RenderPass)| {
             let load = if keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) };
@@ -218,7 +235,7 @@ impl View {
             pass.set_bind_group(0, &self.draw, &[]);
             pass.set_pipeline(&p.water);
             pass.draw(0..3, 0..1);
-            for (pipe, offset) in [(&p.far, 0), (&p.tail, 16), (&p.cell, 16)] {
+            for (pipe, offset) in [(&p.far, 0), (&p.mid[0], 16), (&p.mid[1], 16), (&p.near[0], 32), (&p.near[1], 32)] {
                 pass.set_pipeline(pipe);
                 pass.draw_indirect(&self.args, offset);
             }

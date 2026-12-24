@@ -1,0 +1,235 @@
+//! Takes pictures of the world without a window, to check how it looks at every zoom.
+use crate::map::MapPlan;
+use crate::soak::Soak;
+use crate::species::{Dice, Founder, Kind, Start};
+use crate::view::{Camera, Screen, View, ViewPipelines};
+use crate::world::{Cell, Recipe, World, BALANCE};
+use std::path::Path;
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+struct Studio {
+    soak: Soak,
+    pipes: ViewPipelines,
+}
+impl Studio {
+    fn draw(&self, world: &World, view: &View, center: [f32; 2], zoom: f32, time: f32, size: [u32; 2]) -> wgpu::Texture {
+        let d = &self.soak.device;
+        let target = d.create_texture(&wgpu::TextureDescriptor {
+            label: Some("picture"),
+            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let screen = Screen::new(d, &self.pipes, size[0], size[1]);
+        let cam = Camera { center, zoom, alpha: 1.0, screen: size.map(|s| s as f32), time, selected: u32::MAX, ..bytemuck::Zeroable::zeroed() };
+        let mut enc = d.create_command_encoder(&Default::default());
+        view.draw(&self.soak.queue, &mut enc, &self.pipes, &screen, world, cam, &target.create_view(&Default::default()));
+        self.soak.queue.submit([enc.finish()]);
+        target
+    }
+    fn read(&self, bytes: u64, copy: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer)) -> Vec<u8> {
+        let d = &self.soak.device;
+        let buf = d.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let mut enc = d.create_command_encoder(&Default::default());
+        copy(&mut enc, &buf);
+        self.soak.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("picture"));
+        self.soak.wait();
+        let out = buf.slice(..).get_mapped_range().expect("picture")[..].to_vec();
+        out
+    }
+    fn save(&self, t: &wgpu::Texture, path: &Path) -> Result<(), String> {
+        let (w, h) = (t.width(), t.height());
+        let row = (w * 4).next_multiple_of(256);
+        let raw = self.read((row * h) as u64, |enc, buf| {
+            enc.copy_texture_to_buffer(
+                t.as_image_copy(),
+                wgpu::TexelCopyBufferInfo { buffer: buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } },
+                t.size(),
+            )
+        });
+        let pixels: Vec<u8> = raw.chunks(row as usize).flat_map(|r| r[..w as usize * 4].chunks(4).flat_map(|p| [p[0], p[1], p[2]])).collect();
+        let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+        let mut png = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+        png.set_color(png::ColorType::Rgb);
+        png.write_header().and_then(|mut p| p.write_image_data(&pixels)).map_err(|e| e.to_string())
+    }
+}
+
+/// A healthy grown cell, built from the genes of its species.
+fn grown(f: &Founder, species: u32, seed: u32, pos: [f32; 2], angle: f32, size: f32) -> Cell {
+    let b = f.genes.size * size;
+    let part = |share: f32| (b * share) as i32;
+    let mut c = Cell { pos, prev: pos, angle, species, seed, alive: 1, health: 1.0, light: 0.8, atp: b * 1.2, volume: b, dna: 24, thrust: 0.4, peroxide: b * 0.02, ..Default::default() };
+    for (o, w) in c.org.iter_mut().zip(f.genes.want) {
+        *o = (b * w + 0.5) as i32;
+    }
+    (c.sugar, c.lipid, c.starch) = (part(0.3), part(0.35), if f.kind == Kind::Plant { part(0.35) } else { 0 });
+    (c.packed, c.folded, c.gut_c) = (part(0.04), part(0.04), if f.kind == Kind::Plant { 0 } else { part(0.3) });
+    c.radius = (0.045 * (c.body() as f32).sqrt()).clamp(0.25, 1.59);
+    c
+}
+
+/// Pictures of single cells, of a division, and of a living world from far to near.
+/// `only` limits it to pictures whose name contains that text.
+pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32; 2]) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let soak = Soak::new()?;
+    let pipes = ViewPipelines::new(&soak.device, FORMAT);
+    let s = Studio { soak, pipes };
+    let new = |cells, start| {
+        let recipe = Recipe { scale: cells, one_cell: false, start, map: MapPlan::default(), seed, balance: BALANCE };
+        World::new(&s.soak.device, &s.soak.queue, &s.soak.pipes, recipe)
+    };
+    let shoot = |name: &str, w: &World, v: &View, center, zoom, time| {
+        let clock = std::time::Instant::now();
+        let t = s.draw(w, v, center, zoom, time, size);
+        s.save(&t, &dir.join(format!("{name}.png")))?;
+        println!("{name}: {:.2} s", clock.elapsed().as_secs_f64());
+        Ok::<(), String>(())
+    };
+
+    if only == "cost" {
+        return cost(&s, new(cells, Start::Full), warm, size, dir);
+    }
+    let full = new(2000, Start::Full);
+    let early = new(2000, Start::Early);
+    let find = |w: &World, k: Kind, n: usize| w.founders.iter().enumerate().filter(|f| f.1.kind == k).nth(n).map(|f| f.0).unwrap_or(0);
+    let middle = [full.size[0] * 0.5, full.size[1] * 0.2];
+    let short = size[0].min(size[1]) as f32;
+    // Puts these cells into an otherwise empty world.
+    let stage = |w: &World, list: &[Cell]| {
+        let mut all = vec![Cell::default(); w.capacity() as usize];
+        all[..list.len()].copy_from_slice(list);
+        s.soak.queue.write_buffer(&w.cells, 0, bytemuck::cast_slice(&all));
+        View::new(&s.soak.device, &s.pipes, w)
+    };
+    for (name, w, kind, n, seed) in [
+        ("plant", &full, Kind::Plant, 1, 7u32),
+        ("grazer", &full, Kind::Grazer, 1, 12),
+        ("hunter", &full, Kind::Hunter, 1, 5),
+        ("early", &early, Kind::Simple, 2, 9),
+        ("vent", &full, Kind::Simple, 0, 3),
+    ] {
+        if !name.contains(only) && !"parts".contains(only) {
+            continue;
+        }
+        let k = find(w, kind, n);
+        let c = grown(&w.founders[k], k as u32, seed * 7919, middle, 0.35, 0.95);
+        let v = stage(w, &[c]);
+        if name.contains(only) {
+            shoot(name, w, &v, middle, short * 0.36 / c.radius, 3.0)?;
+            // The same cell at sizes where it changes its level of detail.
+            for px in [60.0, 28.0, 15.5, 14.5, 6.0] {
+                if only.contains("levels") || only == name {
+                    shoot(&format!("{name}-{px}px"), w, &v, middle, px / c.radius, 3.0)?;
+                }
+            }
+        }
+        if "parts".contains(only) {
+            // Where each part ended up, as numbers from 0 to 1 across the picture, for writing labels.
+            drop(s.draw(w, &v, middle, short * 0.36 / c.radius, 3.0, size));
+            let raw = s.read(96 * 32, |enc, buf| enc.copy_buffer_to_buffer(v.parts(), 0, buf, 0, 96 * 32));
+            let mut text = String::new();
+            for p in raw.chunks(32) {
+                let f = |i: usize| f32::from_le_bytes(p[i * 4..i * 4 + 4].try_into().unwrap());
+                let kind = f(4).to_bits();
+                if f(2) > 0.0 {
+                    let (x, y) = (f(0) * c.angle.cos() - f(1) * c.angle.sin(), f(0) * c.angle.sin() + f(1) * c.angle.cos());
+                    text += &format!("{kind} {x:.4} {y:.4} {:.4} {:.2}\n", f(2), f(5));
+                }
+            }
+            std::fs::write(dir.join(format!("{name}-parts.txt")), text).map_err(|e| e.to_string())?;
+        }
+    }
+    for (i, divide) in [0.08, 0.22, 0.4, 0.52, 0.66, 0.8, 0.94].into_iter().enumerate() {
+        let name = format!("division-{}", i + 1);
+        if name.contains(only) {
+            let k = find(&full, Kind::Grazer, 1);
+            let mut c = grown(&full.founders[k], k as u32, 12 * 7919, middle, 0.0, 1.0);
+            c.divide = divide;
+            c.dna = 48;
+            let v = stage(&full, &[c]);
+            shoot(&name, &full, &v, middle, short * 0.29 / c.radius, 3.0)?;
+        }
+    }
+
+    if ["world", "crowd", "near", "close"].iter().any(|n| n.contains(only)) {
+        let mut w = new(cells, Start::Full);
+        s.soak.steps(&mut w, warm, 1);
+        let n = s.soak.count(&mut w);
+        println!("{} cells alive after {warm} steps", n.alive);
+        let v = View::new(&s.soak.device, &s.pipes, &w);
+        let fit = (size[0] as f32 / w.size[0]).max(size[1] as f32 / w.size[1]);
+        // Look where it is most crowded, away from the edges.
+        let raw = s.read(w.cells.size(), |enc, buf| enc.copy_buffer_to_buffer(&w.cells, 0, buf, 0, w.cells.size()));
+        let all: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw);
+        let mut best = ([w.size[0] / 2.0, w.size[1] / 2.0], 0.0);
+        for c in all.iter().filter(|c| c.alive == 1).step_by(37) {
+            let near = |o: &&Cell| o.alive == 1 && (o.pos[0] - c.pos[0]).abs() < 14.0 && (o.pos[1] - c.pos[1]).abs() < 8.0;
+            let score: f32 = all.iter().filter(near).map(|o| o.radius * if o.org[2] > 0 { 1.0 } else { 0.3 }).sum();
+            if score > best.1 && c.pos[1] > 20.0 && c.pos[1] < w.size[1] - 20.0 {
+                best = (c.pos, score);
+            }
+        }
+        let time = w.age() as f32;
+        for (name, zoom) in [("world", fit), ("crowd", 7.0), ("near", 24.0), ("close", 75.0)] {
+            if name.contains(only) {
+                let scale = if zoom == fit { 1.0 } else { size[0] as f32 / 1920.0 };
+                shoot(name, &w, &v, if zoom == fit { [w.size[0] / 2.0, w.size[1] / 2.0] } else { best.0 }, zoom * scale, time)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Measures how long the card takes to draw a full world at each zoom, without its simulation.
+fn cost(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path) -> Result<(), String> {
+    s.soak.steps(&mut w, warm, 1);
+    let raw = s.read(w.cells.size(), |enc, buf| enc.copy_buffer_to_buffer(&w.cells, 0, buf, 0, w.cells.size()));
+    let mut all: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw);
+    // Every place is filled with a copy of a living cell, so the world is as full as it can get.
+    let alive: Vec<Cell> = all.iter().filter(|c| c.alive == 1).copied().collect();
+    let mut dice = Dice(7);
+    for c in all.iter_mut().filter(|c| c.alive == 0) {
+        *c = alive[(dice.roll() * alive.len() as f32) as usize % alive.len()];
+        c.pos = [dice.roll() * w.size[0], dice.roll() * w.size[1] * 0.7];
+        c.prev = c.pos;
+        c.seed = (dice.roll() * 1e9) as u32;
+    }
+    s.soak.queue.write_buffer(&w.cells, 0, bytemuck::cast_slice(&all));
+    let v = View::new(&s.soak.device, &s.pipes, &w);
+    let mut text = format!("{}, {} x {}, {} cells\n", s.soak.card, size[0], size[1], all.len());
+    let fit = (size[0] as f32 / w.size[0]).max(size[1] as f32 / w.size[1]);
+    let middle = [w.size[0] / 2.0, w.size[1] * 0.35];
+    let big = all.iter().filter(|c| c.org[2] > 0 && c.pos[1] > 20.0).max_by(|a, b| a.radius.total_cmp(&b.radius)).unwrap_or(&all[0]);
+    // Zooms around the points where the level of detail changes are the hardest ones.
+    for (name, center, zoom) in [
+        ("whole world", [w.size[0] / 2.0, w.size[1] / 2.0], fit),
+        ("dots turn into bodies", middle, 4.0),
+        ("only bodies", middle, 10.0),
+        ("parts appear", middle, 20.0),
+        ("only near cells", middle, 35.0),
+        ("close", middle, 90.0),
+        ("one cell fills the screen", big.pos, size[1] as f32 * 0.6 / big.radius),
+    ] {
+        drop(s.draw(&w, &v, center, zoom, 1.0, size));
+        s.soak.wait();
+        let (mut frames, clock) = (0, std::time::Instant::now());
+        while clock.elapsed().as_secs_f64() < 2.0 {
+            for i in 0..8 {
+                drop(s.draw(&w, &v, center, zoom, 1.0 + (frames + i) as f32 * 0.016, size));
+            }
+            s.soak.wait();
+            frames += 8;
+        }
+        text += &format!("{name}: {:.2} ms per picture\n", clock.elapsed().as_secs_f64() * 1000.0 / frames as f64);
+    }
+    print!("{text}");
+    std::fs::write(dir.join("cost.txt"), text).map_err(|e| e.to_string())
+}

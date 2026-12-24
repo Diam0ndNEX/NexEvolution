@@ -1,0 +1,14 @@
+[package]
+name = "nexevolution_speedtest"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+egui = { version = "0.38", features = ["default_fonts"] }
+egui-wgpu = { version = "0.38", default-features = false }
+egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "x11"] }
+pollster = "1"
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
+winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
+

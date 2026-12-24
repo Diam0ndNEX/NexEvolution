@@ -1,7 +1,7 @@
 //! Looking into one cell: how it is, what it is made of, and its chemistry.
 use super::*;
 use crate::lang::{german, tenths, thousands};
-use crate::species::{JOBS, ORGANELLES};
+use crate::species::{JOBS, LESSONS, ORGANELLES};
 use crate::ui::{bold, faint, icons, italic, jost, text, way, BONE, KINDS, LEFT, RIGHT, SOFT, TROUBLE};
 use crate::world::{Cell, PATCH_VOLUME, SALTS_IN_WATER};
 use egui::{pos2, vec2, Pos2, Rect};
@@ -89,6 +89,7 @@ impl App {
             0 => self.life(k, &close),
             1 => self.organelles(k, c, at, radius),
             3 => self.genes(k, &close),
+            4 => self.story(k, &close),
             _ => chemistry(k, &close),
         }
         k.ui.set_opacity(seen);
@@ -117,7 +118,7 @@ impl App {
         };
         k.words(pos2(102.0, 147.0), LEFT, doing, text(19.0), SOFT);
         let mut x = 102.0;
-        for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry"), tr("Genes")].into_iter().enumerate() {
+        for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry"), tr("Genes"), tr("Story")].into_iter().enumerate() {
             let on = self.menus.tab == n;
             let w = k.wide(t, jost(22.5));
             let a = k.press(("tab", n), Rect::from_min_size(pos2(x - 8.0, 170.0), vec2(w + 16.0, 44.0)));
@@ -136,6 +137,77 @@ impl App {
         if back.clicked() {
             self.go(Page::World);
         }
+        if there > 0.9 && self.menus.tab != 3 {
+            self.lesson(k, &close.cell, at, radius);
+        }
+    }
+
+    /// What has happened to it since the player looked at it.
+    fn story(&mut self, k: &mut Kit, close: &Closeup) {
+        let live = self.live.as_ref().unwrap();
+        let tale = &live.world.tale;
+        let Some(l) = tale.lives.iter().rev().find(|l| l.slot == close.slot && !l.over) else { return };
+        k.words(pos2(102.0, 256.0), LEFT, super::book::summary(l), text(19.0), SOFT);
+        super::book::tell_story(k, &live.world.tree, l, pos2(94.0, 300.0), k.size.y - 240.0);
+        let line = l.line as usize;
+        if k.quiet("its species", pos2(k.size.x - 48.0, 78.0), RIGHT, tr("Its species in the field book"), 20.0, BONE).clicked() {
+            self.open_species(line);
+        }
+    }
+
+    /// Every place of every organelle that this cell has, with its size on the screen.
+    fn spots(&self, c: &Cell, at: Pos2, radius: f32) -> Vec<Vec<(Pos2, f32)>> {
+        let on = |p: [f32; 2]| at + vec2(p[0], p[1]) * radius;
+        let mut spots: Vec<Vec<(Pos2, f32)>> = vec![Vec::new(); 24];
+        let parts = self.live.as_ref().map(|l| &l.parts[..]).unwrap_or_default();
+        for p in parts.iter().filter(|p| p.fade > 0.3) {
+            let o = ORGANELLE_OF.get(p.kind as usize).copied().unwrap_or(99);
+            if o < 24 {
+                spots[o].push((on(p.at), p.size * radius));
+            }
+            if o == 2 && p.seed >> 31 == 1 {
+                let m = way(p.angle + c.angle);
+                let d = [0.26 * m.x + 0.22 * m.y, 0.26 * m.y - 0.22 * m.x];
+                spots[3].push((on([p.at[0] + d[0] * p.size, p.at[1] + d[1] * p.size]), p.size * radius * 0.33));
+            }
+        }
+        for (o, a, r, size) in SPREAD.into_iter().chain([PUMPS]) {
+            spots[o].push((at + way(a + c.angle) * r * radius, size));
+        }
+        spots
+    }
+
+    /// Tells about the part under the mouse: its name, its job, and what is known about it in real cells.
+    fn lesson(&mut self, k: &mut Kit, c: &Cell, at: Pos2, radius: f32) {
+        let Some(m) = k.mouse().filter(|m| !k.solid.iter().any(|r| r.contains(*m))) else { return };
+        let away = (m - at).length() / radius;
+        if away > 1.3 {
+            return;
+        }
+        let spots = self.spots(c, at, radius);
+        // The smallest part under the mouse, since small ones lie on top of large ones.
+        let hit = (0..24)
+            .filter(|o| c.org[*o] > 0)
+            .flat_map(|o| spots[o].iter().map(move |s| (o, s.0, s.1)))
+            .filter(|(_, p, size)| p.distance(m) < size.max(9.0))
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let skin = if c.org[1] > 0 && away > 1.0 { 1 } else { 0 };
+        let Some((o, ring)) = hit.map(|h| (h.0, Some((h.1, h.2)))).or(((0.94..1.05).contains(&away)).then_some((skin, None))) else { return };
+        self.menus.organelle = o;
+        if let Some((p, size)) = ring {
+            k.ring(p, size + 5.0, 2.8, BONE);
+        }
+        let wide = 380.0;
+        let words = |t: &'static str, size: f32| egui::text::LayoutJob::simple(t.into(), text(size), BONE, wide);
+        let (job, more) = (k.ui.painter().layout_job(words(tr(JOBS[o]), 19.0)), k.ui.painter().layout_job(words(tr(LESSONS[o]), 17.0)));
+        let high = 52.0 + job.size().y + 10.0 + more.size().y + 18.0;
+        let x = if m.x + 30.0 + wide + 40.0 > k.size.x { m.x - 30.0 - wide - 40.0 } else { m.x + 30.0 };
+        let r = Rect::from_min_size(pos2(x, (m.y - 40.0).clamp(20.0, k.size.y - high - 20.0)), vec2(wide + 40.0, high));
+        k.ui.painter().rect_filled(r, 22.0, faint(INK, 0.95));
+        k.plain(r.min + vec2(20.0, 28.0), LEFT, tr(ORGANELLES[o]), jost(26.0), BONE);
+        let y = r.top() + 52.0;
+        k.ui.painter().galley(pos2(r.left() + 20.0, y), job.clone(), BONE);
+        k.ui.painter().galley_with_override_text_color(pos2(r.left() + 20.0, y + job.size().y + 10.0), more, SOFT);
     }
 
     fn life(&self, k: &mut Kit, close: &Closeup) {
@@ -216,24 +288,7 @@ impl App {
     }
 
     fn organelles(&mut self, k: &mut Kit, c: &Cell, at: Pos2, radius: f32) {
-        let parts = self.live.as_ref().map(|l| l.parts.clone()).unwrap_or_default();
-        let on = |p: [f32; 2]| at + vec2(p[0], p[1]) * radius;
-        // Every place of every organelle that this cell has.
-        let mut spots: Vec<Vec<(Pos2, f32)>> = vec![Vec::new(); 24];
-        for p in parts.iter().filter(|p| p.fade > 0.3) {
-            let o = ORGANELLE_OF.get(p.kind as usize).copied().unwrap_or(99);
-            if o < 24 {
-                spots[o].push((on(p.at), p.size * radius));
-            }
-            if o == 2 && p.seed >> 31 == 1 {
-                let m = way(p.angle + c.angle);
-                let d = [0.26 * m.x + 0.22 * m.y, 0.26 * m.y - 0.22 * m.x];
-                spots[3].push((on([p.at[0] + d[0] * p.size, p.at[1] + d[1] * p.size]), p.size * radius * 0.33));
-            }
-        }
-        for (o, a, r, size) in SPREAD.into_iter().chain([PUMPS]) {
-            spots[o].push((at + way(a + c.angle) * r * radius, size));
-        }
+        let spots = self.spots(c, at, radius);
         let made: Vec<usize> = (0..24).filter(|o| c.org[*o] > 0 && !spots[*o].is_empty()).collect();
         let turned = {
             let d = (c.angle - self.menus.labels.angle).rem_euclid(2.0 * PI);

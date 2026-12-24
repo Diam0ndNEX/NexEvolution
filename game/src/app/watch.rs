@@ -104,6 +104,10 @@ impl App {
         if k.act("tree", pos2(206.0, high - 168.0), icons::TREE, tr("Family tree"), false).clicked() {
             to = Some(Page::Tree);
         }
+        if k.act("book", pos2(418.0, high - 168.0), icons::BOOK, tr("Field book"), false).on_hover_text(tr("Every species, who eats whom, and the lives you followed")).clicked() {
+            to = Some(Page::Book);
+        }
+        self.marks(k);
         self.speeds(k);
         if k.act("menu", pos2(wide - 104.0, high - 168.0), icons::MENU, tr("Menu"), false).clicked() {
             self.open_menu();
@@ -419,6 +423,7 @@ impl App {
         k.solid.push(whole);
         k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.93));
         let tree = &live.world.tree;
+        let mut chosen = None;
         let age = live.world.age().max(1.0);
         // The largest ones, if there are too many, together with everyone they came from.
         let mut show: Vec<usize> = (0..tree.lines.len()).filter(|n| tree.lines[*n].notable()).collect();
@@ -459,7 +464,10 @@ impl App {
                     if !ui.is_rect_visible(area.expand2(vec2(0.0, if *above == usize::MAX { 0.0 } else { (row - above) as f32 * ROW }))) {
                         continue;
                     }
-                    let a = ui.interact(area, egui::Id::unique(("line", *n)), egui::Sense::hover());
+                    let a = ui.interact(area, egui::Id::unique(("line", *n)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if a.clicked() {
+                        chosen = Some(*n);
+                    }
                     let paint = ui.painter();
                     let color = KINDS[l.genes.kind as usize % 4];
                     let color = if l.alive() || a.hovered() { color } else { faint(color, 0.45) };
@@ -485,12 +493,18 @@ impl App {
                             ui.label(fill("Died out at {}", &[&clock(l.ended)]));
                         }
                         ui.label(fill("At most {} cells at once", &[&thousands(l.peak)]));
+                        if let Some(e) = live.world.tale.folks.get(*n).and_then(|f| f.end.as_ref()) {
+                            ui.set_max_width(380.0);
+                            ui.label(super::book::why(tree, *n, e));
+                        }
                     });
                 }
             });
         });
         if k.back(tr("Family tree")) {
             self.go(Page::World);
+        } else if let Some(n) = chosen {
+            self.open_species(n);
         }
     }
 }

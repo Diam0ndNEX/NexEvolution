@@ -1,12 +1,16 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
+mod book;
 pub mod cell;
+mod marks;
 mod menu;
 mod past;
+mod portrait;
 mod powers;
 mod stage;
 mod tour;
 mod watch;
 
+use crate::census::{self, Census, CensusPipelines};
 use crate::drops::{Drops, Sea, Shot, Strip};
 use crate::lang::{fill, set_german, tr};
 use crate::map::MapPlan;
@@ -61,6 +65,7 @@ enum Page {
     Past,
     Tree,
     Bank,
+    Book,
 }
 /// What is behind the words of a screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -92,6 +97,7 @@ struct Gfx {
     device: wgpu::Device,
     queue: wgpu::Queue,
     life: LifePipelines,
+    census: CensusPipelines,
     view: ViewPipelines,
     screen: Screen,
     egui: egui::Context,
@@ -118,6 +124,13 @@ struct Live {
     history_next: u32,
     selected: Option<(u32, u32)>,
     looked_at: Option<Closeup>,
+    census: Census,
+    /// The last answer of the census, and when it was asked for.
+    look: Option<census::Look>,
+    looked: Instant,
+    /// The chosen cell: whether an enemy is near it, since when, and whether it rests in a cyst.
+    fear: Option<f64>,
+    resting: Option<(u32, bool)>,
     /// Where the parts of that cell were in the last picture.
     parts: Vec<Part>,
     /// Where this world is saved. A speed test has no place.
@@ -269,6 +282,8 @@ struct Menus {
     alerts: watch::Alerts,
     /// Take a picture of the world with the next frame.
     photo: bool,
+    book: book::Book,
+    portrait: Option<portrait::Portrait>,
     /// Open the page of the next cell that answers a click.
     enter: bool,
 }
@@ -311,6 +326,7 @@ impl Gfx {
             drops,
             egui_render,
             life: LifePipelines::new(&device),
+            census: CensusPipelines::new(&device),
             screen: Screen::new(&device, &view, config.width, config.height),
             card: adapter.get_info().name,
             view,
@@ -481,6 +497,11 @@ impl App {
         self.live = Some(Live {
             strip: Strip::new(&g.device, &g.drops, &g.view, &world),
             strip_drawn: None,
+            census: Census::new(&g.device, &g.census, &world),
+            look: None,
+            looked: Instant::now(),
+            fear: None,
+            resting: None,
             world,
             view,
             first: None,
@@ -791,6 +812,17 @@ impl App {
             }
             live.now = Some(s);
         }
+        // The census takes about a second, or longer when the world hardly moves on.
+        if live.census.busy() || live.looked.elapsed().as_secs_f64() > 1.0 && (live.look.as_ref().is_none_or(|l| l.age != live.world.age() || l.wish != live.census.wish)) {
+            if !live.census.busy() {
+                live.looked = Instant::now();
+            }
+            live.census.step(&g.device, &g.queue, &g.census, &live.world);
+        }
+        if let Some(look) = live.census.finish() {
+            live.world.tale.measure(&live.world.tree, look.age, &look.all);
+            live.look = Some(look);
+        }
         if let Some((slot, seed)) = live.selected.filter(|s| s.0 != u32::MAX) {
             live.world.ask_cell(&g.device, &g.queue, slot, live.looked_at.as_ref().map_or([0.0; 2], |l| l.cell.pos));
             if let Some(close) = live.world.cell() {
@@ -818,9 +850,15 @@ impl App {
                         }
                         self.follow = false;
                         if self.page == Page::Cell {
-                            self.go(Page::World);
+                            // Its story has just ended, so it is told.
+                            let life = live.world.tale.lives.iter().rposition(|l| l.slot == slot);
+                            match life {
+                                Some(n) => self.open_story(n),
+                                None => self.go(Page::World),
+                            }
                         }
                     } else {
+                        marks::follow_life(live, &g.queue, &close);
                         live.looked_at = Some(close);
                         if std::mem::take(&mut self.menus.enter) && self.page == Page::World {
                             self.go(Page::Cell);
@@ -991,6 +1029,9 @@ impl App {
                 l.strip.draw(&g.queue, &mut enc, &g.drops, &g.view, &l.world);
             }
         }
+        if let Some(p) = &mut self.menus.portrait {
+            p.draw(g, &mut enc, time);
+        }
         let mut staged = false;
         if let (Some(s), true) = (&mut self.menus.stage, scene == Scene::Stage) {
             staged = s.draw(g, &mut enc, view, time);
@@ -1092,6 +1133,7 @@ impl App {
             Page::Past => self.past(k),
             Page::Tree => self.family_tree(k),
             Page::Bank => self.bank(k),
+            Page::Book => self.book(k),
         }
         self.wheel(k);
         self.notes(k);
@@ -1099,7 +1141,7 @@ impl App {
 
     /// One step back, as the Escape key does.
     fn back(&mut self) {
-        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.naming.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
+        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.book.name.take().is_some() || self.menus.naming.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
             return;
         }
         if std::mem::take(&mut self.menus.bare) {
@@ -1107,7 +1149,7 @@ impl App {
         }
         match self.page {
             Page::World => self.open_menu(),
-            Page::Cell | Page::Past | Page::Tree | Page::Bank => self.go(Page::World),
+            Page::Cell | Page::Past | Page::Tree | Page::Bank | Page::Book => self.go(Page::World),
             Page::Menu if self.live.is_some() => self.go(Page::World),
             Page::Menu | Page::Split => {}
             _ => self.go(Page::Menu),
@@ -1176,6 +1218,7 @@ impl ApplicationHandler for App {
                 _ if self.page.menu() => {}
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
+                PhysicalKey::Code(KeyCode::KeyB) => self.mark_here(),
                 PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
                 _ => {}

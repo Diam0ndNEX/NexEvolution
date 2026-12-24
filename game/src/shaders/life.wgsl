@@ -150,12 +150,20 @@ fn grid_count(@builtin(global_invocation_id) id: vec3u) {
   if (cells[id.x].alive == 0u) { return; }
   atomicAdd(&counts[grid_of(cells[id.x].pos)], 1u);
 }
+fn count_at(i: u32) -> u32 { return select(0u, atomicLoad(&counts[min(i, squares() - 1u)]), i < squares()); }
+fn eight_counts(i: u32) -> array<vec4u, 2> {
+  return array<vec4u, 2>(vec4u(count_at(i), count_at(i + 1u), count_at(i + 2u), count_at(i + 3u)), vec4u(count_at(i + 4u), count_at(i + 5u), count_at(i + 6u), count_at(i + 7u)));
+}
 @compute @workgroup_size(64)
 fn sum1(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= l1_len()) { return; }
   var t = 0u;
   let e = min((id.x + 1u) * 256u, squares());
-  for (var i = id.x * 256u; i < e; i++) { t += atomicLoad(&counts[i]); }
+  // Eight at a time: the card fetches them together instead of waiting for one after the other.
+  for (var i = id.x * 256u; i < e; i += 8u) {
+    let a = eight_counts(i);
+    t += dot(a[0], vec4u(1u)) + dot(a[1], vec4u(1u));
+  }
   starts[l1_base() + id.x] = t;
 }
 @compute @workgroup_size(64)
@@ -184,7 +192,10 @@ fn scan0(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= l1_len()) { return; }
   var t = starts[l1_base() + id.x];
   let e = min((id.x + 1u) * 256u, squares());
-  for (var i = id.x * 256u; i < e; i++) { starts[i] = t; t += atomicLoad(&counts[i]); }
+  for (var i = id.x * 256u; i < e; i += 8u) {
+    let a = eight_counts(i);
+    for (var k = 0u; k < 8u; k++) { if (i + k < e) { starts[i + k] = t; } t += a[k / 4u][k % 4u]; }
+  }
 }
 @compute @workgroup_size(256)
 fn scatter(@builtin(global_invocation_id) id: vec3u) {
@@ -937,10 +948,16 @@ fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
   if (far(g, mother) < SPLIT) { return mother; }
   var best = mother;
   var least = SPLIT;
-  for (var t = 0u; t < TABLE; t++) {
-    if (species[t].size > 0.0 && species[t].home == f32(mother)) {
-      let d = far(g, t);
-      if (d < least) { least = d; best = t; }
+  // Look at the parents of eight species at once, since the card waits for each look.
+  for (var t = 0u; t < TABLE; t += 8u) {
+    let near = vec4f(species[t].home, species[t + 1u].home, species[t + 2u].home, species[t + 3u].home) == vec4f(f32(mother));
+    let next = vec4f(species[t + 4u].home, species[t + 5u].home, species[t + 6u].home, species[t + 7u].home) == vec4f(f32(mother));
+    if (!any(near) && !any(next)) { continue; }
+    for (var k = t; k < t + 8u; k++) {
+      if (species[k].size > 0.0 && species[k].home == f32(mother)) {
+        let d = far(g, k);
+        if (d < least) { least = d; best = k; }
+      }
     }
   }
   if (best == mother) {

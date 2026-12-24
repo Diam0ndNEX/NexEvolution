@@ -154,6 +154,10 @@ fn count_at(i: u32) -> u32 { return select(0u, atomicLoad(&counts[min(i, squares
 fn eight_counts(i: u32) -> array<vec4u, 2> {
   return array<vec4u, 2>(vec4u(count_at(i), count_at(i + 1u), count_at(i + 2u), count_at(i + 3u)), vec4u(count_at(i + 4u), count_at(i + 5u), count_at(i + 6u), count_at(i + 7u)));
 }
+fn sum_at(i: u32) -> u32 { return select(0u, starts[l1_base() + min(i, l1_len() - 1u)], i < l1_len()); }
+fn eight_sums(i: u32) -> array<vec4u, 2> {
+  return array<vec4u, 2>(vec4u(sum_at(i), sum_at(i + 1u), sum_at(i + 2u), sum_at(i + 3u)), vec4u(sum_at(i + 4u), sum_at(i + 5u), sum_at(i + 6u), sum_at(i + 7u)));
+}
 @compute @workgroup_size(64)
 fn sum1(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= l1_len()) { return; }
@@ -171,7 +175,10 @@ fn sum2(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= l2_len()) { return; }
   var t = 0u;
   let e = min((id.x + 1u) * 256u, l1_len());
-  for (var i = id.x * 256u; i < e; i++) { t += starts[l1_base() + i]; }
+  for (var i = id.x * 256u; i < e; i += 8u) {
+    let a = eight_sums(i);
+    t += dot(a[0], vec4u(1u)) + dot(a[1], vec4u(1u));
+  }
   starts[l2_base() + id.x] = t;
 }
 @compute @workgroup_size(1)
@@ -185,7 +192,10 @@ fn scan1(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= l2_len()) { return; }
   var t = starts[l2_base() + id.x];
   let e = min((id.x + 1u) * 256u, l1_len());
-  for (var i = id.x * 256u; i < e; i++) { let v = starts[l1_base() + i]; starts[l1_base() + i] = t; t += v; }
+  for (var i = id.x * 256u; i < e; i += 8u) {
+    let a = eight_sums(i);
+    for (var k = 0u; k < 8u; k++) { if (i + k < e) { starts[l1_base() + i + k] = t; } t += a[k / 4u][k % 4u]; }
+  }
 }
 @compute @workgroup_size(64)
 fn scan0(@builtin(global_invocation_id) id: vec3u) {
@@ -455,22 +465,38 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   // Cells that the card works on side by side take their turn together, or nothing would be saved.
   if ((((id.x >> 6u) + P.tick) & 7u) == 0u) {
     let mood = 0.016 * clamp(c.atp / b - 0.4, -1.0, 1.0);
-    for (var n = first; n < first + LINKS; n++) {
-      let q = links[n];
-      let learned = unpack2x16snorm(q.y);
-      let dst = (q.x >> 8u) & 31u;
-      let v = s[q.x & 31u];
-      acc[dst] += (unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3) * v;
-      let trace = learned.y * 0.43 + 0.57 * v * s[dst];
-      links[n].y = pack2x16snorm(vec2f(clamp(learned.x * 0.992 + mood * trace, -1.0, 1.0), trace));
+    for (var n = 0u; n < LINKS; n += 4u) {
+      // Four at a time, and the short copy is made right here, so the card waits less often.
+      let four = array<vec2u, 4>(links[first + n], links[first + n + 1u], links[first + n + 2u], links[first + n + 3u]);
+      var brief: vec4u;
+      for (var k = 0u; k < 4u; k++) {
+        let q = four[k];
+        let learned = unpack2x16snorm(q.y);
+        let dst = (q.x >> 8u) & 31u;
+        let v = s[q.x & 31u];
+        acc[dst] += (unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3) * v;
+        let trace = learned.y * 0.43 + 0.57 * v * s[dst];
+        let now = pack2x16snorm(vec2f(clamp(learned.x * 0.992 + mood * trace, -1.0, 1.0), trace));
+        links[first + n + k].y = now;
+        brief[k] = short(q, unpack2x16snorm(now).x);
+      }
+      let at = (P.capacity * 2u + id.x) * (LINKS / 2u) + n / 2u;
+      links[at] = brief.xy; links[at + 1u] = brief.zw;
     }
-    shorten(id.x);
   } else {
     let at = (P.capacity * 2u + id.x) * (LINKS / 2u);
-    for (var n = at; n < at + LINKS / 2u; n++) {
-      let q = links[n];
-      acc[(q.x >> 8u) & 31u] += f32(bitcast<i32>(q.x) >> 16u) * (2.4 / 32767.0) * s[q.x & 31u];
-      acc[(q.y >> 8u) & 31u] += f32(bitcast<i32>(q.y) >> 16u) * (2.4 / 32767.0) * s[q.y & 31u];
+    for (var n = at; n < at + LINKS / 2u; n += 4u) {
+      // Eight links at a time, so the card waits less often.
+      let some_links = array<vec4u, 2>(vec4u(links[n], links[n + 1u]), vec4u(links[n + 2u], links[n + 3u]));
+      for (var h = 0u; h < 2u; h++) {
+        let q = some_links[h];
+        let to = (q >> vec4u(8u)) & vec4u(31u);
+        let much = vec4f(bitcast<vec4i>(q) >> vec4u(16u)) * (2.4 / 32767.0);
+        acc[to.x] += much.x * s[q.x & 31u];
+        acc[to.y] += much.y * s[q.y & 31u];
+        acc[to.z] += much.z * s[q.z & 31u];
+        acc[to.w] += much.w * s[q.w & 31u];
+      }
     }
   }
   for (var n = 0u; n < 16u; n++) { signals[base + n] = s[n]; }
@@ -1057,17 +1083,26 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   cells[id.x] = c;
   cells[slot] = d;
   for (var n = 0u; n < SIGNALS; n++) { signals[slot * SIGNALS + n] = signals[id.x * SIGNALS + n]; }
-  for (var n = 0u; n < LINKS; n++) { links[slot * LINKS + n] = vec2u(links[id.x * LINKS + n].x, 0u); }
+  // The daughter gets the links without what was learned, and their short copy.
+  let short_at = (P.capacity * 2u + slot) * (LINKS / 2u);
+  for (var n = 0u; n < LINKS; n += 8u) {
+    let from_n = id.x * LINKS + n;
+    let q = array<u32, 8>(links[from_n].x, links[from_n + 1u].x, links[from_n + 2u].x, links[from_n + 3u].x, links[from_n + 4u].x, links[from_n + 5u].x, links[from_n + 6u].x, links[from_n + 7u].x);
+    for (var k = 0u; k < 8u; k++) { links[slot * LINKS + n + k] = vec2u(q[k], 0u); }
+    for (var k = 0u; k < 8u; k += 2u) { links[short_at + (n + k) / 2u] = vec2u(short(vec2u(q[k], 0u), 0.0), short(vec2u(q[k + 1u], 0u), 0.0)); }
+  }
   if (roll() < P.mutation) {
     // The control network changes too: a link gets stronger or weaker, or connects something else.
-    let at = slot * LINKS + u32(roll() * f32(LINKS)) % LINKS;
+    let which = u32(roll() * f32(LINKS)) % LINKS;
+    let at = slot * LINKS + which;
     let old = links[at].x;
     var ends = old & 0xffffu;
     if (roll() < 0.25) { ends = u32(roll() * 32.0) % 32u | ((16u + u32(roll() * 16.0) % 16u) << 8u); }
     let strength = unpack2x16snorm(old).y + (roll() + roll() - 1.0) * 0.2;
-    links[at].x = ends | (pack2x16snorm(vec2f(0.0, strength)) & 0xffff0000u);
+    let changed = ends | (pack2x16snorm(vec2f(0.0, strength)) & 0xffff0000u);
+    links[at].x = changed;
+    links[short_at + which / 2u][which & 1u] = short(vec2u(changed, 0u), 0.0);
   }
-  shorten(slot);
   atomicAdd(&stats[S_BORN], 1u);
 }
 

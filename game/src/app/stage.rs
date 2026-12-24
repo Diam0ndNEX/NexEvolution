@@ -38,7 +38,9 @@ impl Stage {
         g.queue.write_buffer(&world.cells, 0, bytemuck::cast_slice(&all));
         world.give_genes(&g.queue, &[cell]);
         let size = vec2(g.config.width as f32, g.config.height as f32) / g.point();
-        Self { view: View::new(&g.device, &g.view, &world), world, cell, parts: Vec::new(), at: Self::home(size), radius: 360.0, split: None, last: 0.0 }
+        let view = View::new(&g.device, &g.view, &world);
+        view.alive.set(true);
+        Self { view, world, cell, parts: Vec::new(), at: Self::home(size), radius: 360.0, split: None, last: 0.0 }
     }
     fn home(size: egui::Vec2) -> Pos2 {
         pos2(size.x - 552.0, size.y / 2.0 + 20.0)

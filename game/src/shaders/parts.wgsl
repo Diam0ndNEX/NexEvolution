@@ -13,6 +13,39 @@ const K_GOLGI = 5u; const K_NUCLEUS = 6u; const K_LOOSE_DNA = 7u; const K_CHLORO
 const K_PEROX = 10u; const K_LYSO = 11u; const K_PUMP = 12u; const K_STARCH = 13u; const K_FAT = 14u;
 const K_CENTRO = 15u; const K_CHROMO = 16u; const K_VESICLE = 17u; const K_EYE = 18u;
 
+struct Camera {
+  center: vec2f, zoom: f32, alpha: f32, screen: vec2f, world: vec2f,
+  time: f32, capacity: u32, water_w: u32, water_h: u32, water_offset: u32,
+  selected: u32,
+  ease: f32,                       // how far each picture moves towards the newest state
+  passed: f32,                     // calm time since the last picture
+  focus: u32,                      // the cell whose parts the menus want to know
+  pad_a: u32, pad_b: u32, pad_c: u32,
+}
+// Where and how a cell is drawn. It glides after the real cell, so that shaking, sudden turns and the
+// leaps of fast-forward become smooth motion. The world itself knows nothing about it.
+struct Shown {
+  pos: vec2f, angle: f32, beat: f32,               // beat: where the strokes of its hairs and tails are
+  soft_a: vec4f, soft_b: vec4f,                    // the shape of its body, see Cell
+  radius: f32, thrust: f32, seed: u32, spin: f32,
+  speed: vec2f, spare: vec2f,
+}
+fn wave(soft: vec2u) -> vec4f { return vec4f(unpack2x16snorm(soft.x), unpack2x16snorm(soft.y)); }
+// Turns a place in a soft body into the same place in a round one.
+fn soften(p: vec2f, a: vec4f, b: vec4f) -> vec2f {
+  let r = length(p);
+  if (r < 0.001) { return p; }
+  let u = p / r;
+  let u2 = vec2f(u.x * u.x - u.y * u.y, 2.0 * u.x * u.y);
+  let u3 = vec2f(u2.x * u.x - u2.y * u.y, u2.x * u.y + u2.y * u.x);
+  let u4 = vec2f(u2.x * u2.x - u2.y * u2.y, 2.0 * u2.x * u2.y);
+  let u5 = vec2f(u4.x * u.x - u4.y * u.y, u4.x * u.y + u4.y * u.x);
+  let h = clamp(dot(a.xy, u2) + dot(a.zw, u3) + dot(b.xy, u4) + dot(b.zw, u5), -0.45, 0.45);
+  // The middle hardly moves.
+  let k = min(r, 1.0);
+  return p / (1.0 + h * k * k * (3.0 - 2.0 * k));
+}
+
 struct Part {
   at: vec2f,                       // in cell radii, front = +x
   size: f32, angle: f32,

@@ -1,6 +1,6 @@
 //! Runs a world without a window, to check that life lasts and that no matter is made or lost.
-use crate::world::{best_adapter, open_device, Balance, LifePipelines, Recipe, Stats, World};
 use crate::species::Dice;
+use crate::world::{best_adapter, open_device, Balance, LifePipelines, Recipe, Stats, World};
 use std::{io::Write, time::Instant};
 
 pub struct Soak {
@@ -34,6 +34,46 @@ impl Soak {
         self.wait();
         w.stats(&self.queue).expect("stats")
     }
+}
+
+/// Measures which parts of a step cost the card the most, in a world that has filled up.
+pub fn timing(recipe: Recipe, minutes: u32, out: Option<&std::path::Path>) -> Result<(), String> {
+    let s = Soak::new()?;
+    if !s.device.features().contains(wgpu::Features::TIMESTAMP_QUERY) {
+        return Err(format!("{} has no clock.", s.card));
+    }
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
+    s.steps(&mut w, minutes * 1800, 8);
+    let alive = s.count(&mut w).alive;
+    let mut sums = Vec::new();
+    const TIMES: usize = 200;
+    for _ in 0..TIMES {
+        w.timed_step(&s.device, &s.queue, &s.pipes, 8.0, &mut sums);
+    }
+    let mut text = format!("{}, {alive} cells, milliseconds for each long step\n", s.card);
+    for (name, t) in &sums {
+        text += &format!("{name:<12}{:.4}\n", t / TIMES as f64);
+    }
+    text += &format!("{:<12}{:.4}\n", "all", sums.iter().map(|t| t.1).sum::<f64>() / TIMES as f64);
+    print!("{text}");
+    out.map_or(Ok(()), |p| std::fs::write(p, &text).map_err(|e| e.to_string()))
+}
+
+/// Opens the newest moment of every saved world, without changing any, and says whether it works.
+pub fn check_saves(out: Option<&std::path::Path>) -> Result<(), String> {
+    let s = Soak::new()?;
+    let home = crate::save::home();
+    let mut text = format!("{}\n", home.display());
+    for saved in crate::save::worlds(&home) {
+        let Some(last) = saved.moments.last() else { continue };
+        let result = crate::save::read(&last.path).map_err(|e| e.to_string()).and_then(|(story, raw)| {
+            let mut w = World::restore(&s.device, &s.queue, &s.pipes, story.recipe, story.age, story.tick, story.tree, &raw).ok_or("its size does not fit")?;
+            Ok(format!("opens, {} cells, {} when it was saved", s.count(&mut w).alive, last.alive))
+        });
+        text += &format!("{} ({} moments): {}\n", last.path.display(), saved.moments.len(), result.unwrap_or_else(|e| format!("DOES NOT OPEN: {e}")));
+    }
+    print!("{text}");
+    out.map_or(Ok(()), |p| std::fs::write(p, &text).map_err(|e| e.to_string()))
 }
 
 /// Returns false if life died out or matter changed.
@@ -87,8 +127,8 @@ pub fn run(recipe: Recipe, minutes: f64, stride: u32, out: Option<&std::path::Pa
             return Ok(false);
         }
     }
-    let groups = |s: &Stats| s.kinds.map(|n| n > 0);
-    if groups(&last) != groups(&start) {
+    // New groups may well appear.
+    if start.kinds.iter().zip(last.kinds).any(|(before, now)| *before > 0 && now == 0) {
         say("A whole group of life died out.".into());
         return Ok(false);
     }

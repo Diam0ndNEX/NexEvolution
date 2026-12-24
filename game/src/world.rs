@@ -1,7 +1,7 @@
 //! The living world on the graphics card.
+use crate::map::MapPlan;
 use crate::species::{Genes, Start, LINKS, PARTS, TABLE};
 use crate::tree::{Line, Stray, Tree, NONE};
-use crate::map::MapPlan;
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::mpsc};
 
@@ -119,7 +119,13 @@ pub struct Cell {
     pub k: i32,
     pub generation: u32,
     pub parent: u32,
+    /// The shape of the soft body, see common.wgsl.
+    pub soft: [u32; 4],
+    pub grab: f32,
+    pub spare: f32,
 }
+/// Bytes at the end of a cell that the first saved worlds don't have.
+pub const NEWER_CELL: usize = 24;
 impl Cell {
     pub fn body(&self) -> i32 {
         self.org.iter().sum()
@@ -161,12 +167,7 @@ pub fn storage(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::
     }
 }
 pub fn uniform(vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding: 0,
-        visibility: vis,
-        ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
-        count: None,
-    }
+    wgpu::BindGroupLayoutEntry { binding: 0, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }
 }
 pub fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu::Buffer]) -> wgpu::BindGroup {
     let entries: Vec<_> = bufs.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() }).collect();
@@ -190,7 +191,9 @@ pub async fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu:
     if limits.max_storage_buffers_per_shader_stage < 14 {
         return Err(format!("{} cannot run this game.", adapter.get_info().name));
     }
-    adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() }).await.map_err(|e| e.to_string())
+    // Clocks on the card, for measuring.
+    let required_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+    adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, required_features, ..Default::default() }).await.map_err(|e| e.to_string())
 }
 
 pub struct LifePipelines {
@@ -209,10 +212,8 @@ impl LifePipelines {
         per_step.ty = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: None };
         let entries: Vec<_> = std::iter::once(per_step).chain((1..=14).map(|i| storage(i, false, cs))).collect();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("life"), entries: &entries });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("life"),
-            source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{}", include_str!("shaders/life.wgsl")).into()),
-        });
+        let module =
+            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("life"), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{}", include_str!("shaders/life.wgsl")).into()) });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let make = |entry: &'static str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -244,12 +245,7 @@ pub struct Readback {
 }
 impl Readback {
     pub fn new(device: &wgpu::Device, size: u64) -> Self {
-        let buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("readback"),
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let buf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("readback"), size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         Self { buf, rx: None, tag: 0 }
     }
     pub fn busy(&self) -> bool {
@@ -378,7 +374,7 @@ impl World {
         let st = wgpu::BufferUsages::STORAGE;
         let params_buf = buf("params", SLOT * BATCH as u64 * 2 * SLOTS as u64, wgpu::BufferUsages::UNIFORM);
         let cells = buf("cells", n * size_of::<Cell>() as u64, st);
-        let push = buf("contacts", n * 16, st);
+        let push = buf("contacts", n * 32, st);
         let counts = buf("grid counts", squares * 4, st);
         let starts = buf("grid starts", (squares + 1 + l1 + l2) * 4, st);
         let sorted = buf("sorted", n * 16, st);
@@ -509,6 +505,45 @@ impl World {
         }
     }
 
+    /// Runs one long step part by part, and adds how many milliseconds the card took for each.
+    pub fn timed_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, stride: f32, sums: &mut Vec<(&'static str, f64)>) {
+        self.params.stride = stride;
+        self.params.dt = stride / STEPS_PER_SECOND as f32;
+        (self.params.hop, self.params.leak) = (1, 0.125);
+        self.put(queue, 0);
+        // The second half looks at the other side of the water.
+        self.params.water_side ^= 1;
+        self.put(queue, 1);
+        self.params.tick += 1;
+        self.age += stride as f64 / STEPS_PER_SECOND;
+        self.params.time = (self.age % 100_000.0) as f32;
+        let work: Vec<_> = p.first.iter().map(|w| (0, w)).chain(p.second.iter().map(|w| (1, w))).collect();
+        let n = work.len() as u32 * 2;
+        let marks = device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: n });
+        let buf = |usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size: n as u64 * 8, usage, mapped_at_creation: false });
+        let (raw, back) = (buf(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC), buf(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST));
+        let mut enc = device.create_command_encoder(&Default::default());
+        for (i, (slot, one)) in work.iter().enumerate() {
+            let i = i as u32 * 2;
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: None,
+                timestamp_writes: Some(wgpu::ComputePassTimestampWrites { query_set: &marks, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }),
+            });
+            self.passes(&mut pass, *slot, std::slice::from_ref(*one));
+        }
+        enc.resolve_query_set(&marks, 0..n, &raw, 0);
+        enc.copy_buffer_to_buffer(&raw, 0, &back, 0, n as u64 * 8);
+        queue.submit([enc.finish()]);
+        back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let Ok(raw) = back.slice(..).get_mapped_range() else { return };
+        let times: Vec<u64> = bytemuck::pod_collect_to_vec(&raw[..]);
+        sums.resize(work.len(), ("", 0.0));
+        for ((sum, (_, one)), t) in sums.iter_mut().zip(&work).zip(times.chunks(2)) {
+            *sum = (one.0, sum.1 + t[1].wrapping_sub(t[0]) as f64 * queue.get_timestamp_period() as f64 / 1e6);
+        }
+    }
+
     /// Runs half a step. Two halves make one step, which spreads the work over frames.
     /// Returns true when a whole step is done.
     pub fn half_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines) -> bool {
@@ -621,11 +656,18 @@ impl World {
         if tree.lines.is_empty() {
             // Saved before cells had genes of their own: everyone gets those of their species.
             let cells = w.params.capacity as usize * size_of::<Cell>();
+            let count = w.params.capacity as usize;
             let genes = w.species.size() as usize;
-            if raw.len() + genes + 16 != whole {
+            if raw.len() + count * NEWER_CELL + genes + 16 != whole {
                 return None;
             }
-            older.extend_from_slice(raw);
+            // Bodies had no shape of their own yet.
+            let old = size_of::<Cell>() - NEWER_CELL;
+            for c in raw[..count * old].chunks_exact(old) {
+                older.extend_from_slice(c);
+                older.extend([0; NEWER_CELL]);
+            }
+            older.extend_from_slice(&raw[count * old..]);
             older.extend([0; 16]);
             let lines = &w.tree.lines;
             let mut table = vec![Genes::zeroed(); TABLE];
@@ -633,9 +675,9 @@ impl World {
                 *t = l.genes;
             }
             older.extend_from_slice(bytemuck::cast_slice(&table));
-            for c in raw[..cells].chunks_exact(size_of::<Cell>()) {
-                let c: Cell = bytemuck::pod_read_unaligned(c);
-                older.extend_from_slice(bytemuck::bytes_of(&lines.get(c.species as usize)?.genes));
+            let kinds: Vec<u32> = older[..cells].chunks_exact(size_of::<Cell>()).map(|c| bytemuck::pod_read_unaligned::<Cell>(c).species).collect();
+            for species in kinds {
+                older.extend_from_slice(bytemuck::bytes_of(&lines.get(species as usize)?.genes));
             }
         } else {
             w.tree = tree;

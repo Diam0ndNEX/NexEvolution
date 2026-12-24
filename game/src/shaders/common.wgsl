@@ -25,6 +25,10 @@ struct Cell {
   folded: i32, packed: i32, waste: i32, gut_c: i32,          // proteins on their way = 1 C + 1 N
   gut_n: i32, gut_p: i32, o2: i32, co2: i32,
   na: i32, k: i32, generation: u32, parent: u32,
+  // The shape of the soft body: waves with 2 to 5 crests around it, each as cosine and sine.
+  soft: array<u32, 4>,
+  grab: f32,                       // how well it holds on to rock or other cells, for crawling
+  spare: f32,
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle

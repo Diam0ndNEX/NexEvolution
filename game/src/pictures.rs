@@ -15,6 +15,10 @@ struct Studio {
 }
 impl Studio {
     fn draw(&self, world: &World, view: &View, center: [f32; 2], zoom: f32, time: f32, size: [u32; 2]) -> wgpu::Texture {
+        self.shot(world, view, center, zoom, time, 1.0, size)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn shot(&self, world: &World, view: &View, center: [f32; 2], zoom: f32, time: f32, alpha: f32, size: [u32; 2]) -> wgpu::Texture {
         let d = &self.soak.device;
         let target = d.create_texture(&wgpu::TextureDescriptor {
             label: Some("picture"),
@@ -27,7 +31,7 @@ impl Studio {
             view_formats: &[],
         });
         let screen = Screen::new(d, &self.pipes, size[0], size[1]);
-        let cam = Camera { center, zoom, alpha: 1.0, screen: size.map(|s| s as f32), time, selected: u32::MAX, focus: u32::MAX, ..bytemuck::Zeroable::zeroed() };
+        let cam = Camera { center, zoom, alpha, screen: size.map(|s| s as f32), time, selected: u32::MAX, focus: u32::MAX, ..bytemuck::Zeroable::zeroed() };
         let mut enc = d.create_command_encoder(&Default::default());
         view.draw(&self.soak.queue, &mut enc, &self.pipes, &screen, world, cam, false, &target.create_view(&Default::default()));
         self.soak.queue.submit([enc.finish()]);
@@ -97,6 +101,9 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
 
     if only == "cost" {
         return cost(&s, new(cells, Start::Full), warm, size, dir);
+    }
+    if only.starts_with("film") {
+        return film(&s, new(cells, Start::Full), warm, size, dir, only.trim_start_matches("film").parse().unwrap_or(1));
     }
     let full = new(2000, Start::Full);
     let early = new(2000, Start::Early);
@@ -186,6 +193,59 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
                 shoot(name, &w, &v, if zoom == fit { [w.size[0] / 2.0, w.size[1] / 2.0] } else { best.0 }, zoom * scale, time)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// Films five seconds at 60 pictures a second, at 1x or a faster speed, and measures how steadily cells move in it.
+fn film(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path, speed: u32) -> Result<(), String> {
+    s.soak.steps(&mut w, warm, 1);
+    let v = View::new(&s.soak.device, &s.pipes, &w);
+    v.beat.set(Some(1.0 / 60.0));
+    let cells = |w: &World| -> Vec<Cell> { bytemuck::pod_collect_to_vec(&s.read(w.cells.size(), |enc, buf| enc.copy_buffer_to_buffer(&w.cells, 0, buf, 0, w.cells.size()))) };
+    let all = cells(&w);
+    let alive: Vec<&Cell> = all.iter().filter(|c| c.alive == 1).collect();
+    let top = alive.iter().filter(|c| c.pos[1] < 4.0).count();
+    println!("{} cells, {top} of them right below the surface", alive.len());
+    // Look at a busy place below the surface.
+    let near = |a: &Cell| alive.iter().filter(|o| (o.pos[0] - a.pos[0]).abs() < 12.0 && (o.pos[1] - a.pos[1]).abs() < 8.0).map(|o| o.radius).sum::<f32>();
+    let center = alive.iter().step_by(7).filter(|c| c.pos[1] > 12.0).max_by(|a, b| near(a).total_cmp(&near(b))).map_or([w.size[0] / 2.0, 12.0], |c| c.pos);
+    let mut paths: Vec<Vec<[f32; 2]>> = Vec::new();
+    let mut real = Vec::new();
+    for frame in 0..300u32 {
+        if speed == 1 {
+            if frame % 2 == 0 {
+                w.steps(&s.soak.device, &s.soak.queue, &s.soak.pipes, 1, 1.0);
+            }
+        } else {
+            let due = |f: u32| f * speed / 2 / 8;
+            for _ in due(frame)..due(frame + 1) {
+                w.steps(&s.soak.device, &s.soak.queue, &s.soak.pipes, 1, 8.0);
+            }
+        }
+        // The first half of each step is drawn on the way.
+        let alpha = if speed == 1 { [0.5, 1.0][frame as usize % 2] } else { 1.0 };
+        let t = s.shot(&w, &v, center, size[0] as f32 / 45.0, w.age() as f32, alpha, size);
+        s.save(&t, &dir.join(format!("film-{frame:03}.png")))?;
+        let raw = s.read(v.shown.size(), |enc, buf| enc.copy_buffer_to_buffer(&v.shown, 0, buf, 0, v.shown.size()));
+        real.push(cells(&w).iter().map(|c| [0, 1].map(|i| c.prev[i] + (c.pos[i] - c.prev[i]) * alpha)).collect::<Vec<[f32; 2]>>());
+        paths.push(raw.chunks(80).map(|c| bytemuck::pod_read_unaligned(&c[..8])).collect());
+    }
+    // How much the speed changes from one picture to the next, compared to the speed itself.
+    for (name, paths) in [("cells", real), ("picture", paths)] {
+        let (mut change, mut speed) = (0.0f64, 0.0f64);
+        for t in paths.windows(3).skip(30) {
+            for i in 0..t[0].len() {
+                let go = |a: [f32; 2], b: [f32; 2]| [(b[0] - a[0]) as f64, (b[1] - a[1]) as f64];
+                let (a, b) = (go(t[0][i], t[1][i]), go(t[1][i], t[2][i]));
+                // Leaps are births and the seam.
+                if a[0].hypot(a[1]) < 5.0 && b[0].hypot(b[1]) < 5.0 {
+                    change += (b[0] - a[0]).hypot(b[1] - a[1]);
+                    speed += b[0].hypot(b[1]);
+                }
+            }
+        }
+        println!("jerkiness of the {name}: {:.2}", change / speed.max(1e-9));
     }
     Ok(())
 }

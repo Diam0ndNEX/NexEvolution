@@ -21,6 +21,8 @@ const VERSION: u32 = 2;
 const KEEP: usize = 12;
 /// The file with the name that the player gave a world.
 const NAME: &str = "name.txt";
+/// How much space the moments of one world may take, as long as three of them are left.
+const MOST_BYTES: u64 = 2_000_000_000;
 const CHUNK: usize = 4 << 20;
 
 /// The step it was taken at, then plants, grazers, hunters and simple cells.
@@ -171,8 +173,8 @@ pub fn worlds(home: &Path) -> Vec<Saved> {
 
 /// Which moment to give up when there are too many. The first and the last always stay, and
 /// recent moments stay closer together than old ones.
-fn least_useful(when: &[u64], now: u64) -> Option<usize> {
-    if when.len() <= KEEP {
+fn least_useful(when: &[u64], now: u64, keep: usize) -> Option<usize> {
+    if when.len() <= keep {
         return None;
     }
     let gap = |i: usize| when[i + 1].saturating_sub(when[i - 1]) as f64 / (now.saturating_sub(when[i]) as f64 + 1.0);
@@ -251,7 +253,9 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
     let path = folder.join(format!("{:06}.nex", last + 1));
     fs::rename(&half, &path)?;
     let mut all = moments(folder);
-    while let Some(n) = least_useful(&all.iter().map(|m| m.when).collect::<Vec<_>>(), now()) {
+    // Large worlds keep fewer moments, so that they don't fill the disk.
+    let room = |all: &[Moment]| if all.iter().map(|m| m.bytes).sum::<u64>() > MOST_BYTES { 3.max(all.len() - 1) } else { KEEP };
+    while let Some(n) = least_useful(&all.iter().map(|m| m.when).collect::<Vec<_>>(), now(), room(&all).min(KEEP)) {
         fs::remove_file(&all[n].path)?;
         let _ = fs::remove_file(picture_of(&all[n].path));
         all.remove(n);
@@ -363,7 +367,7 @@ mod tests {
         let mut when = Vec::new();
         for n in 0..300u64 {
             when.push(n * 120);
-            if let Some(gone) = least_useful(&when, n * 120) {
+            if let Some(gone) = least_useful(&when, n * 120, KEEP) {
                 when.remove(gone);
             }
         }

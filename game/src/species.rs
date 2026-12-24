@@ -74,7 +74,7 @@ pub const LINKS: usize = 128;
 /// How many species can live at the same time.
 pub const TABLE: usize = 512;
 /// How far genes may drift before a cell counts as another species. The same number is in life.wgsl.
-pub const SPLIT: f32 = 0.22;
+pub const SPLIT: f32 = 0.35;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {

@@ -38,6 +38,8 @@ pub struct Options {
     bench: Option<f64>,
     /// Look for a stable food chain for this many minutes of real time.
     tune: Option<f64>,
+    timing: Option<u32>,
+    check_saves: bool,
     /// Save pictures of cells and a world into this folder, without a window.
     pictures: Option<std::path::PathBuf>,
     /// Only the pictures whose name contains this.
@@ -56,7 +58,7 @@ impl Options {
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, out: None, bench: None, tune: None, pictures: None, only: String::new(), tour: None, size: [1920, 1200], warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, size: [1920, 1200], warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -86,6 +88,8 @@ fn options() -> Options {
             "--cells" => o.cells = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.cells).clamp(1000, 200_000),
             "--seed" => o.seed = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.seed),
             "--soak" => o.soak = it.next().and_then(|v| v.parse().ok()),
+            "--timing" => o.timing = it.next().and_then(|v| v.parse().ok()),
+            "--check-saves" => o.check_saves = true,
             "--tune" => o.tune = it.next().and_then(|v| v.parse().ok()),
             "--pictures" => o.pictures = it.next().map(Into::into),
             "--tour" => {
@@ -126,6 +130,18 @@ fn main() {
                 report_error(&e);
                 std::process::exit(2);
             }
+        }
+        return;
+    }
+    let checked = match (o.timing, o.check_saves) {
+        (Some(minutes), _) => Some(soak::timing(o.recipe(), minutes, o.out.as_deref())),
+        (_, true) => Some(soak::check_saves(o.out.as_deref())),
+        _ => None,
+    };
+    if let Some(done) = checked {
+        if let Err(e) = done {
+            report_error(&e);
+            std::process::exit(2);
         }
         return;
     }

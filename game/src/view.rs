@@ -1,6 +1,8 @@
 //! Drawing the world, and the glow around everything bright.
 use crate::world::{bind, storage, uniform, Readback, World, COMMON};
 use bytemuck::{Pod, Zeroable};
+use std::cell::Cell;
+use std::time::Instant;
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const GLOW_LEVELS: usize = 6;
@@ -8,6 +10,7 @@ const PARTS: &str = include_str!("shaders/parts.wgsl");
 /// These match parts.wgsl.
 const MAX_NEAR: u64 = 2048;
 const PART_BYTES: u64 = 96 * 32;
+const SHOWN_BYTES: u64 = 80;
 const TILE_BYTES: u64 = 12 * 12 * 16;
 
 /// One part of a cell as it was last drawn, as laid out in parts.wgsl.
@@ -38,9 +41,23 @@ pub struct Camera {
     pub water_h: u32,
     pub water_offset: u32,
     pub selected: u32,
+    /// Filled in by `View::draw`.
+    pub ease: f32,
+    pub passed: f32,
     /// The cell whose parts the menus want to know, or `u32::MAX`.
     pub focus: u32,
-    pub pad: u32,
+    pub pad: [u32; 3],
+}
+
+/// How pictures follow the world.
+#[derive(Clone, Copy)]
+struct Pace {
+    drawn: Instant,
+    age: f64,
+    /// How much faster than real time the world runs.
+    rate: f64,
+    /// Time for everything that sways and beats. It never runs wildly, also when the world does.
+    calm: f64,
 }
 
 pub struct ViewPipelines {
@@ -48,7 +65,7 @@ pub struct ViewPipelines {
     draw_layout: wgpu::BindGroupLayout,
     post_layout: wgpu::BindGroupLayout,
     lock_layout: wgpu::BindGroupLayout,
-    lock: wgpu::ComputePipeline,
+    lock: [wgpu::ComputePipeline; 2],
     cull: [wgpu::ComputePipeline; 3],
     water: wgpu::RenderPipeline,
     far: wgpu::RenderPipeline,
@@ -66,26 +83,17 @@ impl ViewPipelines {
         let cs = wgpu::ShaderStages::COMPUTE;
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let layout = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
-        let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs), storage(4, false, cs), storage(5, false, cs)]);
-        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=7).map(|i| storage(i, true, vf))).collect::<Vec<_>>());
+        let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs), storage(4, false, cs), storage(5, false, cs), storage(6, false, cs)]);
+        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=8).map(|i| storage(i, true, vf))).collect::<Vec<_>>());
         let tex = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
             count: None,
         };
         let post_layout = layout(&[
             tex(0),
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
+            wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             tex(2),
         ]);
         let module = |label, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
@@ -102,14 +110,17 @@ impl ViewPipelines {
                 cache: None,
             })
         };
-        let lock_layout = layout(&[storage(0, false, cs), storage(1, true, cs)]);
-        let lock = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("lock"),
-            layout: Some(&pl(&lock_layout)),
-            module: &module("lock", format!("{COMMON}\n{}", include_str!("shaders/lock.wgsl"))),
-            entry_point: Some("lock"),
-            compilation_options: Default::default(),
-            cache: None,
+        let lock_layout = layout(&[storage(0, false, cs), storage(1, true, cs), storage(2, true, cs)]);
+        let lock_m = module("lock", format!("{COMMON}\n{PARTS}\n{}", include_str!("shaders/lock.wgsl")));
+        let lock = ["lock", "settle"].map(|entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pl(&lock_layout)),
+                module: &lock_m,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
         });
         let render = |m: &wgpu::ShaderModule, l: &wgpu::PipelineLayout, vs: &str, fs: &str, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -144,11 +155,7 @@ impl ViewPipelines {
             down: render(&post_m, &post_pl, "vs", "down", HDR, None),
             up: render(&post_m, &post_pl, "vs", "up", HDR, Some(wgpu::BlendState { color: add, alpha: add })),
             finish: render(&post_m, &post_pl, "vs", "finish", format, None),
-            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            }),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             lock_layout,
             lock,
             cull_layout,
@@ -212,6 +219,13 @@ pub struct View {
     parts: wgpu::Buffer,
     focus: Readback,
     lock: wgpu::BindGroup,
+    pace: Cell<Option<Pace>>,
+    /// For films: seconds between pictures, instead of the real clock.
+    pub beat: Cell<Option<f64>>,
+    /// For scenes whose world stands still while its cell lives on, like the menu.
+    pub alive: Cell<bool>,
+    /// Where each cell is drawn, see parts.wgsl.
+    pub shown: wgpu::Buffer,
     cull: wgpu::BindGroup,
     draw: wgpu::BindGroup,
 }
@@ -223,15 +237,20 @@ impl View {
         let list = buf(w.capacity() as u64 * 4 * 3, wgpu::BufferUsages::STORAGE);
         let parts = buf((MAX_NEAR + 1) * PART_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let tiles = buf(MAX_NEAR * TILE_BYTES, wgpu::BufferUsages::STORAGE);
+        let shown = buf(w.capacity() as u64 * SHOWN_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let args = buf(64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
             focus: Readback::new(device, PART_BYTES),
-            lock: bind(device, &p.lock_layout, &[&camera, &w.cells]),
-            cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles]),
-            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species, &w.ground, &parts, &tiles]),
+            lock: bind(device, &p.lock_layout, &[&camera, &w.cells, &shown]),
+            cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles, &shown]),
+            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species, &w.ground, &parts, &tiles, &shown]),
             camera,
             args,
             parts,
+            pace: Cell::new(None),
+            beat: Cell::new(None),
+            alive: Cell::new(false),
+            shown,
         }
     }
     /// Where the parts of each near cell are, as laid out for the last picture.
@@ -263,12 +282,29 @@ impl View {
         cam.capacity = w.capacity();
         [cam.water_w, cam.water_h] = w.water_size();
         cam.water_offset = w.water_offset();
+        let (now, age) = (Instant::now(), w.age());
+        let mut pace = self.pace.get().unwrap_or(Pace { drawn: now, age, rate: 1.0, calm: cam.time as f64 });
+        let dt = self.beat.get().unwrap_or((now - pace.drawn).as_secs_f64());
+        if dt > 0.0 {
+            pace.rate += ((age - pace.age) / dt - pace.rate) * (1.0 - (-3.0 * dt).exp());
+        }
+        if self.alive.get() {
+            pace.rate = 1.0;
+        }
+        let passed = dt.min(0.1) * pace.rate.clamp(0.0, 1.5);
+        // Starts over once an hour, since small numbers keep motion exact.
+        pace.calm = (pace.calm + passed) % 3600.0;
+        // The faster the world runs, the longer the glide.
+        let glide = 0.07 * pace.rate.clamp(1.0, 16.0).powf(0.45);
+        (cam.time, cam.passed, cam.ease) = (pace.calm as f32, passed as f32, (1.0 - (-dt / glide).exp()) as f32);
+        (pace.drawn, pace.age) = (now, age);
+        self.pace.set(Some(pace));
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&cam));
         {
             let mut pass = enc.begin_compute_pass(&Default::default());
             if lock {
                 pass.set_bind_group(0, &self.lock, &[]);
-                pass.set_pipeline(&p.lock);
+                pass.set_pipeline(&p.lock[0]);
                 pass.dispatch_workgroups(1, 1, 1);
             }
             pass.set_bind_group(0, &self.cull, &[]);
@@ -278,6 +314,11 @@ impl View {
             pass.dispatch_workgroups(w.capacity().div_ceil(64), 1, 1);
             pass.set_pipeline(&p.cull[2]);
             pass.dispatch_workgroups(MAX_NEAR as u32 / 8, 1, 1);
+            if lock {
+                pass.set_bind_group(0, &self.lock, &[]);
+                pass.set_pipeline(&p.lock[1]);
+                pass.dispatch_workgroups(1, 1, 1);
+            }
         }
         let full = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, keep: bool, work: &mut dyn FnMut(&mut wgpu::RenderPass)| {
             let load = if keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) };

@@ -33,6 +33,16 @@ fn body(c: ptr<function, Cell>) -> i32 {
   for (var k = 0u; k < PARTS; k++) { b += (*c).org[k]; }
   return b;
 }
+// Parts by number. Going through all of them keeps the cell in registers, which is quicker for the card
+// than an array that it has to look up.
+fn part_of(c: ptr<function, Cell>, part: u32) -> i32 {
+  var n = 0;
+  for (var k = 0u; k < PARTS; k++) { n = select(n, (*c).org[k], k == part); }
+  return n;
+}
+fn add_part(c: ptr<function, Cell>, part: u32, n: i32) {
+  for (var k = 0u; k < PARTS; k++) { (*c).org[k] += select(0, n, k == part); }
+}
 fn radius_of(b: i32) -> f32 { return clamp(0.045 * sqrt(f32(max(b, 1))), 0.25, 1.59); }
 
 fn patches() -> u32 { return P.water_w * P.water_h; }
@@ -700,13 +710,14 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     if (go > 0) {
       var best = 0u;
       var most = -1.0;
+      let luck = roll();
       for (var k = 0u; k < PARTS; k++) {
         let want = sp.want[k / 4u][k % 4u];
-        let d = want - f32(c.org[k]) / bf + roll() * 0.004;
+        let d = want - f32(c.org[k]) / bf + fract(luck + f32(k) * 0.618034) * 0.004;
         // New ribosomes come from the nucleolus.
         if (want > 0.0 && d > most && (k != RIBOSOMES || c.org[NUCLEOLUS] > 0 || sp.want[0].w == 0.0)) { most = d; best = k; }
       }
-      c.org[best] += go; c.packed -= go; c.lipid -= go * 2; spent += f32(go) * 0.4;
+      add_part(&c, best, go); c.packed -= go; c.lipid -= go * 2; spent += f32(go) * 0.4;
     }
     // Before dividing, the whole DNA is copied.
     if (bf > 0.8 * sp.size && c.dna < 2 * GENOME) {
@@ -721,9 +732,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   // Parts wear out. Proteasomes and lysosomes recycle them.
   let old = u32(roll() * f32(PARTS)) % PARTS;
-  if (c.org[old] > 3) {
-    let w = min(whole(dt * 0.0008 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison)), c.org[old] - 3);
-    c.org[old] -= w; c.waste += w; c.lipid += w * 2;
+  let worn = part_of(&c, old);
+  if (worn > 3) {
+    let w = min(whole(dt * 0.0008 * f32(PARTS) * f32(worn) * pace * (1.0 + 20.0 * poison)), worn - 3);
+    add_part(&c, old, -w); c.waste += w; c.lipid += w * 2;
   }
   let out_waste = some(c.waste, whole(dt * f32(c.waste) * (0.02 + 12.0 * f32(c.org[PROTEASOMES]) / bf)));
   c.waste -= out_waste;
@@ -765,7 +777,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     var size = 0;
     for (var k = 0u; k < PARTS; k++) { if (c.org[k] > size) { size = c.org[k]; most = k; } }
     let n = clamp(whole(dt * bf * 0.006 * pace * pace), 0, size - 1);
-    c.org[most] -= n; c.lipid += n * 2; c.amino += n;
+    add_part(&c, most, -n); c.lipid += n * 2; c.amino += n;
   } else if (c.atp > 0.25 * atp_max) {
     c.health = min(c.health + dt * 0.02, 1.0);
   }

@@ -471,11 +471,12 @@ fn release_slot(i: u32) {
 @compute @workgroup_size(64)
 fn swallow(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
-  var c = cells[id.x];
-  if (c.alive == 0u) { return; }
+  // Most cells have nothing to do here, so look before fetching all of a cell.
+  if (cells[id.x].alive == 0u) { return; }
   let eater = bitcast<u32>(push[id.x * 2u].w);
-  dice = pcg(c.seed ^ (P.tick * 83492791u));
   if (eater == 0u) { return; }
+  var c = cells[id.x];
+  dice = pcg(c.seed ^ (P.tick * 83492791u));
   // Scattered prey is hard to catch: below a certain density animals hardly feed (a type III response).
   let hunted = species[TABLE + eater - 1u].kind == 2u;
   let crowd = max(look(spot(c.pos), select(SCENT_PLANT, SCENT_GRAZER, hunted)) - 0.25 * f32(body(&c)), 3.0) / P.prey_smell;
@@ -959,8 +960,8 @@ fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
 @compute @workgroup_size(64)
 fn divide(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
+  if (cells[id.x].alive == 0u || cells[id.x].divide < 1.0) { return; }
   var c = cells[id.x];
-  if (c.alive == 0u || c.divide < 1.0) { return; }
   let left = atomicSub(&free[0], 1);
   if (left <= 0) { atomicAdd(&free[0], 1); return; }
   let slot = u32(atomicLoad(&free[u32(left)]));
@@ -1036,8 +1037,8 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(64)
 fn die(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
+  if (cells[id.x].alive == 0u || cells[id.x].health > 0.0) { return; }
   var c = cells[id.x];
-  if (c.alive == 0u || c.health > 0.0) { return; }
   let at = spot(c.pos);
   give(at, DEBRIS_C, carbon(&c));
   give(at, DEBRIS_N, nitrogen(&c));

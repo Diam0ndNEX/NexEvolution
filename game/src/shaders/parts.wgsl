@@ -30,6 +30,9 @@ struct Shown {
   radius: f32, thrust: f32, seed: u32, spin: f32,
   speed: vec2f, spare: vec2f,
 }
+// One patch of the drawn water: how clear of sugar and of dead matter it looks, from 1 down to 0.
+// Exactly 0 means that it is not filled yet. See sea.wgsl.
+struct Sea { half: vec2f, shown: vec2f }
 fn wave(soft: vec2u) -> vec4f { return vec4f(unpack2x16snorm(soft.x), unpack2x16snorm(soft.y)); }
 // Turns a place in a soft body into the same place in a round one.
 fn soften(p: vec2f, a: vec4f, b: vec4f) -> vec2f {

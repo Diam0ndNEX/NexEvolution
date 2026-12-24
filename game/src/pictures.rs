@@ -212,6 +212,7 @@ fn film(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path, speed: 
     let center = alive.iter().step_by(7).filter(|c| c.pos[1] > 12.0).max_by(|a, b| near(a).total_cmp(&near(b))).map_or([w.size[0] / 2.0, 12.0], |c| c.pos);
     let mut paths: Vec<Vec<[f32; 2]>> = Vec::new();
     let mut real = Vec::new();
+    let mut seas: Vec<[Vec<f32>; 2]> = Vec::new();
     for frame in 0..300u32 {
         if speed == 1 {
             if frame % 2 == 0 {
@@ -229,7 +230,26 @@ fn film(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path, speed: 
         s.save(&t, &dir.join(format!("film-{frame:03}.png")))?;
         let raw = s.read(v.shown.size(), |enc, buf| enc.copy_buffer_to_buffer(&v.shown, 0, buf, 0, v.shown.size()));
         real.push(cells(&w).iter().map(|c| [0, 1].map(|i| c.prev[i] + (c.pos[i] - c.prev[i]) * alpha)).collect::<Vec<[f32; 2]>>());
+        // How much dead matter (DEBRIS_C) shows in the water, as it is and as it is drawn.
+        let raw_sea = s.read(v.sea.size(), |enc, buf| enc.copy_buffer_to_buffer(&v.sea, 0, buf, 0, v.sea.size()));
+        let raw_water = s.read(w.water.size(), |enc, buf| enc.copy_buffer_to_buffer(&w.water, 0, buf, 0, w.water.size()));
+        let water: Vec<i32> = bytemuck::pod_collect_to_vec(&raw_water);
+        let channels = water.len() / 2 / (raw_sea.len() / 16);
+        let first = w.water_offset() as usize;
+        let drawn: Vec<f32> = raw_sea.chunks(16).map(|c| 1.0 - bytemuck::pod_read_unaligned::<f32>(&c[12..])).collect();
+        seas.push([(0..drawn.len()).map(|i| water[(first + i) * channels + 4].max(0) as f32).map(|n| n / (n + 60.0)).collect(), drawn]);
         paths.push(raw.chunks(80).map(|c| bytemuck::pod_read_unaligned(&c[..8])).collect());
+    }
+    for (k, name) in ["water", "picture of the water"].into_iter().enumerate() {
+        let (mut most, mut sum) = (0.0f64, 0.0);
+        for f in 31..seas.len() {
+            for i in 0..seas[f][k].len() {
+                let d = (seas[f][k][i] - seas[f - 1][k][i]).abs() as f64;
+                most = most.max(d);
+                sum += d;
+            }
+        }
+        println!("flicker of the {name}: {:.5} on average, {most:.3} at most", sum / ((seas.len() - 31) * seas[0][k].len()) as f64);
     }
     // How much the speed changes from one picture to the next, compared to the speed itself.
     for (name, paths) in [("cells", real), ("picture", paths)] {

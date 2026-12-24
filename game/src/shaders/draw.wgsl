@@ -1,7 +1,7 @@
 @group(0) @binding(0) var<uniform> C: Camera;
 @group(0) @binding(1) var<storage, read> cells: array<Cell>;
 @group(0) @binding(2) var<storage, read> list: array<u32>;
-@group(0) @binding(3) var<storage, read> water: array<i32>;
+@group(0) @binding(3) var<storage, read> sea: array<Sea>;
 @group(0) @binding(4) var<storage, read> species: array<Species>;
 @group(0) @binding(5) var<storage, read> ground: array<u32>;
 @group(0) @binding(6) var<storage, read> parts: array<Part>;
@@ -42,9 +42,9 @@ fn ground_at(x: i32, y: i32) -> vec4f {
   let g = ground[patch_id(x, y)];
   return vec4f(rock_of(g), max(shade_of(g), rock_of(g) * 0.35), vent_of(g), f32(area_of(g) == AREA_BRINE));
 }
-fn patch_at(x: i32, y: i32) -> vec3f {
-  let a = (C.water_offset + patch_id(x, y)) * CHANNELS;
-  return vec3f(f32(water[a + SUGAR]), f32(water[a + DEBRIS_C]), f32(water[a + OXYGEN]));
+// How much sugar and dead matter show in a patch, from 0 to 1.
+fn patch_at(x: i32, y: i32) -> vec2f {
+  return 1.0 - sea[patch_id(x, y)].shown;
 }
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
   let uv = in.p / C.world;
@@ -60,8 +60,8 @@ fn patch_at(x: i32, y: i32) -> vec3f {
   let slant = uv.x * 6.2831853 * 5.0 + uv.y * 3.5;
   let rays = pow(0.5 + 0.5 * sin(slant + C.time * 0.12), 6.0) + 0.6 * pow(0.5 + 0.5 * sin(slant * 2.0 - C.time * 0.09), 8.0);
   c += vec3f(0.006, 0.02, 0.024) * rays * sun * sun;
-  c += vec3f(0.02, 0.015, 0.003) * w.y / (w.y + 60.0);
-  c += vec3f(0.0, 0.014, 0.012) * w.x / (w.x + 60.0);
+  c += vec3f(0.02, 0.015, 0.003) * w.y;
+  c += vec3f(0.0, 0.014, 0.012) * w.x;
   let e = mix(mix(ground_at(i.x, i.y), ground_at(i.x + 1, i.y), t.x), mix(ground_at(i.x, i.y + 1), ground_at(i.x + 1, i.y + 1), t.x), t.y);
   c *= 0.25 + 0.75 * e.y;
   // Hot vents shimmer, and brine lies like a second, heavier sea.
@@ -76,7 +76,8 @@ fn patch_at(x: i32, y: i32) -> vec3f {
     let id = vec2u(vec2i(floor(g)) + 4096);
     let h = pcg(id.x * 7919u + id.y);
     let d = length(fract(g) - 0.5 - (vec2f(rnd(h), rnd(h + 1u)) - 0.5) * 0.6);
-    let there = step(rnd(h + 2u), w.y / (w.y + 90.0));
+    let dirt = w.y / (1.5 - 0.5 * w.y) - rnd(h + 2u);
+    let there = smoothstep(0.0, 0.06, dirt);
     c += vec3f(0.14, 0.1, 0.045) * near * there * (1.0 - smoothstep(0.03, 0.09, d));
   }
   if (e.x > 0.45) {

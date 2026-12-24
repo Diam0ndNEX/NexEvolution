@@ -66,6 +66,8 @@ pub struct ViewPipelines {
     draw_layout: wgpu::BindGroupLayout,
     post_layout: wgpu::BindGroupLayout,
     lock_layout: wgpu::BindGroupLayout,
+    sea_layout: wgpu::BindGroupLayout,
+    sea: wgpu::ComputePipeline,
     lock: [wgpu::ComputePipeline; 2],
     cull: [wgpu::ComputePipeline; 3],
     water: wgpu::RenderPipeline,
@@ -123,6 +125,15 @@ impl ViewPipelines {
                 cache: None,
             })
         });
+        let sea_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs)]);
+        let sea = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("flow"),
+            layout: Some(&pl(&sea_layout)),
+            module: &module("sea", format!("{COMMON}\n{PARTS}\n{}", include_str!("shaders/sea.wgsl"))),
+            entry_point: Some("flow"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
         let render = |m: &wgpu::ShaderModule, l: &wgpu::PipelineLayout, vs: &str, fs: &str, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs),
@@ -158,6 +169,8 @@ impl ViewPipelines {
             finish: render(&post_m, &post_pl, "vs", "finish", format, None),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             lock_layout,
+            sea_layout,
+            sea,
             lock,
             cull_layout,
             draw_layout,
@@ -227,6 +240,9 @@ pub struct View {
     pub alive: Cell<bool>,
     /// Where each cell is drawn, see parts.wgsl.
     pub shown: wgpu::Buffer,
+    /// The water as it is drawn, see sea.wgsl.
+    pub sea: wgpu::Buffer,
+    flow: wgpu::BindGroup,
     meter: Option<Meter>,
     cull: wgpu::BindGroup,
     draw: wgpu::BindGroup,
@@ -240,12 +256,16 @@ impl View {
         let parts = buf((MAX_NEAR + 1) * PART_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let tiles = buf(MAX_NEAR * TILE_BYTES, wgpu::BufferUsages::STORAGE);
         let shown = buf(w.capacity() as u64 * SHOWN_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let [sea_w, sea_h] = w.water_size();
+        let sea = buf(sea_w as u64 * sea_h as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let args = buf(64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
             focus: Readback::new(device, PART_BYTES),
             lock: bind(device, &p.lock_layout, &[&camera, &w.cells, &shown]),
             cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles, &shown]),
-            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species, &w.ground, &parts, &tiles, &shown]),
+            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &sea, &w.species, &w.ground, &parts, &tiles, &shown]),
+            flow: bind(device, &p.sea_layout, &[&camera, &w.water, &sea]),
+            sea,
             camera,
             args,
             parts,
@@ -310,6 +330,9 @@ impl View {
                 pass.set_pipeline(&p.lock[0]);
                 pass.dispatch_workgroups(1, 1, 1);
             }
+            pass.set_bind_group(0, &self.flow, &[]);
+            pass.set_pipeline(&p.sea);
+            pass.dispatch_workgroups(cam.water_w.div_ceil(64), cam.water_h, 1);
             pass.set_bind_group(0, &self.cull, &[]);
             pass.set_pipeline(&p.cull[0]);
             pass.dispatch_workgroups(1, 1, 1);

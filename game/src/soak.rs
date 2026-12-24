@@ -1,7 +1,6 @@
 //! Runs a world without a window, to check that life lasts and that no matter is made or lost.
-use crate::world::{best_adapter, open_device, Balance, LifePipelines, Stats, World};
-use crate::map::MapPlan;
-use crate::species::{Dice, Start};
+use crate::world::{best_adapter, open_device, Balance, LifePipelines, Recipe, Stats, World};
+use crate::species::Dice;
 use std::{io::Write, time::Instant};
 
 pub struct Soak {
@@ -38,7 +37,7 @@ impl Soak {
 }
 
 /// Returns false if life died out or matter changed.
-pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, stride: u32, balance: Balance, out: Option<&std::path::Path>) -> Result<bool, String> {
+pub fn run(recipe: Recipe, minutes: f64, stride: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
     let mut file = out.map(std::fs::File::create).transpose().map_err(|e| e.to_string())?;
     let mut say = |line: String| {
         println!("{line}");
@@ -47,15 +46,15 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, str
         }
     };
     let s = Soak::new()?;
-    let mut w = World::new(&s.device, &s.queue, &s.pipes, cells, one_cell, plan, &MapPlan::default(), seed, balance);
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
     s.wait();
     let start = s.count(&mut w);
-    say(format!("{}, room for {} cells, {:.0} MB, seed {seed}", s.card, w.capacity(), w.bytes as f64 / 1e6));
+    say(format!("{}, room for {} cells, {:.0} MB, seed {}", s.card, w.capacity(), w.bytes as f64 / 1e6, recipe.seed));
     say("minute,alive,plants,grazers,hunters,simple,resting,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed".into());
     let clock = Instant::now();
     let every = if minutes > 12.0 { 60.0 } else { 15.0 };
     let mut last = start.clone();
-    while w.age() < minutes * 60.0 {
+    while w.age() < minutes * 60.0 - 1.0 {
         s.steps(&mut w, (every * 30.0) as u32, stride);
         last = s.count(&mut w);
         let mut kinds = [0; 4];
@@ -109,7 +108,7 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, str
 /// Runs one world and scores it. Up to 1 for the share of the time that all groups lived,
 /// and above that for large and steady groups.
 fn score(s: &Soak, o: &crate::Options, balance: Balance, seed: u32, minutes: u32) -> (f64, String) {
-    let mut w = World::new(&s.device, &s.queue, &s.pipes, o.cells, false, o.plan, &MapPlan::default(), seed, balance);
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, Recipe { one_cell: false, seed, balance, ..o.recipe() });
     s.wait();
     let mut logs: [Vec<f64>; 3] = Default::default();
     let mut last = [0u32; 4];

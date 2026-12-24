@@ -2,7 +2,7 @@
 use crate::species::{Founder, Genes, Start, LINKS, PARTS};
 use crate::map::MapPlan;
 use bytemuck::{Pod, Zeroable};
-use std::sync::mpsc;
+use std::{mem::offset_of, sync::mpsc};
 
 pub const COMMON: &str = include_str!("shaders/common.wgsl");
 pub const STEPS_PER_SECOND: f64 = 30.0;
@@ -43,6 +43,18 @@ struct Params {
 /// cost, grip and crowding for grazers and hunters, then prey smell and shade. See common.wgsl.
 pub type Balance = [f32; 8];
 pub const BALANCE: Balance = [1.3, 1.3, 0.03, 0.03, 80.0, 40.0, 60.0, 150.0];
+
+/// All that is needed to make the same world again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Recipe {
+    /// The number of cells the water can feed, roughly.
+    pub scale: u32,
+    pub one_cell: bool,
+    pub start: Start,
+    pub map: MapPlan,
+    pub seed: u32,
+    pub balance: Balance,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug, Default)]
@@ -241,7 +253,36 @@ impl Readback {
     }
 }
 
+/// A copy of a living world on its way from the graphics card.
+pub struct Export {
+    buf: wgpu::Buffer,
+    rx: mpsc::Receiver<bool>,
+    capacity: usize,
+}
+impl Export {
+    /// Waits for the copy. The game must keep polling the card meanwhile, so call this on another thread.
+    pub fn read(self) -> Option<Vec<u8>> {
+        if !self.rx.recv().ok()? {
+            return None;
+        }
+        let mut raw = self.buf.slice(..).get_mapped_range().ok()?[..].to_vec();
+        self.buf.unmap();
+        // Empty slots hold leftovers of dead cells. Cleared, they take almost no room on disk.
+        let (cell, signals, links) = (size_of::<Cell>(), 32 * 4, LINKS * 8);
+        for i in 0..self.capacity {
+            let alive = i * cell + offset_of!(Cell, alive);
+            if raw[alive..alive + 4] == [0; 4] {
+                raw[i * cell..][..cell].fill(0);
+                raw[self.capacity * cell + i * signals..][..signals].fill(0);
+                raw[self.capacity * (cell + signals) + i * links..][..links].fill(0);
+            }
+        }
+        Some(raw)
+    }
+}
+
 pub struct World {
+    pub recipe: Recipe,
     params: Params,
     params_buf: wgpu::Buffer,
     group: wgpu::BindGroup,
@@ -252,6 +293,8 @@ pub struct World {
     /// Which of the six areas this sea has.
     pub has: [bool; 6],
     signals: wgpu::Buffer,
+    links: wgpu::Buffer,
+    free: wgpu::Buffer,
     stats: wgpu::Buffer,
     stats_back: Readback,
     cell_back: Readback,
@@ -270,8 +313,8 @@ impl Stats {
 }
 
 impl World {
-    /// `scale` is the number of cells the water can feed, roughly.
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, scale: u32, one_cell: bool, start: Start, plan: &MapPlan, seed: u32, balance: Balance) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe) -> Self {
+        let Recipe { scale, one_cell, start, map: plan, seed, balance } = recipe;
         let founders = crate::species::founders(seed, start);
         let capacity = (scale + scale / 4).clamp(1024, MAX_CELLS).next_multiple_of(64);
         let area = scale as f32 * 13.0;
@@ -303,7 +346,7 @@ impl World {
         let meals = buf("meals", n * 12, st);
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", STATS * 4, st);
-        let map = crate::map::generate(water_w, water_h, seed, plan);
+        let map = crate::map::generate(water_w, water_h, seed, &plan);
         let ground = buf("ground", w * 4, st);
         queue.write_buffer(&ground, 0, bytemuck::cast_slice(&map.ground));
         let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
@@ -361,8 +404,11 @@ impl World {
             ground,
             has: map.has,
             signals,
+            links,
+            free,
             stats,
             size,
+            recipe,
             bytes,
             halfway: false,
             age: 0.0,
@@ -452,6 +498,61 @@ impl World {
             }
         }
         queue.submit([enc.finish()]);
+    }
+
+    /// What makes up a living world between two steps: the buffer, where to start and how much.
+    fn parts(&self) -> [(&wgpu::Buffer, u64, u64); 6] {
+        let water = self.water.size() / 2;
+        let all = |b| (b, 0, wgpu::Buffer::size(b));
+        // The last part counts births and deaths.
+        [all(&self.cells), all(&self.signals), all(&self.links), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, 80 * 4, 16)]
+    }
+
+    /// Copies the world as it is now, to be saved.
+    pub fn export(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines) -> Export {
+        if self.halfway {
+            self.half_step(device, queue, p);
+        }
+        let parts = self.parts();
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("save"),
+            size: parts.iter().map(|p| p.2).sum(),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = device.create_command_encoder(&Default::default());
+        let mut at = 0;
+        for (from, start, size) in parts {
+            enc.copy_buffer_to_buffer(from, start, &buf, at, size);
+            at += size;
+        }
+        queue.submit([enc.finish()]);
+        let (tx, rx) = mpsc::channel();
+        buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r.is_ok());
+        });
+        Export { buf, rx, capacity: self.params.capacity as usize }
+    }
+
+    /// Makes a world exactly as it was saved. Fails if the copy does not fit the recipe.
+    pub fn restore(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, age: f64, tick: u32, raw: &[u8]) -> Option<Self> {
+        let mut w = Self::new(device, queue, p, recipe);
+        let parts = w.parts();
+        if parts.iter().map(|p| p.2).sum::<u64>() != raw.len() as u64 {
+            return None;
+        }
+        let mut at = 0;
+        for (to, start, size) in parts {
+            queue.write_buffer(to, start, &raw[at..at + size as usize]);
+            at += size as usize;
+        }
+        w.age = age;
+        w.params.tick = tick;
+        w.params.time = (age % 100_000.0) as f32;
+        Some(w)
+    }
+    pub fn tick(&self) -> u32 {
+        self.params.tick
     }
 
     pub fn ask_stats(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, pick: Option<[f32; 2]>) -> bool {

@@ -1,7 +1,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! NexEvolution: a living world you watch as a god.
 mod app;
+mod lang;
 mod map;
+mod save;
 mod soak;
 mod species;
 #[cfg(test)]
@@ -31,6 +33,12 @@ pub struct Options {
     bench: Option<f64>,
     /// Look for a stable food chain for this many minutes of real time.
     tune: Option<f64>,
+}
+
+impl Options {
+    fn recipe(&self) -> world::Recipe {
+        world::Recipe { scale: self.cells, one_cell: self.one_cell, start: self.plan, map: self.areas, seed: self.seed, balance: self.balance }
+    }
 }
 
 fn options() -> Options {
@@ -84,7 +92,7 @@ pub fn report_error(e: &str) {
 fn main() {
     let o = options();
     if let Some(minutes) = o.soak {
-        match soak::run(o.cells, minutes, o.one_cell, o.plan, o.seed, o.stride, o.balance, o.out.as_deref()) {
+        match soak::run(o.recipe(), minutes, o.stride, o.out.as_deref()) {
             Ok(true) => {}
             Ok(false) => std::process::exit(1),
             Err(e) => {

@@ -9,8 +9,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 21] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 23] = [
+    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "maps", "map-food", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -129,8 +129,10 @@ impl App {
                 self.cursor = PhysicalPosition::new(700.0, 420.0);
                 self.paint_life();
             }
+            "maps" => (self.menus.map, self.menus.maps) = (3, true),
+            "map-food" => (self.menus.map, self.menus.maps) = (1, false),
             "gene-bank" => self.show(Page::Bank),
-            "wheel" => self.menus.wheel = Some(egui::pos2(800.0, 480.0)),
+            "wheel" => (self.menus.map, self.menus.wheel) = (0, Some(egui::pos2(800.0, 480.0))),
             "cell-life" | "find" => {
                 // Try one place after another until there is a cell.
                 let size = self.live.as_ref().unwrap().world.size;

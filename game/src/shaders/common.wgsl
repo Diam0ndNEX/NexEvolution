@@ -54,7 +54,9 @@ struct Params {
   dt: f32, stride: f32,            // seconds in this step, and how many normal steps it stands for
   hop: u32, leak: f32,             // how many patches water spreads at once, and the share that goes to each side
   mutation: f32,                   // chance that a daughter gets a changed gene
-  pad1: f32, pad2: f32, pad3: f32,
+  day: f32,                        // daylight now: 1 is the average over day and night
+  season: f32,                     // how warm this time of the year is: 1 is the average
+  sink: f32,                       // how much more dead matter spreads down than up, from 0 to 1
 }
 // Water channels. Each patch of water holds 12 numbers.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;
@@ -70,11 +72,25 @@ fn pcg(v: u32) -> u32 {
 }
 fn rnd(v: u32) -> f32 { return f32(pcg(v) >> 8u) / 16777216.0; }
 fn rot(a: f32) -> mat2x2f { let c = cos(a); let s = sin(a); return mat2x2f(c, s, -s, c); }
+// Rays of light that wander, with whole waves around the world.
+fn rays_at(uv: vec2f, time: f32) -> f32 { return 0.85 + 0.15 * sin(uv.x * 25.132741 + uv.y * 6.0 + time * 0.05); }
 fn light_at(p: vec2f, world: vec2f, time: f32) -> f32 {
   let uv = p / world;
-  let rays = 0.85 + 0.15 * sin(uv.x * 23.0 + uv.y * 6.0 + time * 0.05);
-  return exp(-1.9 * clamp(uv.y, 0.0, 1.0)) * rays;
+  return exp(-1.9 * clamp(uv.y, 0.0, 1.0)) * rays_at(uv, time);
 }
+
+// Colours of light. Red is lost near the surface and blue reaches deepest, so green chloroplasts do best at
+// the top, and purple to red ones, which catch blue light, do best further down. The colour of a species is
+// the colour of its chloroplasts.
+fn rosy(hue: f32) -> f32 { return smoothstep(0.68, 0.86, hue) + 1.0 - smoothstep(0.0, 0.08, hue); }
+fn caught(depth: f32, rose: f32) -> f32 {
+  let v = clamp(depth, 0.0, 1.0);
+  let red = exp(-5.0 * v);
+  let blue = exp(-1.1 * v);
+  return mix(0.6 * red + 0.52 * blue, 0.1 * red + 0.8 * blue, clamp(rose, 0.0, 1.0));
+}
+// Harsh light, just under the surface and only by day.
+fn ultraviolet(depth: f32, day: f32) -> f32 { return max(day - 0.6, 0.0) * exp(-28.0 * max(depth, 0.0)); }
 
 // The ground: light (bits 0 to 7), warmth (8 to 15), vent (16 to 23), area (24 to 27) and rock (28) of a patch.
 const AREA_ICE = 4u; const AREA_BRINE = 5u;

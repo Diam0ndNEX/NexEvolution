@@ -71,6 +71,8 @@ struct App {
     one_cell: bool,
     seed: u32,
     shown: bool,
+    /// Seconds each frame took, for `--bench`.
+    frames: Vec<f64>,
 }
 
 impl Gfx {
@@ -239,6 +241,41 @@ impl App {
         self.real_speed += (ran - self.real_speed) * 0.04;
     }
 
+    /// Watches the whole world for the first half and zooms in for the second.
+    fn bench(&mut self, dt: f64, seconds: f64, event_loop: &ActiveEventLoop) {
+        self.frames.push(dt);
+        let age: f64 = self.frames.iter().sum();
+        if age < seconds * 0.5 {
+            return;
+        }
+        self.goal = 12.0;
+        if age < seconds || event_loop.exiting() {
+            return;
+        }
+        let g = self.gfx.as_ref().unwrap();
+        let alive = self.live.as_ref().and_then(|l| l.now.as_ref()).map_or(0, |s| s.alive);
+        let mut text = format!("{}, {} x {}, world for {}, {alive} cells alive, speed {:.2}x\n", g.card, g.config.width, g.config.height, self.cells, self.real_speed);
+        let mut t = 0.0;
+        let split = self.frames.iter().position(|d| {
+            t += d;
+            t >= seconds * 0.5
+        });
+        let (far, near) = self.frames.split_at(split.unwrap_or(0));
+        for (name, part) in [("whole world", far), ("close up", near)] {
+            // The first frames include loading.
+            let mut part = part.get(30..).unwrap_or_default().to_vec();
+            part.sort_by(f64::total_cmp);
+            let slow = &part[part.len() - part.len().div_ceil(100)..];
+            let fps = |v: &[f64]| v.len() as f64 / v.iter().sum::<f64>().max(1e-9);
+            text += &format!("{name}: {:.0} fps, slowest 1% {:.0} fps\n", fps(&part), fps(slow));
+        }
+        print!("{text}");
+        if let Some(Err(e)) = self.options.out.as_ref().map(|p| std::fs::write(p, &text)) {
+            crate::report_error(&e.to_string());
+        }
+        event_loop.exit();
+    }
+
     fn listen(&mut self) {
         let (g, live) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
         let had_click = self.click;
@@ -306,6 +343,9 @@ impl App {
         self.last = now;
         self.fps += (1.0 / dt.max(1e-4) - self.fps) * 0.05;
         self.step_world(dt.min(0.1));
+        if let Some(seconds) = self.options.bench {
+            self.bench(dt, seconds, event_loop);
+        }
         self.listen();
         self.zoom *= (self.goal / self.zoom).powf(1.0 - (-12.0 * dt as f32).exp());
         let alpha = (self.since_step * STEPS_PER_SECOND * self.speed as f64).clamp(0.0, 1.0) as f32;
@@ -411,7 +451,7 @@ impl App {
                     }
                 });
                 ui.add_space(8.0);
-                ui.label(RichText::new("World size, by how many cells it can feed").size(15.0));
+                ui.label(RichText::new("World size, with room for up to this many cells").size(15.0));
                 ui.horizontal(|ui| {
                     for (n, t) in [(20_000, "20,000"), (50_000, "50,000"), (100_000, "100,000"), (200_000, "200,000")] {
                         if ui.add(small_button(t, self.cells == n)).clicked() {
@@ -702,6 +742,7 @@ pub fn run(options: Options) {
         cursor: PhysicalPosition::new(0.0, 0.0),
         click: None,
         shown: false,
+        frames: Vec::new(),
     };
     event_loop.run_app(&mut app).expect("event loop");
 }

@@ -43,3 +43,9 @@ To run a world without a window and record how life does, for example for an hou
 ```
 cargo run --release -p nexevolution -- --soak 60 --cells 100000 --out result.txt
 ```
+
+To measure the frame rate for 30 seconds:
+
+```
+cargo run --release -p nexevolution -- --bench 30 --cells 200000 --out speed.txt
+```

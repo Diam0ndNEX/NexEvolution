@@ -6,7 +6,6 @@
 var<private> px: f32;              // one pixel, in cell radii
 var<private> lamp: vec2f;          // where light comes from, seen from the cell
 
-fn energy_of(c_atp: f32, rest: f32) -> f32 { return (0.35 + 0.65 * clamp(c_atp / 300.0, 0.0, 1.0)) * (1.0 - 0.45 * rest); }
 // A line or edge that stays smooth at every zoom, and fades instead of flickering when it gets too thin.
 fn line(d: f32, w: f32, p: f32) -> f32 { return clamp((w - d) / p + 0.5, 0.0, 1.0) * min(1.0, 2.0 * w / p); }
 fn edge(d: f32, p: f32) -> f32 { return clamp(0.5 - d / p, 0.0, 1.0); }
@@ -29,8 +28,8 @@ const HALO = 2.2;
   // Dots smaller than a pixel are dimmed instead, so crowds stay readable.
   let cover = min(pow(r * C.zoom / 0.8, 2.0), 1.0);
   let sp = TABLE + id;
-  let heat = energy_of(cells[id].atp, cells[id].rest) * (0.3 + 0.7 * cover);
-  return Far(clip(place_at(shown[id].pos) + q * size), q, hue(species[sp].hue) * heat, 0.05 * heat);
+  let heat = shown[id].energy * (0.3 + 0.7 * cover);
+  return Far(clip(place_at(shown[id].pos) + q * size), q, sickly(hue(species[sp].hue), shown[id].health) * heat, 0.05 * heat);
 }
 @fragment fn far_fs(in: Far) -> @location(0) vec4f {
   let d = dot(in.uv, in.uv);
@@ -60,7 +59,7 @@ fn tail(v: u32, id: u32) -> Tail {
   let root = r * (0.9 * (1.0 + give) + 0.75 * pinch(cells[id].divide));
   let local = vec2f(-root - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
   let p = place_at(shown[id].pos) + rot(shown[id].angle) * local;
-  return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), hue(species[TABLE + id].hue) * energy_of(cells[id].atp, cells[id].rest),
+  return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), sickly(hue(species[TABLE + id].hue), shown[id].health) * shown[id].energy,
     vec4f(shown[id].beat, r, len, select(1.0, 2.0, units > 45)));
 }
 @vertex fn tail_mid_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Tail { return tail(v, in_list(n, 1u)); }
@@ -111,7 +110,7 @@ fn body_vs(v: u32, id: u32, slot: u32) -> Body {
   let unit = unit_of(b);
   let p = place_at(shown[id].pos) + rot(shown[id].angle) * q * r;
   return Body(clip(p), q, vec2u(id, slot), hue(species[TABLE + id].hue),
-    vec4f(energy_of(cells[id].atp, cells[id].rest), nucleus_of(cells[id].org[NUCLEUS], b), t, b),
+    vec4f(shown[id].energy, nucleus_of(cells[id].org[NUCLEUS], b), t, b),
     vec4f(f32(cells[id].org[CHLOROPLASTS]) / unit, f32(cells[id].org[MITOCHONDRIA]) / unit, f32(cells[id].org[LYSOSOMES]) / (unit * 0.9), 1.22 * sqrt(0.42 * unit / b)),
     vec4f(r * C.zoom, cells[id].light, cells[id].rest, clamp(f32(cells[id].org[WALL]) / b * 14.0, 0.0, 1.0)), soft_a, soft_b);
 }
@@ -163,11 +162,14 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
   return vec4f(o * inside + in.base * halo * 0.085 * g, inside * mix(0.8, 0.7, far));
 }
 @fragment fn mid_fs(raw: Body) -> @location(0) vec4f { let in = bent(raw); return tint(in, mid_look(in, in.p)); }
-// Sick cells lose their colour, and the chosen one gets a ring.
+// Sick cells lose their colour.
+fn sickly(c: vec3f, health: f32) -> vec3f {
+  return mix(c, vec3f(dot(c, vec3f(0.33))) * vec3f(0.75, 0.68, 0.5), clamp(0.5 - health, 0.0, 0.5) * 1.5);
+}
+// The chosen cell gets a ring.
 fn tint(in: Body, c: vec4f) -> vec4f {
   var o = c;
-  let health = cells[in.id.x].health;
-  if (health < 0.5) { o = vec4f(mix(o.rgb, vec3f(dot(o.rgb, vec3f(0.33))) * vec3f(0.75, 0.68, 0.5), (0.5 - max(health, 0.0)) * 1.5), o.a); }
+  o = vec4f(sickly(o.rgb, shown[in.id.x].health), o.a);
   if (in.id.x == C.selected) {
     let pix = 1.0 / in.c.x;
     let d = drop_shape(in.p, in.a.z) - 0.3;

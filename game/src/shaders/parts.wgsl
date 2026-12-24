@@ -28,8 +28,9 @@ struct Shown {
   pos: vec2f, angle: f32, beat: f32,               // beat: where the strokes of its hairs and tails are
   soft_a: vec4f, soft_b: vec4f,                    // the shape of its body, see Cell
   radius: f32, thrust: f32, seed: u32, spin: f32,
-  speed: vec2f, spare: vec2f,
+  speed: vec2f, health: f32, energy: f32,          // energy: how brightly it glows
 }
+fn energy_of(c_atp: f32, rest: f32) -> f32 { return (0.35 + 0.65 * clamp(c_atp / 300.0, 0.0, 1.0)) * (1.0 - 0.45 * rest); }
 // One patch of the drawn water: how clear of sugar and of dead matter it looks, from 1 down to 0.
 // Exactly 0 means that it is not filled yet. See sea.wgsl.
 struct Sea { half: vec2f, shown: vec2f }

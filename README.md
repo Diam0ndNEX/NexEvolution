@@ -17,18 +17,22 @@ cargo run --release -p nexevolution
 |---|---|
 | Scroll | Zoom toward the mouse |
 | Drag or arrow keys | Move around |
-| Click a cell | Look inside it: its life, organelles and chemistry |
+| Click a cell | Look inside it: its life, organelles, chemistry and genes |
 | Right-click | Open the tool wheel around the mouse |
+| Click with a brush | Heal, divide, remove or add the cells in the ring; hold to keep healing or removing |
+| Scroll with a brush | Change the size of the ring |
 | F | Follow the chosen cell |
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |
 | F11 | Full screen on or off |
-| Esc | Back, or to the menu |
+| Esc | Put the brush away, back, or to the menu |
 
 Speeds go from 1x to 100x. Turbo runs as fast as the graphics card can and draws only 5 pictures a second.
 
 The game is in English and German. A world saves itself every two minutes and when you leave it. The colored layers at the bottom are its history: click them to see the saved moments and go back to one. Saves are in `%LOCALAPPDATA%\NexEvolution`. After turbo or a longer break, a recap shows what you missed.
+
+The powers are on the tool wheel and on the page of each cell: heal, divide, copy, remove, and change its genes. A cell with new genes rebuilds itself as its old parts wear out, and a big change starts a new species. Added cells bring their own matter, so the count of atoms starts anew from there. The gene bank keeps saved genes for all worlds, in `genes.txt` beside the saves, and can bring back every species of a world, also after all life died.
 
 Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--speed 16` (0 is turbo), `--mutation 0.3` (0 to 1), `--windowed`, and `--start` to skip the menu.
 

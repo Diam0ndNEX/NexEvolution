@@ -9,8 +9,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 17] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "wheel", "cell-life", "cell-organelles", "cell-chemistry", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 21] = [
+    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -124,6 +124,12 @@ impl App {
                 let l = self.live.as_mut().unwrap();
                 (l.selected, l.looked_at) = (None, None);
             }
+            "brush" => {
+                self.menus.brush = Some(powers::Brush::new(powers::Hand::Heal));
+                self.cursor = PhysicalPosition::new(700.0, 420.0);
+                self.paint_life();
+            }
+            "gene-bank" => self.show(Page::Bank),
             "wheel" => self.menus.wheel = Some(egui::pos2(800.0, 480.0)),
             "cell-life" | "find" => {
                 // Try one place after another until there is a cell.
@@ -150,6 +156,18 @@ impl App {
             }
             "cell-organelles" => self.menus.tab = 1,
             "cell-chemistry" => self.menus.tab = 2,
+            "cell-genes" => {
+                self.menus.tab = 3;
+                self.keep_genes();
+            }
+            "genes-changed" => {
+                if let Some(l) = &self.live.as_ref().unwrap().looked_at {
+                    let mut g = l.genes.tidy();
+                    g.taste = 0.9;
+                    g.hue = 0.7;
+                    self.menus.wish = Some((l.cell.seed, g));
+                }
+            }
             "history" => self.show(Page::Past),
             "history-earlier" => self.menus.moment = Some(self.moments.len() / 3),
             "family-tree" => self.show(Page::Tree),

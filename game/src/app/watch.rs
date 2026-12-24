@@ -1,5 +1,6 @@
 //! Watching a world: the counts, the drop in the corner, the speeds, the news and the wheel of tools.
 use super::*;
+use super::powers::{Brush, Hand};
 use crate::drops::{paint, place, place_under, Look};
 use crate::lang::{cells, thousands};
 use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, jost_medium, text, way, Fill, BONE, KINDS, LEFT, MID, RIGHT, SOFT, TROUBLE};
@@ -33,7 +34,10 @@ pub fn kind_name(k: usize) -> &'static str {
 /// What the wheel around the mouse can do.
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
-    Look,
+    Heal,
+    Breed,
+    Remove,
+    Bank,
     Follow,
     Picture,
     Tree,
@@ -74,6 +78,7 @@ impl App {
             return;
         }
         if self.menus.bare {
+            self.brush(k);
             return;
         }
         let (wide, high) = (k.size.x, k.size.y);
@@ -106,6 +111,7 @@ impl App {
         if let Some(p) = to {
             self.go(p);
         }
+        self.brush(k);
         if self.recap.is_some() {
             self.away(k);
         }
@@ -171,9 +177,14 @@ impl App {
             }
         }
         let mut y = 206.0;
+        let mut to_bank = false;
         if s.alive == 0 {
             k.words(pos2(x, y), LEFT, tr("All life has died. The water lives on."), text(19.0), TROUBLE);
-            y += 26.0;
+            y += 34.0;
+            if k.quiet("bring back", pos2(x, y), LEFT, tr("Bring life back"), 21.0, BONE).clicked() {
+                to_bank = true;
+            }
+            y += 34.0;
         }
         let first = live.first.as_ref().unwrap_or(s);
         let same = s.matter() == first.matter();
@@ -189,6 +200,9 @@ impl App {
         }
         if let Some(t) = &self.trouble {
             k.lines(pos2(x, y), 420.0, t, text(18.0), TROUBLE, Align::Min);
+        }
+        if to_bank {
+            self.go(Page::Bank);
         }
     }
 
@@ -264,22 +278,25 @@ impl App {
     pub(super) fn wheel(&mut self, k: &mut Kit) {
         let Some(at) = self.menus.wheel else { return };
         let mut tools: Vec<(Tool, Icon, &str)> = vec![
+            (Tool::Heal, icons::CARE, tr("Heal")),
+            (Tool::Breed, icons::BREED, tr("Divide")),
+            (Tool::Bank, icons::EDIT, tr("Gene bank")),
+            (Tool::Remove, icons::REMOVE, tr("Remove")),
             (Tool::Picture, icons::PICTURE, tr("Picture")),
             (Tool::Past, icons::HISTORY, tr("History")),
             (Tool::Tree, icons::TREE, tr("Family tree")),
             (Tool::Hide, icons::HIDE, tr("Hide menus")),
         ];
-        if self.live.as_ref().is_some_and(|l| l.selected.is_some()) {
-            tools.push((Tool::Look, icons::LOOK, tr("Look inside")));
-            tools.push((Tool::Follow, icons::FOLLOW, if self.follow { tr("Stop following") } else { tr("Follow") }));
+        if self.follow {
+            tools.push((Tool::Follow, icons::FOLLOW, tr("Stop following")));
         }
         let whole = k.whole();
-        let at = pos2(at.x.clamp(230.0, k.size.x - 230.0), at.y.clamp(230.0, k.size.y - 230.0));
+        let at = pos2(at.x.clamp(256.0, k.size.x - 256.0), at.y.clamp(256.0, k.size.y - 256.0));
         let a = k.press("wheel", whole).on_hover_cursor(egui::CursorIcon::Default);
         k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.4));
         let n = tools.len();
         let each = TAU / n as f32;
-        let hot = k.mouse().map(|m| m - at).filter(|d| (60.0..260.0).contains(&d.length())).map(|d| ((d.angle() + TAU / 4.0 + each / 2.0).rem_euclid(TAU) / each) as usize % n);
+        let hot = k.mouse().map(|m| m - at).filter(|d| (60.0..290.0).contains(&d.length())).map(|d| ((d.angle() + TAU / 4.0 + each / 2.0).rem_euclid(TAU) / each) as usize % n);
         for (i, (_, icon, name)) in tools.iter().enumerate() {
             let middle = -TAU / 4.0 + i as f32 * each;
             let on = hot == Some(i);
@@ -291,7 +308,7 @@ impl App {
                 // The gaps between them are as wide inside as outside.
                 let squeeze = |r: f32| (a - middle) * (1.0 - 2.0 * 2.5 / (r * each)) + middle;
                 m.colored_vertex(at + way(squeeze(66.0)) * 66.0, body);
-                m.colored_vertex(at + way(squeeze(212.0)) * 212.0, body);
+                m.colored_vertex(at + way(squeeze(238.0)) * 238.0, body);
                 if s > 0 {
                     let b = s * 2;
                     m.add_triangle(b - 2, b - 1, b);
@@ -299,10 +316,10 @@ impl App {
                 }
             }
             k.add(m);
-            let p = at + way(middle) * 140.0;
+            let p = at + way(middle) * 156.0;
             k.icon(icon, p - vec2(0.0, 14.0), 30.0, words);
             let mut size = 19.0;
-            while k.wide(*name, jost_medium(size)) > 118.0 {
+            while k.wide(*name, jost_medium(size)) > 108.0 {
                 size -= 0.5;
             }
             k.plain(p + vec2(0.0, 20.0), MID, *name, jost_medium(size), words);
@@ -313,7 +330,14 @@ impl App {
         if a.clicked() {
             self.menus.wheel = None;
             match hot.map(|i| tools[i].0) {
-                Some(Tool::Look) => self.go(Page::Cell),
+                Some(t @ (Tool::Heal | Tool::Breed | Tool::Remove)) => {
+                    let hand = if t == Tool::Heal { Hand::Heal } else if t == Tool::Breed { Hand::Breed } else { Hand::Remove };
+                    self.menus.brush = Some(Brush::new(hand));
+                    if self.page != Page::World {
+                        self.go(Page::World);
+                    }
+                }
+                Some(Tool::Bank) => self.go(Page::Bank),
                 Some(Tool::Follow) => self.toggle_follow(),
                 Some(Tool::Picture) => self.menus.photo = true,
                 Some(Tool::Tree) => self.go(Page::Tree),

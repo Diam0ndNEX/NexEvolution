@@ -2,6 +2,7 @@
 //! NexEvolution: a living world you watch as a god.
 mod app;
 mod drops;
+mod god;
 mod lang;
 mod map;
 mod pictures;

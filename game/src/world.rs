@@ -1,4 +1,5 @@
 //! The living world on the graphics card.
+use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::species::{Genes, Start, LINKS, PARTS, TABLE};
 use crate::tree::{Line, Stray, Tree, NONE};
@@ -203,6 +204,7 @@ pub struct LifePipelines {
     second: Vec<(&'static str, wgpu::ComputePipeline)>,
     flow: Vec<(&'static str, wgpu::ComputePipeline)>,
     count: Vec<(&'static str, wgpu::ComputePipeline)>,
+    god: Vec<(&'static str, wgpu::ComputePipeline)>,
 }
 impl LifePipelines {
     pub fn new(device: &wgpu::Device) -> Self {
@@ -232,6 +234,7 @@ impl LifePipelines {
             second: named(&["decide", "swallow", "live", "swim", "divide", "die"]),
             flow: named(&["flow"]),
             count: named(&["stats_clear", "stats_cells", "stats_water"]),
+            god: named(&["touch_cells", "add_cells"]),
             layout,
         }
     }
@@ -332,6 +335,8 @@ pub struct World {
     pub spots: [Option<[f32; 2]>; 6],
     signals: wgpu::Buffer,
     links: wgpu::Buffer,
+    /// Used once for the first cells, and after that as the tray for what the player does.
+    founder_links: wgpu::Buffer,
     free: wgpu::Buffer,
     stats: wgpu::Buffer,
     stats_back: Readback,
@@ -393,7 +398,7 @@ impl World {
         queue.write_buffer(&species, 0, bytemuck::cast_slice(&genes));
         let lines = founders.iter().enumerate().map(|(n, f)| Line::new(&f.name, f.genes, NONE, n as u32, 0.0)).collect();
         let wiring: Vec<[u32; 2]> = founders.iter().flat_map(|f| f.links.iter().copied()).collect();
-        let founder_links = buf("founder links", (wiring.len() * 8) as u64, st);
+        let founder_links = buf("founder links", (wiring.len().max(TRAY_HEAD + LINKS) * 8) as u64, st);
         queue.write_buffer(&founder_links, 0, bytemuck::cast_slice(&wiring));
         let mut entries = vec![wgpu::BindGroupEntry {
             binding: 0,
@@ -449,6 +454,7 @@ impl World {
             spots: map.spots(water_w),
             signals,
             links,
+            founder_links,
             free,
             stats,
             size,
@@ -458,6 +464,27 @@ impl World {
             age: 0.0,
             tree: Tree::new(lines, Vec::new()),
         }
+    }
+
+    /// The slot of the species that fits these genes. A new one goes into the tree of life and to the card.
+    pub(crate) fn settle(&mut self, queue: &wgpu::Queue, genes: &Genes, parent: Option<usize>) -> Option<u32> {
+        let (slot, new) = self.tree.settle(self.age, genes, parent)?;
+        if let Some(g) = new {
+            queue.write_buffer(&self.species, slot as u64 * size_of::<Genes>() as u64, bytemuck::bytes_of(&g));
+        }
+        Some(slot)
+    }
+    /// Carries out what god.rs has laid out in the tray.
+    pub(crate) fn run_act(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, tray: &[[u32; 2]], new: bool) {
+        // Between two halves of a step, swallowed matter may be on its way.
+        if self.halfway {
+            self.half_step(device, queue, p);
+        }
+        queue.write_buffer(&self.founder_links, 0, bytemuck::cast_slice(tray));
+        self.put(queue, 0);
+        let mut enc = device.create_command_encoder(&Default::default());
+        self.passes(&mut enc.begin_compute_pass(&Default::default()), 0, std::slice::from_ref(&p.god[new as usize]));
+        queue.submit([enc.finish()]);
     }
 
     /// Gives cells the genes of their species, for cells that were put into the world by hand.
@@ -494,7 +521,7 @@ impl World {
             let groups = match *name {
                 "sum1" | "scan0" => l1.div_ceil(64),
                 "sum2" | "scan1" => l2.div_ceil(64),
-                "scan2" => 1,
+                "scan2" | "add_cells" => 1,
                 "stats_clear" => 3,
                 "flow" | "stats_water" => water,
                 "grid_count" | "scatter" | "contacts" => self.params.capacity.div_ceil(256),

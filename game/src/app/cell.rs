@@ -45,8 +45,16 @@ pub const SENSES: [&str; 16] = [
     "Always on", "Light", "Light to one side", "Light ahead", "Food to one side", "Food ahead", "Prey to one side", "Prey ahead", "Enemy to one side", "Enemy ahead", "Energy", "Touch", "Sugar", "Food here", "Inner clock", "Chance",
 ];
 
-fn percent(v: f32) -> String {
-    format!("{:.0}{}", v * 100.0, if german() { "\u{a0}%" } else { "%" })
+pub(super) fn percent(v: f32) -> String {
+    format!("{:.0}{}", v * 100.0, sign())
+}
+/// The same with one decimal, for small shares.
+pub(super) fn fine_percent(v: f32) -> String {
+    format!("{}{}", tenths(v * 100.0), sign())
+}
+/// German puts a space before the percent sign.
+fn sign() -> &'static str {
+    if german() { "\u{a0}%" } else { "%" }
 }
 
 impl App {
@@ -59,7 +67,7 @@ impl App {
         };
         let (wide, high) = (k.size.x, k.size.y);
         // The neighbours step back, so the words stay easy to read.
-        k.around(pos2(wide / 2.0, middle(high)), RADIUS * 1.12, RADIUS * 1.5, 0.72);
+        k.around(pos2(wide / 2.0, middle(high)), RADIUS * 1.12, RADIUS * 1.5, 0.8);
         k.shade(Rect::from_min_size(Pos2::ZERO, vec2(540.0, high)), [0.9, 0.0, 0.0, 0.9]);
         k.shade(Rect::from_min_size(pos2(wide - 580.0, 0.0), vec2(580.0, high)), [0.0, 0.9, 0.9, 0.0]);
         k.shade(Rect::from_min_max(pos2(0.0, high - 210.0), pos2(wide, high)), [0.0, 0.0, 0.94, 0.94]);
@@ -80,6 +88,7 @@ impl App {
         match self.menus.tab {
             0 => self.life(k, &close),
             1 => self.organelles(k, c, at, radius),
+            3 => self.genes(k, &close),
             _ => chemistry(k, &close),
         }
         k.ui.set_opacity(seen);
@@ -108,23 +117,21 @@ impl App {
         };
         k.words(pos2(102.0, 147.0), LEFT, doing, text(19.0), SOFT);
         let mut x = 102.0;
-        for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry")].into_iter().enumerate() {
+        for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry"), tr("Genes")].into_iter().enumerate() {
             let on = self.menus.tab == n;
-            let w = k.wide(t, jost(25.0));
+            let w = k.wide(t, jost(22.5));
             let a = k.press(("tab", n), Rect::from_min_size(pos2(x - 8.0, 170.0), vec2(w + 16.0, 44.0)));
-            k.words(pos2(x, 190.0), LEFT, t, jost(25.0), if on || a.hovered() { BONE } else { SOFT });
+            k.words(pos2(x, 190.0), LEFT, t, jost(22.5), if on || a.hovered() { BONE } else { SOFT });
             if on {
                 k.line(vec![pos2(x, 209.0), pos2(x + w, 209.0)], 2.0, BONE);
             }
             if a.clicked() {
                 self.menus.tab = n;
             }
-            x += w + 26.0;
+            x += w + 18.0;
         }
-        if k.act("follow", pos2(wide / 2.0, high - 118.0), icons::FOLLOW, tr("Follow"), false).on_hover_text(tr("Back in the world, the camera stays with this cell")).clicked() {
-            self.follow = true;
-            self.before = self.before.max(45.0);
-            self.go(Page::World);
+        if self.menus.tab != 3 {
+            self.deeds(k);
         }
         if back.clicked() {
             self.go(Page::World);
@@ -154,7 +161,7 @@ impl App {
         }
         let right = k.size.x - 48.0;
         let voltage = format!("{:.0} mV", c.voltage).replace('-', "\u{2212}");
-        for (n, (name, v)) in [(tr("Water inside"), percent(c.volume / b)), (tr("Voltage"), voltage), (tr("Peroxide"), format!("{}%", tenths(c.peroxide / b * 100.0)))].into_iter().enumerate() {
+        for (n, (name, v)) in [(tr("Water inside"), percent(c.volume / b)), (tr("Voltage"), voltage), (tr("Peroxide"), fine_percent(c.peroxide / b))].into_iter().enumerate() {
             let y = 78.0 + 32.0 * n as f32;
             k.words(pos2(right - 222.0, y), LEFT, name, text(19.0), BONE);
             k.words(pos2(right, y), RIGHT, v, bold(19.0), BONE);
@@ -166,10 +173,10 @@ impl App {
     fn brain(&self, k: &mut Kit, close: &Closeup) {
         let right = k.size.x;
         let (x0, x1) = (right - 206.0, right - 132.0);
-        let top = middle(k.size.y) - 455.0 + 330.0;
-        let y = |n: usize| top + n as f32 * 26.0;
-        k.words(pos2(right - 48.0, top - 72.0), RIGHT, tr("How it decides"), jost(26.0), BONE);
-        k.words(pos2(right - 48.0, top - 44.0), RIGHT, tr("Senses in, decisions out"), text(17.0), SOFT);
+        let top = middle(k.size.y) - 135.0;
+        let y = |n: usize| top + n as f32 * 20.5;
+        k.words(pos2(right - 48.0, top - 112.0), RIGHT, tr("How it decides"), jost(26.0), BONE);
+        k.words(pos2(right - 48.0, top - 84.0), RIGHT, tr("Senses in, decisions out"), text(17.0), SOFT);
         let s = &close.signals;
         // The strongest messages at this moment flow, the others are thin threads.
         let force = |l: &(usize, usize, f32)| (l.2 * s[l.0]).abs();

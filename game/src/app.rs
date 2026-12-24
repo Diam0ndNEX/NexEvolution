@@ -2,6 +2,7 @@
 pub mod cell;
 mod menu;
 mod past;
+mod powers;
 mod stage;
 mod tour;
 mod watch;
@@ -59,6 +60,7 @@ enum Page {
     Cell,
     Past,
     Tree,
+    Bank,
 }
 /// What is behind the words of a screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -108,6 +110,8 @@ struct Live {
     strip: Strip,
     strip_drawn: Option<Instant>,
     first: Option<Stats>,
+    /// The player brought in new matter: after this many counts, the next one is the new `first`.
+    recount: u32,
     now: Option<Stats>,
     history: Vec<Count>,
     history_every: u32,
@@ -249,6 +253,13 @@ struct Menus {
     labels: cell::Labels,
     /// The middle of the open tool wheel.
     wheel: Option<egui::Pos2>,
+    /// What the mouse does to cells, instead of choosing one.
+    brush: Option<powers::Brush>,
+    ripples: Vec<powers::Ripple>,
+    /// The seed of a cell and the genes that the player wants for it.
+    wish: Option<(u32, crate::species::Genes)>,
+    /// The gene bank, once it was read.
+    kept: Option<Vec<powers::Kept>>,
     /// Everything but the world is hidden.
     bare: bool,
     news: Vec<watch::News>,
@@ -413,6 +424,10 @@ impl App {
         self.menus.doomed = None;
         self.menus.naming = None;
         self.menus.bare = false;
+        self.menus.wish = None;
+        if page != Page::World {
+            self.menus.brush = None;
+        }
         if from == Page::Cell {
             self.goal = self.before;
         }
@@ -424,6 +439,7 @@ impl App {
                 self.moments.sort_by(|a, b| a.age.total_cmp(&b.age));
                 self.menus.moment = None;
             }
+            Page::Bank => self.menus.kept = None,
             Page::Cell => {
                 self.before = self.goal;
                 self.menus.labels = Default::default();
@@ -468,6 +484,7 @@ impl App {
             world,
             view,
             first: None,
+            recount: 0,
             now: None,
             history: Vec::new(),
             history_every: 30,
@@ -761,7 +778,12 @@ impl App {
                     live.history_every *= 2;
                 }
             }
-            live.first.get_or_insert_with(|| s.clone());
+            if live.recount > 0 {
+                live.recount -= 1;
+                live.first = None;
+            } else {
+                live.first.get_or_insert_with(|| s.clone());
+            }
             live.now = Some(s);
         }
         if let Some((slot, seed)) = live.selected.filter(|s| s.0 != u32::MAX) {
@@ -809,6 +831,7 @@ impl App {
         let dt = (now - self.last).as_secs_f64();
         self.last = now;
         self.step_world(dt.min(0.1));
+        self.keep_painting();
         self.listen();
         if self.mark.is_none() {
             self.touched();
@@ -834,7 +857,8 @@ impl App {
             self.bench(dt, seconds, event_loop);
         }
         let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
-        self.move_camera(dt as f32);
+        // The walk through all screens doesn't wait for the camera to glide.
+        self.move_camera(if self.options.tour.is_some() { 0.3 } else { dt as f32 });
         if let Some(steps) = self.tour.take() {
             return self.tour(steps, alpha, event_loop);
         }
@@ -1062,6 +1086,7 @@ impl App {
             Page::Cell => self.look_inside(k),
             Page::Past => self.past(k),
             Page::Tree => self.family_tree(k),
+            Page::Bank => self.bank(k),
         }
         self.wheel(k);
         self.notes(k);
@@ -1069,7 +1094,7 @@ impl App {
 
     /// One step back, as the Escape key does.
     fn back(&mut self) {
-        if self.menus.wheel.take().is_some() || self.menus.naming.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
+        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.naming.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
             return;
         }
         if std::mem::take(&mut self.menus.bare) {
@@ -1077,7 +1102,7 @@ impl App {
         }
         match self.page {
             Page::World => self.open_menu(),
-            Page::Cell | Page::Past | Page::Tree => self.go(Page::World),
+            Page::Cell | Page::Past | Page::Tree | Page::Bank => self.go(Page::World),
             Page::Menu if self.live.is_some() => self.go(Page::World),
             Page::Menu | Page::Split => {}
             _ => self.go(Page::Menu),
@@ -1150,11 +1175,15 @@ impl ApplicationHandler for App {
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
                 _ => {}
             },
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } if free && self.page == Page::World && self.menus.brush.is_some() => self.paint_life(),
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } if world => {
                 self.menus.wheel = if self.menus.wheel.is_some() { None } else { Some(mouse) };
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 let down = state == ElementState::Pressed;
+                if let Some(b) = &mut self.menus.brush {
+                    b.held = None;
+                }
                 if self.dragging && !down && self.moved < 5.0 && world {
                     let wide = self.live.as_ref().map_or(1.0, |l| l.world.size[0]);
                     self.menus.enter = self.page == Page::World;
@@ -1190,6 +1219,10 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
+                if let Some(b) = &mut self.menus.brush {
+                    b.radius = (b.radius * 1.15f32.powf(d)).clamp(18.0, 420.0);
+                    return;
+                }
                 let old = self.goal;
                 self.goal = (old * 1.25f32.powf(d)).clamp(0.2, 500.0);
                 if !self.follow {
@@ -1223,6 +1256,7 @@ impl ApplicationHandler for App {
 
 pub fn run(options: Options) {
     let home = options.tour.as_ref().map_or_else(save::home, |t| t.join("home"));
+    let _ = std::fs::create_dir_all(&home);
     let language = std::fs::read_to_string(home.join("language.txt")).ok().or_else(sys_locale::get_locale);
     set_german(language.is_some_and(|l| l.trim().starts_with("de")));
     let event_loop = EventLoop::new().expect("window system");

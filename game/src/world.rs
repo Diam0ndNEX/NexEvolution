@@ -229,7 +229,7 @@ impl LifePipelines {
         };
         let named = |n: &[&'static str]| n.iter().map(|e| (*e, make(e))).collect::<Vec<_>>();
         Self {
-            init: vec![make("init_cells"), make("init_water")],
+            init: vec![make("init_cells"), make("init_water"), make("shorten_all")],
             first: named(&["grid_count", "sum1", "sum2", "scan2", "scan1", "scan0", "scatter", "contacts", "flow"]),
             second: named(&["decide", "swallow", "live", "swim", "divide", "die"]),
             flow: named(&["flow"]),
@@ -361,7 +361,8 @@ impl World {
         let starts = buf("grid starts", (squares + 1 + l1 + l2) * 4, st);
         let sorted = buf("sorted", n * 16, st);
         let signals = buf("signals", n * 32 * 4, st);
-        let links = buf("links", n * LINKS as u64 * 8, st);
+        // The links, then a short copy of each, see `short` in life.wgsl.
+        let links = buf("links", n * LINKS as u64 * 12, st);
         let water = buf("water", w * CHANNELS * 4 * 2, st);
         let meals = buf("meals", n * 12, st);
         let free = buf("free slots", (n + 1) * 4, st);
@@ -415,6 +416,8 @@ impl World {
             pass.dispatch_workgroups(capacity.div_ceil(64), 1, 1);
             pass.set_pipeline(&p.init[1]);
             pass.dispatch_workgroups((water_w * water_h).div_ceil(256), 1, 1);
+            pass.set_pipeline(&p.init[2]);
+            pass.dispatch_workgroups(capacity.div_ceil(64), 1, 1);
         }
         queue.submit([enc.finish()]);
         Self {
@@ -621,7 +624,7 @@ impl World {
         let water = self.water.size() / 2;
         let all = |b| (b, 0, wgpu::Buffer::size(b));
         // The last part counts births and deaths.
-        [all(&self.cells), all(&self.signals), all(&self.links), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species)]
+        [all(&self.cells), all(&self.signals), (&self.links, 0, self.links.size() / 3 * 2), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species)]
     }
 
     /// Copies the world as it is now, to be saved.
@@ -698,6 +701,15 @@ impl World {
         w.age = age;
         w.params.tick = tick;
         w.params.time = (age % 100_000.0) as f32;
+        w.put(queue, 0);
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_bind_group(0, &w.group, &[0]);
+            pass.set_pipeline(&p.init[2]);
+            pass.dispatch_workgroups(w.params.capacity.div_ceil(64), 1, 1);
+        }
+        queue.submit([enc.finish()]);
         Some(w)
     }
     pub fn tick(&self) -> u32 {

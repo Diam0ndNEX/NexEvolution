@@ -353,6 +353,21 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // ---- 4. chemical signals: how a cell decides ----
+// The second part of `links` holds a short copy of every link, two in a pair: where it starts and ends,
+// and how strong it is with all it has learned. Deciding reads only these, which is half as much.
+fn short(q: vec2u, learned: f32) -> u32 {
+  let strength = f32(bitcast<i32>(q.x) >> 16u) * (2.0 / 32767.0) + learned * 0.3;
+  return (q.x & 0x1f1fu) | (pack2x16snorm(vec2f(0.0, strength / 2.4)) & 0xffff0000u);
+}
+fn shorten(i: u32) {
+  for (var n = 0u; n < LINKS; n += 2u) {
+    let a = links[i * LINKS + n]; let b = links[i * LINKS + n + 1u];
+    links[(P.capacity * 2u + i) * (LINKS / 2u) + n / 2u] = vec2u(short(a, unpack2x16snorm(a.y).x), short(b, unpack2x16snorm(b.y).x));
+  }
+}
+@compute @workgroup_size(64)
+fn shorten_all(@builtin(global_invocation_id) id: vec3u) { if (id.x < P.capacity) { shorten(id.x); } }
+
 @compute @workgroup_size(64)
 fn decide(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
@@ -417,11 +432,13 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
       let trace = learned.y * 0.43 + 0.57 * v * s[dst];
       links[n].y = pack2x16snorm(vec2f(clamp(learned.x * 0.992 + mood * trace, -1.0, 1.0), trace));
     }
+    shorten(id.x);
   } else {
-    for (var n = first; n < first + LINKS; n++) {
+    let at = (P.capacity * 2u + id.x) * (LINKS / 2u);
+    for (var n = at; n < at + LINKS / 2u; n++) {
       let q = links[n];
-      // The same numbers as above, unpacked by hand, which takes fewer steps.
-      acc[(q.x >> 8u) & 31u] += (f32(bitcast<i32>(q.x) >> 16u) * (2.0 / 32767.0) + f32(bitcast<i32>(q.y << 16u) >> 16u) * (0.3 / 32767.0)) * s[q.x & 31u];
+      acc[(q.x >> 8u) & 31u] += f32(bitcast<i32>(q.x) >> 16u) * (2.4 / 32767.0) * s[q.x & 31u];
+      acc[(q.y >> 8u) & 31u] += f32(bitcast<i32>(q.y) >> 16u) * (2.4 / 32767.0) * s[q.y & 31u];
     }
   }
   for (var n = 0u; n < 16u; n++) { signals[base + n] = s[n]; }
@@ -1010,6 +1027,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
     let strength = unpack2x16snorm(old).y + (roll() + roll() - 1.0) * 0.2;
     links[at].x = ends | (pack2x16snorm(vec2f(0.0, strength)) & 0xffff0000u);
   }
+  shorten(slot);
   atomicAdd(&stats[S_BORN], 1u);
 }
 
@@ -1118,6 +1136,7 @@ fn add_cells() {
       if (copy) { l = links[source * LINKS + k]; }
       links[slot * LINKS + k] = l;
     }
+    shorten(slot);
   }
 }
 

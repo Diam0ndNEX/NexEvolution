@@ -5,6 +5,7 @@ mod drops;
 mod god;
 mod lang;
 mod map;
+mod motion;
 mod pictures;
 mod save;
 mod soak;

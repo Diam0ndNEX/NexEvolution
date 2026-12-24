@@ -1,4 +1,5 @@
 //! Drawing the world, and the glow around everything bright.
+use crate::motion::Meter;
 use crate::world::{bind, storage, uniform, Readback, World, COMMON};
 use bytemuck::{Pod, Zeroable};
 use std::cell::Cell;
@@ -10,7 +11,7 @@ const PARTS: &str = include_str!("shaders/parts.wgsl");
 /// These match parts.wgsl.
 const MAX_NEAR: u64 = 2048;
 const PART_BYTES: u64 = 96 * 32;
-const SHOWN_BYTES: u64 = 80;
+pub const SHOWN_BYTES: u64 = 80;
 const TILE_BYTES: u64 = 12 * 12 * 16;
 
 /// One part of a cell as it was last drawn, as laid out in parts.wgsl.
@@ -226,6 +227,7 @@ pub struct View {
     pub alive: Cell<bool>,
     /// Where each cell is drawn, see parts.wgsl.
     pub shown: wgpu::Buffer,
+    meter: Option<Meter>,
     cull: wgpu::BindGroup,
     draw: wgpu::BindGroup,
 }
@@ -251,6 +253,7 @@ impl View {
             beat: Cell::new(None),
             alive: Cell::new(false),
             shown,
+            meter: Meter::new(device, w.size[0], w.capacity()),
         }
     }
     /// Where the parts of each near cell are, as laid out for the last picture.
@@ -319,6 +322,9 @@ impl View {
                 pass.set_pipeline(&p.lock[1]);
                 pass.dispatch_workgroups(1, 1, 1);
             }
+        }
+        if let Some(m) = &self.meter {
+            m.look(enc, &self.shown, &w.cells, dt, cam.alpha);
         }
         let full = |enc: &mut wgpu::CommandEncoder, view: &wgpu::TextureView, keep: bool, work: &mut dyn FnMut(&mut wgpu::RenderPass)| {
             let load = if keep { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) };

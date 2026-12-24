@@ -292,8 +292,10 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
 fn sent(from_patch: u32, base: u32, what: u32, side: u32) -> i32 {
   let have = atomicLoad(&water[(base + from_patch) * CHANNELS + what]);
   if (have <= 0) { return 0; }
-  return share(f32(have) * P.leak, rnd(from_patch * 16u + what + P.tick * 7919u), side);
+  return share(f32(have) * P.leak, luck_of(from_patch, what), side);
 }
+// One throw of the dice for each patch, moved on by the golden ratio for each substance.
+fn luck_of(patch_id: u32, what: u32) -> f32 { return fract(rnd(patch_id * 16u + P.tick * 7919u) + f32(what) * 0.618034); }
 fn share(v: f32, luck: f32, side: u32) -> i32 { return i32(floor(v)) + select(0, 1, fract(v) > fract(luck + f32(side) * 0.25)); }
 // Rock stops everything. Brine is heavy, so its salt stays in its pool.
 fn joined(a: u32, b: u32, what: u32) -> bool {
@@ -328,7 +330,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   for (var k = 0u; k < CHANNELS; k++) {
     var a = max(atomicLoad(&water[(base + id.x) * CHANNELS + k]), 0);
     let out = f32(a) * P.leak;
-    let luck = rnd(id.x * 16u + k + P.tick * 7919u);
+    let luck = luck_of(id.x, k);
     let open = select(open_all, open_salt, k == SALT);
     if (open.x) { a += sent(left, base, k, 1u) - share(out, luck, 0u); }
     if (open.y) { a += sent(right, base, k, 0u) - share(out, luck, 1u); }

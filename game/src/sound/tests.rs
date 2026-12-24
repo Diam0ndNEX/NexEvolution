@@ -1,0 +1,148 @@
+use super::{
+    demo::{follow, play, story},
+    ears::Ears,
+    mood::{Census, Mood},
+    Engine, Event, Scene,
+};
+use crate::{
+    map::MapPlan,
+    soak::Soak,
+    species::Start,
+    world::{Cell, Recipe, World, BALANCE, MUTATION},
+};
+use std::mem::offset_of;
+
+fn loud(sound: &[[f32; 2]]) -> f32 {
+    (sound.iter().flatten().map(|x| x * x).sum::<f32>() / sound.len().max(1) as f32).sqrt()
+}
+
+#[test]
+fn music_grows_with_life_and_thins_out_after_a_loss() {
+    let mut mood = Mood::default();
+    let sound = play(100.0, |t, e| follow(&mut mood, story(t), e));
+    assert!(sound.iter().flatten().all(|x| x.is_finite() && x.abs() < 0.99));
+    let part = |from: usize, to: usize| loud(&sound[from * 48_000..to * 48_000]);
+    let (first, full, after) = (part(4, 14), part(52, 62), part(70, 80));
+    assert!(full > first * 1.8, "grows: {first} to {full}");
+    assert!(after < full * 0.6, "thins out: {full} to {after}");
+}
+
+#[test]
+fn moods_follow_the_counts() {
+    let full = Census { alive: 80_000, room: 100_000, kinds: [60_000, 15_000, 3_000, 2_000], species: 40 };
+    let few = Census { alive: 8_000, species: 9, kinds: [6_000, 1_500, 300, 200], ..full };
+    let mut m = Mood::default();
+    for _ in 0..600 {
+        assert_eq!(m.count(full, 0.1), 0.0, "nothing was lost");
+    }
+    let before = m.life;
+    assert!(m.count(few, 0.1) > 0.7);
+    assert!(m.life < before);
+    // It is told once, and time heals it.
+    assert_eq!(m.count(few, 0.1), 0.0);
+    for _ in 0..3000 {
+        m.count(few, 0.1);
+    }
+    assert!(m.loss < 0.05);
+    // The hunters die out.
+    assert!(m.count(Census { kinds: [6_300, 1_500, 0, 200], ..few }, 0.1) > 0.5);
+    assert_eq!(m.kinds[2], 0.0);
+    // Everything dies out.
+    assert_eq!(m.count(Census { alive: 0, room: 100_000, kinds: [0; 4], species: 0 }, 0.1), 1.0);
+    assert_eq!(m.life, 0.0);
+    // One cell alone is not nothing.
+    let mut m = Mood::default();
+    m.count(Census { alive: 1, room: 100_000, kinds: [0, 0, 0, 1], species: 1 }, 0.1);
+    assert!(m.life > 0.0 && m.life < 0.2);
+}
+
+#[test]
+fn near_water_is_louder_and_silence_is_silent() {
+    let near = Scene { water: 1.0, volume: [0.0, 1.0], ..Default::default() };
+    let vent = |close: f32| loud(&play(8.0, |_, e| e.set(Scene { vent: 1.0, close, ..near }))[4 * 48_000..]);
+    assert!(vent(1.0) > vent(0.0) * 1.5);
+    let storm = |storm: f32| loud(&play(12.0, |_, e| e.set(Scene { storm, depth: 0.0, ..near }))[4 * 48_000..]);
+    assert!(storm(1.0) > storm(0.0) * 2.0);
+    let one = |event: Option<Event>| {
+        loud(&play(1.0, |t, e: &mut Engine| {
+            e.set(near);
+            if let (true, Some(v)) = (t == 0.0, event) {
+                e.event(v);
+            }
+        }))
+    };
+    let calm = one(None);
+    assert!(one(Some(Event::Swallow { size: 0.8, pan: 0.0, loud: 1.0, wait: 0.2 })) > calm * 1.5);
+    assert!(one(Some(Event::Divide { size: 0.8, pan: 0.0, loud: 1.0, wait: 0.2 })) > calm * 1.5);
+    let mute = play(2.0, |_, e| {
+        e.set(Scene { life: 1.0, kinds: [1.0; 4], vent: 1.0, volume: [0.0; 2], ..near });
+        e.event(Event::Swallow { size: 0.8, pan: 0.0, loud: 1.0, wait: 0.0 });
+    });
+    assert_eq!(loud(&mute), 0.0);
+}
+
+/// Hundreds of events at once must neither crack nor pile up.
+#[test]
+fn a_crowd_is_not_too_loud() {
+    let all = Scene { life: 1.0, kinds: [1.0; 4], water: 1.0, close: 1.0, vent: 1.0, storm: 1.0, depth: 0.0, volume: [1.0; 2], ..Default::default() };
+    let sound = play(12.0, |t, e| {
+        e.set(all);
+        for i in 0..4 {
+            let (size, pan) = (0.3 + 0.3 * i as f32, i as f32 * 0.5 - 0.7);
+            e.event(if (t * 30.0) as u32 % 2 == 0 { Event::Swallow { size, pan, loud: 1.2, wait: 0.0 } } else { Event::Divide { size, pan, loud: 1.2, wait: 0.0 } });
+        }
+        e.event(Event::NewSpecies);
+        e.event(Event::Loss(1.0));
+    });
+    assert!(sound.iter().flatten().all(|x| x.is_finite() && x.abs() < 0.985));
+}
+
+#[test]
+fn ears_hear_what_the_world_counts() {
+    let s = Soak::new().unwrap();
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, Recipe { scale: 4000, one_cell: false, start: Start::Full, map: MapPlan::default(), seed: 3, balance: BALANCE, mutation: MUTATION });
+    s.wait();
+    let mut ears = Ears::new(&s.device, &w);
+    let (middle, half) = (w.size.map(|v| v / 2.0), w.size.map(|v| v / 2.0));
+    let ask = |ears: &mut Ears, w: &World| {
+        ears.ask(&s.device, &s.queue, w, middle, half);
+        s.wait();
+        ears.answer().expect("an answer")
+    };
+    // The first look only remembers.
+    assert_eq!(ask(&mut ears, &w).count, 0);
+    // Ten cells get a large meal and ten others a crumb.
+    let fill = |slot: usize, carbon: i32| s.queue.write_buffer(&w.cells, (slot * size_of::<Cell>() + offset_of!(Cell, gut_c)) as u64, bytemuck::bytes_of(&carbon));
+    (0..10).for_each(|n| fill(n, 900));
+    (10..20).for_each(|n| fill(n, 30));
+    let r = ask(&mut ears, &w);
+    assert_eq!((r.count, r.heard.iter().filter(|h| h.what == 1).count()), (10, 10));
+    assert_eq!(ask(&mut ears, &w).count, 0, "each meal is heard once");
+    s.steps(&mut w, 300, 1);
+    ask(&mut ears, &w);
+    let a = s.count(&mut w);
+    let mut found = [0u32; 3];
+    let mut lost = 0;
+    for _ in 0..450 {
+        s.steps(&mut w, 2, 1);
+        let r = ask(&mut ears, &w);
+        lost += r.count - r.heard.len() as u32;
+        for h in &r.heard {
+            assert!(h.at.iter().all(|v| v.abs() <= 1.0) && h.size > 0.2 && h.size < 1.7);
+            found[h.what as usize] += 1;
+        }
+    }
+    let b = s.count(&mut w);
+    let (born, eaten) = (b.born - a.born, b.eaten - a.eaten);
+    println!("lived {}, born {born}, heard {}; eaten {eaten}, heard {}; not listed {lost}", b.alive, found[2], found[1]);
+    assert_eq!(found[0], 0);
+    assert!(born > 50);
+    assert!(found[2] <= born && found[2] * 10 >= born * 9);
+    // Two meals between two looks sound like one.
+    assert!(found[1] <= eaten && found[1] * 10 + 10 >= eaten * 7);
+    // Nothing is heard that is out of view.
+    ears.ask(&s.device, &s.queue, &w, [0.0, -500.0], [1.0, 1.0]);
+    s.wait();
+    let none = ears.answer().unwrap();
+    assert_eq!((none.count, none.vent), (0, 0.0));
+}

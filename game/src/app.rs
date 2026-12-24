@@ -1,5 +1,6 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
 pub mod cell;
+mod hear;
 mod menu;
 mod past;
 mod powers;
@@ -124,6 +125,7 @@ struct Live {
     folder: Option<PathBuf>,
     saved: Instant,
     saved_age: f64,
+    listener: hear::Listener,
 }
 
 /// How the world was when the player last touched it.
@@ -177,6 +179,7 @@ struct App {
     /// Places in points where the mouse belongs to the menus.
     solid: Vec<egui::Rect>,
     menus: Menus,
+    hearing: hear::Hearing,
     center: [f32; 2],
     zoom: f32,
     goal: f32,
@@ -481,6 +484,7 @@ impl App {
         self.live = Some(Live {
             strip: Strip::new(&g.device, &g.drops, &g.view, &world),
             strip_drawn: None,
+            listener: hear::Listener::new(&g.device, &world),
             world,
             view,
             first: None,
@@ -859,6 +863,7 @@ impl App {
         let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
         // The walk through all screens doesn't wait for the camera to glide.
         self.move_camera(if self.options.tour.is_some() { 0.3 } else { dt as f32 });
+        self.hear(dt as f32);
         if let Some(steps) = self.tour.take() {
             return self.tour(steps, alpha, event_loop);
         }
@@ -1168,6 +1173,7 @@ impl ApplicationHandler for App {
                 _ if typing => {}
                 PhysicalKey::Code(KeyCode::ArrowLeft) => self.arrow(-1),
                 PhysicalKey::Code(KeyCode::ArrowRight) => self.arrow(1),
+                PhysicalKey::Code(KeyCode::KeyM) => self.toggle_mute(),
                 _ if self.page.menu() => {}
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
@@ -1279,6 +1285,7 @@ pub fn run(options: Options) {
         solid: Vec::new(),
         menus: Menus::default(),
         tour: options.tour.is_some().then(Default::default),
+        hearing: hear::Hearing::new(options.tour.is_none()),
         options,
         gfx: None,
         live: None,

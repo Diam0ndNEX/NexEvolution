@@ -10,6 +10,7 @@ use egui::{pos2, vec2, Align, Align2, Pos2, Rect};
 
 const SIZES: [u32; 4] = [20_000, 50_000, 100_000, 200_000];
 const RATES: [f32; 4] = [0.0, 0.1, MUTATION, 0.9];
+const VOLUMES: [&str; 11] = ["Off", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"];
 /// Seconds until a new sea has grown over the old one.
 const GROW: f32 = 1.3;
 
@@ -465,16 +466,22 @@ impl App {
             (tr("Language"), vec!["English", "Deutsch"], usize::from(german())),
             (tr("Alerts"), vec![tr("Important ones"), tr("All"), tr("Off")], alerts),
             (tr("Screen"), vec![tr("Full screen"), tr("Window")], usize::from(!full)),
+            (tr("Music"), VOLUMES.map(tr).to_vec(), self.hearing.volume[0]),
+            (tr("Water sounds"), VOLUMES.map(tr).to_vec(), self.hearing.volume[1]),
         ];
         for (i, (label, values, now)) in rows.into_iter().enumerate() {
             let y = 217.0 + 72.0 * i as f32;
             k.words(pos2(100.0, y), LEFT, label, text(23.0), BONE);
             let r = Rect::from_min_max(pos2(350.0, y - 21.0), pos2(660.0, y + 21.0));
-            if let Some(n) = k.pick(["language", "alerts", "screen"][i], r, "", values[now], now, values.len()) {
+            if let Some(n) = k.pick(["language", "alerts", "screen", "music", "water sounds"][i], r, "", values[now], now, values.len()) {
                 match i {
                     0 => self.speak(n == 1),
                     1 => self.menus.alerts = [watch::Alerts::Important, watch::Alerts::All, watch::Alerts::Off][n],
-                    _ => self.full_screen(Some(n == 0)),
+                    2 => self.full_screen(Some(n == 0)),
+                    _ => {
+                        self.hearing.volume[i - 3] = n;
+                        self.hearing.mute = false;
+                    }
                 }
                 self.write_settings();
             }
@@ -494,7 +501,7 @@ impl App {
         }
     }
     fn write_settings(&self) {
-        let text = format!("alerts {}\nwindow {}\n", self.menus.alerts as u32, u32::from(self.options.windowed));
+        let text = format!("alerts {}\nwindow {}\nmusic {}\nwater {}\n", self.menus.alerts as u32, u32::from(self.options.windowed), self.hearing.volume[0], self.hearing.volume[1]);
         let _ = std::fs::create_dir_all(&self.home).and_then(|_| std::fs::write(self.home.join("settings.txt"), text));
     }
     pub(super) fn read_settings(&mut self) {
@@ -504,6 +511,8 @@ impl App {
                 ("alerts", "1") => self.menus.alerts = watch::Alerts::All,
                 ("alerts", "2") => self.menus.alerts = watch::Alerts::Off,
                 ("window", "1") => self.options.windowed = true,
+                ("music", v) => self.hearing.volume[0] = v.parse().unwrap_or(7).min(10),
+                ("water", v) => self.hearing.volume[1] = v.parse().unwrap_or(7).min(10),
                 _ => {}
             }
         }

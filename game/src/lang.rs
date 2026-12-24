@@ -358,6 +358,11 @@ const WORDS: &[(&str, &str)] = &[
     ("Full screen", "Vollbild"),
     ("Window", "Fenster"),
     ("Rename", "Umbenennen"),
+    // Sound
+    ("Music", "Musik"),
+    ("Water sounds", "Wassergeräusche"),
+    ("Sound on", "Ton an"),
+    ("Sound off", "Ton aus"),
 ];
 
 #[cfg(test)]
@@ -379,6 +384,7 @@ mod tests {
         let code = concat!(
             include_str!("app.rs"),
             include_str!("app/cell.rs"),
+            include_str!("app/hear.rs"),
             include_str!("app/menu.rs"),
             include_str!("app/past.rs"),
             include_str!("app/powers.rs"),

@@ -115,6 +115,12 @@ pub fn pictures(home: &Path) -> PathBuf {
     own.map_or_else(|| home.join("pictures"), |p| p.join("NexEvolution"))
 }
 
+/// Where films go, beside the player's other videos.
+pub fn films(home: &Path) -> PathBuf {
+    let own = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Videos")).filter(|p| cfg!(windows) && p.is_dir());
+    own.map_or_else(|| home.join("films"), |p| p.join("NexEvolution"))
+}
+
 /// A folder name that is not taken yet.
 pub fn new_folder(home: &Path) -> PathBuf {
     let mut n = now();

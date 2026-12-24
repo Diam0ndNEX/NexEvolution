@@ -1,5 +1,6 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
 mod book;
+mod camera;
 pub mod cell;
 mod marks;
 mod menu;
@@ -283,6 +284,13 @@ struct Menus {
     /// Take a picture of the world with the next frame.
     photo: bool,
     book: book::Book,
+    /// The menu of the camera is open.
+    camera: bool,
+    lens: crate::view::Lens,
+    documentary: Option<camera::Documentary>,
+    recording: Option<camera::Recording>,
+    /// Films that are finished, but not on the disk yet.
+    developing: Vec<JoinHandle<std::io::Result<PathBuf>>>,
     portrait: Option<portrait::Portrait>,
     /// Open the page of the next cell that answers a click.
     enter: bool,
@@ -399,6 +407,7 @@ impl App {
 
     /// Leaves the world that is running and frees its place on the card.
     fn leave(&mut self) {
+        self.stop_recording();
         self.save();
         let g = self.gfx.as_ref().unwrap();
         self.live = None;
@@ -416,6 +425,7 @@ impl App {
         }
         self.next = Some(page);
         self.menus.wheel = None;
+        self.menus.camera = false;
     }
     /// How visible the words of the screen are.
     fn fade(&mut self) -> f32 {
@@ -858,7 +868,10 @@ impl App {
                             }
                         }
                     } else {
-                        marks::follow_life(live, &g.queue, &close);
+                        // The documentary visits too many cells to keep all their stories.
+                        if self.menus.documentary.is_none() || live.world.tale.lives.iter().any(|l| !l.over && l.slot == close.slot) {
+                            marks::follow_life(live, &g.queue, &close);
+                        }
                         live.looked_at = Some(close);
                         if std::mem::take(&mut self.menus.enter) && self.page == Page::World {
                             self.go(Page::Cell);
@@ -883,7 +896,7 @@ impl App {
         // Pictures nobody can see would only take power from the world. At high speeds the world
         // gets nearly everything, and turbo draws just now and then.
         let gap = match self.speed {
-            _ if self.paused || self.page.menu() || self.options.tour.is_some() => self.refresh,
+            _ if self.paused || self.page.menu() || self.options.tour.is_some() || self.film_due() => self.refresh,
             TURBO => 0.2,
             16.. => 1.0 / 75.0,
             _ => self.refresh,
@@ -900,6 +913,7 @@ impl App {
             self.bench(dt, seconds, event_loop);
         }
         let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
+        self.direct();
         // The walk through all screens doesn't wait for the camera to glide.
         self.move_camera(if self.options.tour.is_some() { 0.3 } else { dt as f32 });
         if let Some(steps) = self.tour.take() {
@@ -976,7 +990,7 @@ impl App {
     fn camera(&self, alpha: f32) -> Option<(Camera, bool)> {
         let (live, g) = (self.live.as_ref()?, self.gfx.as_ref()?);
         let held = self.held();
-        let ring = self.page != Page::Cell && !self.menus.photo;
+        let ring = self.page != Page::Cell && !self.menus.photo && self.menus.documentary.is_none();
         Some((
             Camera {
                 center: self.hold.filter(|_| held.is_some()).unwrap_or(self.center),
@@ -1020,6 +1034,7 @@ impl App {
         let mut enc = g.device.create_command_encoder(&Default::default());
         let mut asked = false;
         if let (Some(l), true, Some((cam, lock))) = (&mut self.live, scene == Scene::World, cam) {
+            l.view.lens.set(self.menus.lens);
             l.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &l.world, cam, lock, view);
             asked = self.page == Page::Cell && lock && l.view.ask(&mut enc);
             // The drop in the corner needs no more than a few pictures a second.
@@ -1077,6 +1092,7 @@ impl App {
                 l.parts = parts;
             }
         }
+        self.film(alpha);
     }
 
     /// Saves what the player sees, without the menus.
@@ -1128,7 +1144,11 @@ impl App {
             Page::Worlds => self.your_worlds(k),
             Page::Settings => self.settings(k),
             Page::Split => self.split(k),
-            Page::World => self.watch(k),
+            Page::World => {
+                self.watch(k);
+                self.documentary(k);
+                self.filming(k);
+            }
             Page::Cell => self.look_inside(k),
             Page::Past => self.past(k),
             Page::Tree => self.family_tree(k),
@@ -1144,7 +1164,10 @@ impl App {
         if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.book.name.take().is_some() || self.menus.naming.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
             return;
         }
-        if std::mem::take(&mut self.menus.bare) {
+        if self.menus.documentary.is_some() {
+            return self.stop_documentary();
+        }
+        if std::mem::take(&mut self.menus.camera) || std::mem::take(&mut self.menus.bare) {
             return;
         }
         match self.page {
@@ -1219,6 +1242,12 @@ impl ApplicationHandler for App {
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
                 PhysicalKey::Code(KeyCode::KeyB) => self.mark_here(),
+                PhysicalKey::Code(KeyCode::KeyL) if world => self.next_lens(),
+                PhysicalKey::Code(KeyCode::KeyR) if self.page == Page::World => self.record(None),
+                PhysicalKey::Code(KeyCode::KeyC) if self.page == Page::World => match self.menus.documentary {
+                    Some(_) => self.stop_documentary(),
+                    None => self.start_documentary(),
+                },
                 PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
                 _ => {}
@@ -1286,6 +1315,7 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.finish_films();
         self.save();
         self.finish_saving();
     }

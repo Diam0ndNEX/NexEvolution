@@ -16,3 +16,4 @@ pollster = "1"
 sys-locale = "0.3"
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
 winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
+openh264 = "0.9.10"

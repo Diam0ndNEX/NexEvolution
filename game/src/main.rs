@@ -3,6 +3,7 @@
 mod app;
 mod census;
 mod drops;
+mod film;
 mod god;
 mod lang;
 mod map;

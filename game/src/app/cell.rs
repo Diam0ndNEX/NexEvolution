@@ -118,6 +118,7 @@ impl App {
         };
         k.words(pos2(102.0, 147.0), LEFT, doing, text(19.0), SOFT);
         let mut x = 102.0;
+            k.glow(pos2(300.0, 190.0), vec2(420.0, 70.0), faint(INK, 0.85), Color32::TRANSPARENT);
         for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry"), tr("Genes"), tr("Story")].into_iter().enumerate() {
             let on = self.menus.tab == n;
             let w = k.wide(t, jost(22.5));

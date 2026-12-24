@@ -25,6 +25,10 @@ cargo run --release -p nexevolution
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |
+| B | Mark the chosen cell, or this place |
+| C | Documentary: the camera finds something worth filming |
+| R | Film what you see (up to a minute), and stop filming |
+| L | Next microscope: living light, stained, dark field, x-ray |
 | F11 | Full screen on or off |
 | Esc | Put the brush away, back, or to the menu |
 
@@ -83,6 +87,8 @@ To walk through every menu in both languages and save a picture of each screen (
 cargo run --release -p nexevolution -- --tour screens --size 1600x1000 --cells 20000
 ```
 
+With `--only book,camera` it only saves the screens whose names contain one of these words. `--warm 5000` gives the world more time first.
+
 ## How cells are drawn
 
 - Smaller than 3 pixels: a glowing dot. Up to 15 pixels: a lit body with a soft light for each large part. Above that: every part.
@@ -94,6 +100,7 @@ cargo run --release -p nexevolution -- --tour screens --size 1600x1000 --cells 2
 - `tale.rs` remembers the lives of the cells you click, who ate whom, and why species died out. The card writes these notes behind the counts in the `stats` buffer (see `log_it` in `life.wgsl`), and `stats()` reads them.
 - `census.wgsl` looks at every cell about once a second, outside the steps, a quarter of the cells at a time. It finds the largest, fastest, oldest and so on, and where a species lives.
 - `app/book.rs` is the field book, `app/portrait.rs` draws the living portraits, and `app/marks.rs` keeps the marks and follows the chosen cell.
+- `app/camera.rs` has the documentary, films and time-lapse. `film.rs` writes the videos (H.264 with the `openh264` crate, which compiles its own C++ code). The looks of the microscopes are versions of `finish` in `post.wgsl`.
 - The notes are saved next to each saved moment as `.tale`. Without that file a world still opens, only its stories are gone.
 
 ## How the menus are made

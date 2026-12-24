@@ -10,8 +10,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 28] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-story", "book-species", "book-web", "book-stories", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 35] = [
+    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -54,7 +54,11 @@ impl App {
         let g = self.gfx.as_ref().unwrap();
         let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
         t.drawn += 1;
-        if t.drawn >= SETTLE && self.next.is_none() {
+        // With `--only`, the walk hurries through all other screens. Several words are parted by commas.
+        let wanted = self.options.only.split(',').any(|w| name.contains(w));
+        if !wanted && t.drawn >= 3 && self.next.is_none() {
+            (t.step, t.drawn) = (t.step + 1, 0);
+        } else if t.drawn >= SETTLE && self.next.is_none() {
             let mut enc = g.device.create_command_encoder(&Default::default());
             let mut shot = Shot::new(&g.device, &mut enc, &target, 0);
             g.queue.submit([enc.finish()]);
@@ -125,6 +129,7 @@ impl App {
                 (self.goal, self.zoom) = (26.0, 26.0);
                 let l = self.live.as_mut().unwrap();
                 (l.selected, l.looked_at) = (None, None);
+                self.follow = false;
                 self.mark_here();
             }
             "brush" => {
@@ -132,8 +137,28 @@ impl App {
                 self.cursor = PhysicalPosition::new(700.0, 420.0);
                 self.paint_life();
             }
+            "camera-menu" => self.menus.camera = true,
+            "stained" => {
+                self.menus.camera = false;
+                self.menus.lens = crate::view::Lens::Stained;
+            }
+            "dark-field" => self.menus.lens = crate::view::Lens::DarkField,
+            "x-ray" => self.menus.lens = crate::view::Lens::XRay,
+            "documentary" => {
+                self.menus.lens = Default::default();
+                self.start_documentary();
+                self.paused = true;
+            }
+            "cell-stained" => self.menus.lens = crate::view::Lens::Stained,
             "gene-bank" => self.show(Page::Bank),
-            "wheel" => self.menus.wheel = Some(egui::pos2(800.0, 480.0)),
+            "filming" => {
+                self.stop_documentary();
+                self.record(None);
+            }
+            "wheel" => {
+                self.stop_recording();
+                self.menus.wheel = Some(egui::pos2(800.0, 480.0));
+            }
             "cell-life" | "find" => {
                 // Try one place after another until there is a cell.
                 let size = self.live.as_ref().unwrap().world.size;
@@ -172,7 +197,10 @@ impl App {
                 }
             }
             "cell-lesson" => self.menus.tab = 0,
-            "cell-story" => self.menus.tab = 4,
+            "cell-story" => {
+                self.menus.lens = Default::default();
+                self.menus.tab = 4;
+            }
             "book-species" => {
                 self.menus.book.tab = book::Tab::Species;
                 self.show(Page::Book);

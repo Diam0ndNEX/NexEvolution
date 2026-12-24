@@ -107,6 +107,7 @@ impl App {
         if k.act("book", pos2(418.0, high - 168.0), icons::BOOK, tr("Field book"), false).on_hover_text(tr("Every species, who eats whom, and the lives you followed")).clicked() {
             to = Some(Page::Book);
         }
+        self.camera_menu(k);
         self.marks(k);
         self.speeds(k);
         if k.act("menu", pos2(wide - 104.0, high - 168.0), icons::MENU, tr("Menu"), false).clicked() {

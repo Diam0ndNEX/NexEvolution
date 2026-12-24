@@ -50,6 +50,17 @@ pub struct Camera {
     pub pad: [u32; 3],
 }
 
+/// How the microscope shows the world.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Lens {
+    /// Living light, the look of the game.
+    #[default]
+    Glow,
+    Stained,
+    DarkField,
+    XRay,
+}
+
 /// How pictures follow the world.
 #[derive(Clone, Copy)]
 struct Pace {
@@ -77,7 +88,8 @@ pub struct ViewPipelines {
     near: [wgpu::RenderPipeline; 2],
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
-    finish: wgpu::RenderPipeline,
+    /// One for each `Lens`.
+    finish: [wgpu::RenderPipeline; 4],
     sampler: wgpu::Sampler,
 }
 
@@ -166,7 +178,7 @@ impl ViewPipelines {
             near: [render(&draw_m, &draw_pl, "tail_near_vs", "tail_fs", HDR, over), render(&draw_m, &draw_pl, "near_vs", "near_fs", HDR, over)],
             down: render(&post_m, &post_pl, "vs", "down", HDR, None),
             up: render(&post_m, &post_pl, "vs", "up", HDR, Some(wgpu::BlendState { color: add, alpha: add })),
-            finish: render(&post_m, &post_pl, "vs", "finish", format, None),
+            finish: ["finish", "stained", "dark_field", "x_ray"].map(|f| render(&post_m, &post_pl, "vs", f, format, None)),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             lock_layout,
             sea_layout,
@@ -238,6 +250,7 @@ pub struct View {
     pub beat: Cell<Option<f64>>,
     /// For scenes whose world stands still while its cell lives on, like the menu.
     pub alive: Cell<bool>,
+    pub lens: Cell<Lens>,
     /// Where each cell is drawn, see parts.wgsl.
     pub shown: wgpu::Buffer,
     /// The water as it is drawn, see sea.wgsl.
@@ -272,6 +285,7 @@ impl View {
             pace: Cell::new(None),
             beat: Cell::new(None),
             alive: Cell::new(false),
+            lens: Cell::new(Lens::Glow),
             shown,
             meter: Meter::new(device, w.size[0], w.capacity()),
         }
@@ -379,6 +393,6 @@ impl View {
         for i in (0..GLOW_LEVELS - 1).rev() {
             step(&s.glow[i], true, &p.up, &s.up[i]);
         }
-        step(out, false, &p.finish, &s.finish);
+        step(out, false, &p.finish[self.lens.get() as usize], &s.finish);
     }
 }

@@ -43,7 +43,7 @@ impl ViewPipelines {
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let layout = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
         let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs)]);
-        let draw_layout = layout(&[uniform(vf), storage(1, true, vf), storage(2, true, vf), storage(3, true, vf), storage(4, true, vf)]);
+        let draw_layout = layout(&[uniform(vf), storage(1, true, vf), storage(2, true, vf), storage(3, true, vf), storage(4, true, vf), storage(5, true, vf)]);
         let tex = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -185,7 +185,7 @@ impl View {
         let args = buf(32, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
             cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args]),
-            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species]),
+            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species, &w.ground]),
             camera,
             args,
         }

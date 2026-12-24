@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! NexEvolution: a living world you watch as a god.
 mod app;
+mod map;
 mod soak;
 mod species;
 #[cfg(test)]
@@ -19,6 +20,8 @@ pub struct Options {
     windowed: bool,
     /// Speed to start at, 1 to 100, or 0 for turbo.
     speed: u32,
+    /// Filters for the six areas of the map, such as ++?-??
+    areas: map::MapPlan,
     /// Skip the menu.
     start: bool,
     /// Run without a window for this many minutes of world time.
@@ -31,7 +34,7 @@ pub struct Options {
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, stride: 1, windowed: false, speed: 1, start: false, soak: None, out: None, bench: None, tune: None };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, out: None, bench: None, tune: None };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -46,6 +49,15 @@ fn options() -> Options {
             }
             "--early" => o.plan = species::Start::Early,
             "--windowed" => o.windowed = true,
+            "--areas" => {
+                for (a, c) in o.areas.areas.iter_mut().zip(it.next().unwrap_or_default().chars()) {
+                    *a = match c {
+                        '+' => map::Wish::Always,
+                        '-' => map::Wish::Never,
+                        _ => map::Wish::Any,
+                    };
+                }
+            }
             "--speed" => o.speed = it.next().and_then(|v| v.parse().ok()).map_or(1, |v| if v == 0 { u32::MAX } else { v }),
             "--start" => o.start = true,
             "--cells" => o.cells = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.cells).clamp(1000, 200_000),

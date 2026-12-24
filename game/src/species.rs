@@ -101,7 +101,8 @@ pub struct Genes {
     pub kind: u32,
     /// Light-catching membranes, as in the first cells that lived from sunlight.
     pub skin_light: f32,
-    pub pad: [f32; 3],
+    pub skin_vent: f32,
+    pub pad: [f32; 2],
 }
 
 pub struct Founder {
@@ -135,12 +136,14 @@ fn link(from: u32, to: u32, w: f32) -> [u32; 2] {
 
 /// Shares of the body for each organelle, in the order of `ORGANELLES`.
 #[rustfmt::skip]
-const PLANS: [(Kind, usize, f32, [f32; PARTS]); 4] = [
+const PLANS: [(Kind, usize, f32, [f32; PARTS]); 5] = [
     //                          skin  wall  nucl  nlus  ribo  rER   sER   golg  mito  chlo  lyso  pero  food  stor  pump  prot  cent  tubu  acti  fila  flag  cili  eye   ions
     (Kind::Plant,  6, 260.0, [ 0.10, 0.13, 0.08, 0.02, 0.12, 0.06, 0.05, 0.04, 0.06, 0.18, 0.01, 0.02, 0.00, 0.05, 0.01, 0.01, 0.00, 0.02, 0.01, 0.01, 0.03, 0.00, 0.01, 0.03]),
     (Kind::Grazer, 4, 520.0, [ 0.12, 0.00, 0.08, 0.02, 0.12, 0.07, 0.05, 0.05, 0.11, 0.00, 0.12, 0.02, 0.06, 0.02, 0.03, 0.01, 0.01, 0.03, 0.06, 0.02, 0.04, 0.02, 0.01, 0.04]),
     (Kind::Hunter, 3, 980.0, [ 0.12, 0.00, 0.08, 0.02, 0.12, 0.07, 0.05, 0.05, 0.15, 0.00, 0.07, 0.02, 0.04, 0.02, 0.03, 0.01, 0.01, 0.03, 0.05, 0.03, 0.07, 0.01, 0.01, 0.04]),
     (Kind::Simple, 6, 110.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
+    // Lives at hot vents, in every kind of world.
+    (Kind::Simple, 2, 130.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
 ];
 
 pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
@@ -160,7 +163,9 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
     let hues = [[0.48, 0.72], [0.80, 0.97], [0.12, 0.24], [0.36, 0.50]];
     let mut out = Vec::new();
     for (k, (kind, count, size, share)) in PLANS.into_iter().enumerate() {
-        if (kind == Kind::Simple) != (start == Start::Early) {
+        let vents = k == 4;
+        let k = k.min(3);
+        if !vents && (kind == Kind::Simple) != (start == Start::Early) {
             continue;
         }
         for i in 0..count {
@@ -177,7 +182,8 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
                 links.push(link(a, b, (d.roll() - 0.5) * 0.25));
             }
             let spread = i as f32 / (count - 1) as f32;
-            let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread;
+            // Vent cells glow in a deep blue of their own.
+            let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread - if vents { 0.06 } else { 0.0 };
             let mut n = name(&mut d);
             while out.iter().any(|f: &Founder| f.name == n) {
                 n = name(&mut d);
@@ -185,7 +191,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             out.push(Founder {
                 name: n,
                 kind,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple { 0.45 } else { 0.0 }, pad: [0.0; 3] },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, pad: [0.0; 2] },
                 links,
             });
         }

@@ -29,7 +29,9 @@ struct Cell {
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
   size: f32, hue: f32, life: f32, kind: u32,
-  skin_light: f32, pad0: f32, pad1: f32, pad2: f32,   // light-catching membranes, as in the first photosynthesisers
+  skin_light: f32,                 // light-catching membranes, as in the first photosynthesisers
+  skin_vent: f32,                  // lives from the chemicals of hot vents
+  pad0: f32, pad1: f32,
 }
 struct Params {
   capacity: u32, grid_w: u32, grid_h: u32, water_w: u32,
@@ -64,3 +66,11 @@ fn light_at(p: vec2f, world: vec2f, time: f32) -> f32 {
   let rays = 0.85 + 0.15 * sin(uv.x * 23.0 + uv.y * 6.0 + time * 0.05);
   return exp(-1.9 * clamp(uv.y, 0.0, 1.0)) * rays;
 }
+
+// The ground: light (bits 0 to 7), warmth (8 to 15), vent (16 to 23), area (24 to 27) and rock (28) of a patch.
+const AREA_ICE = 4u; const AREA_BRINE = 5u;
+fn shade_of(g: u32) -> f32 { return f32(g & 255u) / 255.0; }
+fn warmth_of(g: u32) -> f32 { return f32((g >> 8u) & 255u) / 127.5; }
+fn vent_of(g: u32) -> f32 { return f32((g >> 16u) & 255u) / 255.0; }
+fn area_of(g: u32) -> u32 { return (g >> 24u) & 15u; }
+fn rock_of(g: u32) -> f32 { return f32((g >> 28u) & 1u); }

@@ -1,5 +1,6 @@
 //! The living world on the graphics card.
 use crate::species::{Founder, Genes, Start, LINKS, PARTS};
+use crate::map::MapPlan;
 use bytemuck::{Pod, Zeroable};
 use std::sync::mpsc;
 
@@ -9,6 +10,8 @@ const MAX_CELLS: u32 = 1 << 18;
 const STATS: u64 = 84;
 /// The most steps that go to the card at once.
 pub const BATCH: u32 = 64;
+/// Width of the sea compared with its depth.
+const WIDE: f32 = 2.6;
 /// Uniform data must start at multiples of this.
 const SLOT: u64 = 256;
 /// Numbers in each patch of water.
@@ -155,7 +158,7 @@ pub async fn best_adapter(instance: &wgpu::Instance, backends: wgpu::Backends, s
 }
 pub async fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
     let limits = adapter.limits();
-    if limits.max_storage_buffers_per_shader_stage < 13 {
+    if limits.max_storage_buffers_per_shader_stage < 14 {
         return Err(format!("{} cannot run this game.", adapter.get_info().name));
     }
     adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() }).await.map_err(|e| e.to_string())
@@ -174,7 +177,7 @@ impl LifePipelines {
         // Many steps go to the card at once, each with its own numbers.
         let mut per_step = uniform(cs);
         per_step.ty = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: None };
-        let entries: Vec<_> = std::iter::once(per_step).chain((1..=13).map(|i| storage(i, false, cs))).collect();
+        let entries: Vec<_> = std::iter::once(per_step).chain((1..=14).map(|i| storage(i, false, cs))).collect();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("life"), entries: &entries });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("life"),
@@ -245,6 +248,9 @@ pub struct World {
     pub cells: wgpu::Buffer,
     pub water: wgpu::Buffer,
     pub species: wgpu::Buffer,
+    pub ground: wgpu::Buffer,
+    /// Which of the six areas this sea has.
+    pub has: [bool; 6],
     signals: wgpu::Buffer,
     stats: wgpu::Buffer,
     stats_back: Readback,
@@ -265,14 +271,15 @@ impl Stats {
 
 impl World {
     /// `scale` is the number of cells the water can feed, roughly.
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, scale: u32, one_cell: bool, start: Start, seed: u32, balance: Balance) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, scale: u32, one_cell: bool, start: Start, plan: &MapPlan, seed: u32, balance: Balance) -> Self {
         let founders = crate::species::founders(seed, start);
         let capacity = (scale + scale / 4).clamp(1024, MAX_CELLS).next_multiple_of(64);
         let area = scale as f32 * 13.0;
-        let water_w = ((area * 16.0 / 9.0).sqrt() / 2.0).ceil() as u32;
-        let water_h = ((area * 9.0 / 16.0).sqrt() / 2.0).ceil() as u32;
+        // Wide like an ocean, with a seam where left meets right.
+        let water_w = ((area * WIDE).sqrt() / 2.0).ceil() as u32;
+        let water_h = ((area / WIDE).sqrt() / 2.0).ceil() as u32;
         let size = [water_w as f32 * 2.0, water_h as f32 * 2.0];
-        let grid = size.map(|s| (s / 3.2).ceil() as u32);
+        let grid = size.map(|s| (s / 3.2) as u32);
         let squares = (grid[0] * grid[1]) as u64;
         let l1 = squares.div_ceil(256);
         let l2 = l1.div_ceil(256);
@@ -296,6 +303,9 @@ impl World {
         let meals = buf("meals", n * 12, st);
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", STATS * 4, st);
+        let map = crate::map::generate(water_w, water_h, seed, plan);
+        let ground = buf("ground", w * 4, st);
+        queue.write_buffer(&ground, 0, bytemuck::cast_slice(&map.ground));
         let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
         let species = buf("species", 64 * size_of::<Genes>() as u64, st);
         queue.write_buffer(&species, 0, bytemuck::cast_slice(&genes));
@@ -306,7 +316,7 @@ impl World {
             binding: 0,
             resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &params_buf, offset: 0, size: wgpu::BufferSize::new(size_of::<Params>() as u64) }),
         }];
-        let rest = [&cells, &push, &counts, &starts, &sorted, &signals, &links, &water, &meals, &free, &stats, &species, &founder_links];
+        let rest = [&cells, &push, &counts, &starts, &sorted, &signals, &links, &water, &meals, &free, &stats, &species, &founder_links, &ground];
         entries.extend(rest.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32 + 1, resource: b.as_entire_binding() }));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("life"), layout: &p.layout, entries: &entries });
         let params = Params {
@@ -348,6 +358,8 @@ impl World {
             cells,
             water,
             species,
+            ground,
+            has: map.has,
             signals,
             stats,
             size,

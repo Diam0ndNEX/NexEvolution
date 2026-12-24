@@ -7,9 +7,15 @@ struct Camera {
 @group(0) @binding(2) var<storage, read> list: array<u32>;
 @group(0) @binding(3) var<storage, read> water: array<i32>;
 @group(0) @binding(4) var<storage, read> species: array<Species>;
+@group(0) @binding(5) var<storage, read> ground: array<u32>;
 
 fn corner(v: u32) -> vec2f {
   return vec2f(f32((0x1au >> v) & 1u), f32((0x34u >> v) & 1u)) * 2.0 - 1.0;
+}
+// The sea is joined at its sides, so a cell is drawn at whichever of its places is nearer.
+fn place(c: Cell) -> vec2f {
+  let p = mix(c.prev, c.pos, C.alpha);
+  return vec2f(p.x - C.world.x * round((p.x - C.center.x) / C.world.x), p.y);
 }
 fn clip(p: vec2f) -> vec4f {
   let q = (p - C.center) * C.zoom * 2.0 / C.screen;
@@ -21,30 +27,54 @@ fn hue(h: f32) -> vec3f {
 }
 
 // ---- water ----
+// Soft clouds from 0 to 1.
+fn cloud(p: vec2f) -> f32 {
+  let i = vec2i(floor(p)); let t = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
+  let a = vec2u(i + 40000);
+  let h = vec4f(rnd(a.x * 7919u + a.y), rnd((a.x + 1u) * 7919u + a.y), rnd(a.x * 7919u + a.y + 1u), rnd((a.x + 1u) * 7919u + a.y + 1u));
+  return mix(mix(h.x, h.y, t.x), mix(h.z, h.w, t.x), t.y);
+}
 struct Bg { @builtin(position) clip: vec4f, @location(0) p: vec2f }
 @vertex fn water_vs(@builtin(vertex_index) v: u32) -> Bg {
   let q = vec2f(f32((v << 1u) & 2u), f32(v & 2u)) * 2.0 - 1.0;
   return Bg(vec4f(q, 0.0, 1.0), C.center + vec2f(q.x, -q.y) * C.screen * 0.5 / C.zoom);
 }
+fn patch_id(x: i32, y: i32) -> u32 {
+  let w = i32(C.water_w);
+  return u32(clamp(y, 0, i32(C.water_h) - 1) * w + (x % w + w) % w);
+}
+// Rock, light, vent and brine of a patch.
+fn ground_at(x: i32, y: i32) -> vec4f {
+  let g = ground[patch_id(x, y)];
+  return vec4f(rock_of(g), max(shade_of(g), rock_of(g) * 0.35), vent_of(g), f32(area_of(g) == AREA_BRINE));
+}
 fn patch_at(x: i32, y: i32) -> vec3f {
-  let c = vec2u(clamp(vec2i(x, y), vec2i(0), vec2i(i32(C.water_w) - 1, i32(C.water_h) - 1)));
-  let a = (C.water_offset + c.y * C.water_w + c.x) * CHANNELS;
+  let a = (C.water_offset + patch_id(x, y)) * CHANNELS;
   return vec3f(f32(water[a + SUGAR]), f32(water[a + DEBRIS_C]), f32(water[a + OXYGEN]));
 }
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
   let uv = in.p / C.world;
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0015, 0.003, 0.007, 1.0); }
+  if (uv.y < 0.0) { return vec4f(vec3f(0.004, 0.012, 0.022) * exp(uv.y * 14.0) + vec3f(0.0012, 0.002, 0.005), 1.0); }
+  if (uv.y > 1.0) { return vec4f(0.004, 0.0035, 0.004, 1.0); }
   let f = uv * vec2f(f32(C.water_w), f32(C.water_h)) - 0.5;
   let i = vec2i(floor(f));
   let t = smoothstep(vec2f(0.0), vec2f(1.0), fract(f));
   let w = mix(mix(patch_at(i.x, i.y), patch_at(i.x + 1, i.y), t.x), mix(patch_at(i.x, i.y + 1), patch_at(i.x + 1, i.y + 1), t.x), t.y);
   let sun = exp(-2.2 * uv.y);
   var c = mix(vec3f(0.0008, 0.0025, 0.009), vec3f(0.002, 0.018, 0.034), sun);
-  let slant = uv.x * 14.0 + uv.y * 3.5;
-  let rays = pow(0.5 + 0.5 * sin(slant + C.time * 0.12), 6.0) + 0.6 * pow(0.5 + 0.5 * sin(slant * 2.3 - C.time * 0.09), 8.0);
+  // Whole waves around the world, so nothing jumps at the seam.
+  let slant = uv.x * 6.2831853 * 5.0 + uv.y * 3.5;
+  let rays = pow(0.5 + 0.5 * sin(slant + C.time * 0.12), 6.0) + 0.6 * pow(0.5 + 0.5 * sin(slant * 2.0 - C.time * 0.09), 8.0);
   c += vec3f(0.006, 0.02, 0.024) * rays * sun * sun;
   c += vec3f(0.02, 0.015, 0.003) * w.y / (w.y + 60.0);
   c += vec3f(0.0, 0.014, 0.012) * w.x / (w.x + 60.0);
+  let e = mix(mix(ground_at(i.x, i.y), ground_at(i.x + 1, i.y), t.x), mix(ground_at(i.x, i.y + 1), ground_at(i.x + 1, i.y + 1), t.x), t.y);
+  c *= 0.25 + 0.75 * e.y;
+  // Hot vents shimmer, and brine lies like a second, heavier sea.
+  let rising = vec2f(in.p.x * 0.3, in.p.y * 0.13 + C.time * 0.7);
+  let shimmer = 0.35 + 0.9 * cloud(rising + cloud(rising * 2.1)) * (0.6 + 0.6 * cloud(rising * 3.0));
+  c += vec3f(0.16, 0.045, 0.012) * e.z * shimmer;
+  c = mix(c, vec3f(0.012, 0.045, 0.04) + 0.012 * sin(in.p.y * 2.0 + sin(in.p.x * 0.6 + C.time * 0.4)) * smoothstep(2.0, 6.0, C.zoom), smoothstep(0.45, 0.55, e.w) * 0.75);
   // Scraps of dead matter drift as faint specks when you look closely.
   let near = smoothstep(6.0, 16.0, C.zoom);
   if (near > 0.0) {
@@ -54,6 +84,21 @@ fn patch_at(x: i32, y: i32) -> vec3f {
     let d = length(fract(g) - 0.5 - (vec2f(rnd(h), rnd(h + 1u)) - 0.5) * 0.6);
     let there = step(rnd(h + 2u), w.y / (w.y + 90.0));
     c += vec3f(0.14, 0.1, 0.045) * near * there * (1.0 - smoothstep(0.03, 0.09, d));
+  }
+  if (e.x > 0.45) {
+    // Rock: layered stone with a lit edge. Ice is rock that lets light through.
+    let icy = area_of(ground[patch_id(i32(round(f.x)), i32(round(f.y)))]) == AREA_ICE && uv.y < 0.1;
+    // Layers bend with the noise, so no two places look the same.
+    let grain = 0.5 + 0.5 * sin(in.p.y * 0.55 + 9.0 * cloud(in.p * 0.035) + 2.0 * cloud(in.p * 0.2));
+    let lumps = cloud(in.p * 0.12) * 0.6 + cloud(in.p * 0.5) * 0.4;
+    let speck = rnd(pcg(u32(i32(floor(in.p.x * 1.5)) + 9000) * 7919u + u32(i32(floor(in.p.y * 1.5)) + 9000)));
+    var stone = vec3f(0.0075, 0.0085, 0.012) * (0.55 + 0.25 * grain + 0.7 * lumps + 0.15 * speck) * (0.6 + 1.0 * sun);
+    // Bright sand covers the shallows.
+    stone = mix(stone, vec3f(0.05, 0.038, 0.02) * (0.6 + 0.5 * lumps + 0.3 * speck), 0.55 * sun * (1.0 - smoothstep(0.4, 0.62, uv.y + 0.08 * lumps)));
+    if (icy) { stone = vec3f(0.07, 0.16, 0.2) * (0.8 + 0.3 * grain); }
+    let edge = 1.0 - smoothstep(0.5, 0.78, e.x);
+    stone += select(vec3f(0.006, 0.03, 0.03), vec3f(0.08, 0.16, 0.18), icy) * edge * (0.25 + sun);
+    c = mix(c, stone, smoothstep(0.485, 0.515, e.x));
   }
   return vec4f(c, 1.0);
 }
@@ -67,7 +112,7 @@ fn glow(c: Cell) -> f32 { return 0.35 * (1.0 - 0.4 * c.rest) + 0.65 * clamp(c.at
   let r = max(c.radius * 1.15, 1.0 / C.zoom);
   // Dots smaller than a pixel are dimmed instead, so crowds stay readable.
   let cover = min(pow(c.radius * 1.15 * C.zoom, 2.0), 1.0);
-  let p = mix(c.prev, c.pos, C.alpha) + q * r;
+  let p = place(c) + q * r;
   return Far(clip(p), q, hue(species[c.species].hue) * glow(c) * (0.35 + 0.65 * cover));
 }
 @fragment fn far_fs(in: Far) -> @location(0) vec4f {
@@ -87,7 +132,7 @@ struct Tail {
   let share = f32(c.org[FLAGELLA]) / 40.0;
   let len = c.radius * (1.6 + 1.4 * clamp(share, 0.0, 1.2)) * select(0.0, 1.0, c.org[FLAGELLA] > 1);
   let local = vec2f(-c.radius * 0.93 - (q.x * 0.5 + 0.5) * len, q.y * c.radius * 0.55);
-  let p = mix(c.prev, c.pos, C.alpha) + rot(c.angle) * local;
+  let p = place(c) + rot(c.angle) * local;
   return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), hue(species[c.species].hue) * glow(c),
     vec2f(C.time * (3.0 + 16.0 * c.thrust) + f32(c.seed & 63u), c.radius));
 }
@@ -111,7 +156,7 @@ const ROOM = 1.75;
   let id = list[n];
   let c = cells[id];
   let q = corner(v) * ROOM;
-  let p = mix(c.prev, c.pos, C.alpha) + rot(c.angle) * q * c.radius;
+  let p = place(c) + rot(c.angle) * q * c.radius;
   return Body(clip(p), q, id);
 }
 fn smin(a: f32, b: f32, k: f32) -> f32 {

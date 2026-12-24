@@ -1,0 +1,236 @@
+//! Makes the sea: its floor, rocks and caves, and the areas with their own light and warmth.
+use crate::species::Dice;
+
+pub const AREAS: [&str; 6] = ["Sunny shallows", "Dark deep", "Hot vents", "Icy water", "Salty pools", "Rocks and caves"];
+pub const ABOUT: [&str; 6] = [
+    "Bright and warm. Plants grow fastest here",
+    "Cold and nearly dark. Food only sinks in from above",
+    "Hot springs on the seabed feed life that needs no light",
+    "Under the ice, all life runs slower",
+    "Heavy brine in hollows of the seabed pulls the water out of cells",
+    "Shelter, narrow tunnels and dark corners",
+];
+
+/// What the player wants to see of an area.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wish {
+    Any,
+    Always,
+    Never,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct MapPlan {
+    pub areas: [Wish; 6],
+}
+impl Default for MapPlan {
+    fn default() -> Self {
+        Self { areas: [Wish::Any; 6] }
+    }
+}
+
+// Numbers of the areas on the map. 0 is open sea.
+const SHALLOWS: usize = 1;
+const DEEP: usize = 2;
+const VENTS: usize = 3;
+const ICE: usize = 4;
+const BRINE: usize = 5;
+const CAVES: usize = 6;
+
+/// One number for each patch of water: light (bits 0 to 7), warmth (8 to 15), vent (16 to 23), area (24 to 27) and rock (28).
+pub struct Map {
+    pub ground: Vec<u32>,
+    /// Which of the six areas this map has.
+    pub has: [bool; 6],
+}
+
+/// Smooth noise from 0 to 1 that repeats after `wrap` in x.
+fn noise(seed: u32, x: f32, y: f32, wrap: i32) -> f32 {
+    let at = |x: i32, y: i32| {
+        let key = (x.rem_euclid(wrap) as u32).wrapping_mul(374761393) ^ (y as u32).wrapping_mul(668265263) ^ seed.wrapping_mul(2246822519);
+        let mut d = Dice(key);
+        d.roll();
+        d.roll()
+    };
+    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (fx, fy) = (s(x - x.floor()), s(y - y.floor()));
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    mix(mix(at(ix, iy), at(ix + 1, iy), fx), mix(at(ix, iy + 1), at(ix + 1, iy + 1), fx), fy)
+}
+
+pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
+    let mut d = Dice(seed.wrapping_mul(747796405).wrapping_add(3));
+    d.roll();
+    let mut has = plan.areas.map(|a| match a {
+        Wish::Always => true,
+        Wish::Never => false,
+        Wish::Any => d.roll() < 0.65,
+    });
+    // Life needs either light or vents, and the surface always has light, so any choice can work.
+    let mut parts: Vec<usize> = [SHALLOWS, DEEP, VENTS, BRINE, CAVES].into_iter().filter(|a| has[a - 1]).collect();
+    while parts.len() < 4 {
+        parts.push(0);
+    }
+    if h < 60 {
+        // Tiny worlds have no room for everything.
+        parts.truncate(5);
+    }
+    for i in (1..parts.len()).rev() {
+        parts.swap(i, (d.roll() * (i + 1) as f32) as usize % (i + 1));
+    }
+    let n = parts.len();
+    let floor_of = |a: usize| match a {
+        SHALLOWS => 0.42,
+        DEEP => 0.97,
+        VENTS => 0.88,
+        BRINE => 0.8,
+        CAVES => 0.45,
+        _ => 0.86,
+    };
+    let ice_at = d.roll() * w as f32;
+    let ice_wide = w as f32 * (0.16 + 0.12 * d.roll());
+    let chimneys: Vec<(f32, f32)> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| **a == VENTS)
+        .flat_map(|(i, _)| [0.25, 0.5, 0.75].map(|f| ((i as f32 + f) / n as f32 * w as f32, 0.7 + 0.3 * d.roll())))
+        .collect();
+    let across = |a: f32, b: f32| {
+        let t = (a - b).abs();
+        t.min(w as f32 - t)
+    };
+    let (wf, hf) = (w as f32, h as f32);
+    // Height of the sea floor and the area for each column.
+    let mut floor = vec![0.0f32; w as usize];
+    let mut area = vec![0usize; w as usize];
+    for x in 0..w as usize {
+        let f = (x as f32 + 0.5) / wf * n as f32;
+        let i = f as usize % n;
+        area[x] = parts[i];
+        let near = f - f.floor() - 0.5;
+        let other = parts[(i + if near > 0.0 { 1 } else { n - 1 }) % n];
+        // Areas run into each other over a third of their width.
+        let t = ((near.abs() - 0.33) / 0.34).clamp(0.0, 0.5);
+        let t = t * t * (3.0 - 2.0 * t);
+        let base = floor_of(parts[i]) * (1.0 - t) + floor_of(other) * t;
+        let u = x as f32 / wf;
+        let rough = (noise(seed, u * 12.0, 0.0, 12) - 0.5) * 0.12 + (noise(seed + 1, u * 40.0, 0.0, 40) - 0.5) * 0.05 + (noise(seed + 2, u * 130.0, 0.0, 130) - 0.5) * 0.02;
+        floor[x] = (base + rough).clamp(0.25, 0.985);
+        for (cx, s) in &chimneys {
+            floor[x] -= 0.07 * s * (1.0 - across(x as f32, *cx) / (hf * 0.03 + 1.5)).max(0.0);
+        }
+    }
+    // Brine lies in a hollow, up to the height of its lower rim.
+    let mut brine = vec![2.0f32; w as usize];
+    for (i, _) in parts.iter().enumerate().filter(|(_, a)| **a == BRINE) {
+        let mid = (i as f32 + 0.5) / n as f32 * wf;
+        let half = wf / n as f32 * 0.32;
+        let level = 0.82;
+        for x in 0..w as usize {
+            let t = (x as f32 - mid) / half;
+            if t.abs() < 1.0 {
+                floor[x] = level + 0.13 * (1.0 - t * t);
+                brine[x] = level + 0.012;
+            }
+        }
+    }
+    let cells_x = (wf / 9.0) as i32;
+    let mut ground = vec![0u32; (w * h) as usize];
+    let mut rock = vec![false; (w * h) as usize];
+    let mut iced = false;
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let v = (y as f32 + 0.5) / hf;
+            let mut solid = v > floor[x];
+            let mut zone = area[x];
+            if zone == CAVES && solid && v < 0.96 {
+                // Tunnels run where two soft noises cross their middle.
+                let bend = |k: u32| noise(seed + k, x as f32 / wf * cells_x as f32 * 1.7, y as f32 / 5.5, (cells_x as f32 * 1.7) as i32) - 0.5;
+                let (nx, ny) = (x as f32 / wf * cells_x as f32 + bend(20) * 1.1, y as f32 / 9.0 + bend(21) * 1.1);
+                // Tunnels close toward the edge of the area.
+                let f = (x as f32 + 0.5) / wf * n as f32;
+                let open = ((0.5 - (f - f.floor() - 0.5).abs()) * 6.0 - bend(22) * 0.8).clamp(0.0, 1.0);
+                let a = noise(seed + 5, nx, ny, cells_x) + 0.4 * noise(seed + 6, nx * 2.0, ny * 2.0, cells_x * 2);
+                let b = noise(seed + 7, nx, ny * 1.4, cells_x);
+                if (a - 0.7).abs() < 0.11 * open || (b - 0.5).abs() < 0.08 * open || a > 1.4 - 0.4 * open {
+                    solid = false;
+                }
+            }
+            if zone == CAVES && v < floor[x] - 0.05 || zone == BRINE && v < brine[x] {
+                zone = 0;
+            }
+            if zone == DEEP && v < 0.6 || zone == VENTS && v < 0.62 || zone == SHALLOWS && v > 0.5 {
+                zone = 0;
+            }
+            let under_ice = has[ICE - 1] && across(x as f32, ice_at) < ice_wide * (1.0 - 0.5 * v) && v < 0.42 && !solid;
+            if under_ice {
+                zone = ICE;
+                iced = true;
+                let thick = 0.012 + 0.028 * noise(seed + 9, x as f32 / wf * 30.0, 0.0, 30);
+                if v < thick * (1.0 - (across(x as f32, ice_at) / ice_wide).powi(4)) {
+                    solid = true;
+                }
+            }
+            rock[y * w as usize + x] = solid;
+            let mut vent = 0.0f32;
+            for (cx, s) in &chimneys {
+                let top = floor[(*cx as usize).min(w as usize - 1)];
+                let up = (top + 0.02 - v) * hf;
+                if up > 0.0 {
+                    let wide = 2.5 + up * 0.22;
+                    vent += s * (-(across(x as f32, *cx) / wide).powi(2)).exp() * (-up / (hf * 0.16)).exp();
+                }
+            }
+            let vent = vent.min(1.0);
+            let warm = match zone {
+                SHALLOWS => 1.15,
+                DEEP => 0.75,
+                ICE => 0.6,
+                _ => 1.05 - 0.25 * v,
+            } + 0.5 * vent;
+            let byte = |f: f32| (f.clamp(0.0, 1.0) * 255.0) as u32;
+            ground[y * w as usize + x] = byte(warm / 2.0) << 8 | byte(vent) << 16 | (zone as u32) << 24 | (solid as u32) << 28;
+        }
+    }
+    // Round off corners: a patch follows the majority of its neighbours.
+    for _ in 0..2 {
+        let old = rock.clone();
+        for y in 1..h as usize - 1 {
+            for x in 0..w as usize {
+                let i = y * w as usize + x;
+                if ground[i] >> 24 & 15 == ICE as u32 {
+                    continue;
+                }
+                let mut near = 0;
+                for dy in [y - 1, y, y + 1] {
+                    for dx in [w as usize - 1, 0, 1] {
+                        near += old[dy * w as usize + (x + dx) % w as usize] as u32;
+                    }
+                }
+                rock[i] = near >= 5;
+                ground[i] = ground[i] & !(1 << 28) | (rock[i] as u32) << 28;
+            }
+        }
+    }
+    // Light falls from above and spreads a little sideways, so caves and overhangs are dark.
+    let mut row = vec![1.0f32; w as usize];
+    for y in 0..h as usize {
+        let old = row.clone();
+        for x in 0..w as usize {
+            let i = y * w as usize + x;
+            let (l, r) = (old[(x + w as usize - 1) % w as usize], old[(x + 1) % w as usize]);
+            let through = if !rock[i] {
+                1.0
+            } else if ground[i] >> 24 & 15 == ICE as u32 {
+                0.93
+            } else {
+                0.0
+            };
+            row[x] = (old[x] * 0.76 + (l + r) * 0.12) * through;
+            ground[i] |= (row[x].clamp(0.0, 1.0) * 255.0) as u32;
+        }
+    }
+    has[ICE - 1] = iced;
+    Map { ground, has }
+}

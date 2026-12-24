@@ -1,5 +1,6 @@
 //! Runs a world without a window, to check that life lasts and that no matter is made or lost.
 use crate::world::{best_adapter, open_device, Balance, LifePipelines, Stats, World};
+use crate::map::MapPlan;
 use crate::species::{Dice, Start};
 use std::{io::Write, time::Instant};
 
@@ -46,7 +47,7 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, str
         }
     };
     let s = Soak::new()?;
-    let mut w = World::new(&s.device, &s.queue, &s.pipes, cells, one_cell, plan, seed, balance);
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, cells, one_cell, plan, &MapPlan::default(), seed, balance);
     s.wait();
     let start = s.count(&mut w);
     say(format!("{}, room for {} cells, {:.0} MB, seed {seed}", s.card, w.capacity(), w.bytes as f64 / 1e6));
@@ -108,20 +109,20 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, str
 /// Runs one world and scores it. Up to 1 for the share of the time that all groups lived,
 /// and above that for large and steady groups.
 fn score(s: &Soak, o: &crate::Options, balance: Balance, seed: u32, minutes: u32) -> (f64, String) {
-    let mut w = World::new(&s.device, &s.queue, &s.pipes, o.cells, false, o.plan, seed, balance);
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, o.cells, false, o.plan, &MapPlan::default(), seed, balance);
     s.wait();
     let mut logs: [Vec<f64>; 3] = Default::default();
-    let mut last = [0u32; 3];
+    let mut last = [0u32; 4];
     let mut resting = 0;
     for minute in 0..minutes {
         s.steps(&mut w, 1800, o.stride);
         let c = s.count(&mut w);
-        last = [0; 3];
+        last = [0; 4];
         for (n, f) in c.species.iter().zip(&w.founders) {
             last[f.genes.kind as usize] += n;
         }
         resting = c.resting;
-        if last.contains(&0) {
+        if last[..3].contains(&0) {
             return (minute as f64 / minutes as f64, format!("lost a group in minute {minute}: {last:?}"));
         }
         if minute >= minutes / 3 {

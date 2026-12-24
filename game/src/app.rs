@@ -1,4 +1,5 @@
 //! The window, the camera and the menus.
+use crate::map::{MapPlan, Wish, ABOUT, AREAS};
 use crate::species::{Kind, Start, ESSENTIAL, JOBS, ORGANELLES};
 use crate::view::{Camera, Screen, View, ViewPipelines};
 use crate::world::{best_adapter, open_device, Cell, LifePipelines, Stats, World, BATCH, STEPS_PER_SECOND};
@@ -95,6 +96,7 @@ struct App {
     one_cell: bool,
     plan: Start,
     picked: u32,
+    map: MapPlan,
     seed: u32,
     shown: bool,
     /// Seconds each frame took, for `--bench`.
@@ -209,7 +211,7 @@ impl App {
         let g = self.gfx.as_ref().unwrap();
         self.live = None;
         let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
-        let world = World::new(&g.device, &g.queue, &g.life, self.cells, self.one_cell, self.plan, self.seed, self.options.balance);
+        let world = World::new(&g.device, &g.queue, &g.life, self.cells, self.one_cell, self.plan, &self.map, self.seed, self.options.balance);
         let fit = (g.config.width as f32 / world.size[0]).min(g.config.height as f32 / world.size[1]);
         self.center = [world.size[0] / 2.0, world.size[1] / 2.0];
         self.zoom = fit;
@@ -414,11 +416,19 @@ impl App {
             }
         }
         self.drawn = Instant::now();
+        let size = self.live.as_ref().unwrap().world.size;
+        self.center[0] = self.center[0].rem_euclid(size[0]);
+        // Never show the same place twice.
+        let least = self.gfx.as_ref().unwrap().config.width as f32 / size[0];
+        self.goal = self.goal.max(least);
+        self.center[1] = self.center[1].clamp(0.0, size[1]);
         self.zoom *= (self.goal / self.zoom).powf(1.0 - (-12.0 * dt as f32).exp());
         let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
         if let (true, Some((c, _))) = (self.follow, self.live.as_ref().and_then(|l| l.looked_at.as_ref())) {
             let k = 1.0 - (-8.0 * dt as f32).exp();
-            self.center[0] += (c.pos[0] - self.center[0]) * k;
+            let wide = self.live.as_ref().unwrap().world.size[0];
+            let ahead = c.pos[0] - self.center[0];
+            self.center[0] += (ahead - wide * (ahead / wide).round()) * k;
             self.center[1] += (c.pos[1] - self.center[1]) * k;
         }
 
@@ -500,7 +510,7 @@ impl App {
     }
 
     fn start_menu(&mut self, ctx: &egui::Context, event_loop: &ActiveEventLoop) {
-        egui::Area::new(egui::Id::unique("start")).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("start")).anchor(egui::Align2::LEFT_CENTER, [28.0, 0.0]).show(ctx, |ui| {
             panel().inner_margin(26).show(ui, |ui| {
                 ui.set_max_width(430.0);
                 ui.label(RichText::new("NexEvolution").size(34.0).color(Color32::WHITE));
@@ -565,12 +575,35 @@ impl App {
                         }
                     }
                 });
-                ui.add_space(16.0);
+                ui.add_space(8.0);
+                ui.label(RichText::new("Areas of the sea").size(15.0));
+                let here = self.live.as_ref().map_or([false; 6], |l| l.world.has);
+                let mut changed = false;
+                egui::Grid::new("areas").spacing([10.0, 4.0]).show(ui, |ui| {
+                    for n in 0..AREAS.len() {
+                        let color = if here[n] { TEAL } else { Color32::GRAY };
+                        ui.label(RichText::new(AREAS[n]).size(13.5).color(color)).on_hover_text(ABOUT[n]);
+                        ui.horizontal(|ui| {
+                            for (wish, t) in [(Wish::Any, "Random"), (Wish::Always, "Yes"), (Wish::Never, "No")] {
+                                let button = small_button(t, self.map.areas[n] == wish).min_size([44.0, 24.0].into());
+                                if ui.add(button).clicked() && self.map.areas[n] != wish {
+                                    self.map.areas[n] = wish;
+                                    changed = true;
+                                }
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+                if changed {
+                    self.begin();
+                }
+                ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     if ui.add(main_button("Start this world")).clicked() {
                         self.menu = false;
                     }
-                    if ui.add(small_button("Other world", false).min_size([110.0, 42.0].into())).clicked() {
+                    if ui.add(small_button("Surprise me", false).min_size([110.0, 42.0].into())).on_hover_text("Makes another sea at random, within your filters").clicked() {
                         self.seed = self.seed.wrapping_add(1);
                         self.begin();
                     }
@@ -804,8 +837,9 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 let down = state == ElementState::Pressed;
                 if self.dragging && !down && self.moved < 5.0 && !self.menu {
+                    let wide = self.live.as_ref().map_or(1.0, |l| l.world.size[0]);
                     self.click = Some([
-                        self.center[0] + (self.cursor.x as f32 - screen[0] / 2.0) / self.zoom,
+                        (self.center[0] + (self.cursor.x as f32 - screen[0] / 2.0) / self.zoom).rem_euclid(wide),
                         self.center[1] + (self.cursor.y as f32 - screen[1] / 2.0) / self.zoom,
                     ]);
                 }
@@ -864,6 +898,7 @@ pub fn run(options: Options) {
         plan: options.plan,
         speed: options.speed,
         picked: u32::MAX,
+        map: options.areas,
         seed: options.seed,
         menu: !options.start,
         options,

@@ -1,11 +1,12 @@
 use crate::{
+    map::{generate, MapPlan, Wish},
     soak::Soak,
     species::{Start, ESSENTIAL},
     world::{World, BALANCE},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
-    let w = World::new(&s.device, &s.queue, &s.pipes, cells, one, start, seed, BALANCE);
+    let w = World::new(&s.device, &s.queue, &s.pipes, cells, one, start, &MapPlan::default(), seed, BALANCE);
     s.wait();
     w
 }
@@ -67,6 +68,23 @@ fn simple_cells_and_picked_cells_live() {
         for (n, want) in f.genes.want.iter().enumerate() {
             assert_eq!(*want > 0.0, ESSENTIAL >> n & 1 == 1);
         }
+    }
+}
+
+#[test]
+fn maps_follow_the_wishes() {
+    for seed in 0..40 {
+        for area in 0..6 {
+            let mut plan = MapPlan::default();
+            plan.areas[area] = Wish::Always;
+            assert!(generate(300, 116, seed, &plan).has[area], "area {area} missing with seed {seed}");
+            plan.areas[area] = Wish::Never;
+            assert!(!generate(300, 116, seed, &plan).has[area]);
+        }
+        // Most of the sea is water, and light reaches it.
+        let map = generate(300, 116, seed, &MapPlan::default());
+        let open = map.ground.iter().filter(|g| *g >> 28 & 1 == 0 && *g & 255 > 60).count();
+        assert!(open * 2 > map.ground.len(), "seed {seed}: only {open} open patches");
     }
 }
 

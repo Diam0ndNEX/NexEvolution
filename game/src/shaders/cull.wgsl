@@ -22,7 +22,9 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= C.capacity) { return; }
   if (cells[id.x].alive == 0u) { return; }
   let half = C.screen * 0.5 / C.zoom + cells[id.x].radius * 5.0 + 1.0;
-  if (any(abs(cells[id.x].pos - C.center) > half)) { return; }
+  var d = cells[id.x].pos - C.center;
+  d.x -= C.world.x * round(d.x / C.world.x);
+  if (any(abs(d) > half)) { return; }
   let which = select(1u, 0u, C.zoom < 3.0);
   list[atomicAdd(&args[which * 4u + 1u], 1u)] = id.x;
 }

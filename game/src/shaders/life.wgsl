@@ -12,10 +12,10 @@
 @group(0) @binding(11) var<storage, read_write> stats: array<atomic<u32>>;
 @group(0) @binding(12) var<storage, read_write> species: array<Species>;
 @group(0) @binding(13) var<storage, read_write> founder_links: array<vec2u>;
+@group(0) @binding(14) var<storage, read_write> ground: array<u32>;
 
 const SIGNALS = 32u;
 const LINKS = 128u;
-const GRID = 3.2;
 const S_BORN = 80u; const S_STARVED = 81u; const S_EATEN = 82u; const S_OLD = 83u;
 
 var<private> dice: u32;
@@ -32,10 +32,24 @@ fn radius_of(b: i32) -> f32 { return clamp(0.045 * sqrt(f32(max(b, 1))), 0.25, 1
 
 fn patches() -> u32 { return P.water_w * P.water_h; }
 fn patch_of(p: vec2f) -> u32 {
-  let f = clamp(p / P.world, vec2f(0.0), vec2f(0.99999)) * vec2f(f32(P.water_w), f32(P.water_h));
+  // The left and right edges of the sea are joined.
+  let q = p / P.world;
+  let f = vec2f(min(fract(q.x), 0.99999), clamp(q.y, 0.0, 0.99999)) * vec2f(f32(P.water_w), f32(P.water_h));
   return u32(f.y) * P.water_w + u32(f.x);
 }
 fn spot(p: vec2f) -> u32 { return (P.water_side * patches() + patch_of(p)) * CHANNELS; }
+// Rock with rounded corners: the same shape that is drawn.
+fn rock_at(x: i32, y: i32) -> f32 {
+  let w = i32(P.water_w);
+  return rock_of(ground[u32(clamp(y, 0, i32(P.water_h) - 1) * w + (x + w) % w)]);
+}
+fn solid(p: vec2f) -> bool {
+  let f = p * 0.5 - 0.5;
+  let i = vec2i(floor(f));
+  let t = fract(f);
+  return mix(mix(rock_at(i.x, i.y), rock_at(i.x + 1, i.y), t.x), mix(rock_at(i.x, i.y + 1), rock_at(i.x + 1, i.y + 1), t.x), t.y) > 0.5;
+}
+fn sun(p: vec2f) -> f32 { return light_at(p, P.world, P.time) * shade_of(ground[patch_of(p)]) + 0.0001; }
 fn look(at: u32, what: u32) -> f32 { return f32(max(atomicLoad(&water[at + what]), 0)); }
 fn give(at: u32, what: u32, n: i32) { if (n > 0) { atomicAdd(&water[at + what], n); } }
 // Takes up to n atoms. Safe when many cells drink from one patch: nothing is lost or made.
@@ -60,15 +74,22 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
   if (i == 0u) { atomicStore(&free[0], i32(P.capacity - P.founders)); }
   dice = pcg(i * 7919u + 17u + P.pad.x);
   // Founders: mostly plants, some grazers, a few hunters.
-  let want_kind = select(select(2u, 1u, roll() < 0.8), 0u, roll() < 0.78);
+  var want_kind = select(select(2u, 1u, roll() < 0.8), 0u, roll() < 0.78);
+  if (roll() < 0.05) { want_kind = 3u; }
   var s = u32(roll() * f32(P.species)) % P.species;
   if (P.founders > 1u) {
     for (var t = 0u; t < P.species; t++) { if (species[s].kind == want_kind) { break; } s = (s + 1u) % P.species; }
   } else { s = 0u; }
   let sp = species[s];
   var c: Cell;
-  c.pos = vec2f(roll(), roll() * select(0.5, 0.35, sp.kind == 0u)) * (P.world - 8.0) + 4.0;
-  if (P.founders == 1u) { c.pos = P.world * vec2f(0.5, 0.12); }
+  c.pos = P.world * vec2f(0.5, 0.12);
+  if (P.founders > 1u) {
+    // Plants start in the light and vent cells at the vents, but nobody inside rock.
+    for (var t = 0u; t < 200u; t++) {
+      c.pos = vec2f(roll(), roll() * select(select(0.5, 0.35, sp.kind == 0u), 1.0, sp.skin_vent > 0.0)) * (P.world - 8.0) + 4.0;
+      if (!solid(c.pos) && vent_of(ground[patch_of(c.pos)]) >= sp.skin_vent * 0.1) { break; }
+    }
+  }
   c.prev = c.pos;
   c.angle = roll() * 6.2831853;
   c.alive = 1u; c.species = s; c.seed = dice; c.health = 1.0; c.generation = 1u;
@@ -88,18 +109,21 @@ fn init_water(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= patches()) { return; }
   let a = (P.water_side * patches() + id.x) * CHANNELS;
   dice = pcg(id.x + 99u);
+  let g = ground[id.x];
+  if (rock_of(g) > 0.0) { return; }
   atomicStore(&water[a + CO2], i32(420.0 + 60.0 * roll()));
   atomicStore(&water[a + OXYGEN], i32(380.0 + 40.0 * roll()));
   atomicStore(&water[a + NITROGEN], i32(85.0 + 20.0 * roll()));
   atomicStore(&water[a + SUGAR], i32(30.0 * roll()));
   atomicStore(&water[a + PHOSPHATE], i32(20.0 + 8.0 * roll()));
-  atomicStore(&water[a + SALT], i32(290.0 + 20.0 * roll()));
+  atomicStore(&water[a + SALT], i32((290.0 + 20.0 * roll()) * select(1.0, 3.5, area_of(g) == AREA_BRINE)));
   atomicStore(&water[a + POTASSIUM], i32(22.0 + 8.0 * roll()));
 }
 
 // ---- 1. sort living cells into a grid ----
 fn grid_xy(p: vec2f) -> vec2u {
-  return vec2u(clamp(p / GRID, vec2f(0.0), vec2f(f32(P.grid_w) - 1.0, f32(P.grid_h) - 1.0)));
+  let n = vec2f(f32(P.grid_w), f32(P.grid_h));
+  return vec2u(clamp(p / P.world * n, vec2f(0.0), n - 1.0));
 }
 fn grid_of(p: vec2f) -> u32 { let c = grid_xy(p); return c.y * P.grid_w + c.x; }
 fn squares() -> u32 { return P.grid_w * P.grid_h; }
@@ -180,22 +204,30 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
   let r = f32(key >> 24u) / 100.0;
   let mine = unpack2x16float(bitcast<u32>(me.w));
   let c = grid_xy(me.xy);
-  let x0 = max(c.x, 1u) - 1u;
-  let x1 = min(c.x + 1u, P.grid_w - 1u);
   let y0 = max(c.y, 1u) - 1u;
   let y1 = min(c.y + 1u, P.grid_h - 1u);
   var f = vec2f(0.0);
   var touch = 0.0;
   var eater = 0u;
   var strongest = 0.0;
-  for (var y = y0; y <= y1; y++) {
-    let e = starts[y * P.grid_w + x1 + 1u];
-    for (var i = starts[y * P.grid_w + x0]; i < e; i++) {
+  for (var n = 0u; n < (y1 - y0 + 1u) * 2u; n++) {
+    let row = (y0 + n / 2u) * P.grid_w;
+    // The second turn of each row is for cells at the seam, whose neighbours are on the other side.
+    var from_x = max(c.x, 1u) - 1u;
+    var to_x = min(c.x + 1u, P.grid_w - 1u);
+    if ((n & 1u) == 1u) {
+      if (c.x == 0u) { from_x = P.grid_w - 1u; to_x = from_x; }
+      else if (c.x == P.grid_w - 1u) { from_x = 0u; to_x = 0u; }
+      else { continue; }
+    }
+    let e = starts[row + to_x + 1u];
+    for (var i = starts[row + from_x]; i < e; i++) {
       if (i == id.x) { continue; }
       let o = sorted[i];
       let ok = bitcast<u32>(o.z);
       let or = f32(ok >> 24u) / 100.0;
-      let d = me.xy - o.xy;
+      var d = me.xy - o.xy;
+      d.x -= P.world.x * round(d.x / P.world.x);
       let l2 = dot(d, d);
       let reach = r + or;
       if (l2 >= reach * reach) { continue; }
@@ -227,6 +259,11 @@ fn sent(from_patch: u32, base: u32, what: u32, side: u32) -> i32 {
   let h = pcg(from_patch * 16u + what + P.tick * 7919u);
   return (v >> 3u) + select(0, 1, (v & 7) > i32((h + side) & 7u));
 }
+// Rock stops everything. Brine is heavy, so its salt stays in its pool.
+fn joined(a: u32, b: u32, what: u32) -> bool {
+  if (rock_of(a) + rock_of(b) > 0.0) { return false; }
+  return what != SALT || (area_of(a) == AREA_BRINE) == (area_of(b) == AREA_BRINE);
+}
 @compute @workgroup_size(256)
 fn flow(@builtin(global_invocation_id) id: vec3u) {
   let n = patches();
@@ -235,13 +272,16 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   let x = id.x % w;
   let y = id.x / w;
   let base = P.water_side * n;
+  let g = ground[id.x];
+  let left = y * w + (x + w - 1u) % w;
+  let right = y * w + (x + 1u) % w;
   var v: array<i32, 12>;
   for (var k = 0u; k < CHANNELS; k++) {
     var a = max(atomicLoad(&water[(base + id.x) * CHANNELS + k]), 0);
-    if (x > 0u) { a += sent(id.x - 1u, base, k, 1u) - sent(id.x, base, k, 0u); }
-    if (x + 1u < w) { a += sent(id.x + 1u, base, k, 0u) - sent(id.x, base, k, 1u); }
-    if (y > 0u) { a += sent(id.x - w, base, k, 3u) - sent(id.x, base, k, 2u); }
-    if (y + 1u < P.water_h) { a += sent(id.x + w, base, k, 2u) - sent(id.x, base, k, 3u); }
+    if (joined(g, ground[left], k)) { a += sent(left, base, k, 1u) - sent(id.x, base, k, 0u); }
+    if (joined(g, ground[right], k)) { a += sent(right, base, k, 0u) - sent(id.x, base, k, 1u); }
+    if (y > 0u && joined(g, ground[max(id.x, w) - w], k)) { a += sent(id.x - w, base, k, 3u) - sent(id.x, base, k, 2u); }
+    if (y + 1u < P.water_h && joined(g, ground[min(id.x + w, n - 1u)], k)) { a += sent(id.x + w, base, k, 2u) - sent(id.x, base, k, 3u); }
     v[k] = a;
   }
   // Decay: dead matter dissolves, and part of it burns with oxygen.
@@ -282,9 +322,9 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   let pr = c.pos + (fwd - side) * reach;
   let here = spot(c.pos); let l = spot(pl); let r = spot(pr);
   let eye = clamp(f32(c.org[EYESPOT]) / b * 100.0, 0.0, 1.0);
-  let light = light_at(c.pos, P.world, P.time);
-  let ll = light_at(pl, P.world, P.time) / light - 1.0;
-  let lr = light_at(pr, P.world, P.time) / light - 1.0;
+  let light = sun(c.pos);
+  let ll = sun(pl) / light - 1.0;
+  let lr = sun(pr) / light - 1.0;
   let steep = P.world.y * 0.1;
   let food = look(here, SUGAR) + look(here, DEBRIS_C);
   let fl = look(l, SUGAR) + look(l, DEBRIS_C); let fr = look(r, SUGAR) + look(r, DEBRIS_C);
@@ -396,6 +436,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   dice = pcg(c.seed ^ (P.tick * 668265263u));
   c.gut_c += got_c; c.gut_n += got_n; c.gut_p += got_p;
   let sp = species[c.species];
+  // Chemistry runs faster in warm water and slower in the cold.
+  let here = ground[patch_of(c.pos)];
+  let dt = P.dt * warmth_of(here);
   let animal = sp.kind == 1u || sp.kind == 2u;
   let hunts = u32(sp.kind == 2u);
   let bf = f32(max(body(&c), 1));
@@ -412,12 +455,12 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Ions leak through the membrane down their gradients. Pumps push them back: 3 sodium out, 2 potassium in.
   let na_out = look(at, SALT) / PATCH_VOLUME; let k_out = look(at, POTASSIUM) / PATCH_VOLUME;
   let leak = 0.05 * bf * pace;
-  c.na += take(at, SALT, whole(P.dt * leak * max(na_out - f32(c.na) / vol, 0.0)));
-  let out_k = some(c.k, whole(P.dt * leak * max(f32(c.k) / vol - k_out, 0.0)));
+  c.na += take(at, SALT, whole(dt * leak * max(na_out - f32(c.na) / vol, 0.0)));
+  let out_k = some(c.k, whole(dt * leak * max(f32(c.k) / vol - k_out, 0.0)));
   c.k -= out_k;
   give(at, POTASSIUM, out_k);
   let na_in = f32(c.na) / vol;
-  var turns = whole(P.dt * 0.35 * f32(c.org[PUMPS]) * power * na_in / (na_in + 0.08) * clamp(1.6 - f32(c.k) / (0.4 * bf), 0.0, 1.0));
+  var turns = whole(dt * 0.35 * f32(c.org[PUMPS]) * power * na_in / (na_in + 0.08) * clamp(1.6 - f32(c.k) / (0.4 * bf), 0.0, 1.0));
   turns = min(turns, c.na / 3);
   if (turns > 0) {
     c.na -= turns * 3; give(at, SALT, turns * 3);
@@ -435,16 +478,16 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let salty_out = na_out + k_out + 0.4 * look(at, SUGAR) / PATCH_VOLUME;
   let swell = c.volume / bf;
   let turgor = 6.0 * f32(c.org[WALL]) / bf * max(swell - 1.0, 0.0);
-  c.volume += P.dt * 0.6 * bf * pace * (salty_in - salty_out - turgor);
-  let squeeze = P.dt * 7.0 * f32(c.org[CONTRACTILE]) * power * clamp((swell - 0.98) * 5.0, 0.0, 1.0);
+  c.volume += dt * 0.6 * bf * pace * (salty_in - salty_out - turgor);
+  let squeeze = dt * 7.0 * f32(c.org[CONTRACTILE]) * power * clamp((swell - 0.98) * 5.0, 0.0, 1.0);
   c.volume -= squeeze;
   spent += squeeze * 0.12;
   c.volume = clamp(c.volume, bf * 0.5, bf * 2.0);
-  if (swell > 1.45 && c.rest == 0.0) { c.health -= P.dt * 0.25 * (swell - 1.45); }     // about to burst
+  if (swell > 1.45 && c.rest == 0.0) { c.health -= dt * 0.25 * (swell - 1.45); }     // about to burst
 
   // Oxygen and carbon dioxide seep through the membrane by themselves.
   let o_diff = look(at, OXYGEN) / PATCH_VOLUME - f32(c.o2) / vol;
-  let seep = P.dt * 1.6 * bf;
+  let seep = dt * 1.6 * bf;
   if (o_diff > 0.0) { c.o2 += take(at, OXYGEN, whole(seep * o_diff)); } else { let out_o2 = some(c.o2, whole(-seep * o_diff)); c.o2 -= out_o2; give(at, OXYGEN, out_o2); }
   let c_diff = look(at, CO2) / PATCH_VOLUME - f32(c.co2) / vol;
   if (c_diff > 0.0) { c.co2 += take(at, CO2, whole(seep * c_diff)); } else { let out_co2 = some(c.co2, whole(-seep * c_diff)); c.co2 -= out_co2; give(at, CO2, out_co2); }
@@ -453,30 +496,31 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // The shell of a cyst keeps food out as well.
   let open = 1.0 - 0.9 * c.rest;
   let sug = look(at, SUGAR); let nit = look(at, NITROGEN); let pho = look(at, PHOSPHATE);
-  c.sugar += take(at, SUGAR, whole(P.dt * 14.0 * skin * drive * open * sug / (40.0 + sug) * clamp(1.0 - f32(c.sugar) / (0.7 * bf), 0.0, 1.0)));
-  c.ammonium += take(at, NITROGEN, whole(P.dt * 20.0 * skin * drive * nit / (12.0 + nit) * clamp(1.0 - f32(c.ammonium) / (0.15 * bf), 0.0, 1.0)));
-  c.phosphate += take(at, PHOSPHATE, whole(P.dt * 5.0 * skin * drive * pho / (5.0 + pho) * clamp(1.0 - f32(c.phosphate) / (0.12 * bf), 0.0, 1.0)));
+  c.sugar += take(at, SUGAR, whole(dt * 14.0 * skin * drive * open * sug / (40.0 + sug) * clamp(1.0 - f32(c.sugar) / (0.7 * bf), 0.0, 1.0)));
+  c.ammonium += take(at, NITROGEN, whole(dt * 20.0 * skin * drive * nit / (12.0 + nit) * clamp(1.0 - f32(c.ammonium) / (0.15 * bf), 0.0, 1.0)));
+  c.phosphate += take(at, PHOSPHATE, whole(dt * 5.0 * skin * drive * pho / (5.0 + pho) * clamp(1.0 - f32(c.phosphate) / (0.12 * bf), 0.0, 1.0)));
 
   // Chloroplasts: light + carbon dioxide make sugar and oxygen. A surplus is packed as starch.
   // Crowded plants shade each other.
-  let light = light_at(c.pos, P.world, P.time) / (1.0 + max(look(at, SCENT_PLANT) - select(0.0, 0.25 * bf, sp.kind == 0u), 0.0) / P.shade);
+  let light = sun(c.pos) / (1.0 + max(look(at, SCENT_PLANT) - select(0.0, 0.25 * bf, sp.kind == 0u), 0.0) / P.shade);
   c.light = light;
   let green = f32(c.org[CHLOROPLASTS]) + sp.skin_light * f32(c.org[MEMBRANE]);
+  let work = green * light + sp.skin_vent * f32(c.org[MEMBRANE]) * vent_of(here);
   let co2 = f32(c.co2) / vol;
   let full = clamp(f32(c.sugar + c.starch) / (bf * 0.9 + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
-  let made = some(c.co2, whole(P.dt * 1.7 * green * light * co2 / (0.12 + co2) * (1.0 - full * full)));
+  let made = some(c.co2, whole(dt * 1.7 * work * co2 / (0.12 + co2) * (1.0 - full * full)));
   c.co2 -= made;
   c.sugar += made; c.o2 += made;
-  if (green > 0.0) { let out_sugar = some(c.sugar, whole(P.dt * 0.4 * (f32(c.sugar) - 0.45 * bf))); c.sugar -= out_sugar; c.starch += out_sugar; }
-  if (f32(c.sugar) < 0.2 * bf) { let out_starch = some(c.starch, whole(P.dt * 0.25 * bf)); c.starch -= out_starch; c.sugar += out_starch; }
+  if (green + sp.skin_vent > 0.0) { let out_sugar = some(c.sugar, whole(dt * 0.4 * (f32(c.sugar) - 0.45 * bf))); c.sugar -= out_sugar; c.starch += out_sugar; }
+  if (f32(c.sugar) < 0.2 * bf) { let out_starch = some(c.starch, whole(dt * 0.25 * bf)); c.starch -= out_starch; c.sugar += out_starch; }
 
   // Food vacuoles take in scraps. Lysosomes break food into sugar, fat and amino acids.
   let lyso = f32(c.org[LYSOSOMES]);
   let deb = look(at, DEBRIS_C);
-  let bite = take(at, DEBRIS_C, whole(P.dt * 1.2 * open * f32(min(c.org[LYSOSOMES], c.org[FOOD_VACUOLES] * 2)) * deb / (110.0 + deb) * clamp(1.0 - f32(c.gut_c) / bf, 0.0, 1.0)));
+  let bite = take(at, DEBRIS_C, whole(dt * 1.2 * open * f32(min(c.org[LYSOSOMES], c.org[FOOD_VACUOLES] * 2)) * deb / (110.0 + deb) * clamp(1.0 - f32(c.gut_c) / bf, 0.0, 1.0)));
   c.gut_c += bite;
   c.gut_n += take(at, DEBRIS_N, whole(f32(bite) * look(at, DEBRIS_N) / max(deb, 1.0)));
-  let melt = some(c.gut_c, whole(P.dt * 1.6 * lyso * (0.3 + 0.7 * power)));
+  let melt = some(c.gut_c, whole(dt * 1.6 * lyso * (0.3 + 0.7 * power)));
   c.gut_c -= melt;
   let melt_n = min(some(c.gut_n, whole(f32(melt) * f32(c.gut_n) / f32(max(c.gut_c + melt, 1)) + 0.02)), melt);
   c.gut_n -= melt_n;
@@ -487,72 +531,72 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     spent += f32(melt) * 0.02;
   }
   if (c.gut_c == 0) { c.ammonium += c.gut_n; c.gut_n = 0; }
-  let out_gut_p = some(c.gut_p, whole(f32(c.gut_p) * P.dt * 0.4));
+  let out_gut_p = some(c.gut_p, whole(f32(c.gut_p) * dt * 0.4));
   c.gut_p -= out_gut_p;
   c.phosphate += out_gut_p;
 
   // Energy. Glycolysis in the cell fluid splits sugar without oxygen and gains a little.
   let need = hungry * pace + 0.02;
-  let split = some(c.sugar, whole(P.dt * 0.14 * bf * need * clamp(1.3 - f32(c.pyruvate) / (0.1 * bf), 0.0, 1.0)));
+  let split = some(c.sugar, whole(dt * 0.14 * bf * need * clamp(1.3 - f32(c.pyruvate) / (0.1 * bf), 0.0, 1.0)));
   c.sugar -= split;
   c.pyruvate += split; c.atp += f32(split);
   // Fat becomes fuel in the peroxisomes when sugar is short.
-  if (f32(c.sugar) < 0.1 * bf) { let out_lipid = some(c.lipid, whole(P.dt * (0.01 * bf + 1.2 * f32(c.org[PEROXISOMES])) * need)); c.lipid -= out_lipid; c.pyruvate += out_lipid; }
+  if (f32(c.sugar) < 0.1 * bf) { let out_lipid = some(c.lipid, whole(dt * (0.01 * bf + 1.2 * f32(c.org[PEROXISOMES])) * need)); c.lipid -= out_lipid; c.pyruvate += out_lipid; }
   // Mitochondria burn pyruvate with oxygen. Cells without them breathe slowly through the membrane.
   let oxy = f32(c.o2) / vol;
   let breath = f32(c.org[MITOCHONDRIA]) + select(0.0, 0.25 * f32(c.org[MEMBRANE]), c.org[MITOCHONDRIA] == 0);
-  let burn = min(whole(P.dt * 1.1 * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
+  let burn = min(whole(dt * 1.1 * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
   c.pyruvate -= burn; c.o2 -= burn; c.co2 += burn;
   c.atp += f32(burn) * 4.2;
   // Without oxygen, pyruvate ferments to lactate, which leaves the cell.
-  if (oxy < 0.06 || f32(c.pyruvate) > 0.15 * bf) { let f = some(c.pyruvate, whole(P.dt * 0.05 * bf)); c.pyruvate -= f; c.lactate += f; c.atp += f32(f) * 0.5; }
-  let acid = some(c.lactate, whole(P.dt * 0.3 * f32(c.lactate)));
+  if (oxy < 0.06 || f32(c.pyruvate) > 0.15 * bf) { let f = some(c.pyruvate, whole(dt * 0.05 * bf)); c.pyruvate -= f; c.lactate += f; c.atp += f32(f) * 0.5; }
+  let acid = some(c.lactate, whole(dt * 0.3 * f32(c.lactate)));
   c.lactate -= acid;
   give(at, SUGAR, acid);
 
   // Breathing leaves peroxide behind. Peroxisomes destroy it before it does damage.
   c.peroxide += f32(burn) * 0.04;
-  c.peroxide -= P.dt * c.peroxide * (0.05 + 40.0 * f32(c.org[PEROXISOMES]) / bf);
+  c.peroxide -= dt * c.peroxide * (0.05 + 40.0 * f32(c.org[PEROXISOMES]) / bf);
   let poison = c.peroxide / bf;
-  if (poison > 0.03) { c.health -= P.dt * min(poison - 0.03, 0.1) * 0.4; }
+  if (poison > 0.03) { c.health -= dt * min(poison - 0.03, 0.1) * 0.4; }
 
   if (awake > 0.0 && c.atp > 0.12 * atp_max && c.divide <= 0.0) {
     // Smooth ER turns sugar into lipids for membranes and stores.
     let fatty = clamp(1.0 - f32(c.lipid) / (0.45 * bf + 3.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
-    let lip = some(c.sugar, whole(P.dt * 0.16 * bf * able(c.org[SMOOTH_ER], 0.05, bf) * fatty * f32(c.sugar) / (f32(c.sugar) + 0.1 * bf)));
+    let lip = some(c.sugar, whole(dt * 0.16 * bf * able(c.org[SMOOTH_ER], 0.05, bf) * fatty * f32(c.sugar) / (f32(c.sugar) + 0.1 * bf)));
     c.sugar -= lip;
     c.lipid += lip; spent += f32(lip) * 0.15;
     // Sugar and ammonium become amino acids; with phosphate these become nucleotides.
-    let aa = min(whole(P.dt * 0.1 * bf * clamp(1.2 - f32(c.amino) / (0.15 * bf), 0.0, 1.0)), min(c.sugar, c.ammonium));
+    let aa = min(whole(dt * 0.1 * bf * clamp(1.2 - f32(c.amino) / (0.15 * bf), 0.0, 1.0)), min(c.sugar, c.ammonium));
     c.sugar -= aa; c.ammonium -= aa; c.amino += aa; spent += f32(aa) * 0.4;
-    let nt = min(whole(P.dt * 0.02 * bf * clamp(1.2 - f32(c.nucleo) / (0.08 * bf), 0.0, 1.0)), min(c.amino, c.phosphate));
+    let nt = min(whole(dt * 0.02 * bf * clamp(1.2 - f32(c.nucleo) / (0.08 * bf), 0.0, 1.0)), min(c.amino, c.phosphate));
     c.amino -= nt; c.phosphate -= nt; c.nucleo += nt; spent += f32(nt) * 0.3;
 
     // DNA to RNA: genes in the nucleus are copied to messengers, which wear out again.
     var slow = clamp(1.4 - bf / sp.size, 0.0, 1.0);
     // Animals grow slower where their own kind is crowded.
     if (animal) { slow /= 1.0 + max(look(at, select(SCENT_GRAZER, SCENT_HUNTER, sp.kind == 2u)) - bf * 0.2, 0.0) / P.crowd[hunts]; }
-    let tr = some(c.nucleo, whole(P.dt * 0.02 * bf * able(c.org[NUCLEUS], 0.08, bf) * slow * f32(c.dna) / f32(GENOME)));
+    let tr = some(c.nucleo, whole(dt * 0.02 * bf * able(c.org[NUCLEUS], 0.08, bf) * slow * f32(c.dna) / f32(GENOME)));
     c.nucleo -= tr;
     c.mrna += tr; spent += f32(tr) * 0.3;
     // RNA to protein: ribosomes string amino acids together.
     // Building pauses while finished proteins wait for fat to be delivered with.
     let queue = clamp(1.5 - f32(c.packed + c.folded) / (0.1 * bf), 0.0, 1.0);
     let message = f32(c.mrna) / (f32(c.mrna) + 0.03 * bf);
-    let tl = some(c.amino, whole(P.dt * 0.95 * f32(c.org[RIBOSOMES]) * message * slow * power * queue));
+    let tl = some(c.amino, whole(dt * 0.95 * f32(c.org[RIBOSOMES]) * message * slow * power * queue));
     c.amino -= tl;
     c.raw += tl; spent += f32(tl) * 2.0;
     // Rough ER folds them. Some come out wrong and are thrown away.
-    let fo = some(c.raw, whole(P.dt * 0.6 * f32(c.raw) * able(c.org[ROUGH_ER], 0.07, bf)));
+    let fo = some(c.raw, whole(dt * 0.6 * f32(c.raw) * able(c.org[ROUGH_ER], 0.07, bf)));
     c.raw -= fo;
     let bad = whole(f32(fo) * 0.04);
     c.folded += fo - min(bad, fo); c.waste += min(bad, fo); spent += f32(fo) * 0.4;
     // Golgi sorts and packs them into vesicles.
-    let pa = some(c.folded, whole(P.dt * 0.7 * f32(c.folded) * able(c.org[GOLGI], 0.045, bf)));
+    let pa = some(c.folded, whole(dt * 0.7 * f32(c.folded) * able(c.org[GOLGI], 0.045, bf)));
     c.folded -= pa;
     c.packed += pa; spent += f32(pa) * 0.2;
     // Vesicles travel along microtubules to where parts are missing, and fuse there.
-    var go = min(whole(P.dt * 0.8 * f32(c.packed) * able(c.org[MICROTUBULES], 0.03, bf)), min(c.packed, c.lipid / 2));
+    var go = min(whole(dt * 0.8 * f32(c.packed) * able(c.org[MICROTUBULES], 0.03, bf)), min(c.packed, c.lipid / 2));
     if (go > 0) {
       var best = 0u;
       var most = -1.0;
@@ -566,37 +610,37 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     }
     // Before dividing, the whole DNA is copied.
     if (bf > 0.8 * sp.size && c.dna < 2 * GENOME) {
-      let copy = min(some(c.nucleo, whole(P.dt * 7.0)), 2 * GENOME - c.dna);
+      let copy = min(some(c.nucleo, whole(dt * 7.0)), 2 * GENOME - c.dna);
       c.nucleo -= copy;
       c.dna += copy; spent += f32(copy);
     }
   }
-  let out_mrna = some(c.mrna, whole(P.dt * 0.08 * f32(c.mrna) * pace));
+  let out_mrna = some(c.mrna, whole(dt * 0.08 * f32(c.mrna) * pace));
   c.mrna -= out_mrna;
   c.nucleo += out_mrna;
 
   // Parts wear out. Proteasomes and lysosomes recycle them.
   let old = u32(roll() * f32(PARTS)) % PARTS;
   if (c.org[old] > 3) {
-    let w = min(whole(P.dt * 0.0008 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison)), c.org[old] - 3);
+    let w = min(whole(dt * 0.0008 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison)), c.org[old] - 3);
     c.org[old] -= w; c.waste += w; c.lipid += w * 2;
   }
-  let out_waste = some(c.waste, whole(P.dt * f32(c.waste) * (0.02 + 12.0 * f32(c.org[PROTEASOMES]) / bf)));
+  let out_waste = some(c.waste, whole(dt * f32(c.waste) * (0.02 + 12.0 * f32(c.org[PROTEASOMES]) / bf)));
   c.waste -= out_waste;
   c.amino += out_waste;
-  if (f32(c.waste) > 0.12 * bf) { c.health -= P.dt * 0.03; }
+  if (f32(c.waste) > 0.12 * bf) { c.health -= dt * 0.03; }
 
   // Surplus protein is stripped for fuel, and the ammonium leaves through the membrane.
-  let strip = some(c.amino, whole(P.dt * 0.6 * (f32(c.amino) - bf * select(0.25, 0.02, c.sugar + c.lipid < 8 && c.atp < 0.4 * atp_max))));
+  let strip = some(c.amino, whole(dt * 0.6 * (f32(c.amino) - bf * select(0.25, 0.02, c.sugar + c.lipid < 8 && c.atp < 0.4 * atp_max))));
   c.amino -= strip;
   c.sugar += strip; c.ammonium += strip;
-  let extra_n = some(c.ammonium, whole(P.dt * 0.8 * (f32(c.ammonium) - 0.2 * bf)));
+  let extra_n = some(c.ammonium, whole(dt * 0.8 * (f32(c.ammonium) - 0.2 * bf)));
   c.ammonium -= extra_n;
   give(at, NITROGEN, extra_n);
-  let extra_p = some(c.phosphate, whole(P.dt * 0.8 * (f32(c.phosphate) - 0.16 * bf)));
+  let extra_p = some(c.phosphate, whole(dt * 0.8 * (f32(c.phosphate) - 0.16 * bf)));
   c.phosphate -= extra_p;
   give(at, PHOSPHATE, extra_p);
-  let excess = some(c.sugar, whole(P.dt * (f32(c.sugar) - 0.9 * bf)));
+  let excess = some(c.sugar, whole(dt * (f32(c.sugar) - 0.9 * bf)));
   c.sugar -= excess;
   give(at, SUGAR, excess);
 
@@ -611,25 +655,25 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   // Everything costs energy: staying alive, and swimming most of all.
   let strokes = f32(c.org[FLAGELLA]) * 2.0 + f32(c.org[CILIA]) * 1.2;
-  c.atp -= spent + P.dt * pace * (0.045 * bf * select(1.0, P.cost[hunts], animal) + c.thrust * strokes);
+  c.atp -= spent + dt * pace * (0.045 * bf * select(1.0, P.cost[hunts], animal) + c.thrust * strokes);
   if (c.atp <= 0.0) {
     c.atp = 0.0;
-    c.health -= P.dt * select(0.12, 0.012, c.rest > 0.0);
+    c.health -= dt * select(0.12, 0.012, c.rest > 0.0);
     // Starving: lysosomes digest the cell's own parts (autophagy).
     var most = 0u;
     var size = 0;
     for (var k = 0u; k < PARTS; k++) { if (c.org[k] > size) { size = c.org[k]; most = k; } }
-    let n = clamp(whole(P.dt * bf * 0.006 * pace * pace), 0, size - 1);
+    let n = clamp(whole(dt * bf * 0.006 * pace * pace), 0, size - 1);
     c.org[most] -= n; c.lipid += n * 2; c.amino += n;
   } else if (c.atp > 0.25 * atp_max) {
-    c.health = min(c.health + P.dt * 0.02, 1.0);
+    c.health = min(c.health + dt * 0.02, 1.0);
   }
   c.atp = min(c.atp, atp_max);
-  c.age += P.dt * pace;
-  if (c.age > sp.life) { c.health -= P.dt * 0.05; }
+  c.age += dt * pace;
+  if (c.age > sp.life) { c.health -= dt * 0.05; }
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
-  if (c.divide > 0.0) { c.divide += P.dt / 5.0 * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }
+  if (c.divide > 0.0) { c.divide += dt / 5.0 * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }
   else if (bf >= sp.size && c.dna >= 2 * GENOME && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
 
   let smell = select(SCENT_PLANT, select(SCENT_GRAZER, SCENT_HUNTER, sp.kind == 2u), sp.kind == 1u || sp.kind == 2u);
@@ -645,7 +689,7 @@ fn current(p: vec2f) -> vec2f {
   let t = P.time * 0.02;
   let a = vec2f(-sin(q.x + t) * cos(q.y), cos(q.x + t) * sin(q.y));
   let b = vec2f(-sin(q.x * 0.37 - t) * cos(q.y * 0.41), cos(q.x * 0.37 - t) * sin(q.y * 0.41) * 0.9);
-  return (a + b) * 0.9;
+  return (a + b) * 0.9 - vec2f(0.0, 2.5) * vent_of(ground[patch_of(p)]);     // hot water rises from vents
 }
 @compute @workgroup_size(64)
 fn swim(@builtin(global_invocation_id) id: vec3u) {
@@ -664,13 +708,24 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let rise = vec2f(0.0, -1.5) * c.rest * smoothstep(0.06, 0.2, c.pos.y / P.world.y) * f32(species[c.species].kind == 1u || species[c.species].kind == 2u);
   let p = c.pos + (fwd * speed + current(c.pos) + rise) * P.dt + jitter + hit.xy;
   var turn = c.turn * (0.13 + clamp(f32(c.org[CILIA]) / b, 0.0, 0.1)) * strong * P.stride + (roll() - 0.5) * 0.1 * sqrt(P.stride);
-  let edge = vec2f(4.0);
-  if (any(c.pos < edge) || any(c.pos > P.world - edge)) {
-    let home = P.world * 0.5 - c.pos;
+  if (c.pos.y < 4.0 || c.pos.y > P.world.y - 4.0) {
+    let home = vec2f(0.0, P.world.y * 0.5 - c.pos.y);
     turn += 0.15 * min(P.stride, 3.0) * sign(fwd.x * home.y - fwd.y * home.x);
   }
-  cells[id.x].prev = c.pos;
-  cells[id.x].pos = clamp(p, vec2f(c.radius), P.world - c.radius);
+  // Rock is solid: slide along it, or stay.
+  var to = vec2f(p.x, clamp(p.y, c.radius, P.world.y - c.radius));
+  let nose = normalize(to - c.pos + 1e-5) * c.radius * 0.6;
+  if (solid(to + nose)) {
+    if (solid(c.pos)) { to = c.pos + vec2f(0.0, -3.0) * P.dt; }
+    else if (!solid(vec2f(to.x + nose.x, c.pos.y))) { to.y = c.pos.y; }
+    else if (!solid(vec2f(c.pos.x, to.y + nose.y))) { to.x = c.pos.x; }
+    else { to = c.pos; }
+    turn += 0.5 * (roll() - 0.3);
+  }
+  // Swimming out on one side means coming in on the other.
+  let lap = -P.world.x * floor(to.x / P.world.x);
+  cells[id.x].prev = c.pos + vec2f(lap, 0.0);
+  cells[id.x].pos = vec2f(clamp(to.x + lap, 0.0, P.world.x - 0.001), max(to.y, c.radius));
   cells[id.x].angle = c.angle + turn - 6.2831853 * floor((c.angle + turn) / 6.2831853);
   cells[id.x].touched = hit.z;
   cells[id.x].squash = mix(c.squash, hit.xy * 3.0, 0.2);
@@ -720,8 +775,12 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   let r = radius_of(body(&c));
   let along = vec2f(cos(c.angle), sin(c.angle)) * r * 0.95;
   let mid = c.pos;
-  c.pos = clamp(mid + along, vec2f(r), P.world - r);
-  d.pos = clamp(mid - along, vec2f(r), P.world - r);
+  c.pos = vec2f(mid.x + along.x, clamp(mid.y + along.y, r, P.world.y - r));
+  d.pos = vec2f(mid.x - along.x, clamp(mid.y - along.y, r, P.world.y - r));
+  if (solid(c.pos)) { c.pos = mid; }
+  if (solid(d.pos)) { d.pos = mid; }
+  c.pos.x = clamp(c.pos.x - P.world.x * floor(c.pos.x / P.world.x), 0.0, P.world.x - 0.001);
+  d.pos.x = clamp(d.pos.x - P.world.x * floor(d.pos.x / P.world.x), 0.0, P.world.x - 0.001);
   c.prev = c.pos; d.prev = d.pos;
   c.radius = r; d.radius = r;
   d.angle = c.angle + 3.1415927;

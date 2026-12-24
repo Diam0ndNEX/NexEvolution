@@ -42,7 +42,7 @@ struct Params {
 /// The few numbers that decide whether plants, grazers and hunters can live side by side:
 /// cost, grip and crowding for grazers and hunters, then prey smell and shade. See common.wgsl.
 pub type Balance = [f32; 8];
-pub const BALANCE: Balance = [1.5, 1.7, 0.02, 0.008, 130.0, 60.0, 40.0, 150.0];
+pub const BALANCE: Balance = [1.3, 1.3, 0.03, 0.03, 80.0, 40.0, 60.0, 150.0];
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug, Default)]

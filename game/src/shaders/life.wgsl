@@ -395,7 +395,10 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   let eater = bitcast<u32>(push[id.x].w);
   dice = pcg(c.seed ^ (P.tick * 83492791u));
   if (eater == 0u) { return; }
-  if (roll() > P.grip[u32(species[cells[eater - 1u].species].kind == 2u)] * P.stride) { return; }
+  // Scattered prey is hard to catch: below a certain density animals hardly feed (a type III response).
+  let hunted = species[cells[eater - 1u].species].kind == 2u;
+  let crowd = max(look(spot(c.pos), select(SCENT_PLANT, SCENT_GRAZER, hunted)) - 0.25 * f32(body(&c)), 3.0) / P.prey_smell;
+  if (roll() > P.grip[u32(hunted)] * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
   // Eating is messy: part of the prey spills into the water as scraps.
   let all_c = carbon(&c); let all_n = nitrogen(&c); let all_p = phosphorus(&c);
   let spill_c = all_c / 4; let spill_n = all_n / 4;
@@ -676,7 +679,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (c.divide > 0.0) { c.divide += dt / 5.0 * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }
   else if (bf >= sp.size && c.dna >= 2 * GENOME && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
 
-  let smell = select(SCENT_PLANT, select(SCENT_GRAZER, SCENT_HUNTER, sp.kind == 2u), sp.kind == 1u || sp.kind == 2u);
+  let smell = select(SCENT_PLANT, select(SCENT_GRAZER, SCENT_HUNTER, hunts == 1u), animal);
   give(at, smell, whole(pace * bf * 0.05 * P.stride));
   c.radius = mix(c.radius, radius_of(body(&c)) * sqrt(clamp(c.volume / bf, 0.6, 1.5)), min(0.1 * P.stride, 1.0));
   cells[id.x] = c;

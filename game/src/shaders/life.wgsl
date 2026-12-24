@@ -353,11 +353,8 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // ---- 4. chemical signals: how a cell decides ----
-// Fast memory that the card shares between the 64 cells it works on. Each uses only its own part.
-var<workgroup> now: array<array<f32, 32>, 64>;
-var<workgroup> next: array<array<f32, 32>, 64>;
 @compute @workgroup_size(64)
-fn decide(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) me: u32) {
+fn decide(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
   var c = cells[id.x];
   if (c.alive == 0u) { return; }
@@ -368,7 +365,8 @@ fn decide(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_in
   dice = pcg(c.seed ^ (P.tick * 2654435769u));
   let b = f32(max(body(&c), 1));
   let base = id.x * SIGNALS;
-  for (var n = 16u; n < SIGNALS; n++) { now[me][n] = signals[base + n]; }
+  var s: array<f32, 32>;
+  for (var n = 16u; n < SIGNALS; n++) { s[n] = signals[base + n]; }
   let fwd = vec2f(cos(c.angle), sin(c.angle));
   let side = vec2f(-fwd.y, fwd.x);
   let reach = c.radius + 2.5;
@@ -388,22 +386,23 @@ fn decide(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_in
   let foe = select(SCENT_HUNTER, SCENT_GRAZER, kind == 0u || kind == 3u);
   let gh = look(here, prey); let gl = look(l, prey); let gr = look(r, prey);
   let hh = look(here, foe); let hl = look(l, foe); let hr = look(r, foe);
-  now[me][0] = 1.0;
-  now[me][1] = light * 2.0 - 1.0;
-  now[me][2] = clamp((ll - lr) * steep, -1.0, 1.0) * eye;
-  now[me][3] = clamp((ll + lr) * steep * 0.5, -1.0, 1.0) * eye;
-  now[me][4] = clamp((fl - fr) / (fl + fr + 12.0) * 3.0, -1.0, 1.0);
-  now[me][5] = clamp((fl + fr - 2.0 * food) / (fl + fr + 24.0) * 2.0, -1.0, 1.0);
-  now[me][6] = clamp((gl - gr) / (gl + gr + 30.0) * 3.0, -1.0, 1.0);
-  now[me][7] = clamp((gl + gr - 2.0 * gh) / (gl + gr + 45.0) * 2.0, -1.0, 1.0);
-  now[me][8] = clamp((hl - hr) / (hl + hr + 6.0) * 3.0, -1.0, 1.0);
-  now[me][9] = clamp((hl + hr - 2.0 * hh) / (hl + hr + 12.0) * 2.0, -1.0, 1.0);
-  now[me][10] = clamp(c.atp / b, 0.0, 1.0) * 2.0 - 1.0;
-  now[me][11] = min(c.touched, 1.0);
-  now[me][12] = clamp(f32(c.sugar) / b, 0.0, 1.0) * 2.0 - 1.0;
-  now[me][13] = clamp(food / 60.0, 0.0, 1.0);
-  now[me][14] = sin(P.time * 1.7 + f32(c.seed & 1023u) * 0.0061);
-  now[me][15] = roll() * 2.0 - 1.0;
+  s[0] = 1.0;
+  s[1] = light * 2.0 - 1.0;
+  s[2] = clamp((ll - lr) * steep, -1.0, 1.0) * eye;
+  s[3] = clamp((ll + lr) * steep * 0.5, -1.0, 1.0) * eye;
+  s[4] = clamp((fl - fr) / (fl + fr + 12.0) * 3.0, -1.0, 1.0);
+  s[5] = clamp((fl + fr - 2.0 * food) / (fl + fr + 24.0) * 2.0, -1.0, 1.0);
+  s[6] = clamp((gl - gr) / (gl + gr + 30.0) * 3.0, -1.0, 1.0);
+  s[7] = clamp((gl + gr - 2.0 * gh) / (gl + gr + 45.0) * 2.0, -1.0, 1.0);
+  s[8] = clamp((hl - hr) / (hl + hr + 6.0) * 3.0, -1.0, 1.0);
+  s[9] = clamp((hl + hr - 2.0 * hh) / (hl + hr + 12.0) * 2.0, -1.0, 1.0);
+  s[10] = clamp(c.atp / b, 0.0, 1.0) * 2.0 - 1.0;
+  s[11] = min(c.touched, 1.0);
+  s[12] = clamp(f32(c.sugar) / b, 0.0, 1.0) * 2.0 - 1.0;
+  s[13] = clamp(food / 60.0, 0.0, 1.0);
+  s[14] = sin(P.time * 1.7 + f32(c.seed & 1023u) * 0.0061);
+  s[15] = roll() * 2.0 - 1.0;
+  var acc: array<f32, 32>;
   let first = id.x * LINKS;
   // Links learn on every fourth step, and four times as much at once.
   // Cells that the card works on side by side take their turn together, or nothing would be saved.
@@ -413,19 +412,19 @@ fn decide(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_in
       let q = links[n];
       let learned = unpack2x16snorm(q.y);
       let dst = (q.x >> 8u) & 31u;
-      let v = now[me][q.x & 31u];
-      next[me][dst] += (unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3) * v;
-      let trace = learned.y * 0.656 + 0.344 * v * now[me][dst];
+      let v = s[q.x & 31u];
+      acc[dst] += (unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3) * v;
+      let trace = learned.y * 0.656 + 0.344 * v * s[dst];
       links[n].y = pack2x16snorm(vec2f(clamp(learned.x * 0.996 + mood * trace, -1.0, 1.0), trace));
     }
   } else {
     for (var n = first; n < first + LINKS; n++) {
       let q = links[n];
-      next[me][(q.x >> 8u) & 31u] += (unpack2x16snorm(q.x).y * 2.0 + unpack2x16snorm(q.y).x * 0.3) * now[me][q.x & 31u];
+      acc[(q.x >> 8u) & 31u] += (unpack2x16snorm(q.x).y * 2.0 + unpack2x16snorm(q.y).x * 0.3) * s[q.x & 31u];
     }
   }
-  for (var n = 0u; n < 16u; n++) { signals[base + n] = now[me][n]; }
-  for (var n = 16u; n < SIGNALS; n++) { signals[base + n] = mix(now[me][n], tanh(next[me][n]), min(0.5 * P.stride, 1.0)); }
+  for (var n = 0u; n < 16u; n++) { signals[base + n] = s[n]; }
+  for (var n = 16u; n < SIGNALS; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), min(0.5 * P.stride, 1.0)); }
   // Flagella and cilia need a moment to change their beat.
   let ready = 1.0 - exp(-8.0 * P.dt);
   cells[id.x].thrust = mix(c.thrust, clamp(signals[base + 28u], 0.0, 1.0), ready);

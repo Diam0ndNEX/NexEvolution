@@ -16,8 +16,8 @@
 const SIGNALS = 32u;
 const LINKS = 128u;
 const GRID = 3.2;
-const ANIMAL_SMELL = 0.25;
-const PREY_SMELL = 70.0;        // how much prey must be near before a hungry animal goes hunting
+const GRIP = 0.012;             // chance per step to swallow prey that is within reach
+const PREY_SMELL = 60.0;        // how much prey must be near before a hungry animal goes hunting
 const DT = 0.0333333;
 const S_BORN = 80u; const S_STARVED = 81u; const S_EATEN = 82u; const S_OLD = 83u;
 
@@ -28,7 +28,7 @@ fn whole(x: f32) -> i32 { return i32(floor(max(x, 0.0) + roll())); }
 
 fn body(c: ptr<function, Cell>) -> i32 {
   var b = 0;
-  for (var k = 0u; k < 12u; k++) { b += (*c).org[k]; }
+  for (var k = 0u; k < PARTS; k++) { b += (*c).org[k]; }
   return b;
 }
 fn radius_of(b: i32) -> f32 { return clamp(0.045 * sqrt(f32(max(b, 1))), 0.25, 1.59); }
@@ -38,7 +38,7 @@ fn patch_of(p: vec2f) -> u32 {
   let f = clamp(p / P.world, vec2f(0.0), vec2f(0.99999)) * vec2f(f32(P.water_w), f32(P.water_h));
   return u32(f.y) * P.water_w + u32(f.x);
 }
-fn spot(p: vec2f) -> u32 { return (P.water_side * patches() + patch_of(p)) * 8u; }
+fn spot(p: vec2f) -> u32 { return (P.water_side * patches() + patch_of(p)) * CHANNELS; }
 fn look(at: u32, what: u32) -> f32 { return f32(max(atomicLoad(&water[at + what]), 0)); }
 fn give(at: u32, what: u32, n: i32) { if (n > 0) { atomicAdd(&water[at + what], n); } }
 // Takes up to n atoms. Safe when many cells drink from one patch: nothing is lost or made.
@@ -76,8 +76,11 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
   c.angle = roll() * 6.2831853;
   c.alive = 1u; c.species = s; c.seed = dice; c.health = 1.0; c.generation = 1u;
   let b = sp.size * (0.5 + 0.35 * roll());
-  for (var k = 0u; k < 12u; k++) { c.org[k] = i32(b * sp.want[k / 4u][k % 4u]); }
-  c.sugar = i32(b * 0.5); c.nitro = i32(b * 0.2); c.atp = b * 0.6;
+  for (var k = 0u; k < PARTS; k++) { c.org[k] = i32(b * sp.want[k / 4u][k % 4u] + 0.5); }
+  c.sugar = i32(b * 0.4); c.lipid = i32(b * 0.3); c.amino = i32(b * 0.12); c.ammonium = i32(b * 0.05);
+  c.phosphate = i32(b * 0.06); c.nucleo = i32(b * 0.05); c.mrna = i32(b * 0.04); c.dna = GENOME;
+  c.k = i32(b * 0.4); c.na = i32(b * 0.05); c.o2 = i32(b * 0.3); c.co2 = i32(b * 0.3);
+  c.atp = b * 0.6; c.volume = b; c.voltage = -50.0;
   c.age = roll() * 60.0;
   c.radius = radius_of(body(&c));
   cells[i] = c;
@@ -86,12 +89,15 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(256)
 fn init_water(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= patches()) { return; }
-  let a = (P.water_side * patches() + id.x) * 8u;
+  let a = (P.water_side * patches() + id.x) * CHANNELS;
   dice = pcg(id.x + 99u);
   atomicStore(&water[a + CO2], i32(420.0 + 60.0 * roll()));
   atomicStore(&water[a + OXYGEN], i32(380.0 + 40.0 * roll()));
   atomicStore(&water[a + NITROGEN], i32(85.0 + 20.0 * roll()));
   atomicStore(&water[a + SUGAR], i32(30.0 * roll()));
+  atomicStore(&water[a + PHOSPHATE], i32(20.0 + 8.0 * roll()));
+  atomicStore(&water[a + SALT], i32(290.0 + 20.0 * roll()));
+  atomicStore(&water[a + POTASSIUM], i32(22.0 + 8.0 * roll()));
 }
 
 // ---- 1. sort living cells into a grid ----
@@ -156,12 +162,11 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   // Counting back down leaves every counter at zero for the next step.
   let at = starts[g] + atomicSub(&counts[g], 1u) - 1u;
   let b = f32(max(body(&c), 1));
-  // Swallowing needs lysosomes and a cytoskeleton; membrane and cytoskeleton resist it.
-  var power = 4.0 * f32(c.org[LYSOSOMES] + c.org[CYTOSKELETON]) / b;
-  if (c.mouth < 0.0 || c.divide > 0.0 || f32(c.gut_c) > b * 0.3 || f32(c.sugar + c.fat) > b * 0.8) { power = 0.0; }
-  // A resting cell sits in a tough shell and does not eat others.
-  if (c.rest > 0.0) { power = 0.0; }
-  let defence = 1.5 * c.rest + (2.6 * f32(c.org[MEMBRANE]) + 1.2 * f32(c.org[CYTOSKELETON])) / b;
+  // Swallowing needs actin to grip, food vacuoles to wrap and lysosomes to dissolve.
+  // Membrane, cell wall and tough filaments resist it.
+  var power = 4.0 * f32(c.org[LYSOSOMES] + c.org[ACTIN] + c.org[FOOD_VACUOLES]) / b;
+  if (c.mouth < 0.0 || c.divide > 0.0 || c.rest > 0.0 || c.org[FOOD_VACUOLES] == 0 || f32(c.gut_c) > b * 0.3 || f32(c.sugar + c.lipid) > b * 1.1) { power = 0.0; }
+  let defence = 1.5 * c.rest + (2.6 * f32(c.org[MEMBRANE]) + 3.2 * f32(c.org[WALL]) + 1.2 * f32(c.org[FILAMENTS])) / b;
   let key = id.x | (c.species << 18u) | (u32(clamp(c.radius * 100.0, 0.0, 255.0)) << 24u);
   sorted[at] = vec4f(c.pos, bitcast<f32>(key), bitcast<f32>(pack2x16float(vec2f(power, defence))));
 }
@@ -216,8 +221,8 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
 // Every patch sends an eighth of what it holds to each side, in whole atoms.
 // Both sides work out the same number, so matter only moves.
 fn sent(from_patch: u32, base: u32, what: u32, side: u32) -> i32 {
-  let v = max(atomicLoad(&water[(base + from_patch) * 8u + what]), 0);
-  let h = pcg(from_patch * 8u + what + P.tick * 7919u);
+  let v = max(atomicLoad(&water[(base + from_patch) * CHANNELS + what]), 0);
+  let h = pcg(from_patch * 16u + what + P.tick * 7919u);
   return (v >> 3u) + select(0, 1, (v & 7) > i32((h + side) & 7u));
 }
 @compute @workgroup_size(256)
@@ -228,9 +233,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   let x = id.x % w;
   let y = id.x / w;
   let base = P.water_side * n;
-  var v: array<i32, 8>;
-  for (var k = 0u; k < 8u; k++) {
-    var a = max(atomicLoad(&water[(base + id.x) * 8u + k]), 0);
+  var v: array<i32, 12>;
+  for (var k = 0u; k < CHANNELS; k++) {
+    var a = max(atomicLoad(&water[(base + id.x) * CHANNELS + k]), 0);
     if (x > 0u) { a += sent(id.x - 1u, base, k, 1u) - sent(id.x, base, k, 0u); }
     if (x + 1u < w) { a += sent(id.x + 1u, base, k, 0u) - sent(id.x, base, k, 1u); }
     if (y > 0u) { a += sent(id.x - w, base, k, 3u) - sent(id.x, base, k, 2u); }
@@ -248,10 +253,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   let burn2 = min(min(whole(f32(v[3]) * 0.0008), v[3]), v[1]);
   v[3] -= burn2; v[1] -= burn2; v[0] += burn2;
   // Scents fade. They are signals, not matter.
-  v[6] -= min(whole(f32(v[6]) * 0.05), v[6]);
-  v[7] -= min(whole(f32(v[7]) * 0.05), v[7]);
-  let o = ((1u - P.water_side) * n + id.x) * 8u;
-  for (var k = 0u; k < 8u; k++) { atomicStore(&water[o + k], v[k]); }
+  for (var k = SCENT_PLANT; k <= SCENT_HUNTER; k++) { v[k] -= min(whole(f32(v[k]) * 0.05), v[k]); }
+  let o = ((1u - P.water_side) * n + id.x) * CHANNELS;
+  for (var k = 0u; k < CHANNELS; k++) { atomicStore(&water[o + k], v[k]); }
 }
 
 // ---- 4. chemical signals: how a cell decides ----
@@ -282,17 +286,20 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   let steep = P.world.y * 0.1;
   let food = look(here, SUGAR) + look(here, DEBRIS_C);
   let fl = look(l, SUGAR) + look(l, DEBRIS_C); let fr = look(r, SUGAR) + look(r, DEBRIS_C);
-  let own = b * 0.05;
-  let gh = look(here, SCENT_FOOD); let gl = look(l, SCENT_FOOD); let gr = look(r, SCENT_FOOD);
-  let hh = look(here, SCENT_HUNTER); let hl = look(l, SCENT_HUNTER); let hr = look(r, SCENT_HUNTER);
+  // Grazers follow plants and hunters follow grazers. Everyone notices who hunts them.
+  let kind = species[c.species].kind;
+  let prey = select(SCENT_PLANT, SCENT_GRAZER, kind == 2u);
+  let foe = select(SCENT_HUNTER, SCENT_GRAZER, kind == 0u || kind == 3u);
+  let gh = look(here, prey); let gl = look(l, prey); let gr = look(r, prey);
+  let hh = look(here, foe); let hl = look(l, foe); let hr = look(r, foe);
   s[0] = 1.0;
   s[1] = light * 2.0 - 1.0;
   s[2] = clamp((ll - lr) * steep, -1.0, 1.0) * eye;
   s[3] = clamp((ll + lr) * steep * 0.5, -1.0, 1.0) * eye;
   s[4] = clamp((fl - fr) / (fl + fr + 12.0) * 3.0, -1.0, 1.0);
   s[5] = clamp((fl + fr - 2.0 * food) / (fl + fr + 24.0) * 2.0, -1.0, 1.0);
-  s[6] = clamp((gl - gr) / (gl + gr + own + 60.0) * 3.0, -1.0, 1.0);
-  s[7] = clamp((gl + gr - 2.0 * gh) / (gl + gr + own + 90.0) * 2.0, -1.0, 1.0);
+  s[6] = clamp((gl - gr) / (gl + gr + 30.0) * 3.0, -1.0, 1.0);
+  s[7] = clamp((gl + gr - 2.0 * gh) / (gl + gr + 45.0) * 2.0, -1.0, 1.0);
   s[8] = clamp((hl - hr) / (hl + hr + 6.0) * 3.0, -1.0, 1.0);
   s[9] = clamp((hl + hr - 2.0 * hh) / (hl + hr + 12.0) * 2.0, -1.0, 1.0);
   s[10] = clamp(c.atp / b, 0.0, 1.0) * 2.0 - 1.0;
@@ -321,8 +328,17 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // ---- 5. swallowed cells: all their matter goes to the eater ----
-fn carbon(c: ptr<function, Cell>) -> i32 { return body(c) * 3 + (*c).sugar + (*c).fat + (*c).gut_c; }
-fn nitrogen(c: ptr<function, Cell>) -> i32 { return body(c) + (*c).nitro + (*c).gut_n; }
+fn moving(c: ptr<function, Cell>) -> i32 { return (*c).amino + (*c).raw + (*c).folded + (*c).packed + (*c).waste; }
+fn genetic(c: ptr<function, Cell>) -> i32 { return (*c).nucleo + (*c).mrna + (*c).dna; }
+fn carbon(c: ptr<function, Cell>) -> i32 {
+  return body(c) * 3 + (*c).sugar + (*c).pyruvate + (*c).lactate + (*c).starch + (*c).lipid + moving(c) + genetic(c) + (*c).gut_c;
+}
+fn nitrogen(c: ptr<function, Cell>) -> i32 { return body(c) + (*c).ammonium + moving(c) + genetic(c) + (*c).gut_n; }
+fn phosphorus(c: ptr<function, Cell>) -> i32 { return (*c).phosphate + genetic(c) + (*c).gut_p; }
+// Gases and salts of a dead cell mix straight into the water.
+fn spill(c: ptr<function, Cell>, at: u32) {
+  give(at, OXYGEN, (*c).o2); give(at, CO2, (*c).co2); give(at, SALT, (*c).na); give(at, POTASSIUM, (*c).k);
+}
 fn release_slot(i: u32) {
   cells[i].alive = 0u;
   cells[i].divide = 0.0;
@@ -336,127 +352,263 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   if (c.alive == 0u) { return; }
   let eater = bitcast<u32>(push[id.x].w);
   dice = pcg(c.seed ^ (P.tick * 83492791u));
-  if (eater == 0u || roll() > 0.025) { return; }
+  if (eater == 0u || roll() > GRIP) { return; }
   // Eating is messy: part of the prey spills into the water as scraps.
-  let all_c = carbon(&c); let all_n = nitrogen(&c);
+  let all_c = carbon(&c); let all_n = nitrogen(&c); let all_p = phosphorus(&c);
   let spill_c = all_c * 2 / 5; let spill_n = all_n * 2 / 5;
   let at = spot(c.pos);
   give(at, DEBRIS_C, spill_c); give(at, DEBRIS_N, spill_n);
-  atomicAdd(&meals[(eater - 1u) * 2u], all_c - spill_c);
-  atomicAdd(&meals[(eater - 1u) * 2u + 1u], all_n - spill_n);
+  give(at, PHOSPHATE, all_p * 2 / 5);
+  spill(&c, at);
+  atomicAdd(&meals[(eater - 1u) * 3u], all_c - spill_c);
+  atomicAdd(&meals[(eater - 1u) * 3u + 1u], all_n - spill_n);
+  atomicAdd(&meals[(eater - 1u) * 3u + 2u], all_p - all_p * 2 / 5);
   atomicAdd(&stats[S_EATEN], 1u);
   release_slot(id.x);
 }
 
-// ---- 6. organelles at work ----
+// ---- 6. the inside of a cell ----
+// Amounts of each substance are tracked for each cell, and only organelles can change them.
+// How well a job is done with too few of an organelle: small cells manage by diffusion, as bacteria do.
+fn able(have: i32, share: f32, bf: f32) -> f32 {
+  let alone = clamp(70.0 / bf, 0.02, 0.6);
+  return alone + (1.0 - alone) * min(f32(have) / (bf * share), 1.3);
+}
+// How much of `n` a pool can really give.
+fn some(pool: i32, n: i32) -> i32 { return clamp(n, 0, max(pool, 0)); }
+
 @compute @workgroup_size(64)
 fn live(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
-  let got_c = atomicExchange(&meals[id.x * 2u], 0);
-  let got_n = atomicExchange(&meals[id.x * 2u + 1u], 0);
+  let got_c = atomicExchange(&meals[id.x * 3u], 0);
+  let got_n = atomicExchange(&meals[id.x * 3u + 1u], 0);
+  let got_p = atomicExchange(&meals[id.x * 3u + 2u], 0);
   var c = cells[id.x];
   let at = spot(c.pos);
   if (c.alive == 0u) {
     // The eater was itself eaten in the same step: its meal spills into the water.
-    give(at, DEBRIS_C, got_c);
-    give(at, DEBRIS_N, got_n);
+    give(at, DEBRIS_C, got_c); give(at, DEBRIS_N, got_n); give(at, PHOSPHATE, got_p);
     return;
   }
   dice = pcg(c.seed ^ (P.tick * 668265263u));
-  c.gut_c += got_c; c.gut_n += got_n;
+  c.gut_c += got_c; c.gut_n += got_n; c.gut_p += got_p;
   let sp = species[c.species];
-  let b = body(&c);
-  let bf = f32(max(b, 1));
+  let bf = f32(max(body(&c), 1));
   let atp_max = bf;
+  let power = c.atp / (c.atp + 0.15 * atp_max);          // pumps and builders slow down without energy
   let hungry = clamp(1.0 - c.atp / atp_max, 0.0, 1.0);
-  let sugar_room = bf * 0.6 + f32(c.org[VACUOLES]) * 5.0;
-  let full = clamp(f32(c.sugar) / sugar_room, 0.0, 1.0);
-
-  // Membrane: takes in dissolved sugar and nitrogen, more through a larger surface.
+  let awake = 1.0 - c.rest;
+  let pace = select(1.0, 0.05, c.rest > 0.0);
+  var spent = 0.0;
+  // Skin compared with what is inside: small cells have more of it.
   let skin = c.radius * (0.5 + 4.0 * f32(c.org[MEMBRANE]) / bf);
-  let sug = look(at, SUGAR);
-  c.sugar += take(at, SUGAR, whole(DT * 14.0 * skin * sug / (40.0 + sug) * (1.0 - full)));
-  let nit = look(at, NITROGEN);
-  let n_full = clamp(f32(c.nitro) / (bf * 0.35), 0.0, 1.0);
-  c.nitro += take(at, NITROGEN, whole(DT * 16.0 * skin * nit / (12.0 + nit) * (1.0 - n_full)));
+  let vol = max(c.volume, 1.0);
 
-  // Chloroplasts: light + carbon dioxide make sugar and oxygen.
+  // Ions leak through the membrane down their gradients. Pumps push them back: 3 sodium out, 2 potassium in.
+  let na_out = look(at, SALT) / PATCH_VOLUME; let k_out = look(at, POTASSIUM) / PATCH_VOLUME;
+  let leak = 0.05 * bf * pace;
+  c.na += take(at, SALT, whole(DT * leak * max(na_out - f32(c.na) / vol, 0.0)));
+  let out_k = some(c.k, whole(DT * leak * max(f32(c.k) / vol - k_out, 0.0)));
+  c.k -= out_k;
+  give(at, POTASSIUM, out_k);
+  let na_in = f32(c.na) / vol;
+  var turns = whole(DT * 0.35 * f32(c.org[PUMPS]) * power * na_in / (na_in + 0.08) * clamp(1.6 - f32(c.k) / (0.4 * bf), 0.0, 1.0));
+  turns = min(turns, c.na / 3);
+  if (turns > 0) {
+    c.na -= turns * 3; give(at, SALT, turns * 3);
+    c.k += take(at, POTASSIUM, turns * 2);
+    spent += f32(turns);
+  }
+  // The unequal ions make a voltage across the membrane (Goldman equation).
+  let volts = 25.2 * log((k_out + 0.04 * na_out + 0.001) / (f32(c.k) / vol + 0.04 * f32(c.na) / vol + 0.001));
+  c.voltage = mix(c.voltage, volts, 0.2);
+  let drive = clamp(-c.voltage / 50.0, 0.15, 1.3);
+
+  // Osmosis: water flows to the saltier side. A wall pushes back, a contractile vacuole pumps water out.
+  let small = f32(c.sugar + c.pyruvate + c.lactate + c.amino + c.ammonium + c.phosphate + c.nucleo);
+  let salty_in = (f32(c.na + c.k) + 0.4 * small + 0.2 * bf) / vol;
+  let salty_out = na_out + k_out + 0.4 * look(at, SUGAR) / PATCH_VOLUME;
+  let swell = c.volume / bf;
+  let turgor = 6.0 * f32(c.org[WALL]) / bf * max(swell - 1.0, 0.0);
+  c.volume += DT * 0.6 * bf * pace * (salty_in - salty_out - turgor);
+  let squeeze = DT * 7.0 * f32(c.org[CONTRACTILE]) * power * clamp((swell - 0.98) * 5.0, 0.0, 1.0);
+  c.volume -= squeeze;
+  spent += squeeze * 0.12;
+  c.volume = clamp(c.volume, bf * 0.5, bf * 2.0);
+  if (swell > 1.45 && c.rest == 0.0) { c.health -= DT * 0.25 * (swell - 1.45); }     // about to burst
+
+  // Oxygen and carbon dioxide seep through the membrane by themselves.
+  let o_diff = look(at, OXYGEN) / PATCH_VOLUME - f32(c.o2) / vol;
+  let seep = DT * 1.6 * bf;
+  if (o_diff > 0.0) { c.o2 += take(at, OXYGEN, whole(seep * o_diff)); } else { let out_o2 = some(c.o2, whole(-seep * o_diff)); c.o2 -= out_o2; give(at, OXYGEN, out_o2); }
+  let c_diff = look(at, CO2) / PATCH_VOLUME - f32(c.co2) / vol;
+  if (c_diff > 0.0) { c.co2 += take(at, CO2, whole(seep * c_diff)); } else { let out_co2 = some(c.co2, whole(-seep * c_diff)); c.co2 -= out_co2; give(at, CO2, out_co2); }
+
+  // Carrier proteins bring in sugar, ammonium and phosphate. The voltage drives them.
+  let sug = look(at, SUGAR); let nit = look(at, NITROGEN); let pho = look(at, PHOSPHATE);
+  c.sugar += take(at, SUGAR, whole(DT * 14.0 * skin * drive * sug / (40.0 + sug) * clamp(1.0 - f32(c.sugar) / (0.7 * bf), 0.0, 1.0)));
+  c.ammonium += take(at, NITROGEN, whole(DT * 14.0 * skin * drive * nit / (12.0 + nit) * clamp(1.0 - f32(c.ammonium) / (0.15 * bf), 0.0, 1.0)));
+  c.phosphate += take(at, PHOSPHATE, whole(DT * 5.0 * skin * drive * pho / (5.0 + pho) * clamp(1.0 - f32(c.phosphate) / (0.12 * bf), 0.0, 1.0)));
+
+  // Chloroplasts: light + carbon dioxide make sugar and oxygen. A surplus is packed as starch.
   let light = light_at(c.pos, P.world, P.time);
   c.light = light;
-  let co2 = look(at, CO2);
-  let made = take(at, CO2, whole(DT * 1.5 * f32(c.org[CHLOROPLASTS]) * light * co2 / (80.0 + co2) * (1.0 - full * full)));
-  c.sugar += made;
-  give(at, OXYGEN, made);
+  let green = f32(c.org[CHLOROPLASTS]) + sp.skin_light * f32(c.org[MEMBRANE]);
+  let co2 = f32(c.co2) / vol;
+  let full = clamp(f32(c.sugar + c.starch) / (bf * 0.9 + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
+  let made = some(c.co2, whole(DT * 1.7 * green * light * co2 / (0.12 + co2) * (1.0 - full * full)));
+  c.co2 -= made;
+  c.sugar += made; c.o2 += made;
+  if (green > 0.0) { let out_sugar = some(c.sugar, whole(DT * 0.4 * (f32(c.sugar) - 0.45 * bf))); c.sugar -= out_sugar; c.starch += out_sugar; }
+  if (f32(c.sugar) < 0.2 * bf) { let out_starch = some(c.starch, whole(DT * 0.25 * bf)); c.starch -= out_starch; c.sugar += out_starch; }
 
-  // Mitochondria: sugar + oxygen make carbon dioxide and energy.
-  let oxy = look(at, OXYGEN);
-  let burn = take(at, OXYGEN, min(whole(DT * 0.9 * f32(c.org[MITOCHONDRIA]) * hungry * oxy / (60.0 + oxy)), c.sugar));
-  c.sugar -= burn;
-  give(at, CO2, burn);
-  c.atp += f32(burn) * 5.0;
-
-  // Lysosomes: digest the gut, and take up scraps of dead matter.
+  // Food vacuoles take in scraps. Lysosomes break food into sugar, fat and amino acids.
   let lyso = f32(c.org[LYSOSOMES]);
   let deb = look(at, DEBRIS_C);
-  let room = clamp(1.0 - f32(c.gut_c) / bf, 0.0, 1.0);
-  let bite = take(at, DEBRIS_C, whole(DT * 1.1 * lyso * deb / (110.0 + deb) * room));
+  let bite = take(at, DEBRIS_C, whole(DT * 1.2 * f32(min(c.org[LYSOSOMES], c.org[FOOD_VACUOLES] * 2)) * deb / (110.0 + deb) * clamp(1.0 - f32(c.gut_c) / bf, 0.0, 1.0)));
   c.gut_c += bite;
   c.gut_n += take(at, DEBRIS_N, whole(f32(bite) * look(at, DEBRIS_N) / max(deb, 1.0)));
-  let melt = min(whole(DT * 2.2 * lyso), c.gut_c);
-  let melt_n = min(whole(f32(melt) * f32(c.gut_n) / f32(max(c.gut_c, 1)) + 0.02), c.gut_n);
-  c.gut_c -= melt; c.sugar += melt;
-  c.gut_n -= melt_n; c.nitro += melt_n;
+  let melt = some(c.gut_c, whole(DT * 1.6 * lyso * (0.3 + 0.7 * power)));
+  c.gut_c -= melt;
+  let melt_n = min(some(c.gut_n, whole(f32(melt) * f32(c.gut_n) / f32(max(c.gut_c + melt, 1)) + 0.02)), melt);
+  c.gut_n -= melt_n;
+  if (melt > 0 || melt_n > 0) {
+    c.amino += melt_n;
+    let fat = (melt - melt_n) * 3 / 10;
+    c.lipid += fat; c.sugar += melt - melt_n - fat;
+    spent += f32(melt) * 0.02;
+  }
+  if (c.gut_c == 0) { c.ammonium += c.gut_n; c.gut_n = 0; }
+  let out_gut_p = some(c.gut_p, whole(f32(c.gut_p) * DT * 0.4));
+  c.gut_p -= out_gut_p;
+  c.phosphate += out_gut_p;
 
-  // Vacuoles: store spare sugar as fat and give it back when food is short.
-  let spare = f32(c.sugar) - bf * 0.5;
-  let fat_room = i32(bf * 0.3 + f32(c.org[VACUOLES]) * 6.0) - c.fat;
-  if (spare > 0.0) { let n = clamp(whole(DT * 0.5 * spare), 0, max(fat_room, 0)); c.sugar -= n; c.fat += n; }
-  if (f32(c.sugar) < bf * 0.12) { let n = min(whole(DT * bf * 0.15), c.fat); c.fat -= n; c.sugar += n; }
-  // What does not fit leaks out and feeds others.
-  let leak = clamp(whole(DT * (f32(c.sugar) - sugar_room)), 0, max(c.sugar, 0));
-  c.sugar -= leak; give(at, SUGAR, leak);
-  let extra = clamp(whole(DT * 0.8 * (f32(c.nitro) - bf * 0.4)), 0, max(c.nitro, 0));
-  c.nitro -= extra; give(at, NITROGEN, extra);
+  // Energy. Glycolysis in the cell fluid splits sugar without oxygen and gains a little.
+  let need = hungry * pace + 0.02;
+  let split = some(c.sugar, whole(DT * 0.14 * bf * need * clamp(1.3 - f32(c.pyruvate) / (0.1 * bf), 0.0, 1.0)));
+  c.sugar -= split;
+  c.pyruvate += split; c.atp += f32(split);
+  // Fat becomes fuel in the peroxisomes when sugar is short.
+  if (f32(c.sugar) < 0.1 * bf) { let out_lipid = some(c.lipid, whole(DT * (0.01 * bf + 1.2 * f32(c.org[PEROXISOMES])) * need)); c.lipid -= out_lipid; c.pyruvate += out_lipid; }
+  // Mitochondria burn pyruvate with oxygen. Cells without them breathe slowly through the membrane.
+  let oxy = f32(c.o2) / vol;
+  let breath = f32(c.org[MITOCHONDRIA]) + select(0.0, 0.25 * f32(c.org[MEMBRANE]), c.org[MITOCHONDRIA] == 0);
+  let burn = min(whole(DT * 1.1 * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
+  c.pyruvate -= burn; c.o2 -= burn; c.co2 += burn;
+  c.atp += f32(burn) * 4.2;
+  // Without oxygen, pyruvate ferments to lactate, which leaves the cell.
+  if (oxy < 0.06 || f32(c.pyruvate) > 0.15 * bf) { let f = some(c.pyruvate, whole(DT * 0.05 * bf)); c.pyruvate -= f; c.lactate += f; c.atp += f32(f) * 0.5; }
+  let acid = some(c.lactate, whole(DT * 0.3 * f32(c.lactate)));
+  c.lactate -= acid;
+  give(at, SUGAR, acid);
 
-  // Ribosomes read the genes in the nucleus and build; ER folds and Golgi ships the parts.
-  if (c.divide <= 0.0 && c.rest <= 0.0 && c.atp > atp_max * 0.15) {
-    let genes = clamp(f32(c.org[NUCLEUS]) / bf * 14.0, 0.1, 1.0);
-    let fold = clamp(f32(c.org[ER]) / bf * 14.0, 0.1, 1.1);
-    let ship = clamp(f32(c.org[GOLGI]) / bf * 22.0, 0.1, 1.1);
+  // Breathing leaves peroxide behind. Peroxisomes destroy it before it does damage.
+  c.peroxide += f32(burn) * 0.04;
+  c.peroxide -= DT * c.peroxide * (0.05 + 40.0 * f32(c.org[PEROXISOMES]) / bf);
+  let poison = c.peroxide / bf;
+  if (poison > 0.03) { c.health -= DT * min(poison - 0.03, 0.1) * 0.4; }
+
+  if (awake > 0.0 && c.atp > 0.12 * atp_max && c.divide <= 0.0) {
+    // Smooth ER turns sugar into lipids for membranes and stores.
+    let fatty = clamp(1.0 - f32(c.lipid) / (0.45 * bf + 3.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
+    let lip = some(c.sugar, whole(DT * 0.075 * bf * able(c.org[SMOOTH_ER], 0.05, bf) * fatty * f32(c.sugar) / (f32(c.sugar) + 0.1 * bf)));
+    c.sugar -= lip;
+    c.lipid += lip; spent += f32(lip) * 0.15;
+    // Sugar and ammonium become amino acids; with phosphate these become nucleotides.
+    let aa = min(whole(DT * 0.05 * bf * clamp(1.2 - f32(c.amino) / (0.15 * bf), 0.0, 1.0)), min(c.sugar, c.ammonium));
+    c.sugar -= aa; c.ammonium -= aa; c.amino += aa; spent += f32(aa) * 0.4;
+    let nt = min(whole(DT * 0.02 * bf * clamp(1.2 - f32(c.nucleo) / (0.08 * bf), 0.0, 1.0)), min(c.amino, c.phosphate));
+    c.amino -= nt; c.phosphate -= nt; c.nucleo += nt; spent += f32(nt) * 0.3;
+
+    // DNA to RNA: genes in the nucleus are copied to messengers, which wear out again.
     let slow = clamp(1.4 - bf / sp.size, 0.0, 1.0);
-    var n = whole(DT * 0.32 * f32(c.org[RIBOSOMES]) * genes * fold * ship * slow * c.atp / (c.atp + 0.2 * atp_max));
-    n = min(min(n, c.nitro), min(c.sugar / 3, 4));
-    if (n > 0) {
+    let tr = some(c.nucleo, whole(DT * 0.012 * bf * able(c.org[NUCLEUS], 0.08, bf) * slow * f32(c.dna) / f32(GENOME)));
+    c.nucleo -= tr;
+    c.mrna += tr; spent += f32(tr) * 0.3;
+    // RNA to protein: ribosomes string amino acids together.
+    let message = f32(c.mrna) / (f32(c.mrna) + 0.03 * bf);
+    let tl = some(c.amino, whole(DT * 0.42 * f32(c.org[RIBOSOMES]) * message * slow * power));
+    c.amino -= tl;
+    c.raw += tl; spent += f32(tl) * 2.0;
+    // Rough ER folds them. Some come out wrong and are thrown away.
+    let fo = some(c.raw, whole(DT * 0.6 * f32(c.raw) * able(c.org[ROUGH_ER], 0.07, bf)));
+    c.raw -= fo;
+    let bad = whole(f32(fo) * 0.04);
+    c.folded += fo - min(bad, fo); c.waste += min(bad, fo); spent += f32(fo) * 0.4;
+    // Golgi sorts and packs them into vesicles.
+    let pa = some(c.folded, whole(DT * 0.7 * f32(c.folded) * able(c.org[GOLGI], 0.045, bf)));
+    c.folded -= pa;
+    c.packed += pa; spent += f32(pa) * 0.2;
+    // Vesicles travel along microtubules to where parts are missing, and fuse there.
+    var go = min(whole(DT * 0.8 * f32(c.packed) * able(c.org[MICROTUBULES], 0.03, bf)), min(c.packed, c.lipid / 2));
+    if (go > 0) {
       var best = 0u;
-      var need = -1.0;
-      for (var k = 0u; k < 12u; k++) {
-        let d = sp.want[k / 4u][k % 4u] - f32(c.org[k]) / bf + roll() * 0.004;
-        if (sp.want[k / 4u][k % 4u] > 0.0 && d > need) { need = d; best = k; }
+      var most = -1.0;
+      for (var k = 0u; k < PARTS; k++) {
+        let want = sp.want[k / 4u][k % 4u];
+        let d = want - f32(c.org[k]) / bf + roll() * 0.004;
+        // New ribosomes come from the nucleolus.
+        if (want > 0.0 && d > most && (k != RIBOSOMES || c.org[NUCLEOLUS] > 0 || sp.want[0].w == 0.0)) { most = d; best = k; }
       }
-      c.org[best] += n; c.sugar -= n * 3; c.nitro -= n;
-      c.atp -= f32(n) * 4.0;
+      c.org[best] += go; c.packed -= go; c.lipid -= go * 2; spent += f32(go) * 0.4;
+    }
+    // Before dividing, the whole DNA is copied.
+    if (bf > 0.8 * sp.size && c.dna < 2 * GENOME) {
+      let copy = min(some(c.nucleo, whole(DT * 7.0)), 2 * GENOME - c.dna);
+      c.nucleo -= copy;
+      c.dna += copy; spent += f32(copy);
     }
   }
+  let out_mrna = some(c.mrna, whole(DT * 0.08 * f32(c.mrna) * pace));
+  c.mrna -= out_mrna;
+  c.nucleo += out_mrna;
+
+  // Parts wear out. Proteasomes and lysosomes recycle them.
+  let old = u32(roll() * f32(PARTS)) % PARTS;
+  if (c.org[old] > 3) {
+    let w = min(whole(DT * 0.0008 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison)), c.org[old] - 3);
+    c.org[old] -= w; c.waste += w; c.lipid += w * 2;
+  }
+  let out_waste = some(c.waste, whole(DT * f32(c.waste) * (0.02 + 12.0 * f32(c.org[PROTEASOMES]) / bf)));
+  c.waste -= out_waste;
+  c.amino += out_waste;
+  if (f32(c.waste) > 0.12 * bf) { c.health -= DT * 0.03; }
+
+  // Surplus protein is stripped for fuel, and the ammonium leaves through the membrane.
+  let strip = some(c.amino, whole(DT * 0.6 * (f32(c.amino) - 0.25 * bf)));
+  c.amino -= strip;
+  c.sugar += strip; c.ammonium += strip;
+  let extra_n = some(c.ammonium, whole(DT * 0.8 * (f32(c.ammonium) - 0.2 * bf)));
+  c.ammonium -= extra_n;
+  give(at, NITROGEN, extra_n);
+  let extra_p = some(c.phosphate, whole(DT * 0.8 * (f32(c.phosphate) - 0.16 * bf)));
+  c.phosphate -= extra_p;
+  give(at, PHOSPHATE, extra_p);
+  let excess = some(c.sugar, whole(DT * (f32(c.sugar) - 0.9 * bf)));
+  c.sugar -= excess;
+  give(at, SUGAR, excess);
 
   // Hungry cells do what real ones do: they form a cyst and rest, almost without cost.
   // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
-  let prey = sp.kind > 0u && look(at, SCENT_FOOD) > PREY_SMELL;
+  var prey = false;
+  if (sp.kind == 1u) { prey = look(at, SCENT_PLANT) > PREY_SMELL; }
+  if (sp.kind == 2u) { prey = look(at, SCENT_GRAZER) > PREY_SMELL; }
   if (c.rest <= 0.0) {
-    if (!prey && c.divide <= 0.0 && c.gut_c == 0 && c.sugar < i32(bf * 0.05) && c.atp < atp_max * 0.2) { c.rest = 1.0; }
+    if (!prey && c.divide <= 0.0 && c.gut_c < 8 && f32(c.sugar) < bf * 0.05 && c.atp < atp_max * 0.2) { c.rest = 1.0; }
   } else if (c.atp > 0.35 * atp_max || prey) { c.rest = 0.0; }
-  let pace = select(1.0, 0.05, c.rest > 0.0);
 
   // Everything costs energy: staying alive, and swimming most of all.
-  c.atp -= DT * pace * (0.06 * bf + 2.0 * c.thrust * f32(c.org[FLAGELLA]) + 0.02 * f32(c.org[CYTOSKELETON]));
+  let strokes = f32(c.org[FLAGELLA]) * 2.0 + f32(c.org[CILIA]) * 1.2;
+  c.atp -= spent + DT * pace * (0.045 * bf + c.thrust * strokes);
   if (c.atp <= 0.0) {
-    // Starving: the cell digests its own parts to stay alive.
     c.atp = 0.0;
-    c.health -= DT * 0.12 * pace;
+    c.health -= DT * select(0.12, 0.012, c.rest > 0.0);
+    // Starving: lysosomes digest the cell's own parts (autophagy).
     var most = 0u;
     var size = 0;
-    for (var k = 0u; k < 12u; k++) { if (c.org[k] > size) { size = c.org[k]; most = k; } }
-    let n = min(whole(DT * bf * 0.006 * pace * pace), size - 1);
-    if (n > 0) { c.org[most] -= n; c.sugar += n * 3; c.nitro += n; }
+    for (var k = 0u; k < PARTS; k++) { if (c.org[k] > size) { size = c.org[k]; most = k; } }
+    let n = clamp(whole(DT * bf * 0.006 * pace * pace), 0, size - 1);
+    c.org[most] -= n; c.lipid += n * 2; c.amino += n;
   } else if (c.atp > 0.25 * atp_max) {
     c.health = min(c.health + DT * 0.02, 1.0);
   }
@@ -464,14 +616,13 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.age += DT * pace;
   if (c.age > sp.life) { c.health -= DT * 0.05; }
 
-  // Growing up: a cell that has doubled its parts copies its genes and divides.
-  if (c.divide > 0.0) { c.divide += DT / 2.5; }
-  else if (bf >= sp.size && c.atp > 0.35 * atp_max && c.health > 0.5) { c.divide = 0.001; }
+  // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
+  if (c.divide > 0.0) { c.divide += DT / 4.0 * able(c.org[CENTROSOME], 0.012, bf); }
+  else if (bf >= sp.size && c.dna >= 2 * GENOME && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
 
-  // Plants smell strongest, so a hungry swarm of grazers is not kept awake by its own smell.
-  give(at, SCENT_FOOD, whole(pace * bf * 0.05 * select(ANIMAL_SMELL, 1.0, c.org[CHLOROPLASTS] > 0)));
-  give(at, SCENT_HUNTER, whole(pace * max(4.0 * f32(c.org[LYSOSOMES] + c.org[CYTOSKELETON]) - 0.8 * bf, 0.0) * 0.15));
-  c.radius = mix(c.radius, radius_of(body(&c)), 0.1);
+  let smell = select(SCENT_PLANT, select(SCENT_GRAZER, SCENT_HUNTER, sp.kind == 2u), sp.kind == 1u || sp.kind == 2u);
+  give(at, smell, whole(pace * bf * 0.05));
+  c.radius = mix(c.radius, radius_of(body(&c)) * sqrt(clamp(c.volume / bf, 0.6, 1.5)), 0.1);
   cells[id.x] = c;
 }
 
@@ -485,12 +636,12 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let b = f32(max(body(&c), 1));
   let strong = c.atp / (c.atp + 0.1 * b);
   // Thick water: speed follows effort at once. Small cells also jitter, as real ones do.
-  let speed = 16.0 * sqrt(f32(c.org[FLAGELLA]) / b) * c.thrust * strong * (1.0 - 0.7 * min(c.divide * 4.0, 1.0));
+  let speed = 16.0 * sqrt((f32(c.org[FLAGELLA]) + 0.5 * f32(c.org[CILIA])) / b) * c.thrust * strong * (1.0 - 0.7 * min(c.divide * 4.0, 1.0));
   let fwd = vec2f(cos(c.angle), sin(c.angle));
   let jitter = (vec2f(roll(), roll()) - 0.5) * 0.05 / c.radius;
   let hit = push[id.x];
   let p = c.pos + fwd * speed * DT + jitter + hit.xy;
-  var turn = c.turn * 0.16 * strong + (roll() - 0.5) * 0.1;
+  var turn = c.turn * (0.13 + clamp(f32(c.org[CILIA]) / b, 0.0, 0.1)) * strong + (roll() - 0.5) * 0.1;
   let edge = vec2f(4.0);
   if (any(c.pos < edge) || any(c.pos > P.world - edge)) {
     let home = P.world * 0.5 - c.pos;
@@ -513,12 +664,30 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   if (left <= 0) { atomicAdd(&free[0], 1); return; }
   let slot = u32(atomicLoad(&free[u32(left)]));
   var d = c;
-  for (var k = 0u; k < 12u; k++) { d.org[k] = c.org[k] / 2; c.org[k] -= d.org[k]; }
+  for (var k = 0u; k < PARTS; k++) { d.org[k] = c.org[k] / 2; c.org[k] -= d.org[k]; }
   d.sugar = c.sugar / 2; c.sugar -= d.sugar;
-  d.nitro = c.nitro / 2; c.nitro -= d.nitro;
-  d.fat = c.fat / 2; c.fat -= d.fat;
+  d.pyruvate = c.pyruvate / 2; c.pyruvate -= d.pyruvate;
+  d.lactate = c.lactate / 2; c.lactate -= d.lactate;
+  d.starch = c.starch / 2; c.starch -= d.starch;
+  d.lipid = c.lipid / 2; c.lipid -= d.lipid;
+  d.amino = c.amino / 2; c.amino -= d.amino;
+  d.ammonium = c.ammonium / 2; c.ammonium -= d.ammonium;
+  d.phosphate = c.phosphate / 2; c.phosphate -= d.phosphate;
+  d.nucleo = c.nucleo / 2; c.nucleo -= d.nucleo;
+  d.mrna = c.mrna / 2; c.mrna -= d.mrna;
+  d.dna = c.dna / 2; c.dna -= d.dna;
+  d.raw = c.raw / 2; c.raw -= d.raw;
+  d.folded = c.folded / 2; c.folded -= d.folded;
+  d.packed = c.packed / 2; c.packed -= d.packed;
+  d.waste = c.waste / 2; c.waste -= d.waste;
   d.gut_c = c.gut_c / 2; c.gut_c -= d.gut_c;
   d.gut_n = c.gut_n / 2; c.gut_n -= d.gut_n;
+  d.gut_p = c.gut_p / 2; c.gut_p -= d.gut_p;
+  d.o2 = c.o2 / 2; c.o2 -= d.o2;
+  d.co2 = c.co2 / 2; c.co2 -= d.co2;
+  d.na = c.na / 2; c.na -= d.na;
+  d.k = c.k / 2; c.k -= d.k;
+  c.volume *= 0.5; d.volume = c.volume; c.peroxide *= 0.5; d.peroxide = c.peroxide;
   c.atp *= 0.5; d.atp = c.atp;
   c.divide = 0.0; d.divide = 0.0;
   c.age = 0.0; d.age = 0.0;
@@ -550,6 +719,8 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   let at = spot(c.pos);
   give(at, DEBRIS_C, carbon(&c));
   give(at, DEBRIS_N, nitrogen(&c));
+  give(at, PHOSPHATE, phosphorus(&c));
+  spill(&c, at);
   atomicAdd(&stats[select(S_STARVED, S_OLD, c.age > species[c.species].life)], 1u);
   release_slot(id.x);
 }
@@ -567,6 +738,11 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
   atomicAdd(&stats[0], 1u);
   atomicAdd(&stats[1], u32(carbon(&c)));
   atomicAdd(&stats[2], u32(nitrogen(&c)));
+  atomicAdd(&stats[1], u32(c.co2));
+  atomicAdd(&stats[3], u32(c.o2 + c.co2));
+  atomicAdd(&stats[8], u32(phosphorus(&c)));
+  atomicAdd(&stats[9], u32(c.na));
+  atomicAdd(&stats[10], u32(c.k));
   atomicAdd(&stats[16u + c.species], 1u);
   if (c.rest > 0.0) { atomicAdd(&stats[7], 1u); }
   // The cell nearest to where the player clicked.
@@ -576,10 +752,13 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(256)
 fn stats_water(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) n: vec3u) {
   if (id.x >= patches()) { return; }
-  let a = (P.water_side * patches() + id.x) * 8u;
+  let a = (P.water_side * patches() + id.x) * CHANNELS;
   atomicAdd(&stats[1], u32(atomicLoad(&water[a + CO2]) + atomicLoad(&water[a + SUGAR]) + atomicLoad(&water[a + DEBRIS_C])));
   atomicAdd(&stats[2], u32(atomicLoad(&water[a + NITROGEN]) + atomicLoad(&water[a + DEBRIS_N])));
   atomicAdd(&stats[3], u32(atomicLoad(&water[a + OXYGEN]) + atomicLoad(&water[a + CO2])));
   atomicAdd(&stats[5], u32(atomicLoad(&water[a + OXYGEN])));
+  atomicAdd(&stats[8], u32(atomicLoad(&water[a + PHOSPHATE])));
+  atomicAdd(&stats[9], u32(atomicLoad(&water[a + SALT])));
+  atomicAdd(&stats[10], u32(atomicLoad(&water[a + POTASSIUM])));
   atomicAdd(&stats[6], u32(atomicLoad(&water[a + NITROGEN])));
 }

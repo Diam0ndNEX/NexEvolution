@@ -28,7 +28,7 @@ struct Bg { @builtin(position) clip: vec4f, @location(0) p: vec2f }
 }
 fn patch_at(x: i32, y: i32) -> vec3f {
   let c = vec2u(clamp(vec2i(x, y), vec2i(0), vec2i(i32(C.water_w) - 1, i32(C.water_h) - 1)));
-  let a = (C.water_offset + c.y * C.water_w + c.x) * 8u;
+  let a = (C.water_offset + c.y * C.water_w + c.x) * CHANNELS;
   return vec3f(f32(water[a + SUGAR]), f32(water[a + DEBRIS_C]), f32(water[a + OXYGEN]));
 }
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
@@ -122,7 +122,7 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 fn outline(p: vec2f, c: Cell) -> f32 {
   let a = atan2(p.y, p.x);
   let s = f32(c.seed & 255u);
-  let loose = 0.035 * (1.2 - clamp(f32(c.org[CYTOSKELETON]) / 60.0, 0.0, 1.0));
+  let loose = 0.035 * (1.2 - clamp(f32((c.org[ACTIN] + c.org[MICROTUBULES] + c.org[FILAMENTS])) / 60.0, 0.0, 1.0));
   let wob = loose * (sin(a * 3.0 + C.time * 1.3 + s) + 0.7 * sin(a * 5.0 - C.time * 1.7 + s * 1.7));
   let press = transpose(rot(c.angle)) * c.squash;
   let flat_side = 0.12 * clamp(dot(normalize(p + 1e-5), -press), 0.0, 1.0);
@@ -163,7 +163,9 @@ fn blob(p: vec2f, at: vec2f, size: vec2f, a: f32) -> f32 {
     let t = clamp(c.divide, 0.0, 1.0);
     let half = select(-1.0, 1.0, in.p.x > 0.0);
     let u = (in.p - vec2f(half * t * 0.95, 0.0)) / mix(1.0, 0.8, t);
-    let b = f32(max(c.org[0] + c.org[1] + c.org[2] + c.org[3] + c.org[4] + c.org[5] + c.org[6] + c.org[7] + c.org[8] + c.org[9] + c.org[10] + c.org[11], 1));
+    var bi = 1;
+    for (var k = 0u; k < PARTS; k++) { bi += c.org[k]; }
+    let b = f32(bi);
     var l = vec3f(0.0);
     var cover = 0.0;
     let nuc = sqrt(f32(c.org[NUCLEUS]) / b) * 0.95;
@@ -171,9 +173,9 @@ fn blob(p: vec2f, at: vec2f, size: vec2f, a: f32) -> f32 {
     // Cytoskeleton: faint threads from the nucleus to the membrane.
     let ang = atan2(u.y, u.x);
     let thread = smoothstep(0.93, 1.0, sin(ang * 11.0 + sin(nd * 7.0 + f32(c.seed & 31u)) * 0.7)) * smoothstep(nuc, nuc + 0.1, nd);
-    l += base * thread * 0.16 * clamp(f32(c.org[CYTOSKELETON]) / b * 12.0, 0.0, 1.0);
+    l += base * thread * 0.16 * clamp(f32((c.org[ACTIN] + c.org[MICROTUBULES] + c.org[FILAMENTS])) / b * 12.0, 0.0, 1.0);
     // ER: folded sheets around the nucleus, dotted with ribosomes.
-    let er = clamp(f32(c.org[ER]) / b * 10.0, 0.0, 1.0);
+    let er = clamp(f32(c.org[ROUGH_ER]) / b * 10.0, 0.0, 1.0);
     let shell = smoothstep(nuc + 0.02, nuc + 0.06, nd) * (1.0 - smoothstep(nuc + 0.12 + 0.12 * er, nuc + 0.18 + 0.14 * er, nd));
     let fold = smoothstep(0.35, 0.9, sin(nd * 62.0 + 2.2 * sin(ang * 3.0 + f32(c.seed & 15u))));
     l += vec3f(0.16, 0.2, 0.62) * shell * fold * er;
@@ -182,7 +184,7 @@ fn blob(p: vec2f, at: vec2f, size: vec2f, a: f32) -> f32 {
     let dd = length(fract(u * 21.0) - 0.5 - (vec2f(rnd(dh), rnd(dh + 1u)) - 0.5) * 0.5);
     l += vec3f(0.3, 0.42, 0.75) * (1.0 - smoothstep(0.1, 0.22, dd)) * step(rnd(dh + 2u), f32(c.org[RIBOSOMES]) / b * 3.2) * step(nd, 0.86) * 0.5;
     // Vacuole: a clear drop, larger when it holds more.
-    let vs = sqrt(f32(c.org[VACUOLES]) / b) * (0.75 + 0.5 * clamp(f32(c.fat) / b, 0.0, 1.0));
+    let vs = sqrt(f32(c.org[STORAGE_VACUOLE]) / b) * (0.75 + 0.5 * clamp(f32((c.lipid + c.starch)) / b, 0.0, 1.0));
     let vp = vec2f(-0.45, 0.32);
     let vd = length(u - vp) / max(vs, 0.01);
     let vac = 1.0 - smoothstep(0.92, 1.0, vd);

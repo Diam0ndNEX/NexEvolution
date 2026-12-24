@@ -1,23 +1,35 @@
-// Organelle numbers, used everywhere.
-const MEMBRANE = 0u; const NUCLEUS = 1u; const RIBOSOMES = 2u; const ER = 3u;
-const GOLGI = 4u; const MITOCHONDRIA = 5u; const CHLOROPLASTS = 6u; const LYSOSOMES = 7u;
-const VACUOLES = 8u; const CYTOSKELETON = 9u; const FLAGELLA = 10u; const EYESPOT = 11u;
+// Organelle numbers, used everywhere. The order matches ORGANELLES in species.rs.
+const MEMBRANE = 0u; const WALL = 1u; const NUCLEUS = 2u; const NUCLEOLUS = 3u;
+const RIBOSOMES = 4u; const ROUGH_ER = 5u; const SMOOTH_ER = 6u; const GOLGI = 7u;
+const MITOCHONDRIA = 8u; const CHLOROPLASTS = 9u; const LYSOSOMES = 10u; const PEROXISOMES = 11u;
+const FOOD_VACUOLES = 12u; const STORAGE_VACUOLE = 13u; const CONTRACTILE = 14u; const PROTEASOMES = 15u;
+const CENTROSOME = 16u; const MICROTUBULES = 17u; const ACTIN = 18u; const FILAMENTS = 19u;
+const FLAGELLA = 20u; const CILIA = 21u; const EYESPOT = 22u; const PUMPS = 23u;
+const PARTS = 24u;
+const GENOME = 24;               // units of DNA in one full set of genes
 
-// Matter is counted in whole atoms (carbon and nitrogen), so it can be checked exactly.
-// One unit of organelle holds 3 carbon and 1 nitrogen.
+// Matter is counted in whole atoms, so it can be checked exactly.
+// One unit of organelle is one protein (1 carbon, 1 nitrogen) and two lipids (2 carbon).
 struct Cell {
   pos: vec2f, prev: vec2f,
   angle: f32, radius: f32, atp: f32, health: f32,
   alive: u32, species: u32, seed: u32, age: f32,
   divide: f32, thrust: f32, turn: f32, mouth: f32,
   squash: vec2f, touched: f32, light: f32,
-  org: array<i32, 12>,
-  sugar: i32, nitro: i32, fat: i32, gut_c: i32,
-  gut_n: i32, generation: u32, rest: f32, parent: u32,
+  volume: f32, voltage: f32, peroxide: f32, rest: f32,
+  org: array<i32, 24>,
+  // Carbon: sugar, pyruvate, lactate, starch and lipid hold one atom each.
+  sugar: i32, pyruvate: i32, lactate: i32, starch: i32,
+  lipid: i32, amino: i32, ammonium: i32, phosphate: i32,     // amino acid = 1 C + 1 N
+  nucleo: i32, mrna: i32, dna: i32, raw: i32,                // nucleotides = 1 C + 1 N + 1 P
+  folded: i32, packed: i32, waste: i32, gut_c: i32,          // proteins on their way = 1 C + 1 N
+  gut_n: i32, gut_p: i32, o2: i32, co2: i32,
+  na: i32, k: i32, generation: u32, parent: u32,
 }
 struct Species {
-  want: array<vec4f, 3>,           // share of the body for each organelle
+  want: array<vec4f, 6>,           // share of the body for each organelle
   size: f32, hue: f32, life: f32, kind: u32,
+  skin_light: f32, pad0: f32, pad1: f32, pad2: f32,   // light-catching membranes, as in the first photosynthesisers
 }
 struct Params {
   capacity: u32, grid_w: u32, grid_h: u32, water_w: u32,
@@ -25,9 +37,12 @@ struct Params {
   world: vec2f, pick: vec2f,
   founders: u32, species: u32, pad: vec2u,
 }
-// Water channels. Each patch of water holds 8 numbers.
+// Water channels. Each patch of water holds 12 numbers.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;
-const DEBRIS_C = 4u; const DEBRIS_N = 5u; const SCENT_FOOD = 6u; const SCENT_HUNTER = 7u;
+const DEBRIS_C = 4u; const DEBRIS_N = 5u; const PHOSPHATE = 6u; const SALT = 7u;
+const POTASSIUM = 8u; const SCENT_PLANT = 9u; const SCENT_GRAZER = 10u; const SCENT_HUNTER = 11u;
+const CHANNELS = 12u;
+const PATCH_VOLUME = 600.0;       // turns amounts in a patch into concentrations
 
 fn pcg(v: u32) -> u32 {
   let s = v * 747796405u + 2891336453u;

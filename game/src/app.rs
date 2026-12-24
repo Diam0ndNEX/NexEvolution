@@ -1,5 +1,5 @@
 //! The window, the camera and the menus.
-use crate::species::{Kind, JOBS, ORGANELLES};
+use crate::species::{Kind, Start, ESSENTIAL, JOBS, ORGANELLES};
 use crate::view::{Camera, Screen, View, ViewPipelines};
 use crate::world::{best_adapter, open_device, Cell, LifePipelines, Stats, World, STEPS_PER_SECOND};
 use crate::Options;
@@ -39,7 +39,7 @@ struct Live {
     view: View,
     first: Option<Stats>,
     now: Option<Stats>,
-    history: VecDeque<[u32; 3]>,
+    history: VecDeque<[u32; 4]>,
     history_every: u32,
     history_next: u32,
     selected: Option<(u32, u32)>,
@@ -56,6 +56,8 @@ struct App {
     zoom: f32,
     goal: f32,
     follow: bool,
+    /// Which page of the inspector is open.
+    page: usize,
     speed: u32,
     paused: bool,
     last: Instant,
@@ -69,6 +71,8 @@ struct App {
     click: Option<[f32; 2]>,
     cells: u32,
     one_cell: bool,
+    plan: Start,
+    picked: u32,
     seed: u32,
     shown: bool,
     /// Seconds each frame took, for `--bench`.
@@ -151,7 +155,8 @@ fn kind_color(k: Kind) -> Color32 {
     match k {
         Kind::Plant => Color32::from_rgb(90, 220, 110),
         Kind::Grazer => Color32::from_rgb(255, 150, 95),
-        Kind::Hunter => Color32::from_rgb(195, 125, 255),
+        Kind::Hunter => Color32::from_rgb(230, 115, 255),
+        Kind::Simple => Color32::from_rgb(110, 170, 255),
     }
 }
 fn panel() -> egui::Frame {
@@ -166,9 +171,9 @@ fn small_button(t: &str, on: bool) -> egui::Button<'_> {
 }
 fn bar(ui: &mut egui::Ui, label: &str, value: f32, text: String, color: Color32) {
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size([92.0, 16.0].into(), egui::Sense::hover());
+        let (r, _) = ui.allocate_exact_size([102.0, 16.0].into(), egui::Sense::hover());
         ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(13.0), SOFT);
-        let (r, _) = ui.allocate_exact_size([120.0, 9.0].into(), egui::Sense::hover());
+        let (r, _) = ui.allocate_exact_size([112.0, 9.0].into(), egui::Sense::hover());
         ui.painter().rect_filled(r, 4.0, Color32::from_rgb(28, 42, 54));
         let mut f = r;
         f.set_width(r.width() * value.clamp(0.0, 1.0));
@@ -182,7 +187,7 @@ impl App {
         let g = self.gfx.as_ref().unwrap();
         self.live = None;
         let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
-        let world = World::new(&g.device, &g.queue, &g.life, self.cells, self.one_cell, self.seed);
+        let world = World::new(&g.device, &g.queue, &g.life, self.cells, self.one_cell, self.plan, self.seed);
         let fit = (g.config.width as f32 / world.size[0]).min(g.config.height as f32 / world.size[1]);
         self.center = [world.size[0] / 2.0, world.size[1] / 2.0];
         self.zoom = fit;
@@ -294,7 +299,7 @@ impl App {
             }
             if s.tick >= live.history_next {
                 live.history_next = s.tick + live.history_every;
-                let mut k = [0; 3];
+                let mut k = [0; 4];
                 for (n, f) in s.species.iter().zip(&live.world.founders) {
                     k[f.genes.kind as usize] += n;
                 }
@@ -451,6 +456,44 @@ impl App {
                     }
                 });
                 ui.add_space(8.0);
+                ui.label(RichText::new("What are the first cells made of?").size(15.0));
+                ui.horizontal(|ui| {
+                    let picking = matches!(self.plan, Start::Pick(_));
+                    for (plan, t, hint) in [
+                        (Start::Early, "Early life", "Simple cells like the first on Earth: a membrane, ribosomes and loose DNA"),
+                        (Start::Full, "Full cells", "Plants, grazers and hunters with every organelle they need"),
+                        (Start::Pick(self.picked), "My own pick", "Choose which organelles the first cells have"),
+                    ] {
+                        let on = self.plan == plan || (picking && matches!(plan, Start::Pick(_)));
+                        if ui.add(small_button(t, on)).on_hover_text(hint).clicked() {
+                            self.plan = plan;
+                            self.begin();
+                        }
+                    }
+                });
+                if matches!(self.plan, Start::Pick(_)) {
+                    ui.add_space(4.0);
+                    let mut changed = false;
+                    egui::Grid::new("organelles").spacing([14.0, 4.0]).show(ui, |ui| {
+                        for (n, name) in ORGANELLES.iter().enumerate() {
+                            let bit = 1 << n;
+                            let mut on = self.picked & bit != 0;
+                            let tick = egui::Checkbox::new(&mut on, RichText::new(*name).size(13.0));
+                            if ui.add_enabled(ESSENTIAL & bit == 0, tick).on_hover_text(JOBS[n]).changed() {
+                                self.picked ^= bit;
+                                changed = true;
+                            }
+                            if n % 3 == 2 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                    if changed {
+                        self.plan = Start::Pick(self.picked);
+                        self.begin();
+                    }
+                }
+                ui.add_space(8.0);
                 ui.label(RichText::new("World size, with room for up to this many cells").size(15.0));
                 ui.horizontal(|ui| {
                     for (n, t) in [(20_000, "20,000"), (50_000, "50,000"), (100_000, "100,000"), (200_000, "200,000")] {
@@ -493,14 +536,17 @@ impl App {
                 ui.add_space(6.0);
                 let (r, _) = ui.allocate_exact_size([250.0, 80.0].into(), egui::Sense::hover());
                 let top = live.history.iter().flatten().copied().max().unwrap_or(1).max(1) as f32;
-                for (k, kind) in [Kind::Plant, Kind::Grazer, Kind::Hunter].into_iter().enumerate() {
+                for (k, kind) in Kind::ALL.into_iter().enumerate() {
                     let n = (live.history.len().max(2) - 1) as f32;
                     let pts: Vec<egui::Pos2> =
                         live.history.iter().enumerate().map(|(i, h)| [r.left() + r.width() * i as f32 / n, r.bottom() - 2.0 - (r.height() - 4.0) * h[k] as f32 / top].into()).collect();
                     ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.8, kind_color(kind))));
                 }
                 ui.add_space(4.0);
-                for (k, kind) in [Kind::Plant, Kind::Grazer, Kind::Hunter].into_iter().enumerate() {
+                for (k, kind) in Kind::ALL.into_iter().enumerate() {
+                    if !live.world.founders.iter().any(|f| f.kind == kind) {
+                        continue;
+                    }
                     let of: Vec<u32> = s.species.iter().zip(&live.world.founders).filter(|(_, f)| f.genes.kind == k as u32).map(|(n, _)| *n).collect();
                     let kinds = of.iter().filter(|n| **n > 0).count();
                     ui.horizontal(|ui| {
@@ -512,7 +558,7 @@ impl App {
                 ui.label(RichText::new(format!("Born {}   Eaten {}   Starved {}   Old age {}", thousands(s.born), thousands(s.eaten), thousands(s.starved), thousands(s.old))).size(12.5).color(SOFT));
                 ui.label(RichText::new(format!("{} resting in cysts", thousands(s.resting))).size(12.5).color(SOFT));
                 let first = live.first.as_ref().unwrap_or(s);
-                let same = (s.carbon, s.nitrogen, s.gases) == (first.carbon, first.nitrogen, first.gases);
+                let same = s.matter() == first.matter();
                 ui.label(
                     RichText::new(if same { "Matter: every atom accounted for" } else { "Matter: the count has changed" })
                         .size(12.5)
@@ -581,7 +627,7 @@ impl App {
                     "Dividing"
                 } else if c.atp <= b * 0.02 {
                     "Starving"
-                } else if c.gut_c > 20 {
+                } else if c.gut_c as f32 > b * 0.1 {
                     "Digesting a meal"
                 } else if c.thrust > 0.4 {
                     "Swimming"
@@ -590,17 +636,47 @@ impl App {
                 };
                 ui.label(RichText::new(doing).size(15.0));
                 ui.add_space(4.0);
-                bar(ui, "Energy", c.atp / b, format!("{:.0}%", c.atp / b * 100.0), Color32::from_rgb(255, 205, 90));
-                bar(ui, "Health", c.health, format!("{:.0}%", c.health * 100.0), Color32::from_rgb(240, 95, 115));
-                bar(ui, "Growth", b / f.genes.size, format!("{:.0}%", (b / f.genes.size * 100.0).min(100.0)), TEAL);
-                bar(ui, "Sugar", c.sugar as f32 / b, format!("{}", c.sugar), Color32::from_rgb(120, 190, 255));
-                bar(ui, "Nitrogen", c.nitro as f32 / (b * 0.4), format!("{}", c.nitro), Color32::from_rgb(150, 140, 255));
-                bar(ui, "Fat", c.fat as f32 / (b * 0.6), format!("{}", c.fat), Color32::from_rgb(225, 200, 150));
+                ui.horizontal(|ui| {
+                    for (n, t) in ["Life", "Organelles", "Chemistry"].into_iter().enumerate() {
+                        if ui.add(small_button(t, self.page == n)).clicked() {
+                            self.page = n;
+                        }
+                    }
+                });
                 ui.add_space(6.0);
-                ui.label(RichText::new("Organelles").size(15.0));
-                let most = c.org.iter().copied().max().unwrap_or(1).max(1) as f32;
-                for (i, n) in ORGANELLES.iter().enumerate() {
-                    ui.scope(|ui| bar(ui, n, c.org[i] as f32 / most, format!("{}", c.org[i]), kind_color(f.kind).gamma_multiply(0.85))).response.on_hover_text(JOBS[i]);
+                let blue = Color32::from_rgb(120, 190, 255);
+                match self.page {
+                    0 => {
+                        bar(ui, "Energy (ATP)", c.atp / b, format!("{:.0}%", c.atp / b * 100.0), Color32::from_rgb(255, 205, 90));
+                        bar(ui, "Health", c.health, format!("{:.0}%", c.health * 100.0), Color32::from_rgb(240, 95, 115));
+                        bar(ui, "Growth", b / f.genes.size, format!("{:.0}%", (b / f.genes.size * 100.0).min(100.0)), TEAL);
+                        bar(ui, "DNA copied", (c.dna - 24) as f32 / 24.0, format!("{:.0}%", (c.dna - 24).max(0) as f32 / 0.24), Color32::from_rgb(190, 130, 255));
+                        bar(ui, "Voltage", -c.voltage / 90.0, format!("{:.0} mV", c.voltage), Color32::from_rgb(255, 240, 120));
+                        bar(ui, "Water inside", c.volume / b / 1.5, format!("{:.0}%", c.volume / b * 100.0), blue);
+                        bar(ui, "Peroxide", c.peroxide / b / 0.1, format!("{:.1}%", c.peroxide / b * 100.0), Color32::from_rgb(255, 120, 100));
+                    }
+                    1 => {
+                        let most = c.org.iter().copied().max().unwrap_or(1).max(1) as f32;
+                        for (i, n) in ORGANELLES.iter().enumerate().filter(|(i, _)| c.org[*i] > 0) {
+                            let color = kind_color(f.kind).gamma_multiply(0.85);
+                            ui.scope(|ui| bar(ui, n, c.org[i] as f32 / most, format!("{}", c.org[i]), color)).response.on_hover_text(JOBS[i]);
+                        }
+                    }
+                    _ => {
+                        let gold = Color32::from_rgb(255, 205, 90);
+                        let violet = Color32::from_rgb(190, 130, 255);
+                        let pink = Color32::from_rgb(255, 140, 170);
+                        for (title, rows) in [
+                            ("Fuel", &[("Sugar", c.sugar, gold), ("Starch", c.starch, gold), ("Fat", c.lipid, gold), ("Pyruvate", c.pyruvate, gold), ("Lactate", c.lactate, gold), ("Food", c.gut_c, gold)][..]),
+                            ("DNA to protein", &[("Nucleotides", c.nucleo, violet), ("RNA", c.mrna, violet), ("Amino acids", c.amino, pink), ("New proteins", c.raw, pink), ("Folded", c.folded, pink), ("In vesicles", c.packed, pink), ("Damaged", c.waste, pink)][..]),
+                            ("Salts and gases", &[("Sodium", c.na, blue), ("Potassium", c.k, blue), ("Phosphate", c.phosphate, blue), ("Ammonium", c.ammonium, blue), ("Oxygen", c.o2, blue), ("CO\u{2082}", c.co2, blue)][..]),
+                        ] {
+                            ui.label(RichText::new(title).size(14.0));
+                            for (n, v, color) in rows {
+                                bar(ui, n, (*v as f32 / b / 0.6).sqrt(), thousands((*v).max(0) as u32), *color);
+                            }
+                        }
+                    }
                 }
                 ui.add_space(6.0);
                 ui.label(RichText::new("Chemical signals").size(15.0));
@@ -721,6 +797,8 @@ pub fn run(options: Options) {
     let mut app = App {
         cells: options.cells,
         one_cell: options.one_cell,
+        plan: options.plan,
+        picked: u32::MAX,
         seed: options.seed,
         menu: !options.start,
         options,
@@ -730,6 +808,7 @@ pub fn run(options: Options) {
         zoom: 1.0,
         goal: 1.0,
         follow: false,
+        page: 0,
         speed: 1,
         paused: false,
         last: Instant::now(),

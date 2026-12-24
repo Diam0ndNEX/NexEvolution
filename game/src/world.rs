@@ -1,5 +1,5 @@
 //! The living world on the graphics card.
-use crate::species::{Founder, Genes, LINKS};
+use crate::species::{Founder, Genes, Start, LINKS, PARTS};
 use bytemuck::{Pod, Zeroable};
 use std::sync::mpsc;
 
@@ -7,6 +7,8 @@ pub const COMMON: &str = include_str!("shaders/common.wgsl");
 pub const STEPS_PER_SECOND: f64 = 30.0;
 const MAX_CELLS: u32 = 1 << 18;
 const STATS: u64 = 84;
+/// Numbers in each patch of water.
+const CHANNELS: u64 = 12;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -46,14 +48,34 @@ pub struct Cell {
     pub squash: [f32; 2],
     pub touched: f32,
     pub light: f32,
-    pub org: [i32; 12],
+    pub volume: f32,
+    pub voltage: f32,
+    pub peroxide: f32,
+    pub rest: f32,
+    pub org: [i32; PARTS],
     pub sugar: i32,
-    pub nitro: i32,
-    pub fat: i32,
+    pub pyruvate: i32,
+    pub lactate: i32,
+    pub starch: i32,
+    pub lipid: i32,
+    pub amino: i32,
+    pub ammonium: i32,
+    pub phosphate: i32,
+    pub nucleo: i32,
+    pub mrna: i32,
+    pub dna: i32,
+    pub raw: i32,
+    pub folded: i32,
+    pub packed: i32,
+    pub waste: i32,
     pub gut_c: i32,
     pub gut_n: i32,
+    pub gut_p: i32,
+    pub o2: i32,
+    pub co2: i32,
+    pub na: i32,
+    pub k: i32,
     pub generation: u32,
-    pub rest: f32,
     pub parent: u32,
 }
 impl Cell {
@@ -70,6 +92,9 @@ pub struct Stats {
     pub nitrogen: u32,
     /// Oxygen plus carbon dioxide. Photosynthesis and breathing only swap one for the other.
     pub gases: u32,
+    pub phosphorus: u32,
+    pub sodium: u32,
+    pub potassium: u32,
     pub oxygen: u32,
     pub free_nitrogen: u32,
     /// Hungry cells waiting in cysts.
@@ -214,10 +239,17 @@ pub struct World {
     pub founders: Vec<Founder>,
 }
 
+impl Stats {
+    /// Everything that can never change: carbon, nitrogen, phosphorus, sodium, potassium, and the two gases together.
+    pub fn matter(&self) -> [u32; 6] {
+        [self.carbon, self.nitrogen, self.phosphorus, self.sodium, self.potassium, self.gases]
+    }
+}
+
 impl World {
     /// `scale` is the number of cells the water can feed, roughly.
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, scale: u32, one_cell: bool, seed: u32) -> Self {
-        let founders = crate::species::founders(seed);
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, scale: u32, one_cell: bool, start: Start, seed: u32) -> Self {
+        let founders = crate::species::founders(seed, start);
         let capacity = (scale + scale / 4).clamp(1024, MAX_CELLS).next_multiple_of(64);
         let area = scale as f32 * 13.0;
         let water_w = ((area * 16.0 / 9.0).sqrt() / 2.0).ceil() as u32;
@@ -243,8 +275,8 @@ impl World {
         let sorted = buf("sorted", n * 16, st);
         let signals = buf("signals", n * 32 * 4, st);
         let links = buf("links", n * LINKS as u64 * 8, st);
-        let water = buf("water", w * 8 * 4 * 2, st);
-        let meals = buf("meals", n * 8, st);
+        let water = buf("water", w * CHANNELS * 4 * 2, st);
+        let meals = buf("meals", n * 12, st);
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", STATS * 4, st);
         let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
@@ -379,6 +411,9 @@ impl World {
             carbon: v[1],
             nitrogen: v[2],
             gases: v[3],
+            phosphorus: v[8],
+            sodium: v[9],
+            potassium: v[10],
             oxygen: v[5],
             free_nitrogen: v[6],
             resting: v[7],

@@ -1,5 +1,6 @@
 //! Runs a world without a window, to check that life lasts and that no matter is made or lost.
 use crate::world::{best_adapter, open_device, LifePipelines, Stats, World};
+use crate::species::Start;
 use std::{io::Write, time::Instant};
 
 pub struct Soak {
@@ -36,7 +37,7 @@ impl Soak {
 }
 
 /// Returns false if life died out or matter changed.
-pub fn run(cells: u32, minutes: f64, one_cell: bool, seed: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
+pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
     let mut file = out.map(std::fs::File::create).transpose().map_err(|e| e.to_string())?;
     let mut say = |line: String| {
         println!("{line}");
@@ -45,29 +46,30 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, seed: u32, out: Option<&std
         }
     };
     let s = Soak::new()?;
-    let mut w = World::new(&s.device, &s.queue, &s.pipes, cells, one_cell, seed);
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, cells, one_cell, plan, seed);
     s.wait();
     let start = s.count(&mut w);
     say(format!("{}, room for {} cells, {:.0} MB, seed {seed}", s.card, w.capacity(), w.bytes as f64 / 1e6));
-    say("minute,alive,plants,grazers,hunters,resting,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed".into());
+    say("minute,alive,plants,grazers,hunters,simple,resting,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed".into());
     let clock = Instant::now();
     let every = if minutes > 12.0 { 60.0 } else { 15.0 };
     let mut last = start.clone();
     while w.age() < minutes * 60.0 {
         s.steps(&mut w, (every * 30.0) as u32);
         last = s.count(&mut w);
-        let mut kinds = [0; 3];
+        let mut kinds = [0; 4];
         for (n, f) in last.species.iter().zip(&w.founders) {
             kinds[f.genes.kind as usize] += n;
         }
-        let same = (last.carbon, last.nitrogen, last.gases) == (start.carbon, start.nitrogen, start.gases);
+        let same = last.matter() == start.matter();
         say(format!(
-            "{:.2},{},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x",
+            "{:.2},{},{},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x",
             w.age() / 60.0,
             last.alive,
             kinds[0],
             kinds[1],
             kinds[2],
+            kinds[3],
             last.resting,
             last.species.iter().filter(|n| **n > 0).count(),
             last.born,
@@ -80,13 +82,24 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, seed: u32, out: Option<&std
             w.age() / clock.elapsed().as_secs_f64(),
         ));
         if !same {
-            say(format!("carbon {} -> {}, nitrogen {} -> {}, gases {} -> {}", start.carbon, last.carbon, start.nitrogen, last.nitrogen, start.gases, last.gases));
+            say(format!("{:?} -> {:?}", start.matter(), last.matter()));
             return Ok(false);
         }
         if last.alive == 0 {
             say("Life died out.".into());
             return Ok(false);
         }
+    }
+    let groups = |s: &Stats| {
+        let mut k = [0u32; 4];
+        for (n, f) in s.species.iter().zip(&w.founders) {
+            k[f.genes.kind as usize] += n;
+        }
+        k.map(|n| n > 0)
+    };
+    if groups(&last) != groups(&start) {
+        say("A whole group of life died out.".into());
+        return Ok(false);
     }
     say(format!("Life survived {minutes} minutes with {} cells, and no matter was made or lost.", last.alive));
     Ok(true)

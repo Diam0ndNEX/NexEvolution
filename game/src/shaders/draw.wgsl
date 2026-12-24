@@ -1,6 +1,6 @@
 struct Camera {
   center: vec2f, zoom: f32, alpha: f32, screen: vec2f, world: vec2f,
-  time: f32, capacity: u32, water_w: u32, water_h: u32, water_offset: u32, selected: u32, pad: vec2u,
+  time: f32, capacity: u32, water_w: u32, water_h: u32, water_offset: u32, selected: u32, focus: u32, pad: u32,
 }
 @group(0) @binding(0) var<uniform> C: Camera;
 @group(0) @binding(1) var<storage, read> cells: array<Cell>;

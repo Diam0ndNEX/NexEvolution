@@ -1,6 +1,6 @@
 struct Camera {
   center: vec2f, zoom: f32, alpha: f32, screen: vec2f, world: vec2f,
-  time: f32, capacity: u32, water_w: u32, water_h: u32, water_offset: u32, selected: u32, pad: vec2u,
+  time: f32, capacity: u32, water_w: u32, water_h: u32, water_offset: u32, selected: u32, focus: u32, pad: u32,
 }
 @group(0) @binding(0) var<uniform> C: Camera;
 @group(0) @binding(1) var<storage, read> cells: array<Cell>;
@@ -204,4 +204,13 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
     }
   }
   for (var i = 0u; i < TILES * TILES; i++) { tiles[id.x * TILES * TILES + i] = masks[i]; }
+  // The menus point at the parts of one cell. It gets a copy behind all others, turned the way it lies.
+  if (list[2u * C.capacity + id.x] == C.focus) {
+    for (var i = 0u; i < PER_CELL; i++) {
+      var p = parts[base + i];
+      if (i >= out) { p.size = 0.0; }
+      p.at = rot(c.angle) * p.at;
+      parts[MAX_NEAR * PER_CELL + i] = p;
+    }
+  }
 }

@@ -49,6 +49,14 @@ pub fn thousands(n: u32) -> String {
     }
     o
 }
+/// "1 cell" or "1,234 cells".
+pub fn cells(n: u32) -> String {
+    if n == 1 {
+        tr("1 cell").into()
+    } else {
+        fill("{} cells", &[&thousands(n)])
+    }
+}
 /// One digit after the point, or the comma.
 pub fn tenths(v: f32) -> String {
     let s = format!("{v:.1}");
@@ -136,7 +144,7 @@ const WORDS: &[(&str, &str)] = &[
     ("As fast as your graphics card can go, for leaving the world alone. The picture updates 5 times a second.", "So schnell deine Grafikkarte kann, wenn du die Welt allein lässt. Das Bild wird 5-mal pro Sekunde erneuert."),
     ("Rewind", "Zurückspulen"),
     ("Menu", "Menü"),
-    ("running at {}x", "läuft mit {}x"),
+    ("running at {}×", "läuft mit {}×"),
     ("Saving", "Speichert"),
     ("Could not save the world: {}", "Die Welt konnte nicht gespeichert werden: {}"),
     ("Could not open this world: {}", "Diese Welt konnte nicht geöffnet werden: {}"),
@@ -261,12 +269,80 @@ const WORDS: &[(&str, &str)] = &[
     ("Short hairs for turning and gentle swimming", "Kurze Härchen zum Drehen und sanften Schwimmen"),
     ("Senses where the light comes from", "Spürt, woher das Licht kommt"),
     ("Push sodium out and potassium in, which makes the voltage", "Drücken Natrium hinaus und Kalium herein, dadurch entsteht die Spannung"),
+    // Screens
+    ("New world", "Neue Welt"),
+    ("Settings", "Einstellungen"),
+    ("Generate", "Erzeugen"),
+    ("Start", "Starten"),
+    ("Previous", "Vorherige"),
+    ("Life begins with", "Das Leben beginnt mit"),
+    ("Made of", "Bestehend aus"),
+    ("Room for", "Platz für"),
+    ("Done", "Fertig"),
+    ("{} cells", "{} Zellen"),
+    ("1 cell", "1 Zelle"),
+    ("Plants", "Pflanzen"),
+    ("Grazers", "Weidegänger"),
+    ("Hunters", "Jäger"),
+    ("Simple cells", "Einfache Zellen"),
+    ("{} species", "{} Arten"),
+    ("1 species", "1 Art"),
+    ("Tools", "Werkzeuge"),
+    ("Or press the right mouse button anywhere", "Oder drücke irgendwo die rechte Maustaste"),
+    ("Click to go there", "Klicke, um dorthin zu gehen"),
+    ("died out", "ist ausgestorben"),
+    ("is a new species", "ist eine neue Art"),
+    ("A swallowed cell lived on inside its eater", "Eine verschluckte Zelle lebte in ihrem Fresser weiter"),
+    ("The last living cell died", "Die letzte lebende Zelle starb"),
+    ("Picture", "Bild"),
+    ("Picture saved in {}", "Bild gespeichert in {}"),
+    ("Hide menus", "Menüs ausblenden"),
+    ("Press Tab to see the menus again", "Drücke Tab, um die Menüs wieder zu sehen"),
+    ("Look inside", "Hineinsehen"),
+    ("Stop following", "Nicht mehr folgen"),
+    ("Back in the world, the camera stays with this cell", "Zurück in der Welt bleibt die Kamera bei dieser Zelle"),
+    ("How it decides", "Wie sie entscheidet"),
+    ("Senses in, decisions out", "Sinne links, Taten rechts"),
+    ("Swim", "Schwimmen"),
+    ("Turn", "Drehen"),
+    ("Eat", "Fressen"),
+    ("Always on", "Immer an"),
+    ("Light", "Licht"),
+    ("Light to one side", "Licht seitlich"),
+    ("Light ahead", "Licht voraus"),
+    ("Food to one side", "Nahrung seitlich"),
+    ("Food ahead", "Nahrung voraus"),
+    ("Prey to one side", "Beute seitlich"),
+    ("Prey ahead", "Beute voraus"),
+    ("Enemy to one side", "Feind seitlich"),
+    ("Enemy ahead", "Feind voraus"),
+    ("Energy", "Energie"),
+    ("Touch", "Berührung"),
+    ("Food here", "Nahrung hier"),
+    ("Inner clock", "Innere Uhr"),
+    ("Chance", "Zufall"),
+    ("Damaged proteins", "Defekte Proteine"),
+    ("In the cell", "In der Zelle"),
+    ("In the water", "Im Wasser"),
+    ("History", "Geschichte"),
+    ("Go back here", "Hierher zurück"),
+    ("Return to now", "Zurück zu jetzt"),
+    ("Language", "Sprache"),
+    ("Alerts", "Meldungen"),
+    ("Important ones", "Wichtige"),
+    ("All", "Alle"),
+    ("Off", "Aus"),
+    ("Screen", "Bildschirm"),
+    ("Full screen", "Vollbild"),
+    ("Window", "Fenster"),
+    ("Rename", "Umbenennen"),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
+        app::cell::SENSES,
         map::{ABOUT, AREAS},
         species::{Kind, JOBS, ORGANELLES},
     };
@@ -278,7 +354,17 @@ mod tests {
         for (en, de) in WORDS {
             assert_eq!(en.matches("{}").count(), de.matches("{}").count(), "{en}");
         }
-        let code = include_str!("app.rs");
+        let code = concat!(
+            include_str!("app.rs"),
+            include_str!("app/cell.rs"),
+            include_str!("app/menu.rs"),
+            include_str!("app/past.rs"),
+            include_str!("app/watch.rs"),
+            include_str!("lang.rs"),
+        );
+        // This file holds the table itself, which does not count as a use.
+        let table = code.find("const WORDS").unwrap();
+        let code = &code[..table];
         let mut wanted: Vec<&str> = Vec::new();
         // Texts marked in the code, also when the call is split over lines.
         for start in ["tr(", "fill("] {
@@ -291,6 +377,7 @@ mod tests {
         assert!(wanted.len() > 40, "only {} texts found", wanted.len());
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&AREAS).chain(&ABOUT));
         wanted.extend(Kind::ALL.map(Kind::name));
+        wanted.extend(SENSES);
         for t in wanted {
             assert!(known.contains_key(t), "no German for: {t}");
         }

@@ -1,0 +1,511 @@
+//! The main menu, new worlds, saved worlds and the settings.
+use super::*;
+use crate::drops::{paint, place, Look};
+use crate::lang::{cells, german, thousands};
+use crate::map::{Wish, ABOUT, AREAS};
+use crate::species::{Dice, ESSENTIAL, JOBS, ORGANELLES};
+use crate::ui::{bold, faint, icons, jost, text, Fill, BONE, LEFT, MID, RIGHT, SOFT, TROUBLE};
+use crate::world::MUTATION;
+use egui::{pos2, vec2, Align, Align2, Pos2, Rect};
+
+const SIZES: [u32; 4] = [20_000, 50_000, 100_000, 200_000];
+const RATES: [f32; 4] = [0.0, 0.1, MUTATION, 0.9];
+/// Seconds until a new sea has grown over the old one.
+const GROW: f32 = 1.3;
+
+/// A new world that has not begun yet.
+pub struct Draft {
+    world: World,
+    strip: Strip,
+    /// The sea that was here before.
+    old: Arc<Sea>,
+    born: Instant,
+    drawn: Option<Instant>,
+    turn: f32,
+}
+impl Draft {
+    pub fn draw(&mut self, g: &Gfx, enc: &mut wgpu::CommandEncoder) {
+        if self.drawn.is_none_or(|t| t.elapsed().as_secs_f32() > 0.1) {
+            self.drawn = Some(Instant::now());
+            self.strip.draw(&g.queue, enc, &g.drops, &g.view, &self.world);
+        }
+    }
+}
+
+/// The menu word, the page it leads to, and the part of the cell it lights up.
+type Item = (&'static str, Option<Page>, u32);
+
+impl App {
+    pub(super) fn main_menu(&mut self, k: &mut Kit, event_loop: &ActiveEventLoop) {
+        let low = (k.size.y - LEAST.y) / 2.0;
+        k.shade(Rect::from_min_size(Pos2::ZERO, vec2(900.0, k.size.y)), [0.8, 0.0, 0.0, 0.8]);
+        k.wordmark(pos2(92.0, 92.0 + low * 0.6), 118.0);
+        // The world that goes on where the player left it.
+        let running = self.live.as_ref().and_then(|l| Some((l.folder.clone()?, l.world.age(), l.now.as_ref().map_or(0, |n| n.alive))));
+        let last = running.or_else(|| self.worlds.first().and_then(|w| w.moments.last().map(|m| (w.folder.clone(), m.age, m.alive))));
+        let mut items: Vec<Item> = Vec::new();
+        if last.is_some() {
+            items.push((tr("Continue"), None, 9));
+        }
+        items.push((tr("New world"), Some(Page::New), 6));
+        if !self.worlds.is_empty() {
+            items.push((tr("Your worlds"), Some(Page::Worlds), 8));
+        }
+        items.push((tr("Settings"), Some(Page::Settings), 12));
+        items.push((tr("Quit"), None, u32::MAX));
+        self.menus.item = self.menus.item.min(items.len() - 1);
+        if let Some(s) = &mut self.menus.stage {
+            s.rest();
+            s.hear();
+        }
+        let mut pressed = None;
+        let mut y = 318.0 + low;
+        for (i, (word, page, part)) in items.iter().enumerate() {
+            let size = if i == 0 { 54.0 } else { 40.0 };
+            let first = i == 0 && last.is_some();
+            let word = *word;
+            let wide = k.wide(word, jost(size));
+            let r = Rect::from_min_size(pos2(80.0, y - 6.0), vec2((wide + 60.0).max(if first { 360.0 } else { 0.0 }), size * 1.25 + if first { 42.0 } else { 12.0 }));
+            let a = k.press(("item", i), r);
+            if a.hovered() || a.has_focus() {
+                self.menus.item = i;
+            }
+            let hot = k.ui.ctx().animate_bool_with_time(a.id.with("hot"), self.menus.item == i, 0.2);
+            let x = 96.0 + 12.0 * hot;
+            let line = y + size * 0.6;
+            let color = faint(BONE, 0.86 + 0.14 * hot);
+            k.words(pos2(x, line), LEFT, word, jost(size), color);
+            if let (true, Some((folder, age, alive))) = (first, &last) {
+                k.words(pos2(x + 1.0, y + 78.0), LEFT, format!("{}, {}, {}", save::name(folder), clock(*age), cells(*alive)), text(20.0), SOFT);
+            }
+            // A line from the word to the living part.
+            let to = self.menus.stage.as_ref().and_then(|s| if *part == u32::MAX { Some((s.tail(), 20.0)) } else { s.part(*part, pos2(500.0, line)).map(|(p, r)| (p, r + 14.0)) });
+            if let Some((to, r)) = to {
+                let from = 96.0 + wide + 34.0;
+                let bend = (from + ((to.x - from) * 0.28).max(40.0)).min(to.x - r - 30.0);
+                let knee = pos2(bend, line);
+                let color = faint(BONE, 0.34 + 0.66 * hot);
+                k.line(vec![pos2(from, line), knee, to + (knee - to).normalized() * r], 1.4 + 0.8 * hot, color);
+                k.ring(to, r, 1.4 + 1.2 * hot, color);
+            }
+            if a.clicked() {
+                pressed = Some((i, *page));
+            }
+            y += if first { 128.0 } else if i == 0 { 104.0 } else { 78.0 };
+        }
+        let mut x = 80.0;
+        for (de, name) in [(false, "English"), (true, "Deutsch")] {
+            let a = k.pill(("language", de), pos2(x, k.size.y - 100.0), name, 20.0, german() == de);
+            x = a.rect.right() + 4.0;
+            if a.clicked() {
+                self.speak(de);
+            }
+        }
+        if let Some(t) = &self.trouble {
+            k.lines(pos2(80.0, k.size.y - 150.0), 700.0, t, text(19.0), TROUBLE, Align::Min);
+        }
+        match pressed {
+            Some((_, Some(page))) => self.go(page),
+            Some((0, None)) if last.is_some() => {
+                if self.live.is_some() {
+                    self.go(Page::World);
+                } else if let Some(p) = self.worlds.first().and_then(|w| w.moments.last()).map(|m| m.path.clone()) {
+                    self.travel(&p);
+                }
+            }
+            Some(_) => event_loop.exit(),
+            None => {}
+        }
+    }
+
+    pub(super) fn speak(&mut self, de: bool) {
+        set_german(de);
+        let _ = std::fs::create_dir_all(&self.home).and_then(|_| std::fs::write(self.home.join("language.txt"), if de { "de" } else { "en" }));
+    }
+
+    /// Makes a new sea from the player's wishes. The one before stays until the new one has grown over it.
+    pub(super) fn draft(&mut self, turn: Option<f32>) {
+        let before = self.menus.draft.take();
+        let g = self.gfx.as_ref().unwrap();
+        let world = World::new(&g.device, &g.queue, &g.life, self.recipe());
+        let strip = Strip::new(&g.device, &g.drops, &g.view, &world);
+        let turn = turn.unwrap_or_else(|| before.as_ref().map_or(0.0, |b| b.turn));
+        self.menus.draft = Some(Draft { world, strip, old: before.map_or_else(|| g.plain.clone(), |b| b.strip.sea), born: Instant::now(), drawn: None, turn });
+    }
+    fn another_seed(&mut self) {
+        self.menus.seeds.push(self.seed);
+        self.seed = self.seed.wrapping_mul(747796405).wrapping_add(2891336453) >> 1;
+        let turn = Dice(self.seed ^ 77).roll();
+        self.draft(Some(turn));
+    }
+
+    pub(super) fn new_world(&mut self, k: &mut Kit) {
+        let (mid, low) = (k.size.x / 2.0, (k.size.y - LEAST.y) / 2.0);
+        if k.back(tr("New world")) {
+            self.go(Page::Menu);
+        }
+        let mut again = false;
+        let center = pos2(mid, 394.0 + low);
+        const HALF: f32 = 360.0;
+        if let Some(d) = &self.menus.draft {
+            let t = (d.born.elapsed().as_secs_f32() / GROW).min(1.0);
+            let grown = 1.0 - (1.0 - t).powi(3);
+            let turn = d.turn + (1.0 - grown) * 0.35;
+            k.add(paint(&d.old, &d.strip.sea, center, HALF, Look { turn, time: k.time, alpha: k.opacity(), life: 1.0, change: grown }));
+            // Each area gets a place beside the drop, on the side where it lies.
+            let spot = |i: usize| d.world.spots[i].filter(|_| d.world.has[i]).map(|p| place(center, HALF, turn, p[0], p[1]));
+            let mut found: Vec<usize> = (0..6).filter(|i| spot(*i).is_some()).collect();
+            found.sort_by(|a, b| spot(*a).unwrap().x.total_cmp(&spot(*b).unwrap().x));
+            let cut = found.iter().filter(|i| spot(**i).unwrap().x < mid).count().clamp(found.len().saturating_sub(3), 3);
+            let mut sides = [found[..cut.min(found.len())].to_vec(), found[cut.min(found.len())..].to_vec()];
+            for i in (0..6).filter(|i| spot(*i).is_none()) {
+                let to = usize::from(sides[0].len() >= 3);
+                sides[to].push(i);
+            }
+            let mut wish = None;
+            for (side, list) in sides.iter_mut().enumerate() {
+                let left = side == 0;
+                list.sort_by(|a, b| spot(*a).map_or(9999.0, |p| p.y).total_cmp(&spot(*b).map_or(9999.0, |p| p.y)));
+                for (row, i) in list.iter().copied().enumerate() {
+                    let x = if left { mid - 428.0 } else { mid + 428.0 };
+                    let y = [186.0, 394.0, 602.0][row] + low;
+                    let to = spot(i);
+                    if let Some(p) = to {
+                        let start = if left { x + 16.0 } else { x - 16.0 };
+                        let knee = if left { start + 46.0 } else { start - 46.0 };
+                        let a = faint(BONE, 0.85 * grown);
+                        k.line(vec![pos2(start, y - 16.0), pos2(knee, y - 16.0), p], 1.4, a);
+                        k.dot(p, 5.0, faint(BONE, grown));
+                    }
+                    let name = tr(AREAS[i]);
+                    let r = k.words(pos2(x, y - 16.0), if left { RIGHT } else { LEFT }, name, jost(29.0), faint(BONE, if to.is_some() { 1.0 } else { 0.5 }));
+                    k.ui.interact(r, egui::Id::unique(("about", i)), egui::Sense::hover()).on_hover_text(tr(ABOUT[i]));
+                    let choices = [(Wish::Any, tr("Random")), (Wish::Always, tr("Yes")), (Wish::Never, tr("No"))];
+                    let widths = choices.map(|c| k.wide(c.1, bold(18.0)) + 18.0);
+                    let mut at = if left { x - widths.iter().sum::<f32>() + 9.0 } else { x - 9.0 };
+                    for ((w, t), wide) in choices.into_iter().zip(widths) {
+                        if k.pill(("wish", i, t), pos2(at, y + 8.0), t, 18.0, self.map.areas[i] == w).clicked() && self.map.areas[i] != w {
+                            wish = Some((i, w));
+                        }
+                        at += wide;
+                    }
+                }
+            }
+            if let Some((i, w)) = wish {
+                self.map.areas[i] = w;
+                // Only make another sea if this one does not fit the wish.
+                let has = d.world.has[i];
+                if w == Wish::Always && !has || w == Wish::Never && has {
+                    again = true;
+                }
+                // The world must be made from the wishes that are shown.
+                again |= d.world.recipe.map != self.map;
+            }
+        }
+        let y = 885.0 + low;
+        if !self.menus.seeds.is_empty() && k.quiet("previous", pos2(mid, 772.0 + low), MID, tr("Previous"), 19.0, SOFT).clicked() {
+            self.seed = self.menus.seeds.pop().unwrap();
+            again = true;
+        }
+        if k.drop("generate", pos2(mid - 84.0, y), 74.0, Fill::Hollow, Some(icons::DICE), tr("Generate")).on_hover_text(tr("Makes another sea at random, within your filters")).clicked() {
+            self.another_seed();
+        }
+        let start = k.drop("start", pos2(mid + 84.0, y), 74.0, Fill::Solid, None, tr("Start")).clicked();
+        let row = |x: f32, wide: f32| Rect::from_center_size(pos2(x, y), vec2(wide, 78.0));
+        let size = SIZES.iter().position(|s| *s == self.cells).unwrap_or(2);
+        if let Some(n) = k.pick("size", row(mid - 610.0, 260.0), tr("Room for"), &cells(self.cells), size, SIZES.len()) {
+            self.cells = SIZES[n];
+            again = true;
+        }
+        let rate = RATES.iter().position(|r| *r == self.mutation).unwrap_or(2);
+        let names = [tr("Never"), tr("Slowly"), tr("Normal"), tr("Wildly")];
+        if let Some(n) = k.pick("genes", row(mid - 325.0, 250.0), tr("How fast genes change"), names[rate], rate, RATES.len()) {
+            self.mutation = RATES[n];
+            again = true;
+        }
+        let names = [tr("One single cell"), tr("Many cells")];
+        if let Some(n) = k.pick("begin", row(mid + 325.0, 280.0), tr("Life begins with"), names[usize::from(!self.one_cell)], usize::from(!self.one_cell), 2) {
+            self.one_cell = n == 0;
+            again = true;
+        }
+        let names = [tr("Early life"), tr("Full cells"), tr("My own pick")];
+        let made = match self.plan {
+            Start::Early => 0,
+            Start::Full => 1,
+            Start::Pick(_) => 2,
+        };
+        let place = row(mid + 610.0, 260.0);
+        if let Some(n) = k.pick("made", place, tr("Made of"), names[made], made, 3) {
+            self.plan = [Start::Early, Start::Full, Start::Pick(self.picked)][n];
+            self.menus.picking = n == 2;
+            again = true;
+        }
+        let about = [
+            tr("Simple cells like the first on Earth: a membrane, ribosomes and loose DNA"),
+            tr("Plants, grazers and hunters with every organelle they need"),
+            tr("Choose which organelles the first cells have"),
+        ][made];
+        let word = Rect::from_center_size(place.center() + vec2(0.0, 18.0), vec2(180.0, 42.0));
+        if made == 2 {
+            if k.press("open picking", word).on_hover_text(about).clicked() {
+                self.menus.picking = true;
+            }
+        } else {
+            k.ui.interact(word, egui::Id::unique("about made"), egui::Sense::hover()).on_hover_text(about);
+        }
+        if self.menus.picking {
+            again |= self.pick_organelles(k);
+        }
+        if again {
+            self.draft(None);
+        }
+        if start && self.menus.draft.is_some() {
+            self.go(Page::Split);
+        }
+    }
+
+    /// The list of organelles the first cells may have. Returns whether something changed.
+    fn pick_organelles(&mut self, k: &mut Kit) -> bool {
+        let whole = k.whole();
+        let away = k.press("outside picking", whole).clicked();
+        k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.94));
+        let (mid, top) = (k.size.x / 2.0, k.size.y / 2.0 - 330.0);
+        k.words(pos2(mid, top), MID, tr("Choose which organelles the first cells have"), jost(34.0), BONE);
+        let mut changed = false;
+        for (n, name) in ORGANELLES.iter().enumerate() {
+            let at = pos2(mid - 460.0 + 330.0 * (n / 8) as f32, top + 90.0 + 58.0 * (n % 8) as f32);
+            let must = ESSENTIAL >> n & 1 == 1;
+            let on = must || self.picked >> n & 1 == 1;
+            let r = Rect::from_min_size(at - vec2(22.0, 24.0), vec2(300.0, 48.0));
+            let a = k.press(("organelle", n), r).on_hover_text(tr(JOBS[n]));
+            let color = faint(BONE, if must { 0.55 } else if on || a.hovered() { 1.0 } else { 0.7 });
+            k.ring(at, 12.0, 2.0, color);
+            if on {
+                k.dot(at, 7.0, color);
+            }
+            k.words(at + vec2(26.0, 0.0), LEFT, tr(name), text(21.0), color);
+            if a.clicked() && !must {
+                self.picked ^= 1 << n;
+                changed = true;
+            }
+        }
+        if k.drop("done", pos2(mid, top + 620.0), 60.0, Fill::Solid, None, tr("Done")).clicked() || away {
+            self.menus.picking = false;
+        }
+        if changed {
+            self.plan = Start::Pick(self.picked);
+        }
+        changed
+    }
+
+    /// A cell divides, and the new world begins.
+    pub(super) fn split(&mut self, k: &mut Kit) {
+        let Some(s) = &mut self.menus.stage else { return };
+        if s.divided(k.time) == 0.0 {
+            s.divide(k.time);
+        }
+        if s.divided(k.time) < 0.93 || self.next.is_some() {
+            return;
+        }
+        if let Some(d) = self.menus.draft.take() {
+            self.leave();
+            self.enter(d.world, None);
+            self.live.as_mut().unwrap().folder = Some(save::new_folder(&self.home));
+            self.menus.seeds.clear();
+            self.paused = false;
+        }
+        self.go(Page::World);
+    }
+
+    /// The picture of a saved moment. One is read from disk with each frame, so nothing stutters.
+    pub(super) fn sea_of(&mut self, moment: &Path, read: &mut bool) -> Option<Arc<Sea>> {
+        if let Some(s) = self.menus.seas.get(moment) {
+            return Some(s.clone());
+        }
+        if std::mem::replace(read, true) {
+            return None;
+        }
+        let g = self.gfx.as_ref().unwrap();
+        let sea = Sea::open(&g.device, &g.queue, &g.drops, &save::picture_of(moment)).map_or_else(|| g.plain.clone(), Arc::new);
+        self.menus.seas.insert(moment.to_path_buf(), sea.clone());
+        Some(sea)
+    }
+
+    pub(super) fn your_worlds(&mut self, k: &mut Kit) {
+        let (mid, low) = (k.size.x / 2.0, (k.size.y - LEAST.y) / 2.0);
+        if k.back(tr("Your worlds")) {
+            self.go(Page::Menu);
+        }
+        if self.worlds.is_empty() {
+            self.go(Page::Menu);
+            return;
+        }
+        let n = self.menus.world.min(self.worlds.len() - 1);
+        self.menus.world = n;
+        let step = k.ui.ctx().input(|i| i.stable_dt).min(0.1);
+        self.menus.slide += (n as f32 - self.menus.slide) * (1.0 - (-9.0 * step).exp());
+        let list: Vec<Moment> = self.worlds.iter().filter_map(|w| w.moments.last().cloned()).collect();
+        let mut read = false;
+        // From the outside in, so the chosen one lies on top.
+        let mut order: Vec<usize> = (0..list.len()).filter(|i| (*i as f32 - self.menus.slide).abs() < 4.5).collect();
+        order.sort_by(|a, b| (*b as f32 - self.menus.slide).abs().total_cmp(&(*a as f32 - self.menus.slide).abs()));
+        for i in order {
+            let d = i as f32 - self.menus.slide;
+            let along = |v: [f32; 6]| {
+                let a = d.abs().min(4.99);
+                v[a as usize] + (v[a as usize + 1] - v[a as usize]) * a.fract()
+            };
+            let size = along([520.0, 300.0, 190.0, 130.0, 90.0, 60.0]);
+            let at = pos2(mid + d.signum() * along([0.0, 440.0, 660.0, 790.0, 880.0, 940.0]), 400.0 + low);
+            let sea = self.sea_of(&list[i].path, &mut read);
+            if let Some(s) = sea {
+                let look = Look { turn: if i == n { k.time * 0.012 } else { 0.0 }, time: k.time, alpha: k.opacity() * along([1.0, 0.85, 0.6, 0.4, 0.3, 0.0]), life: if list[i].alive > 0 { 1.0 } else { 0.0 }, change: 1.0 };
+                k.add(paint(&s, &s, at, size / 2.0, look));
+            }
+            if i != n && k.press(("world", i), Rect::from_center_size(at, vec2(size, size) * 0.84)).on_hover_text(save::name(&self.worlds[i].folder)).clicked() {
+                self.menus.world = i;
+                self.menus.doomed = None;
+                self.menus.naming = None;
+            }
+        }
+        let (folder, m) = (self.worlds[n].folder.clone(), &list[n]);
+        let y = 708.0 + low;
+        let mut renamed = false;
+        if let Some(name) = &mut self.menus.naming {
+            let r = Rect::from_center_size(pos2(mid, y), vec2(560.0, 84.0));
+            k.solid.push(r);
+            let edit = egui::TextEdit::singleline(name).font(jost(60.0)).text_color(BONE).char_limit(24).align(Align2::CENTER_CENTER).frame(egui::Frame::NONE).desired_width(560.0);
+            let a = k.ui.put(r, edit);
+            k.line(vec![pos2(mid - 200.0, y + 42.0), pos2(mid + 200.0, y + 42.0)], 2.0, BONE);
+            if a.lost_focus() {
+                renamed = true;
+            } else if !a.has_focus() {
+                a.request_focus();
+            }
+        } else {
+            k.words(pos2(mid, y), MID, save::name(&folder), jost(64.0), BONE);
+        }
+        if renamed {
+            if let Some(name) = self.menus.naming.take() {
+                let _ = save::rename(&folder, &name);
+            }
+        }
+        let about = if m.alive > 0 { fill("World age {}, {} cells", &[&clock(m.age), &thousands(m.alive)]) } else { tr("All life has died. The water lives on.").to_string() };
+        k.words(pos2(mid, y + 54.0), MID, about, text(22.0), SOFT);
+        k.words(pos2(mid, y + 82.0), MID, fill("{}, {} MB on disk", &[&ago(m.when), &self.worlds[n].bytes().div_ceil(1_000_000)]), text(18.0), faint(SOFT, 0.8));
+        if k.drop("continue", pos2(mid, y + 184.0), 74.0, Fill::Solid, None, tr("Continue")).clicked() {
+            let running = self.live.as_ref().is_some_and(|l| l.folder.as_ref() == Some(&folder));
+            if running {
+                self.go(Page::World);
+            } else {
+                let path = m.path.clone();
+                self.travel(&path);
+            }
+            return;
+        }
+        if k.quiet("rename", pos2(mid - 112.0, y + 184.0), RIGHT, tr("Rename"), 20.0, SOFT).clicked() {
+            self.menus.naming = Some(save::name(&folder));
+        }
+        let sure = self.menus.doomed.as_ref() == Some(&folder);
+        let (t, color) = if sure { (tr("Really delete?"), TROUBLE) } else { (tr("Delete"), SOFT) };
+        if k.quiet("delete", pos2(mid + 112.0, y + 184.0), LEFT, t, 20.0, color).on_hover_text(tr("Removes this world and all its saved moments for good")).clicked() {
+            if sure {
+                self.delete_world(&folder);
+            }
+            self.menus.doomed = (!sure).then_some(folder);
+        }
+        for (step, x, icon) in [(-1, 60.0, icons::LEFT), (1, k.size.x - 60.0, icons::RIGHT)] {
+            let to = n as i32 + step;
+            if (0..self.worlds.len() as i32).contains(&to) && k.knob(if step < 0 { "earlier" } else { "later" }, pos2(x, 400.0 + low), 28.0, icon, Fill::Hollow, "").clicked() {
+                self.arrow(step);
+            }
+        }
+        if let Some(t) = &self.trouble {
+            k.note(pos2(mid, 70.0), t, TROUBLE);
+        }
+    }
+
+    fn delete_world(&mut self, folder: &Path) {
+        // Nothing may still be writing into it.
+        self.finish_saving();
+        if self.live.as_ref().is_some_and(|l| l.folder.as_deref() == Some(folder)) {
+            self.live.as_mut().unwrap().folder = None;
+            self.leave();
+        }
+        if let Err(e) = save::delete(folder) {
+            self.trouble = Some(e.to_string());
+        }
+        self.worlds = save::worlds(&self.home);
+    }
+
+    /// The arrow keys walk through worlds and moments.
+    pub(super) fn arrow(&mut self, step: i32) {
+        match self.page {
+            Page::Worlds if !self.worlds.is_empty() => {
+                self.menus.world = (self.menus.world as i32 + step).clamp(0, self.worlds.len() as i32 - 1) as usize;
+                self.menus.doomed = None;
+            }
+            Page::Past => {
+                let n = self.menus.moment.unwrap_or(self.moments.len()) as i32 + step;
+                self.menus.moment = Some(n.max(0) as usize).filter(|n| *n < self.moments.len());
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn settings(&mut self, k: &mut Kit) {
+        k.shade(Rect::from_min_size(Pos2::ZERO, vec2(500.0, k.size.y)), [0.94; 4]);
+        k.shade(Rect::from_min_size(pos2(500.0, 0.0), vec2(600.0, k.size.y)), [0.94, 0.0, 0.0, 0.94]);
+        if k.back(tr("Settings")) {
+            self.go(Page::Menu);
+        }
+        let full = self.gfx.as_ref().is_some_and(|g| g.window.fullscreen().is_some());
+        let alerts = self.menus.alerts as usize;
+        let rows = [
+            (tr("Language"), vec!["English", "Deutsch"], usize::from(german())),
+            (tr("Alerts"), vec![tr("Important ones"), tr("All"), tr("Off")], alerts),
+            (tr("Screen"), vec![tr("Full screen"), tr("Window")], usize::from(!full)),
+        ];
+        for (i, (label, values, now)) in rows.into_iter().enumerate() {
+            let y = 217.0 + 72.0 * i as f32;
+            k.words(pos2(100.0, y), LEFT, label, text(23.0), BONE);
+            let r = Rect::from_min_max(pos2(350.0, y - 21.0), pos2(660.0, y + 21.0));
+            if let Some(n) = k.pick(["language", "alerts", "screen"][i], r, "", values[now], now, values.len()) {
+                match i {
+                    0 => self.speak(n == 1),
+                    1 => self.menus.alerts = [watch::Alerts::Important, watch::Alerts::All, watch::Alerts::Off][n],
+                    _ => self.full_screen(Some(n == 0)),
+                }
+                self.write_settings();
+            }
+        }
+        if let Some(g) = &self.gfx {
+            k.words(pos2(100.0, k.size.y - 60.0), Align2::LEFT_CENTER, &g.card, text(17.0), faint(SOFT, 0.7));
+        }
+    }
+
+    /// Goes to full screen or to a window, or switches between them.
+    pub(super) fn full_screen(&mut self, on: Option<bool>) {
+        if let Some(g) = &self.gfx {
+            let on = on.unwrap_or(g.window.fullscreen().is_none());
+            g.window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+            self.options.windowed = !on;
+            self.write_settings();
+        }
+    }
+    fn write_settings(&self) {
+        let text = format!("alerts {}\nwindow {}\n", self.menus.alerts as u32, u32::from(self.options.windowed));
+        let _ = std::fs::create_dir_all(&self.home).and_then(|_| std::fs::write(self.home.join("settings.txt"), text));
+    }
+    pub(super) fn read_settings(&mut self) {
+        let text = std::fs::read_to_string(self.home.join("settings.txt")).unwrap_or_default();
+        for (k, v) in text.lines().filter_map(|l| l.split_once(' ')) {
+            match (k, v) {
+                ("alerts", "1") => self.menus.alerts = watch::Alerts::All,
+                ("alerts", "2") => self.menus.alerts = watch::Alerts::Off,
+                ("window", "1") => self.options.windowed = true,
+                _ => {}
+            }
+        }
+    }
+}

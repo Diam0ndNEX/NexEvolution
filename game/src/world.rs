@@ -237,13 +237,13 @@ impl LifePipelines {
 }
 
 /// A buffer copied back to the processor without making the picture wait.
-struct Readback {
-    buf: wgpu::Buffer,
+pub struct Readback {
+    pub buf: wgpu::Buffer,
     rx: Option<mpsc::Receiver<bool>>,
-    tag: u32,
+    pub tag: u32,
 }
 impl Readback {
-    fn new(device: &wgpu::Device, size: u64) -> Self {
+    pub fn new(device: &wgpu::Device, size: u64) -> Self {
         let buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
             size,
@@ -252,7 +252,10 @@ impl Readback {
         });
         Self { buf, rx: None, tag: 0 }
     }
-    fn start(&mut self, tag: u32) {
+    pub fn busy(&self) -> bool {
+        self.rx.is_some()
+    }
+    pub fn start(&mut self, tag: u32) {
         let (tx, rx) = mpsc::channel();
         self.buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r.is_ok());
@@ -260,7 +263,7 @@ impl Readback {
         self.rx = Some(rx);
         self.tag = tag;
     }
-    fn finish(&mut self) -> Option<Vec<u8>> {
+    pub fn finish(&mut self) -> Option<Vec<u8>> {
         let ok = self.rx.as_ref()?.try_recv().ok()?;
         self.rx = None;
         if !ok {
@@ -271,6 +274,24 @@ impl Readback {
         out
     }
 }
+
+/// Everything there is to know about one cell.
+#[derive(Clone, Debug)]
+pub struct Closeup {
+    pub slot: u32,
+    pub cell: Cell,
+    pub genes: Genes,
+    /// Its 16 senses, then its 16 decisions.
+    pub signals: Vec<f32>,
+    /// From which signal, to which one, and how strongly, with what the cell has learned.
+    pub links: Vec<(usize, usize, f32)>,
+    /// What is in the patch of water where it was looked for, for each channel.
+    pub water: [i32; CHANNELS as usize],
+}
+/// Where to find sodium, potassium, oxygen and carbon dioxide in `Closeup::water`.
+pub const SALTS_IN_WATER: [usize; 4] = [7, 8, 1, 0];
+/// Turns amounts in a patch of water into concentrations.
+pub const PATCH_VOLUME: f32 = 600.0;
 
 /// A copy of a living world on its way from the graphics card.
 pub struct Export {
@@ -311,6 +332,8 @@ pub struct World {
     pub ground: wgpu::Buffer,
     /// Which of the six areas this sea has.
     pub has: [bool; 6],
+    /// Where each area lies, from 0 to 1 across and down.
+    pub spots: [Option<[f32; 2]>; 6],
     signals: wgpu::Buffer,
     links: wgpu::Buffer,
     free: wgpu::Buffer,
@@ -418,7 +441,7 @@ impl World {
         queue.submit([enc.finish()]);
         Self {
             stats_back: Readback::new(device, STATS * 4),
-            cell_back: Readback::new(device, size_of::<Cell>() as u64 + 32 * 4 + size_of::<Genes>() as u64),
+            cell_back: Readback::new(device, size_of::<Cell>() as u64 + 32 * 4 + size_of::<Genes>() as u64 + LINKS as u64 * 8 + CHANNELS * 4),
             params,
             params_buf,
             group,
@@ -427,6 +450,7 @@ impl World {
             species,
             ground,
             has: map.has,
+            spots: map.spots(water_w),
             signals,
             links,
             free,
@@ -688,7 +712,8 @@ impl World {
         })
     }
 
-    pub fn ask_cell(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, slot: u32) {
+    /// Asks about a cell, and about the water at this place.
+    pub fn ask_cell(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, slot: u32, at: [f32; 2]) {
         if self.cell_back.rx.is_some() {
             return;
         }
@@ -698,12 +723,32 @@ impl World {
         enc.copy_buffer_to_buffer(&self.signals, slot as u64 * 128, &self.cell_back.buf, size, 128);
         let genes = size_of::<Genes>() as u64;
         enc.copy_buffer_to_buffer(&self.species, (TABLE as u64 + slot as u64) * genes, &self.cell_back.buf, size + 128, genes);
+        let links = LINKS as u64 * 8;
+        enc.copy_buffer_to_buffer(&self.links, slot as u64 * links, &self.cell_back.buf, size + 128 + genes, links);
+        let [w, h] = self.water_size();
+        let patch = (at[1].max(0.0) as u32 / 2).min(h - 1) * w + (at[0].max(0.0) as u32 / 2).min(w - 1);
+        enc.copy_buffer_to_buffer(&self.water, (self.water_offset() + patch) as u64 * CHANNELS * 4, &self.cell_back.buf, size + 128 + genes + links, CHANNELS * 4);
         queue.submit([enc.finish()]);
         self.cell_back.start(slot);
     }
-    pub fn cell(&mut self) -> Option<(u32, Cell, Genes, Vec<f32>)> {
+    pub fn cell(&mut self) -> Option<Closeup> {
         let raw = self.cell_back.finish()?;
-        let n = size_of::<Cell>();
-        Some((self.cell_back.tag, bytemuck::pod_read_unaligned(&raw[..n]), bytemuck::pod_read_unaligned(&raw[n + 128..]), bytemuck::pod_collect_to_vec(&raw[n..n + 128])))
+        let (cell, rest) = raw.split_at(size_of::<Cell>());
+        let (signals, rest) = rest.split_at(128);
+        let (genes, rest) = rest.split_at(size_of::<Genes>());
+        let (links, water) = rest.split_at(LINKS * 8);
+        let links = links.chunks_exact(8).map(|l| {
+            let [x, y]: [u32; 2] = bytemuck::pod_read_unaligned(l);
+            let part = |v: u32| v as u16 as i16 as f32 / 32767.0;
+            ((x & 31) as usize, (x >> 8 & 31) as usize, part(x >> 16) * 2.0 + part(y) * 0.3)
+        });
+        Some(Closeup {
+            slot: self.cell_back.tag,
+            cell: bytemuck::pod_read_unaligned(cell),
+            genes: bytemuck::pod_read_unaligned(genes),
+            signals: bytemuck::pod_collect_to_vec(signals),
+            links: links.filter(|l| l.2 != 0.0).collect(),
+            water: bytemuck::pod_read_unaligned(water),
+        })
     }
 }

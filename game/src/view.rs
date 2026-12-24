@@ -1,5 +1,5 @@
 //! Drawing the world, and the glow around everything bright.
-use crate::world::{bind, storage, uniform, World, COMMON};
+use crate::world::{bind, storage, uniform, Readback, World, COMMON};
 use bytemuck::{Pod, Zeroable};
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -9,6 +9,20 @@ const PARTS: &str = include_str!("shaders/parts.wgsl");
 const MAX_NEAR: u64 = 2048;
 const PART_BYTES: u64 = 96 * 32;
 const TILE_BYTES: u64 = 12 * 12 * 16;
+
+/// One part of a cell as it was last drawn, as laid out in parts.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct Part {
+    /// Seen from the middle of the cell, in cell radii.
+    pub at: [f32; 2],
+    pub size: f32,
+    pub angle: f32,
+    pub kind: u32,
+    pub fade: f32,
+    pub lit: f32,
+    pub seed: u32,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -24,13 +38,17 @@ pub struct Camera {
     pub water_h: u32,
     pub water_offset: u32,
     pub selected: u32,
-    pub pad: [u32; 2],
+    /// The cell whose parts the menus want to know, or `u32::MAX`.
+    pub focus: u32,
+    pub pad: u32,
 }
 
 pub struct ViewPipelines {
     cull_layout: wgpu::BindGroupLayout,
     draw_layout: wgpu::BindGroupLayout,
     post_layout: wgpu::BindGroupLayout,
+    lock_layout: wgpu::BindGroupLayout,
+    lock: wgpu::ComputePipeline,
     cull: [wgpu::ComputePipeline; 3],
     water: wgpu::RenderPipeline,
     far: wgpu::RenderPipeline,
@@ -84,6 +102,15 @@ impl ViewPipelines {
                 cache: None,
             })
         };
+        let lock_layout = layout(&[storage(0, false, cs), storage(1, true, cs)]);
+        let lock = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("lock"),
+            layout: Some(&pl(&lock_layout)),
+            module: &module("lock", format!("{COMMON}\n{}", include_str!("shaders/lock.wgsl"))),
+            entry_point: Some("lock"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
         let render = |m: &wgpu::ShaderModule, l: &wgpu::PipelineLayout, vs: &str, fs: &str, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(fs),
@@ -122,6 +149,8 @@ impl ViewPipelines {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
+            lock_layout,
+            lock,
             cull_layout,
             draw_layout,
             post_layout,
@@ -181,19 +210,23 @@ pub struct View {
     camera: wgpu::Buffer,
     args: wgpu::Buffer,
     parts: wgpu::Buffer,
+    focus: Readback,
+    lock: wgpu::BindGroup,
     cull: wgpu::BindGroup,
     draw: wgpu::BindGroup,
 }
 impl View {
     pub fn new(device: &wgpu::Device, p: &ViewPipelines, w: &World) -> Self {
         let buf = |size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
-        let camera = buf(size_of::<Camera>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        let camera = buf(size_of::<Camera>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
         // Three lists, one for each level of detail.
         let list = buf(w.capacity() as u64 * 4 * 3, wgpu::BufferUsages::STORAGE);
-        let parts = buf(MAX_NEAR * PART_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let parts = buf((MAX_NEAR + 1) * PART_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let tiles = buf(MAX_NEAR * TILE_BYTES, wgpu::BufferUsages::STORAGE);
         let args = buf(64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
+            focus: Readback::new(device, PART_BYTES),
+            lock: bind(device, &p.lock_layout, &[&camera, &w.cells]),
             cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles]),
             draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species, &w.ground, &parts, &tiles]),
             camera,
@@ -206,8 +239,26 @@ impl View {
         &self.parts
     }
 
+    /// Asks for the parts of the cell in focus. Call `listen` after the picture was sent to the card.
+    pub fn ask(&self, enc: &mut wgpu::CommandEncoder) -> bool {
+        let free = !self.focus.busy();
+        if free {
+            enc.copy_buffer_to_buffer(&self.parts, MAX_NEAR * PART_BYTES, &self.focus.buf, 0, PART_BYTES);
+        }
+        free
+    }
+    pub fn listen(&mut self, slot: u32) {
+        self.focus.start(slot);
+    }
+    /// The parts of the cell in this slot, once they have arrived.
+    pub fn focus(&mut self) -> Option<(u32, Vec<Part>)> {
+        let raw = self.focus.finish()?;
+        Some((self.focus.tag, bytemuck::pod_collect_to_vec::<u8, Part>(&raw).into_iter().filter(|p| p.size > 0.0).collect()))
+    }
+
+    /// With `lock`, the camera stays on the cell in focus, and `center` is the distance from it.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&self, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, p: &ViewPipelines, s: &Screen, w: &World, mut cam: Camera, out: &wgpu::TextureView) {
+    pub fn draw(&self, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, p: &ViewPipelines, s: &Screen, w: &World, mut cam: Camera, lock: bool, out: &wgpu::TextureView) {
         cam.world = w.size;
         cam.capacity = w.capacity();
         [cam.water_w, cam.water_h] = w.water_size();
@@ -215,6 +266,11 @@ impl View {
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&cam));
         {
             let mut pass = enc.begin_compute_pass(&Default::default());
+            if lock {
+                pass.set_bind_group(0, &self.lock, &[]);
+                pass.set_pipeline(&p.lock);
+                pass.dispatch_workgroups(1, 1, 1);
+            }
             pass.set_bind_group(0, &self.cull, &[]);
             pass.set_pipeline(&p.cull[0]);
             pass.dispatch_workgroups(1, 1, 1);

@@ -56,3 +56,17 @@ To measure the frame rate for 30 seconds:
 ```
 cargo run --release -p nexevolution -- --bench 30 --cells 200000 --out speed.txt
 ```
+
+To take pictures without a window (single cells, a division, and a living world at four zooms), or only those whose name contains a word:
+
+```
+cargo run --release -p nexevolution -- --pictures shots --only grazer --size 1920x1200
+```
+
+`--only cost --cells 160000` measures how long the card takes to draw a full world at each zoom instead.
+
+## How cells are drawn
+
+- Smaller than 3 pixels: a glowing dot. Up to 15 pixels: a lit body with a soft light for each large part. Above that: every part.
+- `cull.wgsl` sorts cells into these three lists. For near cells it also arranges the parts so that they don't overlap, and notes which parts reach which tile of the cell, so each pixel only draws what is there.
+- `cells.wgsl` holds the look. Parts have the same colours in every species, and the body has the colour of its species.

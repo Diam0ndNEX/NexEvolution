@@ -1,0 +1,677 @@
+// The look of living things: dark see-through bodies, lit from within.
+//
+// Colours of parts are the same in every species, so they can be learned. The body around them has the
+// colour of its species. Light is strong only where something works, and the rest stays dark.
+
+var<private> px: f32;              // one pixel, in cell radii
+var<private> lamp: vec2f;          // where light comes from, seen from the cell
+
+fn energy_of(c_atp: f32, rest: f32) -> f32 { return (0.35 + 0.65 * clamp(c_atp / 300.0, 0.0, 1.0)) * (1.0 - 0.45 * rest); }
+// A line or edge that stays smooth at every zoom, and fades instead of flickering when it gets too thin.
+fn line(d: f32, w: f32, p: f32) -> f32 { return clamp((w - d) / p + 0.5, 0.0, 1.0) * min(1.0, 2.0 * w / p); }
+fn edge(d: f32, p: f32) -> f32 { return clamp(0.5 - d / p, 0.0, 1.0); }
+// How well a pattern of this many repeats per radius can be seen.
+fn seen(repeats: f32, p: f32) -> f32 { return 1.0 - smoothstep(0.18, 0.5, repeats * p); }
+fn smin(a: f32, b: f32, k: f32) -> f32 {
+  let h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+fn in_list(n: u32, which: u32) -> u32 { return list[which * C.capacity + n]; }
+
+// ---- far away: one glowing dot ----
+struct Far { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) color: vec3f, @location(2) @interpolate(flat) core: f32 }
+const HALO = 2.2;
+@vertex fn far_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Far {
+  let id = in_list(n, 0u);
+  let r = cells[id].radius;
+  let q = corner(v) * HALO;
+  let size = max(r, 0.8 / C.zoom);
+  // Dots smaller than a pixel are dimmed instead, so crowds stay readable.
+  let cover = min(pow(r * C.zoom / 0.8, 2.0), 1.0);
+  let sp = cells[id].species;
+  let heat = energy_of(cells[id].atp, cells[id].rest) * (0.3 + 0.7 * cover);
+  return Far(clip(place_at(cells[id].prev, cells[id].pos) + q * size), q, hue(species[sp].hue) * heat, 0.05 * heat);
+}
+@fragment fn far_fs(in: Far) -> @location(0) vec4f {
+  let d = dot(in.uv, in.uv);
+  let a = 1.0 - smoothstep(0.5, 1.25, d);
+  let halo = max(exp(-d * 1.1) - 0.0048, 0.0);
+  return vec4f(in.color * (0.62 * a + 0.16 * halo) + in.core * a, a * 0.7);
+}
+// The sea is joined at its sides, so a cell is drawn at whichever of its places is nearer.
+fn place_at(prev: vec2f, now: vec2f) -> vec2f {
+  let p = mix(prev, now, C.alpha);
+  return vec2f(p.x - C.world.x * round((p.x - C.center.x) / C.world.x), p.y);
+}
+
+// ---- tails ----
+struct Tail {
+  @builtin(position) clip: vec4f, @location(0) uv: vec2f,
+  @location(1) @interpolate(flat) color: vec3f, @location(2) @interpolate(flat) wave: vec4f,
+}
+const TAIL_WIDE = 0.62;
+fn tail(v: u32, id: u32) -> Tail {
+  let r = cells[id].radius;
+  let q = corner(v);
+  let units = cells[id].org[FLAGELLA];
+  let share = f32(units) / 40.0;
+  let len = r * (1.8 + 1.5 * clamp(share, 0.0, 1.2)) * select(0.0, 1.0, units > 1) * (1.0 - cells[id].rest);
+  // It is rooted just inside the skin, also while the cell stretches.
+  let root = r * (0.9 + 0.75 * pinch(cells[id].divide));
+  let local = vec2f(-root - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
+  let p = place_at(cells[id].prev, cells[id].pos) + rot(cells[id].angle) * local;
+  return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), hue(species[cells[id].species].hue) * energy_of(cells[id].atp, cells[id].rest),
+    vec4f(C.time * (3.0 + 16.0 * cells[id].thrust) + f32(cells[id].seed & 63u), r, len, select(1.0, 2.0, units > 45)));
+}
+@vertex fn tail_mid_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Tail { return tail(v, in_list(n, 1u)); }
+@vertex fn tail_near_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Tail { return tail(v, in_list(n, 2u)); }
+@fragment fn tail_fs(in: Tail) -> @location(0) vec4f {
+  let half = in.wave.y * TAIL_WIDE;
+  let p = 1.0 / (C.zoom * half);
+  var light = 0.0; var solid = 0.0; var core = 0.0;
+  for (var i = 0.0; i < in.wave.w; i += 1.0) {
+    let phase = in.uv.x * 9.0 - in.wave.x + i * 2.4;
+    let grow = smoothstep(0.0, 0.45, in.uv.x) * 0.55;
+    let lean = (i - 0.5 * (in.wave.w - 1.0)) * 0.55;
+    let y = sin(phase) * grow + lean * in.uv.x;
+    let slope = (cos(phase) * 9.0 * grow + lean) * half / max(in.wave.z, 0.01);
+    let d = abs(in.uv.y - y) / sqrt(1.0 + slope * slope);
+    let w = 0.06 * (1.0 - in.uv.x * 0.7);
+    let a = line(d, w, p);
+    // Light runs down the whip with each beat.
+    let pulse = 0.55 + 0.45 * sin(phase * 0.5 + 1.0);
+    let fade = 1.0 - smoothstep(0.55, 1.0, in.uv.x);
+    light += (a * (0.35 + 0.5 * pulse) + 0.06 * exp(-d * 9.0) * (1.0 - smoothstep(0.75, 1.0, abs(in.uv.y)))) * fade;
+    core += line(d, w * 0.35, p) * pulse * fade * smoothstep(3.0, 8.0, 0.1 / p);
+    solid = max(solid, a * fade);
+  }
+  return vec4f(in.color * light * 0.8 + (in.color + 0.12) * core * 0.5, solid * 0.55);
+}
+
+// ---- bodies ----
+struct Body {
+  @builtin(position) clip: vec4f, @location(0) p: vec2f,          // position in cell radii, front = +x
+  @location(1) @interpolate(flat) id: vec2u,                      // the cell, and its place in the near list
+  @location(2) @interpolate(flat) base: vec3f,
+  @location(3) @interpolate(flat) a: vec4f,                       // energy, nucleus, pinch, units
+  @location(4) @interpolate(flat) b: vec4f,                       // chloroplasts, mitochondria, lysosomes, their size
+  @location(5) @interpolate(flat) c: vec4f,                       // radius in pixels, light, rest, wall
+}
+fn body_vs(v: u32, id: u32, slot: u32) -> Body {
+  var units = 1;
+  for (var k = 0u; k < PARTS; k++) { units += cells[id].org[k]; }
+  let b = f32(units);
+  let t = pinch(cells[id].divide);
+  let r = cells[id].radius;
+  let q = corner(v) * vec2f(mix(1.45, 2.2, t), 1.45);
+  let unit = unit_of(b);
+  let p = place_at(cells[id].prev, cells[id].pos) + rot(cells[id].angle) * q * r;
+  return Body(clip(p), q, vec2u(id, slot), hue(species[cells[id].species].hue),
+    vec4f(energy_of(cells[id].atp, cells[id].rest), nucleus_of(cells[id].org[NUCLEUS], b), t, b),
+    vec4f(f32(cells[id].org[CHLOROPLASTS]) / unit, f32(cells[id].org[MITOCHONDRIA]) / unit, f32(cells[id].org[LYSOSOMES]) / (unit * 0.9), 1.22 * sqrt(0.42 * unit / b)),
+    vec4f(r * C.zoom, cells[id].light, cells[id].rest, clamp(f32(cells[id].org[WALL]) / b * 14.0, 0.0, 1.0)));
+}
+@vertex fn mid_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Body { return body_vs(v, in_list(n, 1u), 0u); }
+@vertex fn near_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Body { return body_vs(v, in_list(n, 2u), n); }
+
+fn drop_shape(p: vec2f, t: f32) -> f32 {
+  let far = t * 0.95;
+  let r = mix(1.0, 0.8, t);
+  if (t <= 0.0) { return length(p) - r; }
+  return smin(length(p - vec2f(far, 0.0)), length(p + vec2f(far, 0.0)), 0.001 + 0.55 * (1.0 - t)) - r;
+}
+const GREEN = vec3f(0.05, 0.62, 0.10);
+const EMBER = vec3f(1.0, 0.27, 0.035);
+const ROSE = vec3f(0.95, 0.05, 0.32);
+const VIOLET = vec3f(0.42, 0.13, 1.0);
+
+// ---- middle: a lit drop with a soft light for each large part ----
+fn mid_look(in: Body, p: vec2f) -> vec4f {
+  let t = in.a.z; let g = in.a.x;
+  let d = drop_shape(p, t);
+  let pix = 1.0 / in.c.x;
+  let inside = edge(d, 1.5 * pix);
+  let halo = exp(-max(d, 0.0) * 6.5) * (1.0 - smoothstep(0.15, 0.44, d)) * step(0.0, d);
+  let deep = clamp(-d, 0.0, 1.0);
+  let dome = sqrt(max(1.0 - (1.0 - deep) * (1.0 - deep), 0.0));
+  var o = in.base * (0.05 + 0.07 * dome + 0.95 * pow(1.0 - dome, 2.2)) * g;
+  o *= 1.0 - 0.45 * in.c.w * (1.0 - smoothstep(0.07, 0.07 + 2.0 * pix, deep));
+  let u = (p - vec2f(select(-1.0, 1.0, p.x > 0.0) * 0.95 * t, 0.0)) / mix(1.0, 0.8, t);
+  let small = cells[in.id.x].seed;
+  let n = min(u32(round(in.b.x + in.b.y + in.b.z)), 9u);
+  for (var i = 0u; i < n; i++) {
+    let q = u - spot(small, i);
+    let k = f32(i);
+    let tone = select(select(ROSE, EMBER, k < in.b.x + in.b.y), GREEN * (0.4 + 0.8 * in.c.y), k < in.b.x);
+    o += tone * exp(-dot(q, q) / (in.b.w * in.b.w * 0.5)) * 0.62 * inside;
+  }
+  if (in.a.y > 0.0) {
+    let e = length(u - NUCLEUS_AT) / in.a.y;
+    let body = 1.0 - smoothstep(0.75, 1.15, e);
+    o = mix(o, VIOLET * (0.24 + 0.3 * smoothstep(0.4, 0.95, e)) + vec3f(0.5, 0.15, 0.5) * exp(-e * e * 7.0) * 0.7, body * 0.9);
+  } else {
+    o += VIOLET * exp(-dot(u, u) * 14.0) * 0.4;
+  }
+  let far = 1.0 - smoothstep(MID_AT, MID_AT * 2.2, in.c.x);
+  o = mix(o, in.base * 0.66 * g + 0.05 * g, far);
+  return vec4f(o * inside + in.base * halo * 0.085 * g, inside * mix(0.8, 0.7, far));
+}
+@fragment fn mid_fs(in: Body) -> @location(0) vec4f { return tint(in, mid_look(in, in.p)); }
+// Sick cells lose their colour, and the chosen one gets a ring.
+fn tint(in: Body, c: vec4f) -> vec4f {
+  var o = c;
+  let health = cells[in.id.x].health;
+  if (health < 0.5) { o = vec4f(mix(o.rgb, vec3f(dot(o.rgb, vec3f(0.33))) * vec3f(0.75, 0.68, 0.5), (0.5 - max(health, 0.0)) * 1.5), o.a); }
+  if (in.id.x == C.selected) {
+    let pix = 1.0 / in.c.x;
+    let d = drop_shape(in.p, in.a.z) - 0.3;
+    let dash = smoothstep(-0.2, 0.2, sin(atan2(in.p.y, in.p.x) * 24.0 + C.time * 1.2) + 0.5);
+    let ring = line(abs(d), 0.9 * pix, pix) * dash;
+    o += vec4f(vec3f(0.75, 1.3, 1.2) * ring, ring);
+  }
+  return o;
+}
+
+// ---- near: every part ----
+struct Ink { c: vec3f, a: f32, glow: vec3f }     // light of the part itself, how solid it is, and light around it
+
+// The small bright spot where light from above is mirrored.
+fn shine_at(toward: f32, z: f32, sharp: f32) -> f32 { return pow(clamp(toward * 0.62 + z * 0.78, 0.0, 1.0), sharp); }
+// A clear drop: thick in the middle, bright where its skin curves away, with a small shine.
+fn bead(q: vec2f, n: vec2f, core: vec3f, skin: vec3f) -> vec3f {
+  let z = sqrt(max(1.0 - dot(q, q), 0.0));
+  let shine = shine_at(dot(n, lamp), z, 26.0);
+  return core * (0.3 + 0.7 * z) * (0.8 + 0.35 * dot(n, lamp)) + skin * pow(1.0 - z, 1.8) + (skin * 0.5 + 0.35) * shine * 0.8;
+}
+fn around(r: f32, c: vec3f, reach: f32) -> vec3f {
+  return c * exp(-max(r - 1.0, 0.0) * reach) * (1.0 - smoothstep(1.2, 1.5, r));
+}
+// Distance to the nearest of many tangled threads.
+fn strand(p: vec2f) -> f32 {
+  let f = cloud(p) - 0.5;
+  let slope = vec2f(cloud(p + vec2f(0.04, 0.0)) - 0.5 - f, cloud(p + vec2f(0.0, 0.04)) - 0.5 - f) / 0.04;
+  let steep = length(slope);
+  return abs(f) / max(steep, 0.1) + 0.2 * (1.0 - smoothstep(0.15, 0.5, steep));
+}
+// Distance to the nearest wall between random cells, and a number for the cell itself.
+fn walls(p: vec2f) -> vec2f {
+  let i = floor(p); let f = fract(p);
+  var a = 9.0; var b = 9.0; var id = 0.0;
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let o = vec2f(f32(x), f32(y));
+    let h = pcg(u32(i32(i.x) + x + 5000) * 7919u + u32(i32(i.y) + y + 5000));
+    let v = o + 0.15 + 0.7 * vec2f(rnd(h), rnd(h + 1u)) - f;
+    let d = length(v);
+    if (d < a) { b = a; a = d; id = rnd(h + 2u); } else if (d < b) { b = d; }
+  } }
+  return vec2f(b - a, id);
+}
+
+fn nucleus(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let seed = vec2f(f32(part.seed & 63u), f32((part.seed >> 6u) & 63u));
+  let a = atan2(q.y, q.x);
+  let z = sqrt(max(1.0 - r * r, 0.0));
+  // Chromatin: a tangle of threads, packed tighter along the wall.
+  let w = q * 3.2 + seed + 0.9 * (vec2f(cloud(q * 3.0 + seed), cloud(q * 3.0 - seed + 40.0)) - 0.5);
+  let t1 = abs(cloud(w * 1.6) - 0.5) * 2.0;
+  let t2 = abs(cloud(w * 3.7 + 9.0) - 0.5) * 2.0;
+  let threads = (1.0 - smoothstep(0.02, 0.26, t1)) * 0.75 + (1.0 - smoothstep(0.02, 0.3, t2)) * 0.5 * seen(12.0, p);
+  let beads = 0.72 + 0.28 * sin(cloud(w * 1.1) * 90.0) * seen(30.0, p);
+  let packed_in = smoothstep(0.62, 0.9, r) * (0.35 + 0.65 * cloud(vec2f(a * 2.6 + seed.x, 3.0)));
+  var c = VIOLET * (0.05 + 0.06 * z) + vec3f(0.42, 0.2, 1.05) * threads * beads * (0.32 + 0.28 * part.lit) + vec3f(0.35, 0.12, 0.85) * packed_in * 0.4;
+  // The envelope is double, and pierced by pores.
+  let pores = smoothstep(0.55, 0.95, cos(a * 26.0)) * seen(9.0, p);
+  let skin = line(abs(r - 0.965), 0.018, p) + 0.7 * line(abs(r - 0.905), 0.012, p);
+  c += vec3f(0.55, 0.4, 1.2) * skin * (1.0 - 0.85 * pores) * 0.85;
+  c += vec3f(0.8, 0.85, 1.3) * pores * line(abs(r - 0.935), 0.04, p) * 0.8;
+  // Pores on the side that faces us.
+  let face = walls(q * 5.5 + seed);
+  c += vec3f(0.5, 0.45, 1.0) * (1.0 - smoothstep(0.0, 0.06, abs(face.x - 0.75))) * 0.10 * z * seen(20.0, p);
+  if ((part.seed & 0x80000000u) != 0u) {
+    let m = (q - vec2f(0.26, -0.22)) / 0.33;
+    let mr = length(m) + 0.07 * (cloud(m * 2.0 + seed) - 0.5);
+    let grain = 0.75 + 0.5 * cloud(m * 5.0 + seed);
+    c = mix(c, vec3f(0.95, 0.16, 0.78) * grain * grain * (0.16 + 0.52 * sqrt(max(1.0 - mr * mr, 0.0))), 1.0 - smoothstep(0.82, 1.0, mr));
+    c += vec3f(0.6, 0.12, 0.6) * exp(-max(mr - 0.9, 0.0) * 4.5) * 0.14;
+  }
+  let shine = shine_at(dot(q, lamp), z, 30.0);
+  return Ink(c + vec3f(0.5, 0.45, 0.8) * shine * 0.22, edge(r - 1.0, p) * 0.97, around(r, VIOLET * 0.15, 5.0));
+}
+// Loose DNA of simple cells: one long folded loop.
+fn loose_dna(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let s = vec2f(f32(part.seed & 63u), f32((part.seed >> 6u) & 63u));
+  let w = q * 2.3 + s + 0.7 * vec2f(cloud(q * 2.6 + s + C.time * 0.05), cloud(q * 2.6 - s - C.time * 0.04 + 50.0));
+  let f1 = strand(w * 1.6) / 1.6;
+  let f2 = strand(w * 2.7 + 7.0) / 2.7;
+  let room = 1.0 - smoothstep(0.45, 1.0, r + 0.5 * (cloud(q * 2.0 + s) - 0.5));
+  let k = (1.0 - smoothstep(0.02, 0.055 + p, f1)) + 0.75 * (1.0 - smoothstep(0.015, 0.045 + p, f2)) + 0.25 * exp(-f1 * 9.0);
+  let twist = 0.7 + 0.3 * sin((w.x + w.y) * 38.0) * seen(16.0, p);
+  return Ink((vec3f(0.62, 0.32, 1.3) * k * twist * 0.62 + VIOLET * 0.10) * room, room * 0.75, vec3f(0.0));
+}
+// Folded sheets around the nucleus, studded with ribosomes.
+fn rough_er(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let start = part.lit;                          // where the nucleus ends
+  let wide = 1.0 - start;
+  let a = atan2(q.y, q.x);
+  let s = f32(part.seed & 63u);
+  let bend = 0.55 * (cloud(vec2f(cos(a), sin(a)) * 2.2 + s) - 0.5) + 0.1 * sin(a * 9.0 + s);
+  let f = (r - start) / wide * 4.0 + bend;
+  let k = floor(f);
+  // Each sheet covers only part of the way around.
+  let there = smoothstep(0.34, 0.46, cloud(vec2f(cos(a), sin(a)) * 1.7 + vec2f(k * 7.3 + s, k * 3.1)) + 0.16 - 0.05 * k);
+  let room = smoothstep(start + 0.02, start + 0.07, r) * (1.0 - smoothstep(0.93, 1.0, r));
+  let h = fract(f) - 0.5;
+  let pf = p * 4.0 / wide;
+  let skin = line(abs(abs(h) - 0.2), 0.05, pf);
+  let lumen = 1.0 - smoothstep(0.16, 0.24, abs(h));
+  var c = vec3f(0.07, 0.15, 1.0) * lumen * 0.30 + vec3f(0.16, 0.36, 1.25) * skin * 0.62;
+  let turn = a * (14.0 + 5.0 * k) + k * 2.0;
+  let bead_d = length(vec2f((fract(turn) - 0.5) * r / (14.0 + 5.0 * k) * 4.0 / wide, abs(h) - 0.33));
+  c += vec3f(0.6, 0.85, 1.4) * line(bead_d, 0.085, pf) * 0.85 * seen(4.0 / wide, p);
+  return Ink(c * there * room, there * room * max(lumen, skin) * 0.8, vec3f(0.0));
+}
+// A net of smooth tubes.
+fn smooth_er(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let s = vec2f(f32(part.seed & 31u), f32((part.seed >> 5u) & 31u));
+  let w = walls(q * 2.7 + s + 0.5 * vec2f(cloud(q * 3.0 + s + C.time * 0.06), cloud(q * 3.0 + s + 20.0)));
+  let room = 1.0 - smoothstep(0.62, 0.98, r + 0.3 * (cloud(q * 2.5 + s) - 0.5));
+  let tube = 1.0 - smoothstep(0.10, 0.10 + 0.08 + p * 2.7, w.x);
+  let hollow = 1.0 - smoothstep(0.0, 0.10, w.x);
+  let c = vec3f(0.05, 0.62, 0.72) * tube * 0.55 + vec3f(0.3, 1.0, 1.0) * smoothstep(0.35, 0.95, tube) * (1.0 - hollow) * 0.45;
+  return Ink(c * room, tube * room * 0.8, vec3f(0.0));
+}
+// A stack of curved plates with swollen rims, where packages bud off.
+fn golgi(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let y = q.y + 0.55 * q.x * q.x - 0.08;
+  var c = vec3f(0.0); var a = 0.0;
+  for (var i = 0; i < 5; i++) {
+    let k = f32(i);
+    let at = (k - 2.0) * 0.215;
+    let wide = 0.88 - 0.09 * k + 0.05 * sin(k * 2.4 + f32(part.seed & 7u));
+    let x = abs(q.x + 0.05 * sin(k * 3.1 + f32(part.seed & 15u)));
+    let rim = smoothstep(wide - 0.3, wide, x);
+    let thick = 0.052 + 0.045 * rim;
+    let d = length(vec2f(max(x - wide + thick, 0.0), y - at)) - thick;
+    let body = edge(d, p);
+    let tone = mix(vec3f(1.0, 0.66, 0.10), vec3f(1.0, 0.30, 0.16), k / 4.0);
+    let inner = clamp(-d / thick, 0.0, 1.0);
+    c = mix(c, tone * (0.30 + 0.75 * (1.0 - inner) * (1.0 - inner) + 0.3 * rim), body);
+    a = max(a, body);
+  }
+  // Buds along the rims.
+  for (var i = 0; i < 6; i++) {
+    let h = pcg(part.seed + u32(i) * 7u);
+    let x = select(-1.0, 1.0, (i & 1) == 0) * (0.80 + 0.13 * rnd(h));
+    let v = q - vec2f(x, (rnd(h + 1u) - 0.5) * 0.85 - 0.45 * x * x);
+    let b = length(v) / 0.075;
+    if (b < 1.2) { let e = edge(b - 1.0, p / 0.075); c = mix(c, bead(v / 0.075, v / 0.075, vec3f(0.9, 0.5, 0.12), vec3f(1.0, 0.75, 0.3)), e); a = max(a, e); }
+  }
+  return Ink(c * (0.65 + 0.5 * part.lit), a * 0.95, around(length(q * vec2f(0.95, 1.3)) + 0.25, vec3f(0.5, 0.25, 0.04) * 0.22, 4.0));
+}
+// The spindle: threads from both ends that hold the chromosomes.
+fn spindle(p0: vec2f, part: Part) -> Ink {
+  let t = pinch(part.lit);
+  let side = select(-1.0, 1.0, p0.x > 0.0);
+  let x = abs(p0.x);
+  let pole = 0.62 + t * 0.6;
+  let apart = smoothstep(0.42, 0.7, part.lit);
+  let plate = apart * (0.36 + t * 0.55);
+  var c = vec3f(0.0);
+  // From the end to the plate, bowed like a barrel.
+  let u = clamp((pole - x) / max(pole - plate, 0.01), 0.0, 1.0);
+  if (x < pole && x > plate - 0.01) {
+    let wide = 0.40 * (1.0 - 0.35 * apart) * sin(u * 1.5708) + 0.003;
+    let k = p0.y / wide * 4.5;
+    let d = abs(fract(k) - 0.5) / 4.5 * wide;
+    c += vec3f(0.2, 0.95, 0.75) * line(d, 0.0045, px) * step(abs(k), 4.5) * (0.55 + 0.3 * sin(u * 26.0 - C.time * 3.0));
+  }
+  // Threads left between the parted halves.
+  if (x < plate && apart > 0.0) {
+    let k = p0.y / (0.24 * (1.0 - 0.8 * t)) * 3.5;
+    c += vec3f(0.12, 0.6, 0.5) * line(abs(fract(k) - 0.5) / 3.5 * 0.24, 0.003, px) * step(abs(k), 3.5) * apart * 0.5;
+  }
+  // Short rays around each end, and the pair of centrioles in it.
+  let v = p0 - vec2f(side * pole, 0.0);
+  let r = length(v);
+  let rays = smoothstep(0.75, 1.0, cos(atan2(v.y, v.x) * 14.0)) * exp(-r * 13.0);
+  c += vec3f(0.3, 1.0, 0.8) * rays * 0.7 + vec3f(0.7, 1.2, 1.1) * (1.0 - smoothstep(0.018, 0.03, r)) + vec3f(0.1, 0.6, 0.5) * exp(-r * 18.0) * 0.6;
+  return Ink(vec3f(0.0), 0.0, c);
+}
+fn chromosome(q: vec2f, p: f32, part: Part) -> Ink {
+  // Two joined copies form an X. Once pulled apart, each arm trails behind like a V.
+  let apart = abs(part.lit);
+  let x = abs(q.x);
+  let y = q.y * -sign(part.lit + 1e-4);
+  let joined = abs(abs(q.y) - 0.10 - 0.24 * x * x * 1.6);
+  let trailing = abs(y * -1.0 + 0.55 * x - 0.15);
+  let d = max(mix(joined, trailing, smoothstep(0.0, 0.4, apart)) - 0.145, x - 0.93);
+  let a = edge(d, p);
+  let bands = 0.78 + 0.22 * sin(q.x * 21.0) * seen(4.0, p);
+  let inner = clamp(-d / 0.145, 0.0, 1.0);
+  return Ink(vec3f(1.0, 0.36, 1.25) * (0.42 + 0.55 * inner) * bands, a, vec3f(0.55, 0.16, 0.8) * exp(-max(d, 0.0) * 5.0) * 0.20 * (1.0 - smoothstep(0.9, 1.45, length(q))));
+}
+// A bean with folded inner walls, where fuel is burnt.
+fn mitochondrion(q0: vec2f, r0: f32, p: f32, part: Part) -> Ink {
+  let bend = (f32(part.seed & 15u) / 15.0 - 0.5) * 0.5;
+  let q = vec2f(q0.x, q0.y + bend * (q0.x * q0.x - 0.4));
+  let half = 0.5;
+  let d = length(vec2f(max(abs(q.x) - (1.0 - half), 0.0), q.y)) - half;
+  let deep = clamp(-d / half, 0.0, 1.0);
+  let dome = sqrt(max(1.0 - (1.0 - deep) * (1.0 - deep), 0.0));
+  let work = part.lit * (0.86 + 0.14 * sin(C.time * 2.1 + f32(part.seed & 63u)));
+  // Folds reach in from both walls in turn.
+  let k = q.x * 4.6 + 0.35 * sin(q.y * 5.0 + f32(part.seed & 31u));
+  let from_side = select(-1.0, 1.0, (i32(floor(k)) & 1) == 0);
+  let long = smoothstep(-0.26, -0.18, from_side * q.y + 0.03);
+  let fold = line(abs(fract(k) - 0.5), 0.15, p * 4.6) * long * smoothstep(0.1, 0.2, deep);
+  var c = EMBER * (0.10 + 0.32 * dome * work);
+  c += vec3f(1.15, 0.52, 0.11) * fold * (0.35 + 0.6 * work) * mix(0.55, 1.0, seen(4.6, p));
+  c += vec3f(1.1, 0.42, 0.1) * (line(abs(d + 0.035), 0.03, p) + 0.6 * line(abs(d + 0.13), 0.02, p)) * 0.75;
+  let n = vec2f(q.x * 0.3, q.y / half);
+  c += vec3f(1.0, 0.75, 0.45) * shine_at(dot(n, lamp), dome, 24.0) * 0.35;
+  return Ink(c, edge(d, p) * 0.96, EMBER * exp(-max(d, 0.0) * 5.5) * (1.0 - smoothstep(1.0, 1.48, r0)) * 0.26 * work);
+}
+// Stacks of green plates that catch light.
+fn chloroplast(q: vec2f, r0: f32, p: f32, part: Part) -> Ink {
+  let e = q / vec2f(1.0, 0.64);
+  let r = length(e);
+  let z = sqrt(max(1.0 - r * r, 0.0));
+  let s = f32(part.seed & 31u);
+  let k = vec2f(q.x * 3.3 + 0.5 * floor(q.y * 3.0 + 0.5) + s * 0.1, q.y * 3.0 + 0.5);
+  let v = (fract(k) - 0.5) * vec2f(1.0, 1.1);
+  let stack = edge(max(abs(v.x) - 0.34, abs(v.y) - 0.38), p * 3.3) * smoothstep(0.93, 0.78, r + 0.1 * abs(v.x));
+  let plates = 0.62 + 0.38 * sin(v.y * 44.0) * seen(21.0, p);
+  let bridge = line(abs(v.y), 0.05, p * 3.0) * smoothstep(0.9, 0.7, r);
+  let work = part.lit;
+  var c = vec3f(0.012, 0.16, 0.035) * (0.6 + 0.6 * z);
+  c += vec3f(0.03, 0.42, 0.06) * bridge * 0.6;
+  c += vec3f(0.10, 0.95, 0.13) * stack * plates * (0.28 + 0.62 * work);
+  c += vec3f(0.12, 0.85, 0.22) * (line(abs(r - 0.965), 0.022, p) + 0.55 * line(abs(r - 0.88), 0.014, p)) * 0.7;
+  c += vec3f(0.6, 1.0, 0.6) * shine_at(dot(e, lamp), z, 26.0) * 0.28;
+  return Ink(c, edge(r - 1.0, p * 1.3) * 0.96, around(r, GREEN * 0.24 * (0.4 + work), 4.0) * (1.0 - smoothstep(1.2, 1.5, r0)));
+}
+// Clear water store.
+fn store(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let z = sqrt(max(1.0 - r * r, 0.0));
+  let shine = shine_at(dot(q, lamp), z, 60.0) + 0.35 * smoothstep(0.72, 0.9, r) * smoothstep(0.55, 1.0, -dot(q, lamp)) * smoothstep(1.0, 0.9, r);
+  let c = vec3f(0.012, 0.05, 0.075) + vec3f(0.10, 0.52, 0.66) * pow(1.0 - z, 2.4) + vec3f(0.55, 0.95, 1.0) * line(abs(r - 0.975), 0.014, p) * 0.5 + vec3f(0.7, 1.0, 1.05) * shine * 0.6;
+  return Ink(c, edge(r - 1.0, p) * 0.88, around(r, vec3f(0.03, 0.18, 0.22) * 0.3, 7.0));
+}
+// Swallowed food, breaking up.
+fn food(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let z = sqrt(max(1.0 - r * r, 0.0));
+  let s = vec2f(f32(part.seed & 31u), f32((part.seed >> 5u) & 31u));
+  let w = walls(q * 2.4 + s + 0.12 * sin(C.time * 0.5 + q.yx * 4.0));
+  let bits = smoothstep(0.12, 0.32, w.x) * step(1.0 - 0.95 * part.lit, w.y + 0.12) * (1.0 - smoothstep(0.7, 0.92, r));
+  let tone = mix(vec3f(0.55, 0.24, 0.05), vec3f(0.22, 0.42, 0.07), fract(w.y * 7.0));
+  let c = vec3f(0.07, 0.032, 0.012) + tone * bits * 0.75 + vec3f(0.9, 0.42, 0.12) * pow(1.0 - z, 2.2) * 0.62 + vec3f(1.0, 0.65, 0.3) * line(abs(r - 0.965), 0.02, p) * 0.5
+    + vec3f(1.0, 0.85, 0.6) * shine_at(dot(q, lamp), z, 40.0) * 0.35;
+  return Ink(c, edge(r - 1.0, p) * 0.94, around(r, vec3f(0.5, 0.2, 0.04) * 0.2, 5.0));
+}
+fn lysosome(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let grain = cloud(q * 4.5 + f32(part.seed & 63u) + C.time * 0.2 * part.lit);
+  let c = bead(q, q, ROSE * (0.35 + 0.5 * part.lit) * (0.55 + 0.9 * smoothstep(0.35, 0.75, grain)), vec3f(1.0, 0.22, 0.5));
+  return Ink(c, edge(r - 1.0, p) * 0.96, around(r, ROSE * 0.30 * (0.4 + part.lit), 3.4));
+}
+// Peroxisomes hold a crystal of enzyme.
+fn peroxisome(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let v = rot(f32(part.seed & 7u)) * q;
+  let gem = max(abs(v.x), abs(v.y) * 1.25) + 0.35 * min(abs(v.x), abs(v.y));
+  let lattice = 0.8 + 0.2 * sin(v.x * 34.0) * sin(v.y * 34.0) * seen(6.0, p);
+  var c = bead(q, q, vec3f(0.36, 0.52, 0.03) * 0.5, vec3f(0.75, 0.95, 0.12));
+  c = mix(c, vec3f(0.95, 1.1, 0.35) * (0.45 + 0.4 * part.lit) * lattice, edge(gem - 0.46, p));
+  return Ink(c, edge(r - 1.0, p) * 0.96, around(r, vec3f(0.4, 0.55, 0.04) * 0.25 * (0.4 + part.lit), 3.4));
+}
+// The water pump: a bubble fed by a star of canals.
+fn water_pump(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let size = 0.16 + 0.56 * part.lit;
+  let a = atan2(q.y, q.x);
+  let k = a * 7.0 / 6.2831853;
+  let side = abs(fract(k) - 0.5) * 6.2831853 / 7.0 * r;
+  // The canals swell as the bubble empties.
+  let w = 0.035 + 0.06 * (1.0 - part.lit) * smoothstep(0.95, 0.4, r);
+  let canal = line(side, w, p) * step(size * 0.9, r) * (1.0 - smoothstep(0.85, 1.05, r));
+  let b = r / size;
+  let z = sqrt(max(1.0 - b * b, 0.0));
+  let ball = edge(r - size, p);
+  let bubble = vec3f(0.01, 0.06, 0.13) + vec3f(0.12, 0.62, 1.1) * pow(1.0 - z, 2.0) + vec3f(0.8, 1.0, 1.1) * shine_at(dot(q / size, lamp), z, 40.0) * 0.6;
+  return Ink(mix(vec3f(0.10, 0.5, 0.95) * 0.75, bubble, ball), max(ball, canal) * 0.92, vec3f(0.02, 0.16, 0.32) * exp(-r * 2.6) * (1.0 - smoothstep(1.0, 1.5, r)) * 0.8);
+}
+fn starch(q0: vec2f, p: f32) -> Ink {
+  let q = q0 / vec2f(1.0, 0.74);
+  let r = length(q);
+  let rings = 0.86 + 0.14 * sin(length(q - vec2f(0.3, 0.0)) * 24.0) * seen(5.0, p);
+  return Ink(bead(q, q, vec3f(0.55, 0.62, 0.66) * rings, vec3f(0.55, 0.65, 0.75)), edge(r - 1.0, p * 1.2) * 0.96, around(r, vec3f(0.3, 0.36, 0.4) * 0.12, 5.0));
+}
+fn fat(q: vec2f, r: f32, p: f32) -> Ink {
+  return Ink(bead(q, q, vec3f(0.95, 0.60, 0.08) * 0.7, vec3f(1.1, 0.75, 0.2)), edge(r - 1.0, p) * 0.97, around(r, vec3f(0.6, 0.36, 0.04) * 0.24, 3.6));
+}
+fn vesicle(q: vec2f, r: f32, p: f32) -> Ink {
+  let c = vec3f(0.35, 0.22, 0.05) + vec3f(1.15, 0.8, 0.32) * line(abs(r - 0.84), 0.13, p) + vec3f(1.2, 0.95, 0.5) * (1.0 - smoothstep(0.15, 0.5, r));
+  return Ink(c * 0.85, edge(r - 1.0, p) * 0.95, around(r, vec3f(0.8, 0.45, 0.1) * 0.25, 3.2));
+}
+// Two short barrels at right angles.
+fn centrosome(q: vec2f, r: f32, p: f32) -> Ink {
+  let a = max(abs(q.x + 0.42) - 0.26, abs(q.y) - 0.6);
+  let b = max(abs(q.x - 0.38) - 0.5, abs(q.y - 0.1) - 0.24);
+  let d = min(a, b);
+  let ribs = 0.7 + 0.3 * select(sin(q.y * 26.0), sin(q.x * 26.0), a < b) * seen(4.0, p);
+  return Ink(vec3f(0.55, 1.15, 0.98) * ribs * 0.85, edge(d, p) * 0.95, vec3f(0.1, 0.5, 0.42) * exp(-r * 2.4) * (1.0 - smoothstep(1.0, 1.5, r)) * 0.8);
+}
+// A cup of red grains with a clear lens in front.
+fn eyespot(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let w = walls(q * 3.4 + 11.0);
+  let cup = 1.0 - smoothstep(0.88, 0.98, r);
+  var c = vec3f(1.1, 0.10, 0.02) * (0.25 + 0.85 * smoothstep(0.08, 0.4, w.x)) * 0.8;
+  let l = (q - vec2f(0.34, 0.0)) / 0.46;
+  let lr = length(l);
+  c = mix(c, bead(l, l, vec3f(1.0, 0.45, 0.15) * (0.3 + 0.7 * part.lit), vec3f(1.2, 0.8, 0.5)), edge(lr - 1.0, p / 0.46));
+  return Ink(c, cup * 0.97, around(r, vec3f(0.9, 0.08, 0.01) * 0.34, 3.0));
+}
+
+fn paint(part: Part, p0: vec2f) -> Ink {
+  let q = transpose(rot(part.angle)) * (p0 - part.at) / part.size;
+  let r = length(q);
+  let p = px / part.size;
+  // The light around a part ends here, and so does everything drawn below.
+  if (r > 1.5 && part.kind != K_SPINDLE) { return Ink(vec3f(0.0), 0.0, vec3f(0.0)); }
+  let keep = lamp;
+  lamp = transpose(rot(part.angle)) * lamp;
+  var ink = Ink(vec3f(0.0), 0.0, vec3f(0.0));
+  switch part.kind {
+    case K_ROUGH: { if (r < 1.0) { ink = rough_er(q, r, p, part); } }
+    case K_SMOOTH: { if (r < 1.0) { ink = smooth_er(q, r, p, part); } }
+    case K_SPINDLE: { ink = spindle(p0, part); }
+    case K_STORE: { ink = store(q, r, p, part); }
+    case K_FOOD: { ink = food(q, r, p, part); }
+    case K_GOLGI: { if (r < 1.5) { ink = golgi(q, r, p, part); } }
+    case K_NUCLEUS: { ink = nucleus(q, r, p, part); }
+    case K_LOOSE_DNA: { if (r < 1.0) { ink = loose_dna(q, r, p, part); } }
+    case K_CHLORO: { ink = chloroplast(q, r, p, part); }
+    case K_MITO: { ink = mitochondrion(q, r, p, part); }
+    case K_PEROX: { ink = peroxisome(q, r, p, part); }
+    case K_LYSO: { ink = lysosome(q, r, p, part); }
+    case K_PUMP: { ink = water_pump(q, r, p, part); }
+    case K_STARCH: { ink = starch(q, p); }
+    case K_FAT: { ink = fat(q, r, p); }
+    case K_CENTRO: { ink = centrosome(q, r, p); }
+    case K_CHROMO: { ink = chromosome(q, p, part); }
+    case K_VESICLE: { ink = vesicle(q, r, p); }
+    case K_EYE: { ink = eyespot(q, r, p, part); }
+    default: {}
+  }
+  lamp = keep;
+  return ink;
+}
+
+// Distance to the membrane: one soft drop that wobbles, dents, stretches and pinches into two.
+fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
+  let s = f32(cells[id].seed & 255u);
+  let ropes = f32(cells[id].org[ACTIN] + cells[id].org[MICROTUBULES] + cells[id].org[FILAMENTS]);
+  let loose = 0.035 * (1.2 - clamp(ropes / 60.0, 0.0, 1.0));
+  let wob = loose * (sin(a * 3.0 + C.time * 1.3 + s) + 0.7 * sin(a * 5.0 - C.time * 1.7 + s * 1.7));
+  let press = transpose(rot(cells[id].angle)) * cells[id].squash;
+  let flat_side = 0.12 * clamp(dot(normalize(p + 1e-5), -press), 0.0, 1.0);
+  let swim = 0.05 * cells[id].thrust * (p.y * p.y - 0.6 * p.x * p.x);
+  // A wall keeps the shape stiff and a little angular.
+  return drop_shape(p, t) - wob * (1.0 - 0.8 * stiff) + flat_side * (1.0 - 0.6 * stiff) + swim * (1.0 - stiff) + stiff * 0.018 * cos(a * 6.0 + s);
+}
+
+@fragment fn near_fs(in: Body) -> @location(0) vec4f {
+  let id = in.id.x;
+  let g = in.a.x; let t = in.a.z; let b = in.a.w;
+  let stiff = in.c.w;
+  px = 1.0 / in.c.x;
+  lamp = transpose(rot(cells[id].angle)) * normalize(vec2f(-0.45, -0.9));
+  let half = select(-1.0, 1.0, in.p.x > 0.0);
+  let u = in.p - vec2f(half * 0.95 * t, 0.0);
+  let turn = atan2(u.y, u.x);
+  let d = outline(in.p, id, t, stiff, atan2(in.p.y, in.p.x));
+  if (d > 0.45) { discard; }
+  let inside = edge(d, 1.5 * px);
+  let deep = max(-d, 0.0);
+  let base = in.base;
+  let warm = base * vec3f(1.12, 1.0, 0.9) + 0.06;
+  let seed = cells[id].seed;
+  let sf = f32(seed & 63u);
+  // Patterns around the edge fade out where the two halves pinch together.
+  let calm = select(1.0, smoothstep(0.02, 0.2, abs(in.p.x)), t > 0.0);
+
+  // Light around the cell, and hairs that beat in waves.
+  var rgb = base * exp(-max(d, 0.0) * 7.0) * (1.0 - smoothstep(0.2, 0.45, d)) * 0.085 * g * (1.0 - inside);
+  let hairs = f32(cells[id].org[CILIA]) / b;
+  if (hairs > 0.002 && d > -0.02 && d < 0.24) {
+    let sway = sin(C.time * (3.0 + 6.0 * cells[id].thrust) + turn * 5.0);
+    let k = (turn + d * (0.7 * sway + 2.0 * d * sway + 0.6)) * 96.0 / 6.2831853;
+    let w = abs(fract(k) - 0.5) * 6.2831853 / 96.0;
+    let long = (0.09 + 0.06 * clamp(hairs * 60.0, 0.0, 1.0)) * (0.85 + 0.3 * rnd(u32(i32(floor(k)) + 200)));
+    let hair = line(w, 0.0062 * (1.0 - 0.6 * clamp(d / long, 0.0, 1.0)), px) * (1.0 - smoothstep(long * 0.7, long, d)) * calm;
+    rgb += (base * 0.65 + 0.05) * hair * g * (1.0 - inside) * (0.5 + 0.5 * clamp(hairs * 60.0, 0.0, 1.0));
+  }
+  if (inside <= 0.0) { return tint(in, near_blend(in, vec4f(rgb, 0.0))); }
+
+  // Cell fluid: dark and clear, a little brighter where it is thin, with fine grain.
+  let dome = sqrt(max(1.0 - (1.0 - min(deep, 1.0)) * (1.0 - min(deep, 1.0)), 0.0));
+  let fog = cloud(in.p * 3.2 + sf + C.time * 0.03) * 0.6 + cloud(in.p * 8.0 - sf) * 0.4;
+  let grain = 0.9 + 0.2 * cloud(in.p * 42.0 + sf) * seen(42.0, px);
+  var o = base * (0.010 + 0.05 * fog * fog * 1.6) * grain * g * (0.75 + 0.4 * dot(in.p, lamp));
+  o += base * exp(-deep * 6.5) * 0.085 * g;
+  let c_light = in.c.y;
+
+  // Fibres. Tubes run from the centrosome to the skin, thin fibres form a net below it, and ropes hold the middle.
+  let tubes = clamp(f32(cells[id].org[MICROTUBULES]) / b * 40.0, 0.0, 1.0) * (1.0 - mitosis_of(cells[id].divide));
+  if (tubes > 0.0) {
+    let v = u / mix(1.0, 0.8, t) - (NUCLEUS_AT + way(0.35) * (in.a.y + 0.075));
+    let r = length(v);
+    let k = (atan2(v.y, v.x) + 0.22 * sin(r * 5.0 + sf)) * 19.0 / 6.2831853;
+    let gap = abs(fract(k) - 0.5 + 0.3 * (rnd(u32(i32(floor(k)) + 64) + seed) - 0.5)) * 6.2831853 / 19.0 * r;
+    let dash = 0.75 + 0.25 * sin(r * 190.0) * seen(30.0, px);
+    o += vec3f(0.12, 0.62, 0.5) * line(gap, 0.0042, px) * dash * smoothstep(0.03, 0.12, r) * smoothstep(0.05, 0.12, deep) * tubes * 0.42;
+  }
+  let net = clamp(f32(cells[id].org[ACTIN]) / b * 25.0, 0.0, 1.0);
+  if (net > 0.0 && deep < 0.24) {
+    let k1 = abs(fract(turn * 7.0 + deep * 17.0 + 0.3 * fog) - 0.5) / 18.4;
+    let k2 = abs(fract(turn * 7.0 - deep * 17.0 - 0.3 * fog) - 0.5) / 18.4;
+    o += (base * 0.5 + vec3f(0.22, 0.05, 0.10)) * max(line(k1, 0.0035, px), line(k2, 0.0035, px)) * smoothstep(0.24, 0.08, deep) * net * calm * 0.42 * g;
+  }
+  let ropes = clamp(f32(cells[id].org[FILAMENTS]) / b * 50.0, 0.0, 1.0);
+  if (ropes > 0.0) {
+    // Wavy strands that circle the nucleus and come and go.
+    let k = length(u) * 6.0 + 0.55 * sin(turn * 3.0 + sf) + 0.25 * sin(turn * 7.0 - sf) + 1.2 * fog;
+    let there = smoothstep(0.5, 0.62, cloud(vec2f(turn * 1.3 + sf, floor(k) * 7.0)));
+    o += vec3f(0.42, 0.40, 0.60) * line(abs(fract(k) - 0.5) / 6.0, 0.0045, px) * there * smoothstep(0.08, 0.2, deep) * calm * ropes * 0.4;
+  }
+  // Ribosomes, each of a large and a small half, and a few shredders for damaged proteins among them.
+  let grid = in.p * 23.0 + 64.0;
+  let gi = vec2u(vec2i(floor(grid)));
+  let h = pcg(gi.x * 131u + gi.y * 1717u + seed);
+  let gv = rot(6.28 * rnd(h + 5u)) * (fract(grid) - 0.5 - (vec2f(rnd(h), rnd(h + 1u)) - 0.5) * 0.55);
+  let gp = px * 23.0;
+  let fine = seen(5.0, px * 1.6);
+  if (rnd(h + 2u) < f32(cells[id].org[RIBOSOMES]) / b * 4.6) {
+    let pair = max(line(length(gv - vec2f(0.0, 0.05)), 0.115, gp), line(length(gv + vec2f(0.0, 0.085)), 0.08, gp));
+    o += vec3f(0.26, 0.42, 0.85) * pair * smoothstep(0.08, 0.13, deep) * 0.62 * fine;
+  } else if (rnd(h + 3u) < f32(cells[id].org[PROTEASOMES]) / b * 5.0) {
+    let barrel = edge(max(abs(gv.x) - 0.11, abs(gv.y) - 0.21), gp) * (0.7 + 0.3 * sin(gv.y * 52.0));
+    o += vec3f(0.85, 0.32, 0.75) * barrel * smoothstep(0.08, 0.13, deep) * 0.8 * fine;
+  }
+  // The first cells catch light, or the chemicals of vents, with folds of their own skin.
+  let sp = cells[id].species;
+  let catches = max(species[sp].skin_light, species[sp].skin_vent);
+  if (catches > 0.0 && deep > 0.07 && deep < 0.34) {
+    let k = (deep + 0.02 * sin(turn * 5.0 + sf) + 0.02 * fog) * 22.0;
+    let there = smoothstep(0.32, 0.5, cloud(vec2f(turn * 2.0 + sf, floor(k) * 5.0)));
+    let tone = select(vec3f(0.95, 0.42, 0.06) * 0.7, vec3f(0.08, 0.75, 0.22) * (0.3 + c_light), species[sp].skin_light > 0.0);
+    o += tone * line(abs(fract(k) - 0.5), 0.17, px * 22.0) * there * catches * smoothstep(0.34, 0.26, deep) * smoothstep(0.07, 0.1, deep) * calm * 0.9;
+  }
+
+  // The parts, from the bottom up. Each tile knows which ones can reach it.
+  let room = room_of(t);
+  let tile = vec2u(clamp(floor((in.p + room) / (2.0 * room) * f32(TILES)), vec2f(0.0), vec2f(f32(TILES) - 1.0)));
+  var some = tiles[in.id.y * TILES * TILES + tile.y * TILES + tile.x];
+  let shade = 0.5 + 0.5 * g;
+  var solid = 0.0;
+  for (var w = 0u; w < 3u; w++) {
+    var bits = some[w];
+    while (bits != 0u) {
+      let i = firstTrailingBit(bits);
+      bits &= bits - 1u;
+      let part = parts[in.id.y * PER_CELL + w * 32u + i];
+      let ink = paint(part, in.p);
+      let a = ink.a * part.fade;
+      o = o * (1.0 - a) + ink.c * a * shade + ink.glow * part.fade * shade * (1.0 - a);
+      solid = max(solid, a);
+    }
+  }
+
+  // The skin: two thin layers with gates in it, and light that gathers where it curves away.
+  let skin_at = select(0.022, 0.022 + 0.085 * stiff, stiff > 0.0);
+  let below = max(deep - skin_at, 0.0);
+  let bilayer = line(abs(deep - skin_at), 0.0065, px) + 0.8 * line(abs(deep - skin_at - 0.026), 0.0055, px);
+  let tails_of_fat = (0.6 + 0.4 * sin(turn * 420.0)) * seen(67.0, px) * step(skin_at, deep) * step(deep, skin_at + 0.026);
+  let lit_side = 0.8 + 0.45 * dot(normalize(in.p + 1e-5), lamp);
+  let skin = clamp(f32(cells[id].org[MEMBRANE]) / b * 9.0, 0.4, 1.2);
+  o += base * (exp(-below * 26.0) * 0.5 + 0.07 * exp(-below * 8.0)) * step(skin_at - 0.01, deep) * g * lit_side;
+  o += warm * (bilayer * 0.85 + tails_of_fat * 0.18) * g * skin * lit_side;
+  // Ion pumps: each push sends a spark through the skin.
+  let pumps = f32(cells[id].org[PUMPS]) / b;
+  if (pumps > 0.0 && abs(deep - skin_at - 0.013) < 0.09) {
+    let n = floor(16.0 + 500.0 * pumps);
+    let k = (turn / 6.2831853 + 0.5) * n;
+    let ph = pcg(u32(k) + seed);
+    let x = (fract(k) - 0.5) / n * 6.2831853;
+    let y = deep - skin_at - 0.013;
+    let gate = edge(max(abs(abs(x) - 0.011) - 0.007, abs(y) - 0.026), px);
+    let beat = fract(C.time * 0.9 + rnd(ph));
+    let spark = 1.0 - smoothstep(0.004, 0.011, length(vec2f(x, y - mix(0.07, -0.07, beat))));
+    o += (vec3f(0.22, 0.6, 1.2) * gate + vec3f(1.2, 0.85, 0.35) * spark * sin(beat * 3.14159) * g) * seen(8.0, px) * calm * 0.9;
+  }
+  // Wall: layers of stiff fibres outside the skin.
+  if (stiff > 0.0 && deep < skin_at) {
+    let y = deep / skin_at;
+    let weave = 0.66 + 0.15 * sin(turn * 60.0 + y * 7.0 + 3.0 * fog) * sin(turn * 47.0 - y * 9.0) * seen(28.0, px) + 0.25 * (cloud(vec2f(turn * 60.0 + 200.0, y * 3.0)) - 0.5) * seen(20.0, px);
+    let layers = 0.72 + 0.28 * sin(y * 25.0) * seen(4.0 / skin_at, px);
+    let c = (base * 0.55 + vec3f(0.10, 0.13, 0.07)) * weave * layers * (0.30 + 0.5 * pow(abs(y * 2.0 - 1.0), 3.0)) * g * lit_side;
+    o = mix(o, c, stiff * 0.95);
+  }
+  // Something touched it: light runs through the skin, as in glowing plankton.
+  let touch = clamp(cells[id].touched, 0.0, 1.0);
+  o += mix(base, vec3f(0.1, 0.65, 1.0), 0.5) * touch * exp(-deep * 7.0) * (0.5 + 0.5 * sin(C.time * 8.0 + turn * 3.0)) * 0.35 * g;
+  // A resting cell sits in a thick, layered shell.
+  let rest = in.c.z;
+  if (rest > 0.0) {
+    let y = (deep - 0.05) / 0.17;
+    let shell = smoothstep(0.0, 0.08, y) * (1.0 - smoothstep(0.92, 1.0, y));
+    let bumps = 0.75 + 0.35 * cloud(vec2f(turn * 9.0 + sf, y * 2.0));
+    o = mix(o, (base * 0.22 + vec3f(0.16, 0.12, 0.07)) * bumps * (0.6 + 0.5 * sin(y * 19.0) * sin(y * 19.0)), shell * rest * 0.9);
+    solid = max(solid, shell * rest);
+  }
+  let a = inside * max(solid * 0.97, 0.80);
+  return tint(in, near_blend(in, vec4f(rgb + o * inside, a)));
+}
+// Eases from the middle look into the near one, so nothing pops while zooming.
+fn near_blend(in: Body, c: vec4f) -> vec4f {
+  let k = smoothstep(NEAR_AT, NEAR_AT * 1.8, in.c.x);
+  if (k >= 1.0) { return c; }
+  return mix(mid_look(in, in.p), c, k);
+}

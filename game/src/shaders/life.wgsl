@@ -150,12 +150,20 @@ fn grid_count(@builtin(global_invocation_id) id: vec3u) {
   if (cells[id.x].alive == 0u) { return; }
   atomicAdd(&counts[grid_of(cells[id.x].pos)], 1u);
 }
+fn count_at(i: u32) -> u32 { return select(0u, atomicLoad(&counts[min(i, squares() - 1u)]), i < squares()); }
+fn eight_counts(i: u32) -> array<vec4u, 2> {
+  return array<vec4u, 2>(vec4u(count_at(i), count_at(i + 1u), count_at(i + 2u), count_at(i + 3u)), vec4u(count_at(i + 4u), count_at(i + 5u), count_at(i + 6u), count_at(i + 7u)));
+}
 @compute @workgroup_size(64)
 fn sum1(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= l1_len()) { return; }
   var t = 0u;
   let e = min((id.x + 1u) * 256u, squares());
-  for (var i = id.x * 256u; i < e; i++) { t += atomicLoad(&counts[i]); }
+  // Eight at a time: the card fetches them together instead of waiting for one after the other.
+  for (var i = id.x * 256u; i < e; i += 8u) {
+    let a = eight_counts(i);
+    t += dot(a[0], vec4u(1u)) + dot(a[1], vec4u(1u));
+  }
   starts[l1_base() + id.x] = t;
 }
 @compute @workgroup_size(64)
@@ -184,7 +192,10 @@ fn scan0(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= l1_len()) { return; }
   var t = starts[l1_base() + id.x];
   let e = min((id.x + 1u) * 256u, squares());
-  for (var i = id.x * 256u; i < e; i++) { starts[i] = t; t += atomicLoad(&counts[i]); }
+  for (var i = id.x * 256u; i < e; i += 8u) {
+    let a = eight_counts(i);
+    for (var k = 0u; k < 8u; k++) { if (i + k < e) { starts[i + k] = t; } t += a[k / 4u][k % 4u]; }
+  }
 }
 @compute @workgroup_size(256)
 fn scatter(@builtin(global_invocation_id) id: vec3u) {
@@ -223,6 +234,8 @@ fn dent(waves: ptr<function, array<vec2f, 4>>, u: vec2f, deep: f32) {
     (*waves)[i] -= turned * much / (1.0 + 0.1 * x + 0.01 * x * x);
   }
 }
+const LOOKS = 160u;                // the most neighbours that one cell looks at
+const SQUARE = 3.2;                // the side of a grid square, as in world.rs
 @compute @workgroup_size(256)
 fn contacts(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity || id.x >= starts[squares()]) { return; }
@@ -238,6 +251,13 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
   var eater = 0u;
   var strongest = 0.0;
   var dents: array<vec2f, 4>;
+  // In a dense crowd it is enough to look at some of the others, each standing for several.
+  var others = 0u;
+  for (var y = y0; y <= y1; y++) { others += starts[y * P.grid_w + min(c.x + 1u, P.grid_w - 1u) + 1u] - starts[y * P.grid_w + max(c.x, 1u) - 1u]; }
+  let skip = others / LOOKS + 1u;
+  let many = f32(skip);
+  var bodies = 0.0;                // how much room everyone around takes up
+  var from_them = vec2f(0.0);      // and which way it is less crowded
   for (var n = 0u; n < (y1 - y0 + 1u) * 2u; n++) {
     let row = (y0 + n / 2u) * P.grid_w;
     // The second turn of each row is for cells at the seam, whose neighbours are on the other side.
@@ -249,7 +269,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       else { continue; }
     }
     let e = starts[row + to_x + 1u];
-    for (var i = starts[row + from_x]; i < e; i++) {
+    for (var i = starts[row + from_x] + (id.x + P.tick) % skip; i < e; i += skip) {
       if (i == id.x) { continue; }
       let o = sorted[i];
       let ok = bitcast<u32>(o.z);
@@ -257,6 +277,8 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       var d = me.xy - o.xy;
       d.x -= P.world.x * round(d.x / P.world.x);
       let l2 = dot(d, d);
+      bodies += or * or * many;
+      from_them += d * or * or * many;
       let reach = r + or;
       if (l2 >= reach * reach) { continue; }
       let l = sqrt(max(l2, 1e-8));
@@ -266,7 +288,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       let their_kind = (ok >> 18u) & 63u;
       let they_eat = food_for(their_kind, my_kind) && or > r * 1.1 && theirs.x > mine.y;
       let i_eat = food_for(my_kind, their_kind) && r > or * 1.1 && mine.x > theirs.y;
-      touch += reach - l;
+      touch += (reach - l) * many;
       // Soft bodies flatten where they meet. The flat side lies where both outlines cross.
       dent(&dents, -d / l, 1.0 - clamp((l2 + r * r - or * or) / (2.0 * l * r), 0.55, 1.0));
       if (they_eat && l < or) {
@@ -277,11 +299,19 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       let away = select(d / l, vec2f(select(-1.0, 1.0, (key & 0x3ffffu) > (ok & 0x3ffffu)), 0.3), l2 < 1e-6);
       // They give way at first, and push back hard when squeezed together.
       let give = 0.12 * min(r, or);
-      f += away * (0.2 * min(reach - l, give) + 0.45 * max(reach - l - give, 0.0));
+      f += many * away * (0.2 * min(reach - l, give) + 0.45 * max(reach - l - give, 0.0));
     }
   }
   let to = (key & 0x3ffffu) * 2u;
-  push[to] = vec4f(clamp(f, vec2f(-0.6), vec2f(0.6)), touch, bitcast<f32>(eater));
+  // Bodies can't share one place. Where there are more than fit side by side, they are squeezed out
+  // to where there is more room, faster the tighter it is.
+  let tight = bodies * 3.1416 / (9.0 * SQUARE * SQUARE) - 0.75;
+  var out = vec2f(0.0);
+  if (tight > 0.0) {
+    out = from_them / bodies * min(tight, 2.0) * min(4.0 * P.dt, 1.0);
+    out *= min(1.0, 9.0 * P.dt / max(length(out), 1e-5));
+  }
+  push[to] = vec4f(clamp(f, vec2f(-0.6), vec2f(0.6)) + out, touch, bitcast<f32>(eater));
   push[to + 1u] = vec4f(bitcast<f32>(pack2x16snorm(dents[0])), bitcast<f32>(pack2x16snorm(dents[1])), bitcast<f32>(pack2x16snorm(dents[2])), bitcast<f32>(pack2x16snorm(dents[3])));
 }
 
@@ -937,10 +967,16 @@ fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
   if (far(g, mother) < SPLIT) { return mother; }
   var best = mother;
   var least = SPLIT;
-  for (var t = 0u; t < TABLE; t++) {
-    if (species[t].size > 0.0 && species[t].home == f32(mother)) {
-      let d = far(g, t);
-      if (d < least) { least = d; best = t; }
+  // Look at the parents of eight species at once, since the card waits for each look.
+  for (var t = 0u; t < TABLE; t += 8u) {
+    let near = vec4f(species[t].home, species[t + 1u].home, species[t + 2u].home, species[t + 3u].home) == vec4f(f32(mother));
+    let next = vec4f(species[t + 4u].home, species[t + 5u].home, species[t + 6u].home, species[t + 7u].home) == vec4f(f32(mother));
+    if (!any(near) && !any(next)) { continue; }
+    for (var k = t; k < t + 8u; k++) {
+      if (species[k].size > 0.0 && species[k].home == f32(mother)) {
+        let d = far(g, k);
+        if (d < least) { least = d; best = k; }
+      }
     }
   }
   if (best == mother) {

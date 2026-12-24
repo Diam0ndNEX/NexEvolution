@@ -161,6 +161,10 @@ fn count_at(i: u32) -> u32 { return select(0u, atomicLoad(&counts[min(i, squares
 fn eight_counts(i: u32) -> array<vec4u, 2> {
   return array<vec4u, 2>(vec4u(count_at(i), count_at(i + 1u), count_at(i + 2u), count_at(i + 3u)), vec4u(count_at(i + 4u), count_at(i + 5u), count_at(i + 6u), count_at(i + 7u)));
 }
+fn sum_at(i: u32) -> u32 { return select(0u, starts[l1_base() + min(i, l1_len() - 1u)], i < l1_len()); }
+fn eight_sums(i: u32) -> array<vec4u, 2> {
+  return array<vec4u, 2>(vec4u(sum_at(i), sum_at(i + 1u), sum_at(i + 2u), sum_at(i + 3u)), vec4u(sum_at(i + 4u), sum_at(i + 5u), sum_at(i + 6u), sum_at(i + 7u)));
+}
 @compute @workgroup_size(64)
 fn sum1(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= l1_len()) { return; }
@@ -178,7 +182,10 @@ fn sum2(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= l2_len()) { return; }
   var t = 0u;
   let e = min((id.x + 1u) * 256u, l1_len());
-  for (var i = id.x * 256u; i < e; i++) { t += starts[l1_base() + i]; }
+  for (var i = id.x * 256u; i < e; i += 8u) {
+    let a = eight_sums(i);
+    t += dot(a[0], vec4u(1u)) + dot(a[1], vec4u(1u));
+  }
   starts[l2_base() + id.x] = t;
 }
 @compute @workgroup_size(1)
@@ -192,7 +199,10 @@ fn scan1(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= l2_len()) { return; }
   var t = starts[l2_base() + id.x];
   let e = min((id.x + 1u) * 256u, l1_len());
-  for (var i = id.x * 256u; i < e; i++) { let v = starts[l1_base() + i]; starts[l1_base() + i] = t; t += v; }
+  for (var i = id.x * 256u; i < e; i += 8u) {
+    let a = eight_sums(i);
+    for (var k = 0u; k < 8u; k++) { if (i + k < e) { starts[l1_base() + i + k] = t; } t += a[k / 4u][k % 4u]; }
+  }
 }
 @compute @workgroup_size(64)
 fn scan0(@builtin(global_invocation_id) id: vec3u) {
@@ -219,7 +229,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   if (c.mouth < 0.0 || c.divide > 0.0 || c.rest > 0.0 || c.org[FOOD_VACUOLES] == 0 || f32(c.gut_c) > b * 0.3 || f32(c.sugar + c.lipid) > b * 1.1) { power = 0.0; }
   let defence = 1.5 * c.rest + (1.4 * min(f32(c.org[MEMBRANE]), 0.3 * b) + 3.2 * min(f32(c.org[WALL]), 0.3 * b) + 1.2 * f32(c.org[FILAMENTS])) / b + 0.12;
   let key = id.x | (species[TABLE + id.x].kind << 18u) | (u32(clamp(c.radius * 100.0, 0.0, 255.0)) << 24u);
-  sorted[at] = vec4f(c.pos, bitcast<f32>(key), bitcast<f32>(pack2x16float(vec2f(power, defence))));
+  sorted[at] = vec4f(c.pos, bitcast<f32>(key), bitcast<f32>(pack2x16unorm(vec2f(power, defence) / 8.0)));
 }
 
 // ---- 2. contacts, and who swallows whom ----
@@ -249,7 +259,8 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
   let me = sorted[id.x];
   let key = bitcast<u32>(me.z);
   let r = f32(key >> 24u) / 100.0;
-  let mine = unpack2x16float(bitcast<u32>(me.w));
+  // Power and defence, in eighths. Whole numbers, because some drivers get packed floats wrong.
+  let mine = 8.0 * unpack2x16unorm(bitcast<u32>(me.w));
   let c = grid_xy(me.xy);
   let y0 = max(c.y, 1u) - 1u;
   let y1 = min(c.y + 1u, P.grid_h - 1u);
@@ -289,7 +300,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       let reach = r + or;
       if (l2 >= reach * reach) { continue; }
       let l = sqrt(max(l2, 1e-8));
-      let theirs = unpack2x16float(bitcast<u32>(o.w));
+      let theirs = 8.0 * unpack2x16unorm(bitcast<u32>(o.w));
       // Cells read the proteins on each other's skin: grazers take plants, hunters take grazers.
       let my_kind = (key >> 18u) & 63u;
       let their_kind = (ok >> 18u) & 63u;

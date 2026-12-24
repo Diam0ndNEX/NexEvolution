@@ -1,0 +1,483 @@
+//! What the player can do to life: brushes for many cells, the genes of one cell, and the gene bank.
+use super::*;
+use crate::god::{Act, Cells, Who, MOST};
+use super::cell::{fine_percent, percent};
+use crate::lang::{cells, thousands};
+use crate::species::{distance, Genes, ORGANELLES, PARTS, SPLIT};
+use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, text, way, BONE, KINDS, LEFT, RIGHT, SOFT};
+use egui::{pos2, vec2, Mesh, Rect};
+use std::f32::consts::TAU;
+
+/// What a click in the water does while a brush is in the hand.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hand {
+    Heal,
+    Breed,
+    Remove,
+    Copy(Who),
+    /// Genes from the bank, with the name of their species.
+    Place(String, Genes),
+}
+pub struct Brush {
+    pub hand: Hand,
+    /// On the screen, in points.
+    pub radius: f32,
+    /// The button is held down, and when it last did something.
+    pub held: Option<Instant>,
+}
+impl Brush {
+    pub fn new(hand: Hand) -> Self {
+        let radius = if matches!(hand, Hand::Copy(_) | Hand::Place(..)) { 60.0 } else { 110.0 };
+        Self { hand, radius, held: None }
+    }
+    fn icon(&self) -> Icon {
+        match self.hand {
+            Hand::Heal => icons::CARE,
+            Hand::Breed => icons::BREED,
+            Hand::Remove => icons::REMOVE,
+            Hand::Copy(_) => icons::COPY,
+            Hand::Place(..) => icons::EDIT,
+        }
+    }
+}
+/// A ring that spreads where a brush was used.
+pub struct Ripple {
+    at: [f32; 2],
+    radius: f32,
+    since: Instant,
+}
+/// Room that each new cell gets, in world units.
+const ROOM: f32 = 9.0;
+/// How many cells are added within this radius.
+fn crowd(radius: f32) -> u32 {
+    ((radius * radius / ROOM) as u32).clamp(1, MOST.min(100))
+}
+
+/// Genes that the player keeps, for every world.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kept {
+    pub name: String,
+    pub genes: Genes,
+}
+const BANK: &str = "genes.txt";
+/// One line for each: the name, then all numbers of the genes.
+fn write_bank(home: &Path, all: &[Kept]) -> std::io::Result<()> {
+    let line = |k: &Kept| {
+        let g = &k.genes;
+        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]);
+        std::iter::once(k.name.clone()).chain(numbers.map(|v| v.to_string())).collect::<Vec<_>>().join("\t")
+    };
+    std::fs::create_dir_all(home)?;
+    // Written beside the old one first, so that nothing is lost if the power goes out.
+    let half = home.join("genes.half");
+    std::fs::write(&half, all.iter().map(line).collect::<Vec<_>>().join("\n"))?;
+    std::fs::rename(half, home.join(BANK))
+}
+fn read_bank(home: &Path) -> Vec<Kept> {
+    let read = |l: &str| {
+        let mut parts = l.split('\t');
+        let name = parts.next()?.to_string();
+        let v: Vec<f32> = parts.map_while(|p| p.trim().parse().ok()).collect();
+        let [size, hue, life, skin_light, skin_vent, taste] = *v.get(PARTS..)?.first_chunk()?;
+        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0 };
+        Some(Kept { name, genes: genes.tidy() })
+    };
+    std::fs::read_to_string(home.join(BANK)).unwrap_or_default().lines().filter_map(read).collect()
+}
+
+/// The colour of a body with this gene, as in draw.wgsl.
+fn hue(h: f32) -> Color32 {
+    let c = [0.0, 0.33, 0.67].map(|k: f32| {
+        let c = 0.5 + 0.5 * (TAU * (k + h)).cos();
+        ((c * c * 1.3 + 0.02).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8
+    });
+    Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// Gives one organelle this share of the body and takes it evenly from the others.
+fn share(genes: &mut Genes, n: usize, v: f32) {
+    let rest = 1.0 - genes.want[n];
+    let v = v.clamp(0.0, 0.7);
+    for (i, w) in genes.want.iter_mut().enumerate() {
+        *w = if i == n { v } else if rest > 0.0 { *w * (1.0 - v) / rest } else { (1.0 - v) / (PARTS - 1) as f32 };
+    }
+}
+
+impl App {
+    /// Sends a wish to the world. Some bring in new matter, so the count begins anew.
+    fn act(&mut self, act: Act) {
+        let (Some(g), Some(live)) = (&self.gfx, &mut self.live) else { return };
+        if matches!(act, Act::Copy { .. } | Act::Place { .. }) {
+            live.recount = 2;
+        }
+        live.world.act(&g.device, &g.queue, &g.life, act);
+    }
+
+    fn who(&self) -> Option<Who> {
+        let live = self.live.as_ref()?;
+        live.selected.and(live.looked_at.as_ref()).map(|l| Who::new(l.slot, &l.cell))
+    }
+
+    /// Does what the brush does at the mouse, if there is one.
+    pub(super) fn paint_life(&mut self) {
+        let (Some(g), Some(live), Some(b)) = (&self.gfx, &self.live, &mut self.menus.brush) else { return };
+        let size = live.world.size;
+        let screen = [g.config.width as f32, g.config.height as f32];
+        let at = [
+            (self.center[0] + (self.cursor.x as f32 - screen[0] / 2.0) / self.zoom).rem_euclid(size[0]),
+            self.center[1] + (self.cursor.y as f32 - screen[1] / 2.0) / self.zoom,
+        ];
+        let radius = b.radius * g.point() / self.zoom;
+        b.held = Some(Instant::now());
+        let around = Cells::Around { at, radius };
+        let act = match b.hand.clone() {
+            Hand::Heal => Act::Heal(around),
+            Hand::Breed => Act::Breed(around),
+            Hand::Remove => Act::Remove(around),
+            Hand::Copy(who) => Act::Copy { who, at, radius, count: crowd(radius) },
+            Hand::Place(name, genes) => {
+                let parent = live.world.tree.lines.iter().position(|l| l.name() == name);
+                Act::Place { genes, parent, at, radius, count: crowd(radius) }
+            }
+        };
+        if !(0.0..=size[1]).contains(&at[1]) {
+            return;
+        }
+        // One at a time, or they pile up to a solid disc while the button is held.
+        if self.menus.ripples.last().is_none_or(|r| r.since.elapsed().as_secs_f32() > 0.4) {
+            self.menus.ripples.push(Ripple { at, radius: b.radius, since: Instant::now() });
+        }
+        self.act(act);
+    }
+
+    /// Healing and removing go on while the button is held.
+    pub(super) fn keep_painting(&mut self) {
+        let again = self.menus.brush.as_ref().is_some_and(|b| matches!(b.hand, Hand::Heal | Hand::Remove) && b.held.is_some_and(|t| t.elapsed().as_secs_f32() > 0.12));
+        if again && self.page == Page::World && self.next.is_none() {
+            self.paint_life();
+        }
+    }
+
+    /// The ring around the mouse, and the ripples it leaves.
+    pub(super) fn brush(&mut self, k: &mut Kit) {
+        self.menus.ripples.retain(|r| r.since.elapsed().as_secs_f32() < 0.6);
+        let (Some(g), Some(live)) = (&self.gfx, &self.live) else { return };
+        let wide = live.world.size[0];
+        for r in &self.menus.ripples {
+            let t = r.since.elapsed().as_secs_f32() / 0.6;
+            let mut d = r.at[0] - self.center[0];
+            d -= wide * (d / wide).round();
+            let p = k.mid() + vec2(d, r.at[1] - self.center[1]) * self.zoom / g.point();
+            k.dot(p, r.radius, faint(BONE, 0.16 * (1.0 - t)));
+            k.ring(p, r.radius * (1.0 + 0.12 * t), 2.0, faint(BONE, 0.8 * (1.0 - t)));
+        }
+        let Some(b) = &self.menus.brush else { return };
+        let count = crowd(b.radius * g.point() / self.zoom);
+        let hint = match &b.hand {
+            Hand::Heal => tr("Click to heal the cells in the ring").to_string(),
+            Hand::Breed => tr("Click, and the cells in the ring divide").to_string(),
+            Hand::Remove => tr("Click to remove the cells in the ring").to_string(),
+            Hand::Copy(_) | Hand::Place(..) if count == 1 => tr("Click to add 1 cell").to_string(),
+            Hand::Copy(_) | Hand::Place(..) => fill("Click to add {} cells", &[&count]),
+        };
+        k.note(pos2(k.size.x / 2.0, k.size.y - 236.0), &format!("{hint}. {}", tr("Scroll changes the size, Esc puts it away.")), BONE);
+        let Some(m) = k.mouse().filter(|m| self.menus.wheel.is_none() && !k.solid.iter().any(|r| r.contains(*m))) else { return };
+        k.ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+        k.dot(m, b.radius, faint(BONE, 0.05));
+        // A slowly turning ring of dashes.
+        for n in 0..24 {
+            let a = (n as f32 + 0.15 * k.time) * TAU / 24.0;
+            k.arc(m, b.radius, a, a + TAU / 24.0 * 0.6, 2.5, BONE);
+        }
+        k.dot(m, 3.0, BONE);
+        k.icon(b.icon(), m + way(-TAU / 8.0) * (b.radius + 24.0), 28.0, BONE);
+    }
+
+    /// Everything that can be done with the cell in the middle.
+    pub(super) fn deeds(&mut self, k: &mut Kit) {
+        let y = k.size.y - 118.0;
+        let list: [(&str, Icon, &str, &str); 6] = [
+            ("follow", icons::FOLLOW, tr("Follow"), tr("Back in the world, the camera stays with this cell")),
+            ("heal", icons::CARE, tr("Heal"), tr("Full health and energy, without poison. Old cells become young again")),
+            ("breed", icons::BREED, tr("Divide"), tr("It divides right away, whether it is ready or not")),
+            ("copy", icons::COPY, tr("Copy"), tr("Put copies of it anywhere in the water, with all it has learned")),
+            ("keep", icons::SAVE, tr("Save genes"), tr("Keep its genes in the gene bank, for every world")),
+            ("remove", icons::REMOVE, tr("Remove"), tr("It dies, and its matter goes back into the water")),
+        ];
+        let gap = 118.0;
+        let mut x = k.size.x / 2.0 - gap * 2.5;
+        for (id, icon, name, about) in list {
+            let pressed = k.act(id, pos2(x, y), icon, name, false).on_hover_text(about).clicked();
+            x += gap;
+            let (true, Some(who)) = (pressed, self.who()) else { continue };
+            match id {
+                "heal" => {
+                    self.act(Act::Heal(Cells::One(who)));
+                    self.tell(tr("Healed"), BONE);
+                }
+                "breed" => self.act(Act::Breed(Cells::One(who))),
+                "remove" => self.act(Act::Remove(Cells::One(who))),
+                "copy" => {
+                    self.menus.brush = Some(Brush::new(Hand::Copy(who)));
+                    self.go(Page::World);
+                }
+                "keep" => self.keep_genes(),
+                _ => {
+                    self.follow = true;
+                    self.before = self.before.max(45.0);
+                    self.go(Page::World);
+                }
+            }
+        }
+    }
+
+    pub(super) fn keep_genes(&mut self) {
+        let Some(live) = &self.live else { return };
+        let Some(close) = &live.looked_at else { return };
+        let name = live.world.tree.lines.iter().find(|l| l.slot == close.cell.species).map_or("Vita", |l| l.name()).to_string();
+        let kept = Kept { name: name.clone(), genes: close.genes.tidy() };
+        let mut all = read_bank(&self.home);
+        if !all.contains(&kept) {
+            all.insert(0, kept);
+        }
+        match write_bank(&self.home, &all) {
+            Ok(()) => self.tell(fill("The genes of {} are in the gene bank", &[&name]), BONE),
+            Err(e) => self.tell(fill("Could not save the genes: {}", &[&e]), crate::ui::TROUBLE),
+        }
+    }
+
+    /// The genes of one cell, to be changed.
+    pub(super) fn genes(&mut self, k: &mut Kit, close: &Closeup) {
+        let c = &close.cell;
+        let own = close.genes.tidy();
+        // Changes belong to one cell, and are gone when another one is looked at.
+        let wish = self.menus.wish.take().filter(|w| w.0 == c.seed).map(|w| w.1);
+        let changed = wish.is_some();
+        let mut g = wish.unwrap_or(own);
+        let before = g;
+        let row = |k: &mut Kit, x: f32, y: f32, name: &str, value: String, v: f32, id: usize, rainbow: bool| -> Option<f32> {
+            const BAR: f32 = 112.0;
+            let bar = Rect::from_min_size(pos2(x + 158.0, y - 2.0), vec2(BAR, 4.0));
+            let hit = bar.expand2(vec2(9.0, 15.0));
+            k.solid.push(hit);
+            let a = k.ui.interact(hit, egui::Id::unique(("gene", id)), egui::Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+            let warm = a.hovered() || a.dragged();
+            let r = k.words(pos2(x + 146.0, y), RIGHT, name, text(19.0), if warm { BONE } else { faint(BONE, 0.85) });
+            debug_assert!(r.left() > 0.0);
+            if rainbow {
+                let mut m = Mesh::default();
+                for n in 0..=24u32 {
+                    let t = n as f32 / 24.0;
+                    for y in [bar.top() - 1.0, bar.bottom() + 1.0] {
+                        m.colored_vertex(pos2(bar.left() + BAR * t, y), hue(t));
+                    }
+                    if n > 0 {
+                        m.add_triangle(n * 2 - 2, n * 2 - 1, n * 2);
+                        m.add_triangle(n * 2 - 1, n * 2 + 1, n * 2);
+                    }
+                }
+                k.add(m);
+            } else {
+                k.ui.painter().rect_filled(bar, 2.0, faint(BONE, 0.22));
+                k.ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(BAR * v.clamp(0.0, 1.0), 4.0)), 2.0, BONE);
+            }
+            let p = pos2(bar.left() + BAR * v.clamp(0.0, 1.0), y);
+            k.dot(p, if warm { 9.0 } else { 7.0 }, if rainbow { hue(v) } else { BONE });
+            k.ring(p, if warm { 9.0 } else { 7.0 }, 1.5, if rainbow { BONE } else { INK });
+            k.words(pos2(bar.right() + 16.0, y), LEFT, value, bold(18.0), if warm { BONE } else { SOFT });
+            let m = k.mouse()?;
+            (a.is_pointer_button_down_on() || a.dragged()).then(|| ((m.x - bar.left()) / BAR).clamp(0.0, 1.0))
+        };
+        // Small shares get more room on the bar than large ones.
+        const LARGEST: f32 = 0.6;
+        let low = (k.size.y - LEAST.y) * 0.4;
+        let (left, right) = (48.0, k.size.x - 48.0 - 362.0);
+        for (n, name) in ORGANELLES.iter().enumerate() {
+            let (x, y) = if n < 14 { (left, 256.0 + 39.0 * n as f32) } else { (right, 128.0 + 38.0 * (n - 14) as f32) };
+            let v = g.want[n];
+            let value = if v < 0.0995 { fine_percent(v) } else { percent(v) };
+            if let Some(t) = row(k, x, y + low, tr(name), value, (v / LARGEST).sqrt(), n, false) {
+                share(&mut g, n, t * t * LARGEST);
+            }
+        }
+        k.words(pos2(right + 146.0, 82.0 + low), RIGHT, tr("Share of the body"), jost(24.0), BONE);
+        k.words(pos2(right + 146.0, 542.0 + low), RIGHT, tr("The whole cell"), jost(24.0), BONE);
+        let scale = |v: f32, a: f32, b: f32| (v / a).ln() / (b / a).ln();
+        let back = |t: f32, a: f32, b: f32| a * (b / a).powf(t);
+        let y = |n: usize| 588.0 + low + 38.0 * n as f32;
+        if let Some(t) = row(k, right, y(0), tr("Size"), thousands(g.size as u32), scale(g.size, 40.0, 1150.0), 100, false) {
+            g.size = back(t, 40.0, 1150.0);
+        }
+        if let Some(t) = row(k, right, y(1), tr("Lifespan"), clock(g.life as f64), scale(g.life, 30.0, 5000.0), 101, false) {
+            g.life = back(t, 30.0, 5000.0);
+        }
+        if let Some(t) = row(k, right, y(2), tr("Color"), String::new(), g.hue, 102, true) {
+            g.hue = t.min(0.999);
+        }
+        let prey = if g.taste > 0.5 { tr("Grazers") } else { tr("Plants") };
+        if let Some(t) = row(k, right, y(3), tr("Hunts"), prey.into(), g.taste, 103, false) {
+            g.taste = t;
+        }
+        if let Some(t) = row(k, right, y(4), tr("Light skin"), percent(g.skin_light * 2.0), g.skin_light * 2.0, 104, false) {
+            g.skin_light = t * 0.5;
+        }
+        if let Some(t) = row(k, right, y(5), tr("Vent skin"), percent(g.skin_vent), g.skin_vent, 105, false) {
+            g.skin_vent = t;
+        }
+        let changed = changed || g != before;
+        if changed {
+            self.menus.wish = Some((c.seed, g));
+            let new = g.tidy();
+            let founder = self.live.as_ref().and_then(|l| l.world.tree.lines.iter().find(|l| l.slot == c.species)).map(|l| l.genes);
+            let mut t = String::new();
+            if new.kind != own.kind {
+                t = fill("Its way of life becomes: {}. ", &[&tr(Kind::ALL[new.kind as usize % 4].name())]);
+            }
+            if founder.is_some_and(|f| distance(&f, &new) >= SPLIT) {
+                t += tr("It starts a new species. ");
+            }
+            t += tr("The cell rebuilds itself bit by bit, as its old parts wear out.");
+            k.note(pos2(k.size.x / 2.0, k.size.y - 186.0), &t, BONE);
+            let mid = pos2(k.size.x / 2.0, k.size.y - 114.0);
+            let give = k.bar("give genes", Rect::from_center_size(mid - vec2(66.0, 0.0), vec2(250.0, 60.0)), tr("Give it these genes")).clicked();
+            if k.quiet("old genes", mid + vec2(84.0, 0.0), LEFT, tr("Undo"), 21.0, SOFT).clicked() {
+                self.menus.wish = None;
+            }
+            if let (true, Some(who)) = (give, self.who()) {
+                self.act(Act::Edit(who, new));
+                self.menus.wish = None;
+                self.tell(tr("It has its new genes"), BONE);
+            }
+        } else {
+            k.note(pos2(k.size.x / 2.0, k.size.y - 186.0), tr("Drag a line to change a gene"), SOFT);
+            self.deeds(k);
+        }
+    }
+
+    /// Genes to bring into this world: the ones that were kept, and every species that ever lived here.
+    pub(super) fn bank(&mut self, k: &mut Kit) {
+        let whole = k.whole();
+        k.solid.push(whole);
+        k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.93));
+        let Some(live) = &self.live else { return };
+        let kept = read_bank_once(&mut self.menus.kept, &self.home);
+        // The dead come first, since they are the ones to bring back.
+        let mut lines: Vec<(Kept, u32, f64)> = live.world.tree.lines.iter().filter(|l| l.notable()).map(|l| (Kept { name: l.name().to_string(), genes: l.genes }, if l.alive() { l.now } else { 0 }, l.ended)).collect();
+        lines.sort_by(|a, b| (a.2 < 0.0).cmp(&(b.2 < 0.0)).then(b.2.total_cmp(&a.2)).then(b.1.cmp(&a.1)));
+        let mut chosen = None;
+        let mut gone = None;
+        let area = |x: f32, k: &Kit| Rect::from_min_max(pos2(x, 226.0), pos2(x + k.size.x / 2.0 - 120.0, k.size.y - 40.0));
+        const ROW: f32 = 58.0;
+        k.words(pos2(102.0, 112.0), LEFT, tr("Choose genes, then click in the water to put new cells there."), text(20.0), SOFT);
+        let second = k.size.x / 2.0 + 40.0;
+        k.words(pos2(102.0, 186.0), LEFT, tr("Saved genes"), jost(28.0), BONE);
+        k.words(pos2(second + 22.0, 186.0), LEFT, tr("Species of this world"), jost(28.0), BONE);
+        if kept.is_empty() {
+            k.lines(pos2(102.0, 236.0), 560.0, tr("Nothing here yet. Click a cell and save its genes."), text(20.0), SOFT, egui::Align::Min);
+        }
+        let all: [(f32, Vec<(Kept, Option<String>)>); 2] = [
+            (80.0, kept.iter().map(|k| (k.clone(), None)).collect()),
+            (second, lines.into_iter().map(|(k, now, ended)| {
+                let about = if ended >= 0.0 { Some(fill("died out at {}", &[&clock(ended)])) } else { (now > 0).then(|| cells(now)) };
+                (k, about)
+            }).collect()),
+        ];
+        for (side, (x, list)) in all.into_iter().enumerate() {
+            let area = area(x, k);
+            k.ui.scope_builder(egui::UiBuilder::new().max_rect(area).id_salt(("bank", side)), |ui| {
+                egui::ScrollArea::vertical().id_salt(("list", side)).auto_shrink([false, false]).show(ui, |ui| {
+                    for (n, (g, about)) in list.iter().enumerate() {
+                        let (r, a) = ui.allocate_exact_size(vec2(area.width() - 20.0, ROW), egui::Sense::click());
+                        if !ui.is_rect_visible(r) {
+                            continue;
+                        }
+                        let a = a.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let cross = pos2(r.right() - 30.0, r.center().y);
+                        let on_cross = side == 0 && ui.ctx().pointer_hover_pos().is_some_and(|m| m.distance(cross) < 22.0);
+                        let paint = ui.painter();
+                        if a.hovered() {
+                            paint.rect_filled(r, ROW / 2.0, faint(BONE, 0.12));
+                        }
+                        // A small cell in the colour and size of its body.
+                        let at = pos2(r.left() + 42.0, r.center().y);
+                        let size = 8.0 + 12.0 * (g.genes.size / 1150.0).sqrt();
+                        paint.circle_filled(at, size, faint(hue(g.genes.hue), 0.25));
+                        paint.circle_stroke(at, size, egui::Stroke::new(3.0, hue(g.genes.hue)));
+                        let kind = g.genes.kind as usize % 4;
+                        paint.circle_filled(at, 4.0, KINDS[kind]);
+                        paint.text(pos2(r.left() + 80.0, r.center().y - 10.0), LEFT, &g.name, italic(23.0), BONE);
+                        let mut t = tr(Kind::ALL[kind].name()).to_string();
+                        if let Some(more) = about {
+                            t = format!("{t}, {more}");
+                        }
+                        paint.text(pos2(r.left() + 80.0, r.center().y + 14.0), LEFT, t, text(17.0), SOFT);
+                        if side == 0 && a.hovered() {
+                            for d in [vec2(6.0, 6.0), vec2(6.0, -6.0)] {
+                                paint.line_segment([cross - d, cross + d], egui::Stroke::new(2.0, if on_cross { BONE } else { SOFT }));
+                            }
+                        }
+                        if a.clicked() {
+                            if on_cross {
+                                gone = Some(n);
+                            } else {
+                                chosen = Some(g.clone());
+                            }
+                        }
+                    }
+                });
+            });
+        }
+        if let Some(n) = gone {
+            let mut all = self.menus.kept.take().unwrap_or_default();
+            all.remove(n);
+            if let Err(e) = write_bank(&self.home, &all) {
+                self.tell(fill("Could not save the genes: {}", &[&e]), crate::ui::TROUBLE);
+            }
+        }
+        if let Some(g) = chosen {
+            self.menus.brush = Some(Brush::new(Hand::Place(g.name, g.genes)));
+            self.go(Page::World);
+        }
+        if k.back(tr("Gene bank")) {
+            self.go(Page::World);
+        }
+    }
+}
+
+fn read_bank_once<'a>(kept: &'a mut Option<Vec<Kept>>, home: &Path) -> &'a [Kept] {
+    kept.get_or_insert_with(|| read_bank(home))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn genes_survive_the_bank() {
+        let home = std::env::temp_dir().join(format!("nexevolution-bank-{}", std::process::id()));
+        let mut genes = <Genes as bytemuck::Zeroable>::zeroed();
+        genes.want = [1.0 / PARTS as f32; PARTS];
+        (genes.size, genes.hue, genes.life, genes.taste) = (300.0, 0.4, 900.0, 0.8);
+        let all = vec![Kept { name: "Vela mira".into(), genes: genes.tidy() }, Kept { name: "Vela alta".into(), genes: Genes { hue: 0.1, ..genes }.tidy() }];
+        write_bank(&home, &all).unwrap();
+        let back = read_bank(&home);
+        assert_eq!(back.len(), 2);
+        for (a, b) in all.iter().zip(&back) {
+            assert_eq!((&a.name, a.genes.kind), (&b.name, b.genes.kind));
+            assert!(distance(&a.genes.tidy(), &b.genes) < 1e-4);
+        }
+        std::fs::write(home.join(BANK), "broken\t1\t2\n").unwrap();
+        assert!(read_bank(&home).is_empty());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn shares_always_make_one_body() {
+        let mut g = <Genes as bytemuck::Zeroable>::zeroed();
+        g.want[3] = 1.0;
+        for (n, v) in [(3, 0.2), (8, 0.5), (8, 0.0), (0, 0.6)] {
+            share(&mut g, n, v);
+            assert!((g.want.iter().sum::<f32>() - 1.0).abs() < 1e-4 && (g.want[n] - v).abs() < 1e-6);
+        }
+    }
+}

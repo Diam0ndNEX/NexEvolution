@@ -1,15 +1,25 @@
-//! The window, the camera and the menus.
-use crate::lang::{fill, german, set_german, tenths, thousands, tr};
-use crate::map::{MapPlan, Wish, ABOUT, AREAS};
+//! The window, the camera and the running of the world. The screens are in the files of this folder.
+pub mod cell;
+mod menu;
+mod past;
+mod powers;
+mod stage;
+mod tour;
+mod watch;
+
+use crate::drops::{Drops, Sea, Shot, Strip};
+use crate::lang::{fill, set_german, tr};
+use crate::map::MapPlan;
 use crate::save::{self, Count, Moment, Saved, Story};
+use crate::species::{Kind, Start};
 use crate::tree::{self, Tree};
-use crate::species::{Genes, Kind, Start, ESSENTIAL, JOBS, ORGANELLES};
-use crate::view::{Camera, Screen, View, ViewPipelines};
-use crate::world::{best_adapter, open_device, Cell, LifePipelines, Recipe, Stats, World, BATCH, MUTATION, STEPS_PER_SECOND};
+use crate::ui::{Kit, INK, LEAST, SOFT};
+use crate::view::{Camera, Part, Screen, View, ViewPipelines};
+use crate::world::{best_adapter, open_device, Closeup, LifePipelines, Recipe, Stats, World, BATCH, STEPS_PER_SECOND};
 use crate::Options;
-use egui::{Color32, RichText};
+use egui::Color32;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -31,14 +41,49 @@ use winit::{
 const SPEEDS: [(u32, f32); 5] = [(1, 1.0), (4, 1.0), (16, 4.0), (50, 8.0), (100, 8.0)];
 /// As fast as the card can go, with only a few pictures a second.
 const TURBO: u32 = u32::MAX;
-const TEAL: Color32 = Color32::from_rgb(110, 225, 205);
-const SOFT: Color32 = Color32::from_rgb(165, 185, 195);
-const WARN: Color32 = Color32::from_rgb(255, 190, 90);
 const HISTORY: usize = 600;
 /// Seconds between two saves of a world.
 const SAVE_EVERY: f64 = 120.0;
 /// Without a touch for this many seconds, the player counts as away.
 const AWAY: f64 = 300.0;
+
+/// The screens of the game.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Page {
+    Menu,
+    New,
+    Worlds,
+    Settings,
+    /// A cell divides, and a new world begins.
+    Split,
+    World,
+    Cell,
+    Past,
+    Tree,
+    Bank,
+}
+/// What is behind the words of a screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scene {
+    Stage,
+    Water,
+    World,
+}
+impl Page {
+    fn scene(self) -> Scene {
+        match self {
+            Page::Menu | Page::Settings | Page::Split => Scene::Stage,
+            Page::New | Page::Worlds => Scene::Water,
+            _ => Scene::World,
+        }
+    }
+    /// Whether the player is in the menus and not in a world.
+    fn menu(self) -> bool {
+        self.scene() != Scene::World
+    }
+}
+/// Seconds a screen takes to fade out, and to fade in.
+const FADE: [f32; 2] = [0.14, 0.3];
 
 struct Gfx {
     window: Arc<Window>,
@@ -52,21 +97,30 @@ struct Gfx {
     egui: egui::Context,
     egui_state: egui_winit::State,
     egui_render: egui_wgpu::Renderer,
+    drops: Arc<Drops>,
+    /// A sea without a picture.
+    plain: Arc<Sea>,
     card: String,
 }
 
 struct Live {
     world: World,
     view: View,
+    /// The whole world as a small picture, for the drop in the corner.
+    strip: Strip,
+    strip_drawn: Option<Instant>,
     first: Option<Stats>,
+    /// The player brought in new matter: after this many counts, the next one is the new `first`.
+    recount: u32,
     now: Option<Stats>,
     history: Vec<Count>,
     history_every: u32,
     history_next: u32,
     selected: Option<(u32, u32)>,
-    looked_at: Option<(Cell, Genes, Vec<f32>)>,
-    ended: Option<&'static str>,
-    /// Where this world is saved. A world seen behind the menu has no place yet.
+    looked_at: Option<Closeup>,
+    /// Where the parts of that cell were in the last picture.
+    parts: Vec<Part>,
+    /// Where this world is saved. A speed test has no place.
     folder: Option<PathBuf>,
     saved: Instant,
     saved_age: f64,
@@ -109,13 +163,28 @@ struct App {
     options: Options,
     gfx: Option<Gfx>,
     live: Option<Live>,
-    menu: bool,
+    page: Page,
+    /// The screen that comes after the fade.
+    next: Option<Page>,
+    /// When this screen appeared, or began to fade.
+    since: Instant,
+    /// The background changes too, so the picture fades through dark.
+    cover: bool,
+    /// When the game started, for movement in the menus.
+    clock: Instant,
+    /// Where the walk through all screens is, for `--tour`.
+    tour: Option<tour::Tour>,
+    /// Places in points where the mouse belongs to the menus.
+    solid: Vec<egui::Rect>,
+    menus: Menus,
     center: [f32; 2],
     zoom: f32,
     goal: f32,
     follow: bool,
-    /// Which page of the inspector is open.
-    page: usize,
+    /// While the camera is held to a cell: how far its middle is from the cell.
+    hold: Option<[f32; 2]>,
+    /// The zoom before a cell was looked at.
+    before: f32,
     speed: u32,
     paused: bool,
     last: Instant,
@@ -147,16 +216,61 @@ struct App {
     /// Writes a world to disk beside the game.
     writer: Option<JoinHandle<std::io::Result<()>>>,
     worlds: Vec<Saved>,
-    /// The world whose delete button was pressed once.
-    doomed: Option<PathBuf>,
-    moments: Option<Vec<Moment>>,
-    family: bool,
+    moments: Vec<Moment>,
     mutation: f32,
     mark: Option<Mark>,
     recap: Option<Recap>,
     trouble: Option<String>,
     /// Seconds each frame took, for `--bench`.
     frames: Vec<f64>,
+}
+
+/// What the screens remember.
+#[derive(Default)]
+struct Menus {
+    stage: Option<stage::Stage>,
+    draft: Option<menu::Draft>,
+    /// Seas that were made before this one.
+    seeds: Vec<u32>,
+    /// The list of organelles to pick from is open.
+    picking: bool,
+    /// Pictures of saved moments.
+    seas: HashMap<PathBuf, Arc<Sea>>,
+    /// Which of the saved worlds is in the middle.
+    world: usize,
+    slide: f32,
+    /// A new name being typed.
+    naming: Option<String>,
+    /// The world whose delete button was pressed once.
+    doomed: Option<PathBuf>,
+    /// The chosen saved moment, or none for the present.
+    moment: Option<usize>,
+    /// Which menu item the mouse was on last.
+    item: usize,
+    /// Life, organelles or chemistry.
+    tab: usize,
+    organelle: usize,
+    labels: cell::Labels,
+    /// The middle of the open tool wheel.
+    wheel: Option<egui::Pos2>,
+    /// What the mouse does to cells, instead of choosing one.
+    brush: Option<powers::Brush>,
+    ripples: Vec<powers::Ripple>,
+    /// The seed of a cell and the genes that the player wants for it.
+    wish: Option<(u32, crate::species::Genes)>,
+    /// The gene bank, once it was read.
+    kept: Option<Vec<powers::Kept>>,
+    /// Everything but the world is hidden.
+    bare: bool,
+    news: Vec<watch::News>,
+    /// How many events of the world were already told.
+    told: usize,
+    note: Option<(Instant, String, Color32)>,
+    alerts: watch::Alerts,
+    /// Take a picture of the world with the next frame.
+    photo: bool,
+    /// Open the page of the next cell that answers a click.
+    enter: bool,
 }
 
 impl Gfx {
@@ -186,13 +300,16 @@ impl Gfx {
         config.present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) { wgpu::PresentMode::Mailbox } else { wgpu::PresentMode::Fifo };
         surface.configure(&device, &config);
         let egui = egui::Context::default();
-        let mut look = egui::Visuals::dark();
-        look.override_text_color = Some(Color32::from_rgb(215, 226, 232));
-        egui.set_visuals(look);
+        crate::ui::set_up(&egui);
         let egui_state = egui_winit::State::new(egui.clone(), egui::ViewportId::ROOT, event_loop, Some(window.scale_factor() as f32), None, None);
         let view = ViewPipelines::new(&device, config.format);
+        let drops = Arc::new(Drops::new(&device, config.format));
+        let mut egui_render = egui_wgpu::Renderer::new(&device, config.format, Default::default());
+        egui_render.callback_resources.insert(drops.clone());
         Ok(Self {
-            egui_render: egui_wgpu::Renderer::new(&device, config.format, Default::default()),
+            plain: Arc::new(Sea::plain(&device, &queue, &drops)),
+            drops,
+            egui_render,
             life: LifePipelines::new(&device),
             screen: Screen::new(&device, &view, config.width, config.height),
             card: adapter.get_info().name,
@@ -205,6 +322,10 @@ impl Gfx {
             egui,
             egui_state,
         })
+    }
+    /// How many pixels a point of the menus takes, so that they fill screens of every size.
+    fn point(&self) -> f32 {
+        (self.config.width as f32 / LEAST.x).min(self.config.height as f32 / LEAST.y).max(0.25)
     }
     fn resize(&mut self, w: u32, h: u32) {
         self.config.width = w;
@@ -245,57 +366,6 @@ fn tell(tree: &Tree, e: &tree::Event) -> String {
         _ => fill("At {}: the last living cell died", &[&at]),
     }
 }
-/// The colour that cells with this gene have in the water.
-fn hue_color(h: f32) -> Color32 {
-    let c = |shift: f32| {
-        let v = 0.5 + 0.5 * (std::f32::consts::TAU * (shift + h)).cos();
-        (70.0 + 185.0 * (v * v * 1.3).min(1.0)) as u8
-    };
-    Color32::from_rgb(c(0.0), c(0.33), c(0.67))
-}
-/// Draws one line for each kind of cell.
-fn chart(ui: &mut egui::Ui, size: [f32; 2], history: &[Count]) {
-    let (r, _) = ui.allocate_exact_size(size.into(), egui::Sense::hover());
-    let (Some(first), Some(last)) = (history.first(), history.last()) else { return };
-    let top = history.iter().flat_map(|h| &h[1..]).copied().max().unwrap_or(1).max(1) as f32;
-    let span = (last[0] - first[0]).max(1) as f32;
-    for (k, kind) in Kind::ALL.into_iter().enumerate() {
-        let pts: Vec<egui::Pos2> =
-            history.iter().map(|h| [r.left() + r.width() * (h[0] - first[0]) as f32 / span, r.bottom() - 2.0 - (r.height() - 4.0) * h[k + 1] as f32 / top].into()).collect();
-        ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.8, kind_color(kind))));
-    }
-}
-fn kind_color(k: Kind) -> Color32 {
-    match k {
-        Kind::Plant => Color32::from_rgb(90, 220, 110),
-        Kind::Grazer => Color32::from_rgb(255, 150, 95),
-        Kind::Hunter => Color32::from_rgb(230, 115, 255),
-        Kind::Simple => Color32::from_rgb(110, 170, 255),
-    }
-}
-fn panel() -> egui::Frame {
-    egui::Frame::new().fill(Color32::from_rgba_unmultiplied(6, 14, 24, 215)).corner_radius(14).inner_margin(14)
-}
-fn main_button(t: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(t).size(17.0).color(Color32::from_rgb(5, 30, 32))).fill(TEAL).corner_radius(9).min_size([170.0, 42.0].into())
-}
-fn small_button(t: &str, on: bool) -> egui::Button<'_> {
-    let (fill, text) = if on { (TEAL, Color32::from_rgb(5, 30, 32)) } else { (Color32::from_rgb(28, 42, 54), Color32::WHITE) };
-    egui::Button::new(RichText::new(t).size(15.0).color(text)).fill(fill).corner_radius(8).min_size([40.0, 32.0].into())
-}
-fn bar(ui: &mut egui::Ui, label: &'static str, value: f32, text: String, color: Color32) {
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size([102.0, 16.0].into(), egui::Sense::hover());
-        ui.painter().text(r.left_center(), egui::Align2::LEFT_CENTER, tr(label), egui::FontId::proportional(13.0), SOFT);
-        let (r, _) = ui.allocate_exact_size([112.0, 9.0].into(), egui::Sense::hover());
-        ui.painter().rect_filled(r, 4.0, Color32::from_rgb(28, 42, 54));
-        let mut f = r;
-        f.set_width(r.width() * value.clamp(0.0, 1.0));
-        ui.painter().rect_filled(f, 4.0, color);
-        ui.label(RichText::new(text).size(13.0));
-    });
-}
-
 /// The message to show if a save went wrong.
 fn saved(result: std::thread::Result<std::io::Result<()>>) -> Option<String> {
     let e = match result {
@@ -307,14 +377,90 @@ fn saved(result: std::thread::Result<std::io::Result<()>>) -> Option<String> {
 }
 
 impl App {
-    fn begin(&mut self) {
+    fn recipe(&self) -> Recipe {
+        Recipe { scale: self.cells, one_cell: self.one_cell, start: self.plan, map: self.map, seed: self.seed, balance: self.options.balance, mutation: self.mutation }
+    }
+
+    /// Leaves the world that is running and frees its place on the card.
+    fn leave(&mut self) {
         self.save();
         let g = self.gfx.as_ref().unwrap();
         self.live = None;
         let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
-        let recipe = Recipe { scale: self.cells, one_cell: self.one_cell, start: self.plan, map: self.map, seed: self.seed, balance: self.options.balance, mutation: self.mutation };
-        let world = World::new(&g.device, &g.queue, &g.life, recipe);
-        self.enter(world, None);
+    }
+
+    /// Fades over to another screen.
+    fn go(&mut self, page: Page) {
+        if self.next.unwrap_or(self.page) == page {
+            return;
+        }
+        self.cover = page.scene() != self.page.scene();
+        if self.next.is_none() {
+            self.since = Instant::now();
+        }
+        self.next = Some(page);
+        self.menus.wheel = None;
+    }
+    /// How visible the words of the screen are.
+    fn fade(&mut self) -> f32 {
+        let t = self.since.elapsed().as_secs_f32();
+        if let Some(page) = self.next {
+            if t < FADE[0] {
+                return 1.0 - t / FADE[0];
+            }
+            self.show(page);
+            return 0.0;
+        }
+        (t / FADE[1]).min(1.0)
+    }
+    /// Shows a screen at once.
+    fn show(&mut self, page: Page) {
+        let from = self.page;
+        (self.page, self.next, self.since) = (page, None, Instant::now());
+        if from == Page::New && page != Page::Split {
+            self.menus.draft = None;
+        }
+        self.menus.picking = false;
+        self.menus.doomed = None;
+        self.menus.naming = None;
+        self.menus.bare = false;
+        self.menus.wish = None;
+        if page != Page::World {
+            self.menus.brush = None;
+        }
+        if from == Page::Cell {
+            self.goal = self.before;
+        }
+        match page {
+            Page::Menu | Page::Worlds => self.worlds = save::worlds(&self.home),
+            Page::New => self.draft(None),
+            Page::Past => {
+                self.moments = self.live.as_ref().and_then(|l| l.folder.as_ref()).map(|f| save::moments(f)).unwrap_or_default();
+                self.moments.sort_by(|a, b| a.age.total_cmp(&b.age));
+                self.menus.moment = None;
+            }
+            Page::Bank => self.menus.kept = None,
+            Page::Cell => {
+                self.before = self.goal;
+                self.menus.labels = Default::default();
+                self.menus.organelle = 8;
+            }
+            _ => {}
+        }
+        if page.menu() {
+            self.mark = None;
+            self.recap = None;
+        }
+        if page != Page::Past && page != Page::Worlds {
+            self.menus.seas.clear();
+        }
+        if page == Page::Worlds {
+            self.menus.world = 0;
+            self.menus.slide = 0.0;
+        }
+    }
+    fn tell(&mut self, text: impl Into<String>, color: Color32) {
+        self.menus.note = Some((Instant::now(), text.into(), color));
     }
 
     /// Shows a world, either new or with the story it was saved with.
@@ -333,16 +479,19 @@ impl App {
         }
         let view = View::new(&g.device, &g.view, &world);
         self.live = Some(Live {
+            strip: Strip::new(&g.device, &g.drops, &g.view, &world),
+            strip_drawn: None,
             world,
             view,
             first: None,
+            recount: 0,
             now: None,
             history: Vec::new(),
             history_every: 30,
             history_next: 0,
             selected: alone.then_some((0, 0)),
             looked_at: None,
-            ended: None,
+            parts: Vec::new(),
             folder: None,
             saved: Instant::now(),
             saved_age: -1.0,
@@ -355,7 +504,11 @@ impl App {
             l.saved_age = s.age;
         }
         self.mark = None;
+        self.recap = None;
         self.follow = alone;
+        self.hold = None;
+        self.menus.news.clear();
+        self.menus.told = self.live.as_ref().map_or(0, |l| l.world.tree.events.len());
         self.owed = 0.0;
         self.since_step = 0.0;
         self.flights.clear();
@@ -377,6 +530,11 @@ impl App {
         }
         let kinds = now.kinds;
         let export = live.world.export(&g.device, &g.queue, &g.life);
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        live.strip.draw(&g.queue, &mut enc, &g.drops, &g.view, &live.world);
+        let mut picture = live.strip.shot(&g.device, &mut enc);
+        g.queue.submit([enc.finish()]);
+        picture.start();
         let story = Story {
             recipe: live.world.recipe,
             age: live.world.age(),
@@ -388,7 +546,12 @@ impl App {
         };
         live.saved = Instant::now();
         live.saved_age = story.age;
-        self.writer = Some(std::thread::spawn(move || save::write(&folder, &story, export)));
+        self.writer = Some(std::thread::spawn(move || {
+            let path = save::write(&folder, &story, export)?;
+            // A moment without a picture is still a moment.
+            let _ = picture.write(&save::picture_of(&path));
+            Ok(())
+        }));
     }
 
     /// Waits until the last save is safely on disk.
@@ -402,10 +565,7 @@ impl App {
     fn autosave(&mut self) {
         if self.writer.as_ref().is_some_and(|w| w.is_finished()) {
             self.finish_saving();
-            if self.moments.is_some() {
-                self.moments = self.live.as_ref().and_then(|l| l.folder.as_ref()).map(|f| save::moments(f));
-            }
-            if self.menu {
+            if self.page.menu() {
                 self.worlds = save::worlds(&self.home);
             }
         }
@@ -414,7 +574,7 @@ impl App {
         // The very start is worth keeping. A dead world is saved once, so it never pushes out the living past.
         let due = live.saved_age < 0.0 || (live.saved.elapsed().as_secs_f64() > SAVE_EVERY && !self.paused);
         let over = now.alive == 0 && live.world.tree.events.iter().any(|e| e.what == tree::LIFE_GONE && e.age <= live.saved_age);
-        if due && !over && !self.menu && self.writer.is_none() {
+        if due && !over && self.writer.is_none() {
             self.save();
         }
     }
@@ -439,16 +599,13 @@ impl App {
                     self.picked = bits;
                 }
                 self.enter(world, Some((story, path.parent().unwrap_or(path).to_path_buf())));
-                self.menu = false;
-                self.moments = None;
-                self.recap = None;
                 self.trouble = None;
+                self.go(Page::World);
             }
             Err(e) => {
                 self.trouble = Some(fill("Could not open this world: {}", &[&e]));
                 if self.live.is_none() {
-                    self.begin();
-                    self.menu = true;
+                    self.go(Page::Menu);
                 }
             }
         }
@@ -456,19 +613,14 @@ impl App {
 
     fn open_menu(&mut self) {
         self.save();
-        self.menu = true;
-        self.doomed = None;
-        self.moments = None;
-        self.recap = None;
-        self.family = false;
-        self.worlds = save::worlds(&self.home);
+        self.go(Page::Menu);
     }
 
     /// The player did something. After a longer absence, tell them what they missed.
     fn touched(&mut self) {
         let turbo = self.speed == TURBO && !self.paused;
         let Some(live) = &self.live else { return };
-        let (Some(now), false) = (&live.now, self.menu) else {
+        let (Some(now), false) = (&live.now, self.page.menu()) else {
             self.mark = None;
             return;
         };
@@ -504,6 +656,9 @@ impl App {
     }
 
     fn step_world(&mut self, dt: f64) {
+        if self.live.is_none() {
+            return;
+        }
         let (g, live) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
         // How fast the world really runs, over the last second or so.
         let since = self.measured.0.elapsed().as_secs_f64();
@@ -595,7 +750,7 @@ impl App {
     }
 
     fn listen(&mut self) {
-        let (g, live) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
+        let (Some(g), Some(live)) = (self.gfx.as_ref(), self.live.as_mut()) else { return };
         let had_click = self.click;
         if live.world.ask_stats(&g.device, &g.queue, &g.life, self.click) {
             self.click = None;
@@ -607,7 +762,10 @@ impl App {
         if let Some(s) = live.world.stats(&g.queue) {
             if let Some((u32::MAX, _)) = live.selected {
                 live.selected = s.nearest.map(|n| (n, 0));
-                live.looked_at = None;
+                self.menus.enter &= live.selected.is_some();
+                if live.selected.is_none() {
+                    live.looked_at = None;
+                }
                 self.follow = live.selected.is_some() && self.follow;
             }
             if s.tick >= live.history_next {
@@ -620,32 +778,48 @@ impl App {
                     live.history_every *= 2;
                 }
             }
-            live.first.get_or_insert_with(|| s.clone());
+            if live.recount > 0 {
+                live.recount -= 1;
+                live.first = None;
+            } else {
+                live.first.get_or_insert_with(|| s.clone());
+            }
             live.now = Some(s);
         }
         if let Some((slot, seed)) = live.selected.filter(|s| s.0 != u32::MAX) {
-            live.world.ask_cell(&g.device, &g.queue, slot);
-            if let Some((from, c, genes, signals)) = live.world.cell() {
-                if from == slot {
+            live.world.ask_cell(&g.device, &g.queue, slot, live.looked_at.as_ref().map_or([0.0; 2], |l| l.cell.pos));
+            if let Some(close) = live.world.cell() {
+                let c = &close.cell;
+                if close.slot == slot {
+                    let mut ended = c.alive == 0;
                     if seed == 0 {
                         live.selected = Some((slot, c.seed));
-                        live.ended = None;
                     }
-                    if c.alive == 0 {
-                        live.ended = Some("This cell has died.");
+                    if ended {
+                        // Nothing more to see here.
                     } else if seed != 0 && c.seed != seed {
                         // After a division, keep watching the daughter in the same place.
                         if c.parent == seed {
                             live.selected = Some((slot, c.seed));
                         } else {
-                            live.ended = Some("This cell has died.");
+                            ended = true;
                         }
                     }
-                    if live.ended.is_some() {
+                    if ended {
                         live.selected = None;
+                        live.looked_at = None;
+                        if self.follow || self.page == Page::Cell {
+                            self.menus.note = Some((Instant::now(), tr("This cell has died.").into(), SOFT));
+                        }
                         self.follow = false;
+                        if self.page == Page::Cell {
+                            self.go(Page::World);
+                        }
                     } else {
-                        live.looked_at = Some((c, genes, signals));
+                        live.looked_at = Some(close);
+                        if std::mem::take(&mut self.menus.enter) && self.page == Page::World {
+                            self.go(Page::Cell);
+                        }
                     }
                 }
             }
@@ -657,6 +831,7 @@ impl App {
         let dt = (now - self.last).as_secs_f64();
         self.last = now;
         self.step_world(dt.min(0.1));
+        self.keep_painting();
         self.listen();
         if self.mark.is_none() {
             self.touched();
@@ -665,7 +840,7 @@ impl App {
         // Pictures nobody can see would only take power from the world. At high speeds the world
         // gets nearly everything, and turbo draws just now and then.
         let gap = match self.speed {
-            _ if self.paused || self.menu => self.refresh,
+            _ if self.paused || self.page.menu() || self.options.tour.is_some() => self.refresh,
             TURBO => 0.2,
             16.. => 1.0 / 75.0,
             _ => self.refresh,
@@ -681,20 +856,11 @@ impl App {
         if let Some(seconds) = self.options.bench {
             self.bench(dt, seconds, event_loop);
         }
-        let size = self.live.as_ref().unwrap().world.size;
-        self.center[0] = self.center[0].rem_euclid(size[0]);
-        // Never show the same place twice.
-        let least = self.gfx.as_ref().unwrap().config.width as f32 / size[0];
-        self.goal = self.goal.max(least);
-        self.center[1] = self.center[1].clamp(0.0, size[1]);
-        self.zoom *= (self.goal / self.zoom).powf(1.0 - (-12.0 * dt as f32).exp());
         let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
-        if let (true, Some((c, _, _))) = (self.follow, self.live.as_ref().and_then(|l| l.looked_at.as_ref())) {
-            let k = 1.0 - (-8.0 * dt as f32).exp();
-            let wide = self.live.as_ref().unwrap().world.size[0];
-            let ahead = c.pos[0] - self.center[0];
-            self.center[0] += (ahead - wide * (ahead / wide).round()) * k;
-            self.center[1] += (c.pos[1] - self.center[1]) * k;
+        // The walk through all screens doesn't wait for the camera to glide.
+        self.move_camera(if self.options.tour.is_some() { 0.3 } else { dt as f32 });
+        if let Some(steps) = self.tour.take() {
+            return self.tour(steps, alpha, event_loop);
         }
 
         let g = self.gfx.as_mut().unwrap();
@@ -711,25 +877,122 @@ impl App {
             }
             _ => return,
         };
-        let input = g.egui_state.take_egui_input(&g.window);
+        self.draw(&target.texture.create_view(&Default::default()), alpha, event_loop);
+        let g = self.gfx.as_mut().unwrap();
+        g.window.pre_present_notify();
+        g.queue.present(target);
+        let _ = g.device.poll(wgpu::PollType::Poll);
+        if !self.shown {
+            self.shown = true;
+            g.window.set_visible(true);
+        }
+    }
+
+    /// The slot of the cell that the camera is held to, if any.
+    fn held(&self) -> Option<u32> {
+        let live = self.live.as_ref()?;
+        let on = self.follow || self.page == Page::Cell;
+        live.selected.filter(|s| on && s.0 != u32::MAX && live.looked_at.as_ref().is_some_and(|l| l.slot == s.0)).map(|s| s.0)
+    }
+
+    fn move_camera(&mut self, dt: f32) {
+        let held = self.held();
+        let (Some(live), Some(g)) = (self.live.as_ref(), self.gfx.as_ref()) else { return };
+        let size = live.world.size;
+        self.center[0] = self.center[0].rem_euclid(size[0]);
+        if let (Some(_), Some(l)) = (held, &live.looked_at) {
+            let point = g.point();
+            let c = &l.cell;
+            let mut want = [0.0; 2];
+            if self.page == Page::Cell {
+                // The cell fills the middle, a little higher than the exact middle of the screen.
+                self.goal = cell::RADIUS * point / c.radius.max(0.1);
+                want[1] = (g.config.height as f32 / point / 2.0 - cell::middle(g.config.height as f32 / point)) * point / self.zoom;
+            }
+            let hold = self.hold.get_or_insert_with(|| {
+                let d = self.center[0] - c.pos[0];
+                [d - size[0] * (d / size[0]).round(), self.center[1] - c.pos[1]]
+            });
+            let k = 1.0 - (-7.0 * dt).exp();
+            for (h, w) in hold.iter_mut().zip(want) {
+                *h += (w - *h) * k;
+            }
+            self.center = [c.pos[0] + hold[0], c.pos[1] + hold[1]];
+        } else {
+            self.hold = None;
+            // The world stays in view: it can be moved a little past its surface and seabed, not away from them.
+            let view = g.config.height as f32 / self.zoom;
+            let room = (size[1] / 2.0 - view * 0.25).max(0.0);
+            self.center[1] = self.center[1].clamp(size[1] / 2.0 - room, size[1] / 2.0 + room);
+        }
+        // Never show the same place twice.
+        self.goal = self.goal.max(g.config.width as f32 / size[0]);
+        self.zoom *= (self.goal / self.zoom).powf(1.0 - (-if self.hold.is_some() { 7.0 } else { 12.0 } * dt).exp());
+    }
+
+    fn camera(&self, alpha: f32) -> Option<(Camera, bool)> {
+        let (live, g) = (self.live.as_ref()?, self.gfx.as_ref()?);
+        let held = self.held();
+        let ring = self.page != Page::Cell && !self.menus.photo;
+        Some((
+            Camera {
+                center: self.hold.filter(|_| held.is_some()).unwrap_or(self.center),
+                zoom: self.zoom,
+                alpha: if self.paused { 1.0 } else { alpha },
+                screen: [g.config.width as f32, g.config.height as f32],
+                time: (live.world.age() % 100_000.0) as f32 + if self.paused { 0.0 } else { self.since_step.min(0.1) as f32 },
+                selected: live.selected.filter(|_| ring).map_or(u32::MAX, |s| s.0),
+                focus: held.unwrap_or(u32::MAX),
+                ..bytemuck::Zeroable::zeroed()
+            },
+            held.is_some() && self.hold.is_some(),
+        ))
+    }
+
+    /// Draws the world and the menus into this picture.
+    fn draw(&mut self, view: &wgpu::TextureView, alpha: f32, event_loop: &ActiveEventLoop) {
+        if self.menus.photo {
+            self.take_picture(alpha);
+            self.menus.photo = false;
+        }
+        let g = self.gfx.as_mut().unwrap();
+        let mut input = g.egui_state.take_egui_input(&g.window);
+        let point = g.point();
+        // The menus have their own measure, whatever the window system thinks of this screen.
+        let zoom = point / g.window.scale_factor() as f32;
+        input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(g.config.width as f32, g.config.height as f32) / point));
         let ctx = g.egui.clone();
-        let out = ctx.run_ui(input, |ui| self.ui(ui.ctx(), event_loop));
+        ctx.set_zoom_factor(zoom);
+        let time = self.clock.elapsed().as_secs_f32();
+        let out = ctx.run_ui(input, |ui| {
+            let mut k = Kit::new(ui, time);
+            self.ui(&mut k, event_loop);
+            self.solid = k.solid;
+        });
+        let cam = self.camera(alpha);
+        let scene = self.page.scene();
         let g = self.gfx.as_mut().unwrap();
         g.egui_state.handle_platform_output(&g.window, out.platform_output);
         let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
-        let live = self.live.as_ref().unwrap();
-        let view = target.texture.create_view(&Default::default());
         let mut enc = g.device.create_command_encoder(&Default::default());
-        let cam = Camera {
-            center: self.center,
-            zoom: self.zoom,
-            alpha: if self.paused { 1.0 } else { alpha },
-            screen: [g.config.width as f32, g.config.height as f32],
-            time: (live.world.age() % 100_000.0) as f32 + if self.paused { 0.0 } else { self.since_step.min(0.1) as f32 },
-            selected: live.selected.map_or(u32::MAX, |s| s.0),
-            ..bytemuck::Zeroable::zeroed()
-        };
-        live.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &live.world, cam, &view);
+        let mut asked = false;
+        if let (Some(l), true, Some((cam, lock))) = (&mut self.live, scene == Scene::World, cam) {
+            l.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &l.world, cam, lock, view);
+            asked = self.page == Page::Cell && lock && l.view.ask(&mut enc);
+            // The drop in the corner needs no more than a few pictures a second.
+            let gap = if self.speed == TURBO { 1.0 } else { 0.25 };
+            if l.strip_drawn.is_none_or(|t| t.elapsed().as_secs_f64() > gap) && (self.page == Page::World || self.page == Page::Past) {
+                l.strip_drawn = Some(Instant::now());
+                l.strip.draw(&g.queue, &mut enc, &g.drops, &g.view, &l.world);
+            }
+        }
+        let mut staged = false;
+        if let (Some(s), true) = (&mut self.menus.stage, scene == Scene::Stage) {
+            staged = s.draw(g, &mut enc, view, time);
+        }
+        if let (Some(d), true) = (&mut self.menus.draft, self.page == Page::New) {
+            d.draw(g, &mut enc);
+        }
         for (id, deltas) in &out.textures_delta.set {
             for delta in deltas {
                 g.egui_render.update_texture(&g.device, &g.queue, *id, delta);
@@ -742,10 +1005,10 @@ impl App {
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("menus"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
+                        view,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                        ops: wgpu::Operations { load: if scene == Scene::Water { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store },
                     })],
                     ..Default::default()
                 })
@@ -756,561 +1019,93 @@ impl App {
             g.egui_render.free_texture(id);
         }
         g.queue.submit(extra.into_iter().chain([enc.finish()]));
-        g.window.pre_present_notify();
-        g.queue.present(target);
-        let _ = g.device.poll(wgpu::PollType::Poll);
-        if !self.shown {
-            self.shown = true;
-            g.window.set_visible(true);
+        if let (Some(l), true) = (&mut self.live, asked) {
+            l.view.listen(cam.map_or(0, |c| c.0.focus));
+        }
+        if let (Some(s), true) = (&mut self.menus.stage, staged) {
+            s.listen();
+        }
+        if let Some((slot, parts)) = self.live.as_mut().and_then(|l| l.view.focus()) {
+            let l = self.live.as_mut().unwrap();
+            if l.selected.is_some_and(|s| s.0 == slot) {
+                l.parts = parts;
+            }
         }
     }
 
-    fn ui(&mut self, ctx: &egui::Context, event_loop: &ActiveEventLoop) {
-        if self.menu {
-            return self.start_menu(ctx, event_loop);
-        }
-        self.overview(ctx);
-        self.time_bar(ctx);
-        self.rewind(ctx);
-        self.recap(ctx);
-        self.family_tree(ctx);
-        self.inspector(ctx);
-    }
-
-    fn start_menu(&mut self, ctx: &egui::Context, event_loop: &ActiveEventLoop) {
-        self.your_worlds(ctx);
-        let playing = self.live.as_ref().is_some_and(|l| l.folder.is_some());
-        egui::Area::new(egui::Id::unique("start")).anchor(egui::Align2::LEFT_CENTER, [28.0, 0.0]).show(ctx, |ui| {
-            panel().inner_margin(26).show(ui, |ui| {
-                ui.set_max_width(430.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("NexEvolution").size(34.0).color(Color32::WHITE));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        for (de, t) in [(true, "Deutsch"), (false, "English")] {
-                            if ui.add(small_button(t, german() == de)).clicked() {
-                                set_german(de);
-                                let _ = std::fs::create_dir_all(&self.home).and_then(|_| std::fs::write(self.home.join("language.txt"), if de { "de" } else { "en" }));
-                            }
-                        }
-                    });
-                });
-                ui.label(RichText::new(tr("Watch life feed, divide and die in a glowing sea.")).size(16.0).color(SOFT));
-                ui.add_space(14.0);
-                ui.label(RichText::new(tr("How should life begin?")).size(15.0));
-                ui.horizontal(|ui| {
-                    if ui.add(small_button(tr("Many cells"), !self.one_cell)).clicked() {
-                        self.one_cell = false;
-                        self.begin();
-                    }
-                    if ui.add(small_button(tr("One single cell"), self.one_cell)).clicked() {
-                        self.one_cell = true;
-                        self.begin();
-                    }
-                });
-                ui.add_space(8.0);
-                ui.label(RichText::new(tr("What are the first cells made of?")).size(15.0));
-                ui.horizontal(|ui| {
-                    let picking = matches!(self.plan, Start::Pick(_));
-                    for (plan, t, hint) in [
-                        (Start::Early, "Early life", "Simple cells like the first on Earth: a membrane, ribosomes and loose DNA"),
-                        (Start::Full, "Full cells", "Plants, grazers and hunters with every organelle they need"),
-                        (Start::Pick(self.picked), "My own pick", "Choose which organelles the first cells have"),
-                    ] {
-                        let on = self.plan == plan || (picking && matches!(plan, Start::Pick(_)));
-                        if ui.add(small_button(tr(t), on)).on_hover_text(tr(hint)).clicked() {
-                            self.plan = plan;
-                            self.begin();
-                        }
-                    }
-                });
-                if matches!(self.plan, Start::Pick(_)) {
-                    ui.add_space(4.0);
-                    let mut changed = false;
-                    egui::Grid::new("organelles").spacing([14.0, 4.0]).show(ui, |ui| {
-                        for (n, name) in ORGANELLES.iter().enumerate() {
-                            let bit = 1 << n;
-                            let mut on = self.picked & bit != 0;
-                            let tick = egui::Checkbox::new(&mut on, RichText::new(tr(name)).size(13.0));
-                            if ui.add_enabled(ESSENTIAL & bit == 0, tick).on_hover_text(tr(JOBS[n])).changed() {
-                                self.picked ^= bit;
-                                changed = true;
-                            }
-                            if n % 3 == 2 {
-                                ui.end_row();
-                            }
-                        }
-                    });
-                    if changed {
-                        self.plan = Start::Pick(self.picked);
-                        self.begin();
-                    }
-                }
-                ui.add_space(8.0);
-                ui.label(RichText::new(tr("World size, with room for up to this many cells")).size(15.0));
-                ui.horizontal(|ui| {
-                    for n in [20_000, 50_000, 100_000, 200_000] {
-                        if ui.add(small_button(&thousands(n), self.cells == n)).clicked() {
-                            self.cells = n;
-                            self.begin();
-                        }
-                    }
-                });
-                ui.add_space(8.0);
-                ui.label(RichText::new(tr("How fast genes change")).size(15.0));
-                ui.horizontal(|ui| {
-                    for (rate, t) in [(0.0, "Never"), (0.1, "Slowly"), (MUTATION, "Normal"), (0.9, "Wildly")] {
-                        if ui.add(small_button(tr(t), self.mutation == rate)).clicked() {
-                            self.mutation = rate;
-                            self.begin();
-                        }
-                    }
-                });
-                ui.add_space(8.0);
-                ui.label(RichText::new(tr("Areas of the sea")).size(15.0));
-                let here = self.live.as_ref().map_or([false; 6], |l| l.world.has);
-                let mut changed = false;
-                egui::Grid::new("areas").spacing([10.0, 4.0]).show(ui, |ui| {
-                    for n in 0..AREAS.len() {
-                        let color = if here[n] { TEAL } else { Color32::GRAY };
-                        ui.label(RichText::new(tr(AREAS[n])).size(13.5).color(color)).on_hover_text(tr(ABOUT[n]));
-                        ui.horizontal(|ui| {
-                            for (wish, t) in [(Wish::Any, "Random"), (Wish::Always, "Yes"), (Wish::Never, "No")] {
-                                let button = small_button(tr(t), self.map.areas[n] == wish).min_size([44.0, 24.0].into());
-                                if ui.add(button).clicked() && self.map.areas[n] != wish {
-                                    self.map.areas[n] = wish;
-                                    changed = true;
-                                }
-                            }
-                        });
-                        ui.end_row();
-                    }
-                });
-                if changed {
-                    self.begin();
-                }
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    if ui.add(main_button(tr(if playing { "Keep watching" } else { "Start this world" }))).clicked() {
-                        self.menu = false;
-                        if let Some(l) = self.live.as_mut().filter(|l| l.folder.is_none()) {
-                            l.folder = Some(save::new_folder(&self.home));
-                        }
-                    }
-                    if ui.add(small_button(tr("Surprise me"), false).min_size([110.0, 42.0].into())).on_hover_text(tr("Makes another sea at random, within your filters")).clicked() {
-                        self.seed = self.seed.wrapping_add(1);
-                        self.begin();
-                    }
-                    if ui.add(small_button(tr("Quit"), false).min_size([70.0, 42.0].into())).clicked() {
-                        event_loop.exit();
-                    }
-                });
-                ui.add_space(6.0);
-                ui.label(RichText::new(&self.gfx.as_ref().unwrap().card).size(12.0).color(Color32::GRAY));
-            });
+    /// Saves what the player sees, without the menus.
+    fn take_picture(&mut self, alpha: f32) {
+        let (Some((cam, lock)), Some(live), Some(g)) = (self.camera(alpha), &self.live, &self.gfx) else { return };
+        let t = g.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("photo"),
+            size: wgpu::Extent3d { width: g.config.width, height: g.config.height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: g.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
         });
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        live.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &live.world, cam, lock, &t.create_view(&Default::default()));
+        let mut shot = Shot::new(&g.device, &mut enc, &t, 0);
+        g.queue.submit([enc.finish()]);
+        shot.start();
+        let folder = save::pictures(&self.home);
+        let path = folder.join(format!("NexEvolution {}.png", save::now()));
+        let shown = folder.display().to_string();
+        std::thread::spawn(move || {
+            let done = std::fs::create_dir_all(&folder).and_then(|_| shot.write(&path));
+            if let Err(e) = done {
+                crate::report_error(&e.to_string());
+            }
+        });
+        self.tell(fill("Picture saved in {}", &[&shown]), crate::ui::BONE);
     }
 
-    fn your_worlds(&mut self, ctx: &egui::Context) {
-        if self.worlds.is_empty() && self.trouble.is_none() {
+    fn ui(&mut self, k: &mut Kit, event_loop: &ActiveEventLoop) {
+        let seen = self.fade();
+        if self.cover && seen < 1.0 {
+            k.ui.painter().rect_filled(k.whole(), 0.0, INK.gamma_multiply(1.0 - seen));
+        }
+        if self.page.scene() == Scene::Water {
+            k.water();
+            k.ui.painter().rect_filled(k.whole(), 0.0, INK.gamma_multiply(1.0 - seen));
+        }
+        k.ui.set_opacity(seen);
+        if self.page.scene() == Scene::Stage && self.menus.stage.is_none() {
+            self.menus.stage = Some(stage::Stage::new(self.gfx.as_ref().unwrap()));
+        }
+        match self.page {
+            Page::Menu => self.main_menu(k, event_loop),
+            Page::New => self.new_world(k),
+            Page::Worlds => self.your_worlds(k),
+            Page::Settings => self.settings(k),
+            Page::Split => self.split(k),
+            Page::World => self.watch(k),
+            Page::Cell => self.look_inside(k),
+            Page::Past => self.past(k),
+            Page::Tree => self.family_tree(k),
+            Page::Bank => self.bank(k),
+        }
+        self.wheel(k);
+        self.notes(k);
+    }
+
+    /// One step back, as the Escape key does.
+    fn back(&mut self) {
+        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.naming.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
             return;
         }
-        let mut open = None;
-        egui::Area::new(egui::Id::unique("worlds")).anchor(egui::Align2::RIGHT_CENTER, [-28.0, 0.0]).show(ctx, |ui| {
-            panel().inner_margin(20).show(ui, |ui| {
-                ui.set_width(330.0);
-                if let Some(t) = &self.trouble {
-                    ui.label(RichText::new(t).size(14.0).color(WARN));
-                }
-                ui.label(RichText::new(tr("Your worlds")).size(21.0).color(Color32::WHITE));
-                egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() - 160.0).show(ui, |ui| {
-                    for w in &self.worlds {
-                        let last = w.moments.last().unwrap();
-                        ui.add_space(8.0);
-                        ui.label(RichText::new(fill("World age {}, {} cells", &[&clock(last.age), &thousands(last.alive)])).size(15.0));
-                        ui.label(RichText::new(fill("{}, {} MB on disk", &[&ago(last.when), &w.bytes().div_ceil(1_000_000)])).size(12.5).color(SOFT));
-                        ui.horizontal(|ui| {
-                            if ui.add(small_button(tr("Continue"), false)).clicked() {
-                                open = Some(last.path.clone());
-                            }
-                            let sure = self.doomed.as_ref() == Some(&w.folder);
-                            let t = if sure { tr("Really delete?") } else { tr("Delete") };
-                            if ui.add(small_button(t, false)).on_hover_text(tr("Removes this world and all its saved moments for good")).clicked() {
-                                if sure {
-                                    if self.live.as_ref().is_some_and(|l| l.folder.as_ref() == Some(&w.folder)) {
-                                        // It stays on screen, but no longer has a place on disk.
-                                        self.live.as_mut().unwrap().folder = None;
-                                    }
-                                    if let Some(p) = self.writer.take() {
-                                        let _ = self.gfx.as_ref().unwrap().device.poll(wgpu::PollType::wait_indefinitely());
-                                        let _ = p.join();
-                                    }
-                                    let _ = save::delete(&w.folder);
-                                }
-                                self.doomed = (!sure).then(|| w.folder.clone());
-                            }
-                        });
-                    }
-                });
-            });
-        });
-        self.worlds.retain(|w| w.folder.exists());
-        if let Some(p) = open {
-            self.travel(&p);
+        if std::mem::take(&mut self.menus.bare) {
+            return;
         }
-    }
-
-    /// The list of moments to go back to.
-    fn rewind(&mut self, ctx: &egui::Context) {
-        let Some(moments) = &self.moments else { return };
-        let (mut go, mut close) = (None, false);
-        egui::Area::new(egui::Id::unique("rewind")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -84.0]).show(ctx, |ui| {
-            panel().show(ui, |ui| {
-                ui.set_width(430.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(tr("Go back to a saved moment")).size(18.0).color(Color32::WHITE));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| close = ui.add(small_button(tr("Close"), false)).clicked());
-                });
-                ui.label(RichText::new(tr("The world saves itself every two minutes. The present is saved too, so you can return to it.")).size(12.5).color(SOFT));
-                ui.add_space(4.0);
-                egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                    for m in moments.iter().rev() {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(fill("World age {}, {} cells", &[&clock(m.age), &thousands(m.alive)])).size(14.0));
-                            ui.label(RichText::new(ago(m.when)).size(12.5).color(SOFT));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.add_space(12.0);
-                                if ui.add(small_button(tr("Go there"), false).min_size([40.0, 26.0].into())).clicked() {
-                                    go = Some(m.path.clone());
-                                }
-                            });
-                        });
-                    }
-                });
-            });
-        });
-        if close {
-            self.moments = None;
-        }
-        if let Some(p) = go {
-            self.travel(&p);
-        }
-    }
-
-    fn recap(&mut self, ctx: &egui::Context) {
-        let Some(r) = &self.recap else { return };
-        let (mut close, mut rewind) = (false, false);
-        egui::Area::new(egui::Id::unique("recap")).anchor(egui::Align2::CENTER_CENTER, [0.0, -20.0]).show(ctx, |ui| {
-            panel().inner_margin(24).show(ui, |ui| {
-                ui.set_width(460.0);
-                ui.label(RichText::new(tr("While you were away")).size(26.0).color(Color32::WHITE));
-                ui.label(RichText::new(fill("{} passed in the world, in {} of your time.", &[&clock(r.to - r.from), &clock(r.away)])).size(15.0).color(SOFT));
-                ui.add_space(8.0);
-                chart(ui, [460.0, 110.0], &r.history);
-                ui.add_space(8.0);
-                egui::Grid::new("recap").num_columns(5).spacing([26.0, 5.0]).show(ui, |ui| {
-                    ui.label("");
-                    for t in [tr("Before"), tr("Now"), tr("Lowest"), tr("Highest")] {
-                        ui.label(RichText::new(t).size(13.0).color(SOFT));
-                    }
-                    ui.end_row();
-                    for (k, kind) in Kind::ALL.into_iter().enumerate().filter(|(k, _)| r.high[*k] > 0) {
-                        ui.label(RichText::new(tr(kind.name())).size(15.0).color(kind_color(kind)));
-                        for v in [r.before[k], r.after[k], r.low[k], r.high[k]] {
-                            ui.label(RichText::new(thousands(v)).size(15.0));
-                        }
-                        ui.end_row();
-                    }
-                });
-                ui.add_space(8.0);
-                let [born, eaten, starved, old] = r.counts.map(thousands);
-                ui.label(RichText::new(fill("{} were born. {} were eaten, {} starved and {} died of old age.", &[&born, &eaten, &starved, &old])).size(14.0));
-                ui.add_space(4.0);
-                ui.label(RichText::new(fill("New species: {}. Species that died out: {}.", &[&r.news[0], &r.news[1]])).size(14.0));
-                for (sad, text) in &r.events {
-                    ui.label(RichText::new(text).size(14.0).color(if *sad { WARN } else { TEAL }));
-                }
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    close = ui.add(main_button(tr("Keep watching"))).clicked();
-                    rewind = ui.add(small_button(tr("Rewind"), false).min_size([110.0, 42.0].into())).clicked();
-                });
-            });
-        });
-        if close || rewind {
-            self.recap = None;
-        }
-        if rewind {
-            self.moments = self.live.as_ref().and_then(|l| l.folder.as_ref()).map(|f| save::moments(f));
-        }
-    }
-
-    /// Every species as a line through time, branching off from the one it came from.
-    fn family_tree(&mut self, ctx: &egui::Context) {
-        let (true, Some(live)) = (self.family, &self.live) else { return };
-        const MOST: usize = 150;
-        const ROW: f32 = 19.0;
-        let tree = &live.world.tree;
-        let age = live.world.age().max(1.0);
-        // The largest ones, if there are too many, together with everyone they came from.
-        let mut show: Vec<usize> = (0..tree.lines.len()).filter(|n| tree.lines[*n].notable()).collect();
-        let total = show.len();
-        show.sort_by_key(|n| std::cmp::Reverse((tree.lines[*n].alive(), tree.lines[*n].peak)));
-        show.truncate(MOST);
-        let mut n = 0;
-        while n < show.len() {
-            if let Some(p) = tree.real_parent(show[n]).filter(|p| !show.contains(p)) {
-                show.push(p);
-            }
-            n += 1;
-        }
-        show.sort_unstable();
-        // Children go right below their parent, the youngest first, so that branches never cross.
-        let mut rows: Vec<(usize, usize)> = Vec::new();
-        let parents: Vec<Option<usize>> = show.iter().map(|n| tree.real_parent(*n)).collect();
-        let mut open: Vec<(usize, usize)> = show.iter().zip(&parents).filter(|(_, p)| p.is_none()).map(|(n, _)| (*n, usize::MAX)).rev().collect();
-        while let Some((n, above)) = open.pop() {
-            let row = rows.len();
-            rows.push((n, above));
-            open.extend(show.iter().zip(&parents).filter(|(_, p)| **p == Some(n)).map(|(c, _)| (*c, row)));
-        }
-        let room = ctx.content_rect();
-        let mut close = false;
-        egui::Area::new(egui::Id::unique("family")).anchor(egui::Align2::CENTER_CENTER, [0.0, -24.0]).show(ctx, |ui| {
-            panel().fill(Color32::from_rgba_unmultiplied(6, 14, 24, 240)).inner_margin(20).show(ui, |ui| {
-                let width = (room.width() - 120.0).min(1100.0);
-                ui.set_width(width);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(tr("Family tree")).size(24.0).color(Color32::WHITE));
-                    let alive = tree.lines.iter().filter(|l| l.now > 0).count();
-                    ui.label(RichText::new(fill("{} species alive, {} in the whole story", &[&alive, &total])).size(14.0).color(SOFT));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| close = ui.add(small_button(tr("Close"), false)).clicked());
-                });
-                ui.label(RichText::new(tr("Time runs from left to right. A line ends where its species died out, and the number is how many cells live now.")).size(12.5).color(SOFT));
-                ui.add_space(6.0);
-                egui::ScrollArea::vertical().max_height(room.height() - 260.0).auto_shrink([false, true]).show(ui, |ui| {
-                    let (r, _) = ui.allocate_exact_size([width - 14.0, rows.len() as f32 * ROW + 6.0].into(), egui::Sense::hover());
-                    let end = r.width() - 230.0;
-                    let x = |t: f64| r.left() + 4.0 + (t / age) as f32 * end;
-                    let y = |row: usize| r.top() + (row as f32 + 0.5) * ROW;
-                    let paint = ui.painter();
-                    for (row, (n, above)) in rows.iter().enumerate() {
-                        let l = &tree.lines[*n];
-                        let color = hue_color(l.genes.hue);
-                        let faint = if l.alive() { color } else { color.gamma_multiply(0.5) };
-                        let until = if l.alive() { age } else { l.ended };
-                        let thick = 1.0 + (l.peak as f32 + 1.0).log10();
-                        if *above != usize::MAX {
-                            paint.line_segment([[x(l.born), y(*above)].into(), [x(l.born), y(row)].into()], egui::Stroke::new(1.0, faint));
-                        }
-                        paint.line_segment([[x(l.born), y(row)].into(), [x(until).max(x(l.born) + 2.0), y(row)].into()], egui::Stroke::new(thick, faint));
-                        let text = if l.alive() { format!("{}  {}", l.name(), thousands(l.now)) } else { l.name().to_string() };
-                        paint.text([x(until) + 8.0, y(row)].into(), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(12.5), if l.alive() { Color32::WHITE } else { Color32::GRAY });
-                        let area = egui::Rect::from_min_max([x(l.born), y(row) - ROW / 2.0].into(), [r.right(), y(row) + ROW / 2.0].into());
-                        ui.interact(area, egui::Id::unique(("line", *n)), egui::Sense::hover()).on_hover_ui(|ui| {
-                            ui.label(RichText::new(l.name()).size(16.0).color(color));
-                            ui.label(tr(Kind::ALL[l.genes.kind as usize % 4].name()));
-                            ui.label(fill("Appeared at {}", &[&clock(l.born)]));
-                            if !l.alive() {
-                                ui.label(fill("Died out at {}", &[&clock(l.ended)]));
-                            }
-                            ui.label(fill("At most {} cells at once", &[&thousands(l.peak)]));
-                        });
-                    }
-                });
-            });
-        });
-        if close {
-            self.family = false;
-        }
-    }
-
-    fn overview(&mut self, ctx: &egui::Context) {
-        let live = self.live.as_ref().unwrap();
-        let Some(s) = &live.now else { return };
-        egui::Area::new(egui::Id::unique("overview")).anchor(egui::Align2::LEFT_TOP, [16.0, 16.0]).show(ctx, |ui| {
-            panel().show(ui, |ui| {
-                ui.set_width(250.0);
-                ui.label(RichText::new(format!("{} {}", thousands(s.alive), if s.alive == 1 { tr("cell") } else { tr("cells") })).size(24.0).color(Color32::WHITE));
-                ui.label(RichText::new(fill("World age {}", &[&clock(live.world.age())])).size(14.0).color(SOFT));
-                if s.alive == 0 {
-                    ui.label(RichText::new(tr("All life has died. The water lives on.")).size(14.0).color(WARN));
-                }
-                ui.add_space(6.0);
-                chart(ui, [250.0, 80.0], &live.history);
-                ui.add_space(4.0);
-                for (k, kind) in Kind::ALL.into_iter().enumerate() {
-                    let species = live.world.tree.lines.iter().filter(|l| l.now > 0 && l.genes.kind == k as u32).count();
-                    if s.kinds[k] == 0 && !live.history.iter().any(|h| h[k + 1] > 0) {
-                        continue;
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(tr(kind.name())).size(14.0).color(kind_color(kind)));
-                        ui.label(RichText::new(if species == 1 { fill("{} in 1 species", &[&thousands(s.kinds[k])]) } else { fill("{} in {} species", &[&thousands(s.kinds[k]), &species]) }).size(14.0));
-                    });
-                }
-                ui.add_space(4.0);
-                ui.label(RichText::new(fill("Born {}   Eaten {}   Starved {}   Old age {}", &[&thousands(s.born), &thousands(s.eaten), &thousands(s.starved), &thousands(s.old)])).size(12.5).color(SOFT));
-                ui.label(RichText::new(fill("{} resting in cysts", &[&thousands(s.resting)])).size(12.5).color(SOFT));
-                let first = live.first.as_ref().unwrap_or(s);
-                let same = s.matter() == first.matter();
-                ui.label(
-                    RichText::new(if same { tr("Matter: every atom accounted for") } else { tr("Matter: the count has changed") })
-                        .size(12.5)
-                        .color(if same { SOFT } else { Color32::from_rgb(255, 120, 100) }),
-                );
-                if let Some(t) = &self.trouble {
-                    ui.label(RichText::new(t).size(12.5).color(WARN));
-                }
-            });
-        });
-    }
-
-    fn time_bar(&mut self, ctx: &egui::Context) {
-        egui::Area::new(egui::Id::unique("time")).anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0]).show(ctx, |ui| {
-            panel().inner_margin(10).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.add(small_button(if self.paused { tr("Play") } else { tr("Pause") }, self.paused).min_size([64.0, 32.0].into())).clicked() {
-                        self.paused = !self.paused;
-                    }
-                    for (s, t) in SPEEDS.iter().map(|s| (s.0, format!("{}x", s.0))).chain([(TURBO, tr("Turbo").to_string())]) {
-                        let button = ui.add(small_button(&t, self.speed == s && !self.paused));
-                        let button = if s == TURBO { button.on_hover_text(tr("As fast as your graphics card can go, for leaving the world alone. The picture updates 5 times a second.")) } else { button };
-                        if button.clicked() {
-                            self.speed = s;
-                            self.paused = false;
-                            self.owed = 0.0;
-                        }
-                    }
-                    if ui.add(small_button(tr("Rewind"), self.moments.is_some())).clicked() {
-                        self.moments = match self.moments {
-                            Some(_) => None,
-                            None => self.live.as_ref().and_then(|l| l.folder.as_ref()).map(|f| save::moments(f)),
-                        };
-                    }
-                    if ui.add(small_button(tr("Family tree"), self.family)).clicked() {
-                        self.family = !self.family;
-                    }
-                    if ui.add(small_button(tr("Menu"), false)).clicked() {
-                        self.open_menu();
-                    }
-                    let mut t = if self.speed == TURBO { fill("running at {}x", &[&self.real_speed.round()]) } else { format!("{:.0} fps", self.fps) };
-                    if !self.paused && self.speed > 1 && self.speed != TURBO && self.real_speed < self.speed as f64 * 0.9 {
-                        t += &format!(", {}", fill("running at {}x", &[&self.real_speed.round()]));
-                    }
-                    // Always the same width, so that the buttons stay where they are.
-                    let (r, _) = ui.allocate_exact_size([170.0, 32.0].into(), egui::Sense::hover());
-                    let text = |y: f32, t: &str, size: f32, color| ui.painter().text([r.left(), r.center().y + y].into(), egui::Align2::LEFT_CENTER, t, egui::FontId::proportional(size), color);
-                    if self.writer.is_some() {
-                        text(-8.0, &t, 14.0, TEAL);
-                        text(8.0, tr("Saving"), 12.0, SOFT);
-                    } else {
-                        text(0.0, &t, 14.0, TEAL);
-                    }
-                });
-            });
-        });
-    }
-
-    fn inspector(&mut self, ctx: &egui::Context) {
-        let live = self.live.as_mut().unwrap();
-        let hint = if self.zoom < 8.0 { tr("Scroll to zoom in on life") } else { tr("Click a cell to look inside") };
-        let mut close = false;
-        egui::Area::new(egui::Id::unique("inspector")).anchor(egui::Align2::RIGHT_TOP, [-16.0, 16.0]).show(ctx, |ui| {
-            let (Some(_), Some((c, genes, signals))) = (live.selected, &live.looked_at) else {
-                panel().inner_margin(10).show(ui, |ui| ui.label(RichText::new(live.ended.map_or(hint, tr)).size(14.0).color(SOFT)));
-                return;
-            };
-            let line = live.world.tree.lines.iter().find(|l| l.slot == c.species);
-            let kind = Kind::ALL[genes.kind as usize % 4];
-            let b = c.body().max(1) as f32;
-            panel().show(ui, |ui| {
-                ui.set_width(290.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(line.map_or("?", |l| l.name())).size(21.0).color(kind_color(kind)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = ui.add(small_button(tr("Close"), false)).clicked();
-                        if ui.add(small_button(tr("Follow"), self.follow)).clicked() {
-                            self.follow = !self.follow;
-                            if self.follow && self.goal < 45.0 {
-                                self.goal = 45.0;
-                            }
-                        }
-                    });
-                });
-                ui.label(RichText::new(fill("{}, generation {}, {} old", &[&tr(kind.name()), &thousands(c.generation), &clock(c.age as f64)])).size(13.0).color(SOFT));
-                let doing = if c.rest > 0.0 {
-                    "Resting in a cyst until food comes"
-                } else if c.divide > 0.0 {
-                    "Dividing"
-                } else if c.atp <= b * 0.02 {
-                    "Starving"
-                } else if c.gut_c as f32 > b * 0.1 {
-                    "Digesting a meal"
-                } else if c.thrust > 0.4 {
-                    "Swimming"
-                } else {
-                    "Drifting"
-                };
-                ui.label(RichText::new(tr(doing)).size(15.0));
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    for (n, t) in ["Life", "Organelles", "Chemistry"].into_iter().enumerate() {
-                        if ui.add(small_button(tr(t), self.page == n)).clicked() {
-                            self.page = n;
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                let blue = Color32::from_rgb(120, 190, 255);
-                match self.page {
-                    0 => {
-                        bar(ui, "Energy (ATP)", c.atp / b, format!("{:.0}%", c.atp / b * 100.0), Color32::from_rgb(255, 205, 90));
-                        bar(ui, "Health", c.health, format!("{:.0}%", c.health * 100.0), Color32::from_rgb(240, 95, 115));
-                        bar(ui, "Growth", b / genes.size, format!("{:.0}%", (b / genes.size * 100.0).min(100.0)), TEAL);
-                        bar(ui, "DNA copied", (c.dna - 24) as f32 / 24.0, format!("{:.0}%", (c.dna - 24).max(0) as f32 / 0.24), Color32::from_rgb(190, 130, 255));
-                        bar(ui, "Voltage", -c.voltage / 90.0, format!("{:.0} mV", c.voltage), Color32::from_rgb(255, 240, 120));
-                        bar(ui, "Water inside", c.volume / b / 1.5, format!("{:.0}%", c.volume / b * 100.0), blue);
-                        bar(ui, "Peroxide", c.peroxide / b / 0.1, format!("{}%", tenths(c.peroxide / b * 100.0)), Color32::from_rgb(255, 120, 100));
-                    }
-                    1 => {
-                        let most = c.org.iter().copied().max().unwrap_or(1).max(1) as f32;
-                        for (i, n) in ORGANELLES.iter().enumerate().filter(|(i, _)| c.org[*i] > 0) {
-                            let color = kind_color(kind).gamma_multiply(0.85);
-                            ui.scope(|ui| bar(ui, n, c.org[i] as f32 / most, format!("{}", c.org[i]), color)).response.on_hover_text(tr(JOBS[i]));
-                        }
-                    }
-                    _ => {
-                        let gold = Color32::from_rgb(255, 205, 90);
-                        let violet = Color32::from_rgb(190, 130, 255);
-                        let pink = Color32::from_rgb(255, 140, 170);
-                        for (title, rows) in [
-                            ("Fuel", &[("Sugar", c.sugar, gold), ("Starch", c.starch, gold), ("Fat", c.lipid, gold), ("Pyruvate", c.pyruvate, gold), ("Lactate", c.lactate, gold), ("Food", c.gut_c, gold)][..]),
-                            ("DNA to protein", &[("Nucleotides", c.nucleo, violet), ("RNA", c.mrna, violet), ("Amino acids", c.amino, pink), ("New proteins", c.raw, pink), ("Folded", c.folded, pink), ("In vesicles", c.packed, pink), ("Damaged", c.waste, pink)][..]),
-                            ("Salts and gases", &[("Sodium", c.na, blue), ("Potassium", c.k, blue), ("Phosphate", c.phosphate, blue), ("Ammonium", c.ammonium, blue), ("Oxygen", c.o2, blue), ("CO\u{2082}", c.co2, blue)][..]),
-                        ] {
-                            ui.label(RichText::new(tr(title)).size(14.0));
-                            for (n, v, color) in rows {
-                                bar(ui, n, (*v as f32 / b / 0.6).sqrt(), thousands((*v).max(0) as u32), *color);
-                            }
-                        }
-                    }
-                }
-                ui.add_space(6.0);
-                ui.label(RichText::new(tr("Chemical signals")).size(15.0));
-                let (r, _) = ui.allocate_exact_size([288.0, 34.0].into(), egui::Sense::hover());
-                for (i, v) in signals.iter().enumerate() {
-                    let at = [r.left() + 9.0 + (i % 16) as f32 * 18.0, r.top() + 8.0 + (i / 16) as f32 * 18.0];
-                    let color = if *v >= 0.0 { Color32::from_rgb(110, 225, 205) } else { Color32::from_rgb(255, 120, 130) };
-                    ui.painter().circle_filled(at.into(), 6.5, Color32::from_rgb(28, 42, 54));
-                    ui.painter().circle_filled(at.into(), 6.5 * v.abs().sqrt().min(1.0), color);
-                }
-                ui.label(RichText::new(tr("Top row: senses. Bottom row: decisions.")).size(12.0).color(SOFT));
-            });
-        });
-        if close {
-            live.selected = None;
-            live.looked_at = None;
-            self.follow = false;
+        match self.page {
+            Page::World => self.open_menu(),
+            Page::Cell | Page::Past | Page::Tree | Page::Bank => self.go(Page::World),
+            Page::Menu if self.live.is_some() => self.go(Page::World),
+            Page::Menu | Page::Split => {}
+            _ => self.go(Page::Menu),
         }
     }
 }
@@ -1320,7 +1115,7 @@ impl ApplicationHandler for App {
         if self.gfx.is_some() {
             return;
         }
-        let mut attrs = Window::default_attributes().with_title("NexEvolution").with_visible(false).with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
+        let mut attrs = Window::default_attributes().with_title("NexEvolution").with_visible(false).with_inner_size(if self.options.tour.is_some() { winit::dpi::Size::Physical(self.options.size.into()) } else { winit::dpi::LogicalSize::new(1280.0, 800.0).into() });
         if !self.options.windowed {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
@@ -1337,9 +1132,13 @@ impl ApplicationHandler for App {
                 return;
             }
         }
-        self.begin();
-        if self.options.start && self.options.bench.is_none() {
-            self.live.as_mut().unwrap().folder = Some(save::new_folder(&self.home));
+        if self.options.start {
+            let g = self.gfx.as_ref().unwrap();
+            let world = World::new(&g.device, &g.queue, &g.life, self.recipe());
+            self.enter(world, None);
+            if self.options.bench.is_none() {
+                self.live.as_mut().unwrap().folder = Some(save::new_folder(&self.home));
+            }
         }
         self.worlds = save::worlds(&self.home);
     }
@@ -1349,39 +1148,58 @@ impl ApplicationHandler for App {
             self.touched();
         }
         let Some(g) = self.gfx.as_mut() else { return };
-        let used = g.egui_state.on_window_event(&g.window, &event).consumed;
+        // Tab hides the menus instead of walking through them.
+        let tab = matches!(&event, WindowEvent::KeyboardInput { event: k, .. } if k.physical_key == PhysicalKey::Code(KeyCode::Tab));
+        if !(tab && self.page == Page::World) {
+            let _ = g.egui_state.on_window_event(&g.window, &event);
+        }
+        let typing = g.egui.text_edit_focused();
+        let point = g.point();
         let screen = [g.config.width as f32, g.config.height as f32];
+        let mouse = egui::pos2(self.cursor.x as f32, self.cursor.y as f32) / point;
+        let world = matches!(self.page, Page::World | Page::Cell) && self.next.is_none();
+        let free = world && self.menus.wheel.is_none() && !self.solid.iter().any(|r| r.contains(mouse));
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => g.resize(s.width, s.height),
             WindowEvent::KeyboardInput { event: k, .. } if k.state == ElementState::Pressed && !k.repeat => match k.physical_key {
-                PhysicalKey::Code(KeyCode::Escape) if self.menu => event_loop.exit(),
-                PhysicalKey::Code(KeyCode::Escape) => self.open_menu(),
+                PhysicalKey::Code(KeyCode::Escape) => self.back(),
+                PhysicalKey::Code(KeyCode::F11) => self.full_screen(None),
+                _ if typing => {}
+                PhysicalKey::Code(KeyCode::ArrowLeft) => self.arrow(-1),
+                PhysicalKey::Code(KeyCode::ArrowRight) => self.arrow(1),
+                _ if self.page.menu() => {}
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
-                PhysicalKey::Code(KeyCode::KeyF) => self.follow = !self.follow && self.live.as_ref().is_some_and(|l| l.selected.is_some()),
-                PhysicalKey::Code(KeyCode::F11) => {
-                    let full = g.window.fullscreen().is_some();
-                    g.window.set_fullscreen((!full).then_some(Fullscreen::Borderless(None)));
-                }
+                PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
+                PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
+                PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
                 _ => {}
             },
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } if free && self.page == Page::World && self.menus.brush.is_some() => self.paint_life(),
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } if world => {
+                self.menus.wheel = if self.menus.wheel.is_some() { None } else { Some(mouse) };
+            }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 let down = state == ElementState::Pressed;
-                if self.dragging && !down && self.moved < 5.0 && !self.menu {
+                if let Some(b) = &mut self.menus.brush {
+                    b.held = None;
+                }
+                if self.dragging && !down && self.moved < 5.0 && world {
                     let wide = self.live.as_ref().map_or(1.0, |l| l.world.size[0]);
+                    self.menus.enter = self.page == Page::World;
                     self.click = Some([
                         (self.center[0] + (self.cursor.x as f32 - screen[0] / 2.0) / self.zoom).rem_euclid(wide),
                         self.center[1] + (self.cursor.y as f32 - screen[1] / 2.0) / self.zoom,
                     ]);
                 }
-                self.dragging = down && !used;
+                self.dragging = down && free;
                 self.moved = 0.0;
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if self.dragging {
                     let d = [position.x - self.cursor.x, position.y - self.cursor.y];
                     self.moved += d[0].abs() + d[1].abs();
-                    if self.moved >= 5.0 {
+                    if self.moved >= 5.0 && self.page == Page::World {
                         self.center[0] -= d[0] as f32 / self.zoom;
                         self.center[1] -= d[1] as f32 / self.zoom;
                         self.follow = false;
@@ -1389,11 +1207,22 @@ impl ApplicationHandler for App {
                 }
                 self.cursor = position;
             }
-            WindowEvent::MouseWheel { delta, .. } if !used => {
+            WindowEvent::MouseWheel { delta, .. } if free => {
                 let d = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
                 };
+                if self.page == Page::Cell {
+                    // Zooming out leads back to the world.
+                    if d < 0.0 {
+                        self.go(Page::World);
+                    }
+                    return;
+                }
+                if let Some(b) = &mut self.menus.brush {
+                    b.radius = (b.radius * 1.15f32.powf(d)).clamp(18.0, 420.0);
+                    return;
+                }
                 let old = self.goal;
                 self.goal = (old * 1.25f32.powf(d)).clamp(0.2, 500.0);
                 if !self.follow {
@@ -1414,7 +1243,7 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        if let (Some(g), true) = (&self.gfx, self.live.is_some()) {
+        if let Some(g) = &self.gfx {
             // A hidden window gets no redraw events on some systems.
             if !self.shown {
                 g.window.set_visible(true);
@@ -1426,7 +1255,8 @@ impl ApplicationHandler for App {
 }
 
 pub fn run(options: Options) {
-    let home = save::home();
+    let home = options.tour.as_ref().map_or_else(save::home, |t| t.join("home"));
+    let _ = std::fs::create_dir_all(&home);
     let language = std::fs::read_to_string(home.join("language.txt")).ok().or_else(sys_locale::get_locale);
     set_german(language.is_some_and(|l| l.trim().starts_with("de")));
     let event_loop = EventLoop::new().expect("window system");
@@ -1438,9 +1268,17 @@ pub fn run(options: Options) {
         speed: options.speed,
         picked: u32::MAX,
         map: options.areas,
-        seed: options.seed,
+        // Every visit begins with another sea, unless the player asked for one.
+        seed: if options.start || options.seed != 1 { options.seed } else { save::now() as u32 },
         mutation: options.mutation,
-        menu: !options.start,
+        page: if options.start { Page::World } else { Page::Menu },
+        next: None,
+        since: Instant::now(),
+        cover: true,
+        clock: Instant::now(),
+        solid: Vec::new(),
+        menus: Menus::default(),
+        tour: options.tour.is_some().then(Default::default),
         options,
         gfx: None,
         live: None,
@@ -1448,7 +1286,8 @@ pub fn run(options: Options) {
         zoom: 1.0,
         goal: 1.0,
         follow: false,
-        page: 0,
+        hold: None,
+        before: 1.0,
         paused: false,
         last: Instant::now(),
         owed: 0.0,
@@ -1469,13 +1308,12 @@ pub fn run(options: Options) {
         home,
         writer: None,
         worlds: Vec::new(),
-        doomed: None,
-        moments: None,
-        family: false,
+        moments: Vec::new(),
         mark: None,
         recap: None,
         trouble: None,
         frames: Vec::new(),
     };
+    app.read_settings();
     event_loop.run_app(&mut app).expect("event loop");
 }

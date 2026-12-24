@@ -1,3 +1,4 @@
+use crate::world::Closeup;
 use crate::{
     god::{Act, Cells, Who},
     map::{generate, MapPlan, Wish},
@@ -99,18 +100,18 @@ fn the_player_can_change_cells() {
     let mut w = world(&s, 2000, false, Start::Full, 5);
     s.steps(&mut w, 30, 1);
     let look = |w: &mut World, slot: u32| {
-        w.ask_cell(&s.device, &s.queue, slot);
+        w.ask_cell(&s.device, &s.queue, slot, [0.0; 2]);
         s.wait();
         w.cell().unwrap()
     };
-    let slot = (0..200).find(|n| look(&mut w, *n).1.alive == 1).unwrap();
-    let (_, cell, genes, _) = look(&mut w, slot);
+    let slot = (0..200).find(|n| look(&mut w, *n).cell.alive == 1).unwrap();
+    let Closeup { cell, genes, .. } = look(&mut w, slot);
     let who = Who::new(slot, &cell);
     let act = |w: &mut World, a: Act| w.act(&s.device, &s.queue, &s.pipes, a);
     let before = s.count(&mut w);
     // Healing, editing and removing never make matter.
     act(&mut w, Act::Heal(Cells::One(who)));
-    let healed = look(&mut w, slot).1;
+    let healed = look(&mut w, slot).cell;
     assert!(healed.health == 1.0 && healed.atp == cell.body() as f32);
     let lines = w.tree.lines.len();
     let mut wish = genes;
@@ -118,7 +119,7 @@ fn the_player_can_change_cells() {
     wish.want[9] = 0.0;
     wish.size *= 1.5;
     act(&mut w, Act::Edit(who, wish));
-    let (_, c, g, _) = look(&mut w, slot);
+    let Closeup { cell: c, genes: g, .. } = look(&mut w, slot);
     assert_eq!((w.tree.lines.len(), g), (lines + 1, wish.tidy()));
     assert_eq!(w.tree.lines[lines].slot, c.species, "a very different cell is a species of its own");
     act(&mut w, Act::Heal(Cells::One(Who { seed: who.seed + 1, ..who })));
@@ -130,7 +131,7 @@ fn the_player_can_change_cells() {
     assert_eq!(more.alive, before.alive + 25);
     assert!(more.matter() != before.matter());
     act(&mut w, Act::Breed(Cells::One(who)));
-    assert!(look(&mut w, slot).1.divide > 0.0);
+    assert!(look(&mut w, slot).cell.divide > 0.0);
     act(&mut w, Act::Remove(Cells::Around { at: middle, radius: 9.0 }));
     s.steps(&mut w, 2, 1);
     let after = s.count(&mut w);
@@ -158,9 +159,9 @@ fn a_cell_can_be_picked_and_read() {
     assert!(w.ask_stats(&s.device, &s.queue, &s.pipes, Some(at)));
     s.wait();
     let slot = w.stats(&s.queue).unwrap().nearest.expect("a cell under the mouse");
-    w.ask_cell(&s.device, &s.queue, slot);
+    w.ask_cell(&s.device, &s.queue, slot, at);
     s.wait();
-    let (from, c, _, signals) = w.cell().unwrap();
+    let Closeup { slot: from, cell: c, signals, .. } = w.cell().unwrap();
     assert_eq!((from, c.alive, signals.len()), (slot, 1, 32));
     assert!(c.body() > 50 && (c.pos[0] - at[0]).abs() < 1.0);
 }
@@ -208,9 +209,9 @@ fn peek_inside_one_cell() {
     let mut w = world(&s, 2000, true, Start::Full, 1);
     for _ in 0..12 {
         s.steps(&mut w, 300, 1);
-        w.ask_cell(&s.device, &s.queue, 0);
+        w.ask_cell(&s.device, &s.queue, 0, [0.0; 2]);
         s.wait();
-        let (_, c, _, _) = w.cell().unwrap();
+        let c = w.cell().unwrap().cell;
         let b = c.body() as f32;
         println!(
             "{:3.0}s gen {} body {b} atp {:.2} volume {:.2} light {:.2} sugar {} starch {} lipid {} pyruvate {} amino {} ammonium {} phosphate {} nucleotides {} rna {} dna {} raw {} folded {} packed {} co2 {} o2 {} {:?}",

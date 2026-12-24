@@ -43,6 +43,24 @@ pub struct Map {
     /// Which of the six areas this map has.
     pub has: [bool; 6],
 }
+impl Map {
+    /// The middle of each area, from 0 to 1 across and down, for pointing at it. Across, the sea is a ring.
+    pub fn spots(&self, w: u32) -> [Option<[f32; 2]>; 6] {
+        let h = self.ground.len() / w as usize;
+        let mut sums = [[0.0f64; 4]; 7];
+        for (i, g) in self.ground.iter().enumerate().filter(|(_, g)| *g >> 28 & 1 == 0) {
+            let a = (i % w as usize) as f64 / w as f64 * std::f64::consts::TAU;
+            let s = &mut sums[(g >> 24 & 7) as usize % 7];
+            for (s, v) in s.iter_mut().zip([a.sin(), a.cos(), (i / w as usize) as f64 / h as f64, 1.0]) {
+                *s += v;
+            }
+        }
+        std::array::from_fn(|n| {
+            let [s, c, v, all] = sums[n + 1];
+            (all > 0.0).then(|| [(s.atan2(c) / std::f64::consts::TAU).rem_euclid(1.0) as f32, (v / all) as f32])
+        })
+    }
+}
 
 /// Smooth noise from 0 to 1 that repeats after `wrap` in x.
 fn noise(seed: u32, x: f32, y: f32, wrap: i32) -> f32 {

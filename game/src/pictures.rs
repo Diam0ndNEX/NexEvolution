@@ -31,9 +31,9 @@ impl Studio {
             view_formats: &[],
         });
         let screen = Screen::new(d, &self.pipes, size[0], size[1]);
-        let cam = Camera { center, zoom, alpha, screen: size.map(|s| s as f32), time, selected: u32::MAX, ..bytemuck::Zeroable::zeroed() };
+        let cam = Camera { center, zoom, alpha, screen: size.map(|s| s as f32), time, selected: u32::MAX, focus: u32::MAX, ..bytemuck::Zeroable::zeroed() };
         let mut enc = d.create_command_encoder(&Default::default());
-        view.draw(&self.soak.queue, &mut enc, &self.pipes, &screen, world, cam, &target.create_view(&Default::default()));
+        view.draw(&self.soak.queue, &mut enc, &self.pipes, &screen, world, cam, false, &target.create_view(&Default::default()));
         self.soak.queue.submit([enc.finish()]);
         target
     }
@@ -67,7 +67,7 @@ impl Studio {
 }
 
 /// A healthy grown cell, built from the genes of its species.
-fn grown(f: &Line, species: u32, seed: u32, pos: [f32; 2], angle: f32, size: f32) -> Cell {
+pub fn grown(f: &Line, species: u32, seed: u32, pos: [f32; 2], angle: f32, size: f32) -> Cell {
     let b = f.genes.size * size;
     let part = |share: f32| (b * share) as i32;
     let mut c = Cell { pos, prev: pos, angle, species, seed, alive: 1, health: 1.0, light: 0.8, atp: b * 1.2, volume: b, dna: 24, thrust: 0.4, peroxide: b * 0.02, ..Default::default() };

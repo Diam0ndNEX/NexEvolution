@@ -19,6 +19,8 @@ struct Camera {
   selected: u32,
   ease: f32,                       // how far each picture moves towards the newest state
   passed: f32,                     // calm time since the last picture
+  focus: u32,                      // the cell whose parts the menus want to know
+  pad_a: u32, pad_b: u32, pad_c: u32,
 }
 // Where and how a cell is drawn. It glides after the real cell, so that shaking, sudden turns and the
 // leaps of fast-forward become smooth motion. The world itself knows nothing about it.

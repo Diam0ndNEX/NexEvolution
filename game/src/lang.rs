@@ -49,6 +49,14 @@ pub fn thousands(n: u32) -> String {
     }
     o
 }
+/// "1 cell" or "1,234 cells".
+pub fn cells(n: u32) -> String {
+    if n == 1 {
+        tr("1 cell").into()
+    } else {
+        fill("{} cells", &[&thousands(n)])
+    }
+}
 /// One digit after the point, or the comma.
 pub fn tenths(v: f32) -> String {
     let s = format!("{v:.1}");
@@ -62,30 +70,23 @@ pub fn tenths(v: f32) -> String {
 #[rustfmt::skip]
 const WORDS: &[(&str, &str)] = &[
     // Start menu
-    ("Watch life feed, divide and die in a glowing sea.", "Sieh zu, wie Leben in einem leuchtenden Meer frisst, sich teilt und stirbt."),
-    ("How should life begin?", "Wie soll das Leben beginnen?"),
     ("Many cells", "Viele Zellen"),
     ("One single cell", "Eine einzige Zelle"),
-    ("What are the first cells made of?", "Woraus bestehen die ersten Zellen?"),
     ("Early life", "Frühes Leben"),
     ("Full cells", "Volle Zellen"),
     ("My own pick", "Eigene Auswahl"),
     ("Simple cells like the first on Earth: a membrane, ribosomes and loose DNA", "Einfache Zellen wie die ersten auf der Erde: eine Membran, Ribosomen und lose DNA"),
     ("Plants, grazers and hunters with every organelle they need", "Pflanzen, Weidegänger und Jäger mit allen Organellen, die sie brauchen"),
     ("Choose which organelles the first cells have", "Wähle, welche Organellen die ersten Zellen haben"),
-    ("World size, with room for up to this many cells", "Größe der Welt, mit Platz für bis zu so viele Zellen"),
     ("How fast genes change", "Wie schnell sich Gene ändern"),
     ("Never", "Nie"),
     ("Slowly", "Langsam"),
     ("Normal", "Normal"),
     ("Wildly", "Wild"),
-    ("Areas of the sea", "Gebiete im Meer"),
     ("Random", "Zufall"),
     ("Yes", "Ja"),
     ("No", "Nein"),
-    ("Start this world", "Diese Welt starten"),
     ("Keep watching", "Weiter zusehen"),
-    ("Surprise me", "Überrasch mich"),
     ("Makes another sea at random, within your filters", "Erschafft ein anderes zufälliges Meer, das zu deinen Filtern passt"),
     ("Quit", "Beenden"),
     ("Your worlds", "Deine Welten"),
@@ -114,13 +115,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Heavy brine in hollows of the seabed pulls the water out of cells", "Schwere Salzlake in Mulden am Meeresboden zieht den Zellen das Wasser heraus"),
     ("Shelter, narrow tunnels and dark corners", "Schutz, enge Tunnel und dunkle Ecken"),
     // Overview
-    ("cell", "Zelle"),
-    ("cells", "Zellen"),
-    ("World age {}", "Weltalter {}"),
     ("{} h {} min", "{} Std. {} Min."),
     ("All life has died. The water lives on.", "Alles Leben ist gestorben. Das Wasser bleibt."),
-    ("{} in 1 species", "{} in 1 Art"),
-    ("{} in {} species", "{} in {} Arten"),
     ("Born {}   Eaten {}   Starved {}   Old age {}", "Geboren {}   Gefressen {}   Verhungert {}   Alter {}"),
     ("{} resting in cysts", "{} ruhen in Zysten"),
     ("Matter: every atom accounted for", "Materie: kein Atom fehlt"),
@@ -134,9 +130,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Pause", "Pause"),
     ("Turbo", "Turbo"),
     ("As fast as your graphics card can go, for leaving the world alone. The picture updates 5 times a second.", "So schnell deine Grafikkarte kann, wenn du die Welt allein lässt. Das Bild wird 5-mal pro Sekunde erneuert."),
-    ("Rewind", "Zurückspulen"),
     ("Menu", "Menü"),
-    ("running at {}x", "läuft mit {}x"),
+    ("running at {}×", "läuft mit {}×"),
     ("Saving", "Speichert"),
     ("Could not save the world: {}", "Die Welt konnte nicht gespeichert werden: {}"),
     ("Could not open this world: {}", "Diese Welt konnte nicht geöffnet werden: {}"),
@@ -145,10 +140,9 @@ const WORDS: &[(&str, &str)] = &[
     ("Go back to a saved moment", "Zu einem gespeicherten Moment zurück"),
     ("The world saves itself every two minutes. The present is saved too, so you can return to it.", "Die Welt speichert sich alle zwei Minuten. Auch die Gegenwart wird gespeichert, du kannst also zu ihr zurück."),
     ("Go there", "Dorthin"),
-    ("Close", "Schließen"),
     // Recap
     ("While you were away", "Während du weg warst"),
-    ("{} passed in the world, in {} of your time.", "In der Welt sind {} vergangen, bei dir {}."),
+    ("{} passed in the world, in {} of your time.", "In der Welt sind {}, bei dir {} vergangen."),
     ("Before", "Vorher"),
     ("Now", "Jetzt"),
     ("Lowest", "Tiefststand"),
@@ -165,12 +159,52 @@ const WORDS: &[(&str, &str)] = &[
     ("Time runs from left to right. A line ends where its species died out, and the number is how many cells live now.", "Die Zeit läuft von links nach rechts. Eine Linie endet, wo ihre Art ausstarb. Die Zahl zeigt, wie viele Zellen jetzt leben."),
     ("Appeared at {}", "Entstanden bei {}"),
     ("Died out at {}", "Ausgestorben bei {}"),
+    ("died out at {}", "ausgestorben bei {}"),
     ("At most {} cells at once", "Höchstens {} Zellen gleichzeitig"),
     // Inspector
-    ("Scroll to zoom in on life", "Scrolle, um näher heranzugehen"),
-    ("Click a cell to look inside", "Klicke auf eine Zelle, um hineinzusehen"),
     ("This cell has died.", "Diese Zelle ist gestorben."),
     ("Follow", "Folgen"),
+    ("Heal", "Heilen"),
+    ("Divide", "Teilen"),
+    ("Copy", "Kopieren"),
+    ("Remove", "Entfernen"),
+    ("Save genes", "Gene sichern"),
+    ("Full health and energy, without poison. Old cells become young again", "Volle Gesundheit und Energie, ohne Gift. Alte Zellen werden wieder jung"),
+    ("It divides right away, whether it is ready or not", "Sie teilt sich sofort, ob sie bereit ist oder nicht"),
+    ("Put copies of it anywhere in the water, with all it has learned", "Setze Kopien von ihr irgendwo ins Wasser, mit allem, was sie gelernt hat"),
+    ("Keep its genes in the gene bank, for every world", "Bewahre ihre Gene in der Genbank auf, für jede Welt"),
+    ("It dies, and its matter goes back into the water", "Sie stirbt, und ihre Materie geht zurück ins Wasser"),
+    ("Healed", "Geheilt"),
+    ("The genes of {} are in the gene bank", "Die Gene von {} sind in der Genbank"),
+    ("Could not save the genes: {}", "Die Gene konnten nicht gespeichert werden: {}"),
+    ("Click to heal the cells in the ring", "Klicke, um die Zellen im Ring zu heilen"),
+    ("Click, and the cells in the ring divide", "Klicke, und die Zellen im Ring teilen sich"),
+    ("Click to remove the cells in the ring", "Klicke, um die Zellen im Ring zu entfernen"),
+    ("Click to add 1 cell", "Klicke, um 1 Zelle hinzuzufügen"),
+    ("Click to add {} cells", "Klicke, um {} Zellen hinzuzufügen"),
+    ("Scroll changes the size, Esc puts it away.", "Scrollen ändert die Größe, Esc legt es weg."),
+    ("Genes", "Gene"),
+    ("Share of the body", "Anteil am Körper"),
+    ("The whole cell", "Die ganze Zelle"),
+    ("Size", "Größe"),
+    ("Lifespan", "Lebensdauer"),
+    ("Color", "Farbe"),
+    ("Hunts", "Jagt"),
+    ("Light skin", "Lichthaut"),
+    ("Vent skin", "Quellenhaut"),
+    ("Drag a line to change a gene", "Ziehe an einer Linie, um ein Gen zu ändern"),
+    ("Its way of life becomes: {}. ", "Neue Lebensweise: {}. "),
+    ("It starts a new species. ", "Sie begründet eine neue Art. "),
+    ("The cell rebuilds itself bit by bit, as its old parts wear out.", "Die Zelle baut sich nach und nach um, wenn ihre alten Teile verschleißen."),
+    ("Give it these genes", "Gene übergeben"),
+    ("Undo", "Rückgängig"),
+    ("It has its new genes", "Sie hat ihre neuen Gene"),
+    ("Gene bank", "Genbank"),
+    ("Choose genes, then click in the water to put new cells there.", "Wähle Gene und klicke dann ins Wasser, um dort neue Zellen einzusetzen."),
+    ("Saved genes", "Gesicherte Gene"),
+    ("Species of this world", "Arten dieser Welt"),
+    ("Nothing here yet. Click a cell and save its genes.", "Noch nichts da. Klicke eine Zelle an und sichere ihre Gene."),
+    ("Bring life back", "Leben zurückbringen"),
     ("{}, generation {}, {} old", "{}, Generation {}, Alter {}"),
     ("Resting in a cyst until food comes", "Ruht in einer Zyste, bis Nahrung kommt"),
     ("Dividing", "Teilt sich"),
@@ -202,7 +236,6 @@ const WORDS: &[(&str, &str)] = &[
     ("New proteins", "Neue Proteine"),
     ("Folded", "Gefaltet"),
     ("In vesicles", "In Vesikeln"),
-    ("Damaged", "Beschädigt"),
     ("Salts and gases", "Salze und Gase"),
     ("Sodium", "Natrium"),
     ("Potassium", "Kalium"),
@@ -210,8 +243,6 @@ const WORDS: &[(&str, &str)] = &[
     ("Ammonium", "Ammonium"),
     ("Oxygen", "Sauerstoff"),
     ("CO\u{2082}", "CO\u{2082}"),
-    ("Chemical signals", "Chemische Signale"),
-    ("Top row: senses. Bottom row: decisions.", "Obere Reihe: Sinne. Untere Reihe: Entscheidungen."),
     // Organelles
     ("Cell membrane", "Zellmembran"),
     ("Cell wall", "Zellwand"),
@@ -261,12 +292,79 @@ const WORDS: &[(&str, &str)] = &[
     ("Short hairs for turning and gentle swimming", "Kurze Härchen zum Drehen und sanften Schwimmen"),
     ("Senses where the light comes from", "Spürt, woher das Licht kommt"),
     ("Push sodium out and potassium in, which makes the voltage", "Drücken Natrium hinaus und Kalium herein, dadurch entsteht die Spannung"),
+    // Screens
+    ("New world", "Neue Welt"),
+    ("Settings", "Einstellungen"),
+    ("Generate", "Erzeugen"),
+    ("Start", "Starten"),
+    ("Previous", "Vorherige"),
+    ("Life begins with", "Das Leben beginnt mit"),
+    ("Made of", "Bestehend aus"),
+    ("Room for", "Platz für"),
+    ("Done", "Fertig"),
+    ("{} cells", "{} Zellen"),
+    ("1 cell", "1 Zelle"),
+    ("Plants", "Pflanzen"),
+    ("Grazers", "Weidegänger"),
+    ("Hunters", "Jäger"),
+    ("Simple cells", "Einfache Zellen"),
+    ("{} species", "{} Arten"),
+    ("1 species", "1 Art"),
+    ("Tools", "Werkzeuge"),
+    ("Or press the right mouse button anywhere", "Oder drücke irgendwo die rechte Maustaste"),
+    ("Click to go there", "Klicke, um dorthin zu gehen"),
+    ("died out", "ist ausgestorben"),
+    ("is a new species", "ist eine neue Art"),
+    ("A swallowed cell lived on inside its eater", "Eine verschluckte Zelle lebte in ihrem Fresser weiter"),
+    ("The last living cell died", "Die letzte lebende Zelle starb"),
+    ("Picture", "Bild"),
+    ("Picture saved in {}", "Bild gespeichert in {}"),
+    ("Hide menus", "Menüs ausblenden"),
+    ("Press Tab to see the menus again", "Drücke Tab, um die Menüs wieder zu sehen"),
+    ("Stop following", "Nicht mehr folgen"),
+    ("Back in the world, the camera stays with this cell", "Zurück in der Welt bleibt die Kamera bei dieser Zelle"),
+    ("How it decides", "Wie sie entscheidet"),
+    ("Senses in, decisions out", "Sinne links, Taten rechts"),
+    ("Swim", "Schwimmen"),
+    ("Turn", "Drehen"),
+    ("Eat", "Fressen"),
+    ("Always on", "Immer an"),
+    ("Light", "Licht"),
+    ("Light to one side", "Licht seitlich"),
+    ("Light ahead", "Licht voraus"),
+    ("Food to one side", "Nahrung seitlich"),
+    ("Food ahead", "Nahrung voraus"),
+    ("Prey to one side", "Beute seitlich"),
+    ("Prey ahead", "Beute voraus"),
+    ("Enemy to one side", "Feind seitlich"),
+    ("Enemy ahead", "Feind voraus"),
+    ("Energy", "Energie"),
+    ("Touch", "Berührung"),
+    ("Food here", "Nahrung hier"),
+    ("Inner clock", "Innere Uhr"),
+    ("Chance", "Zufall"),
+    ("Damaged proteins", "Defekte Proteine"),
+    ("In the cell", "In der Zelle"),
+    ("In the water", "Im Wasser"),
+    ("History", "Geschichte"),
+    ("Go back here", "Hierher zurück"),
+    ("Return to now", "Zurück zu jetzt"),
+    ("Language", "Sprache"),
+    ("Alerts", "Meldungen"),
+    ("Important ones", "Wichtige"),
+    ("All", "Alle"),
+    ("Off", "Aus"),
+    ("Screen", "Bildschirm"),
+    ("Full screen", "Vollbild"),
+    ("Window", "Fenster"),
+    ("Rename", "Umbenennen"),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
+        app::cell::SENSES,
         map::{ABOUT, AREAS},
         species::{Kind, JOBS, ORGANELLES},
     };
@@ -278,7 +376,18 @@ mod tests {
         for (en, de) in WORDS {
             assert_eq!(en.matches("{}").count(), de.matches("{}").count(), "{en}");
         }
-        let code = include_str!("app.rs");
+        let code = concat!(
+            include_str!("app.rs"),
+            include_str!("app/cell.rs"),
+            include_str!("app/menu.rs"),
+            include_str!("app/past.rs"),
+            include_str!("app/powers.rs"),
+            include_str!("app/watch.rs"),
+            include_str!("lang.rs"),
+        );
+        // This file holds the table itself, which does not count as a use.
+        let table = code.find("const WORDS").unwrap();
+        let code = &code[..table];
         let mut wanted: Vec<&str> = Vec::new();
         // Texts marked in the code, also when the call is split over lines.
         for start in ["tr(", "fill("] {
@@ -291,6 +400,7 @@ mod tests {
         assert!(wanted.len() > 40, "only {} texts found", wanted.len());
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&AREAS).chain(&ABOUT));
         wanted.extend(Kind::ALL.map(Kind::name));
+        wanted.extend(SENSES);
         for t in wanted {
             assert!(known.contains_key(t), "no German for: {t}");
         }

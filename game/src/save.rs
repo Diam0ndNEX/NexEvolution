@@ -19,6 +19,8 @@ const MAGIC: [u8; 8] = *b"NEXWORLD";
 const VERSION: u32 = 2;
 /// How many moments a world keeps.
 const KEEP: usize = 12;
+/// The file with the name that the player gave a world.
+const NAME: &str = "name.txt";
 /// How much space the moments of one world may take, as long as three of them are left.
 const MOST_BYTES: u64 = 2_000_000_000;
 const CHUNK: usize = 4 << 20;
@@ -105,6 +107,12 @@ pub fn home() -> PathBuf {
     base.unwrap_or_else(std::env::temp_dir).join("NexEvolution")
 }
 
+/// Where the player's pictures go.
+pub fn pictures(home: &Path) -> PathBuf {
+    let own = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Pictures")).filter(|p| cfg!(windows) && p.is_dir());
+    own.map_or_else(|| home.join("pictures"), |p| p.join("NexEvolution"))
+}
+
 /// A folder name that is not taken yet.
 pub fn new_folder(home: &Path) -> PathBuf {
     let mut n = now();
@@ -173,13 +181,33 @@ fn least_useful(when: &[u64], now: u64, keep: usize) -> Option<usize> {
     (1..when.len() - 1).min_by(|a, b| gap(*a).total_cmp(&gap(*b)))
 }
 
+/// Where the picture of a saved moment lies.
+pub fn picture_of(moment: &Path) -> PathBuf {
+    moment.with_extension("png")
+}
+
+/// The name a world goes by. Until the player picks one, its folder decides.
+pub fn name(folder: &Path) -> String {
+    if let Some(n) = fs::read_to_string(folder.join(NAME)).ok().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+        return n;
+    }
+    const FIRST: [&str; 24] = ["Kyma", "Vela", "Thalo", "Miro", "Nyxo", "Lumi", "Aure", "Coro", "Oru", "Zeli", "Elio", "Sira", "Naia", "Brisa", "Tethys", "Lacuna", "Halia", "Meri", "Undine", "Calypso", "Doris", "Galene", "Ondra", "Pelagia"];
+    let n: u64 = folder.file_name().and_then(|n| n.to_str()).and_then(|n| n.parse().ok()).unwrap_or(0);
+    FIRST[(n.wrapping_mul(2654435761) >> 7) as usize % FIRST.len()].to_string()
+}
+pub fn rename(folder: &Path, name: &str) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    fs::write(folder.join(NAME), name.trim())
+}
+
 /// Waits for the graphics card to hand over the world, then writes it. Runs beside the game.
-pub fn write(folder: &Path, story: &Story, export: Export) -> io::Result<()> {
+/// Returns the new file.
+pub fn write(folder: &Path, story: &Story, export: Export) -> io::Result<PathBuf> {
     let raw = export.read().ok_or_else(|| bad("the graphics card did not hand over the world"))?;
     write_raw(folder, story, &raw)
 }
 
-fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<()> {
+fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
     fs::create_dir_all(folder)?;
     let r = &story.recipe;
     let (start, picked) = match r.start {
@@ -222,15 +250,17 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<()> {
         f.write_all(&small)?;
     }
     f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-    fs::rename(&half, folder.join(format!("{:06}.nex", last + 1)))?;
+    let path = folder.join(format!("{:06}.nex", last + 1));
+    fs::rename(&half, &path)?;
     let mut all = moments(folder);
     // Large worlds keep fewer moments, so that they don't fill the disk.
     let room = |all: &[Moment]| if all.iter().map(|m| m.bytes).sum::<u64>() > MOST_BYTES { 3.max(all.len() - 1) } else { KEEP };
     while let Some(n) = least_useful(&all.iter().map(|m| m.when).collect::<Vec<_>>(), now(), room(&all).min(KEEP)) {
         fs::remove_file(&all[n].path)?;
+        let _ = fs::remove_file(picture_of(&all[n].path));
         all.remove(n);
     }
-    Ok(())
+    Ok(path)
 }
 
 /// Reads up to `n` things. The number comes from the file, so it is not trusted with memory.
@@ -283,7 +313,7 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
 pub fn delete(folder: &Path) -> io::Result<()> {
     for e in fs::read_dir(folder)?.flatten() {
         let p = e.path();
-        if p.extension().is_some_and(|x| x == "nex" || x == "tmp") {
+        if p.extension().is_some_and(|x| x == "nex" || x == "tmp" || x == "png") || p.ends_with(NAME) {
             fs::remove_file(p)?;
         }
     }
@@ -310,8 +340,13 @@ mod tests {
         };
         let raw: Vec<u8> = (0..CHUNK + 12345).map(|n| (n / 7 % 251) as u8).collect();
         for _ in 0..KEEP + 3 {
-            write_raw(&folder, &story, &raw).unwrap();
+            let path = write_raw(&folder, &story, &raw).unwrap();
+            fs::write(picture_of(&path), "picture").unwrap();
         }
+        // Pictures of forgotten moments go too.
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), KEEP * 2);
+        rename(&folder, " Blue ").unwrap();
+        assert_eq!(name(&folder), "Blue");
         let all = moments(&folder);
         assert_eq!(all.len(), KEEP);
         assert!(all[0].path.ends_with("000001.nex") && all[KEEP - 1].path.ends_with(format!("{:06}.nex", KEEP + 3)));

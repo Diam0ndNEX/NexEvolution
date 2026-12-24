@@ -16,16 +16,23 @@ cargo run --release -p nexevolution
 | Control | What it does |
 |---|---|
 | Scroll | Zoom toward the mouse |
-| Drag | Move around |
-| Click a cell | Look inside it |
+| Drag or arrow keys | Move around |
+| Click a cell | Look inside it: its life, organelles, chemistry and genes |
+| Right-click | Open the tool wheel around the mouse |
+| Click with a brush | Heal, divide, remove or add the cells in the ring; hold to keep healing or removing |
+| Scroll with a brush | Change the size of the ring |
 | F | Follow the chosen cell |
 | Space | Pause |
+| Tab | Hide or show the menus |
+| P | Take a picture |
 | F11 | Full screen on or off |
-| Esc | Menu |
+| Esc | Put the brush away, back, or to the menu |
 
 Speeds go from 1x to 100x. Turbo runs as fast as the graphics card can and draws only 5 pictures a second.
 
-The game is in English and German. A world saves itself every two minutes and when you leave it, and Rewind goes back to a saved moment. Saves are in `%LOCALAPPDATA%\NexEvolution`. After turbo or a longer break, a recap shows what you missed.
+The game is in English and German. A world saves itself every two minutes and when you leave it. The colored layers at the bottom are its history: click them to see the saved moments and go back to one. Saves are in `%LOCALAPPDATA%\NexEvolution`. After turbo or a longer break, a recap shows what you missed.
+
+The powers are on the tool wheel and on the page of each cell: heal, divide, copy, remove, and change its genes. A cell with new genes rebuilds itself as its old parts wear out, and a big change starts a new species. Added cells bring their own matter, so the count of atoms starts anew from there. The gene bank keeps saved genes for all worlds, in `genes.txt` beside the saves, and can bring back every species of a world, also after all life died.
 
 Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--speed 16` (0 is turbo), `--mutation 0.3` (0 to 1), `--windowed`, and `--start` to skip the menu.
 
@@ -70,8 +77,23 @@ cargo run --release -p nexevolution -- --pictures shots --only grazer --size 192
 
 `--only cost --cells 160000` measures how long the card takes to draw a full world at each zoom instead.
 
+To walk through every menu in both languages and save a picture of each screen (this needs a screen, and keeps its worlds in that folder, away from yours):
+
+```
+cargo run --release -p nexevolution -- --tour screens --size 1600x1000 --cells 20000
+```
+
 ## How cells are drawn
 
 - Smaller than 3 pixels: a glowing dot. Up to 15 pixels: a lit body with a soft light for each large part. Above that: every part.
 - `cull.wgsl` sorts cells into these three lists. For near cells it also arranges the parts so that they don't overlap, and notes which parts reach which tile of the cell, so each pixel only draws what is there.
 - `cells.wgsl` holds the look. Parts have the same colours in every species, and the body has the colour of its species.
+
+## How the menus are made
+
+- `game/src/ui/` has the pieces: fonts, colors, icons, buttons, gauges and the history layers. `game/src/app/` has one file per screen.
+- The bright colors always mean plants, grazers, hunters and simple cells. A button only appears once it works.
+- `drops.rs` draws a world as a round drop of water: the left and right edges meet, the surface is outside and the seabed is in the middle.
+- The menu cell is a real cell of the game, drawn by the same shaders.
+- Every text has a German line in `lang.rs`, and a test fails if one is missing.
+- The fonts Jost and Barlow Semi Condensed are under the SIL Open Font License, in `game/assets/`.

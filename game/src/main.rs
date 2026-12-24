@@ -1,8 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! NexEvolution: a living world you watch as a god.
 mod app;
-// The new screens will use it.
-#[allow(dead_code)]
+mod drops;
 mod god;
 mod lang;
 mod map;
@@ -11,6 +10,7 @@ mod save;
 mod soak;
 mod species;
 mod tree;
+mod ui;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -45,6 +45,8 @@ pub struct Options {
     pictures: Option<std::path::PathBuf>,
     /// Only the pictures whose name contains this.
     only: String,
+    /// Walk through every screen in both languages and save pictures into this folder.
+    tour: Option<std::path::PathBuf>,
     size: [u32; 2],
     /// Steps the world lives before its picture is taken.
     warm: u32,
@@ -57,7 +59,7 @@ impl Options {
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), size: [1920, 1200], warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, size: [1920, 1200], warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -91,6 +93,10 @@ fn options() -> Options {
             "--check-saves" => o.check_saves = true,
             "--tune" => o.tune = it.next().and_then(|v| v.parse().ok()),
             "--pictures" => o.pictures = it.next().map(Into::into),
+            "--tour" => {
+                o.tour = it.next().map(Into::into);
+                o.windowed = true;
+            }
             "--only" => o.only = it.next().unwrap_or_default(),
             "--warm" => o.warm = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.warm),
             "--size" => {

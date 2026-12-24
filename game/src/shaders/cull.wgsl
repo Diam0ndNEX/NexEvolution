@@ -242,4 +242,13 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
     }
   }
   for (var i = 0u; i < TILES * TILES; i++) { tiles[id.x * TILES * TILES + i] = masks[i]; }
+  // The menus point at the parts of one cell. It gets a copy behind all others, turned the way it lies.
+  if (list[2u * C.capacity + id.x] == C.focus) {
+    for (var i = 0u; i < PER_CELL; i++) {
+      var p = parts[base + i];
+      if (i >= out) { p.size = 0.0; }
+      p.at = rot(c.angle) * p.at;
+      parts[MAX_NEAR * PER_CELL + i] = p;
+    }
+  }
 }

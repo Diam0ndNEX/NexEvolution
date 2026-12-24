@@ -45,7 +45,7 @@ struct Params {
   prey_smell: f32,                 // how much prey must be near before a hungry animal goes hunting
   shade: f32,                      // how strongly crowded plants shade each other: lower is stronger
   dt: f32, stride: f32,            // seconds in this step, and how many normal steps it stands for
-  pad2: vec2f,
+  hop: u32, leak: f32,             // how many patches water spreads at once, and the share that goes to each side
 }
 // Water channels. Each patch of water holds 12 numbers.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;

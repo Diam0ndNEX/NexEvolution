@@ -10,6 +10,8 @@ const MAX_CELLS: u32 = 1 << 18;
 const STATS: u64 = 84;
 /// The most steps that go to the card at once.
 pub const BATCH: u32 = 64;
+/// Settings for each half of a step: its own, and those for the extra turn of the water.
+const SLOTS: u32 = 2;
 /// Width of the sea compared with its depth.
 const WIDE: f32 = 2.6;
 /// Uniform data must start at multiples of this.
@@ -36,7 +38,8 @@ struct Params {
     balance: Balance,
     dt: f32,
     stride: f32,
-    pad2: [f32; 2],
+    hop: u32,
+    leak: f32,
 }
 
 /// The few numbers that decide whether plants, grazers and hunters can live side by side:
@@ -181,6 +184,7 @@ pub struct LifePipelines {
     init: Vec<wgpu::ComputePipeline>,
     first: Vec<(&'static str, wgpu::ComputePipeline)>,
     second: Vec<(&'static str, wgpu::ComputePipeline)>,
+    flow: Vec<(&'static str, wgpu::ComputePipeline)>,
     count: Vec<(&'static str, wgpu::ComputePipeline)>,
 }
 impl LifePipelines {
@@ -211,6 +215,7 @@ impl LifePipelines {
             init: vec![make("init_cells"), make("init_water")],
             first: named(&["grid_count", "sum1", "sum2", "scan2", "scan1", "scan0", "scatter", "contacts", "flow"]),
             second: named(&["decide", "swallow", "live", "swim", "divide", "die"]),
+            flow: named(&["flow"]),
             count: named(&["stats_clear", "stats_cells", "stats_water"]),
             layout,
         }
@@ -334,7 +339,7 @@ impl World {
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
         let st = wgpu::BufferUsages::STORAGE;
-        let params_buf = buf("params", SLOT * BATCH as u64 * 2, wgpu::BufferUsages::UNIFORM);
+        let params_buf = buf("params", SLOT * BATCH as u64 * 2 * SLOTS as u64, wgpu::BufferUsages::UNIFORM);
         let cells = buf("cells", n * size_of::<Cell>() as u64, st);
         let push = buf("contacts", n * 16, st);
         let counts = buf("grid counts", squares * 4, st);
@@ -379,7 +384,8 @@ impl World {
             balance,
             dt: (1.0 / STEPS_PER_SECOND) as f32,
             stride: 1.0,
-            pad2: [0.0; 2],
+            hop: 1,
+            leak: 0.125,
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
         let mut enc = device.create_command_encoder(&Default::default());
@@ -463,8 +469,31 @@ impl World {
         !self.halfway
     }
 
+    /// Sets up how the water spreads in this step. Scents and gases must reach as far in one long
+    /// step as in many short ones, so a long step first lets everything jump two patches at once.
+    fn spread(&mut self, queue: &wgpu::Queue, p: &LifePipelines, slot: u32, stride: f32, pass: &mut wgpu::ComputePass) {
+        if stride <= 1.0 {
+            (self.params.hop, self.params.leak) = (1, 0.125);
+        } else {
+            // A jump twice as far counts four times, so both turns together do the work of `stride` steps.
+            (self.params.hop, self.params.leak) = (2, stride / 40.0);
+            self.params.stride = stride / 2.0;
+            let tick = self.params.tick;
+            // Other numbers for the dice.
+            self.params.tick = !tick;
+            self.put(queue, slot);
+            self.passes(pass, slot, &p.flow);
+            self.params.tick = tick;
+            self.params.water_side ^= 1;
+            self.params.hop = 1;
+        }
+        self.params.stride = stride / if stride <= 1.0 { 1.0 } else { 2.0 };
+    }
+
     fn half(&mut self, queue: &wgpu::Queue, p: &LifePipelines, slot: u32, stride: f32, pass: &mut wgpu::ComputePass) {
         if !self.halfway {
+            self.spread(queue, p, slot + 1, stride, pass);
+        } else {
             self.params.stride = stride;
             self.params.dt = stride / STEPS_PER_SECOND as f32;
         }
@@ -490,11 +519,11 @@ impl World {
             let mut slot = 0;
             if self.halfway {
                 self.half(queue, p, slot, 1.0, &mut pass);
-                slot += 1;
+                slot += SLOTS;
             }
             for _ in 0..n.min(BATCH - 1) * 2 {
                 self.half(queue, p, slot, stride, &mut pass);
-                slot += 1;
+                slot += SLOTS;
             }
         }
         queue.submit([enc.finish()]);

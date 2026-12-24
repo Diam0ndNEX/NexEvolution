@@ -1285,7 +1285,7 @@ pub fn run(options: Options) {
         solid: Vec::new(),
         menus: Menus::default(),
         tour: options.tour.is_some().then(Default::default),
-        hearing: hear::Hearing::new(options.tour.is_none()),
+        hearing: hear::Hearing::new(options.tour.is_none() && options.bench.is_none()),
         options,
         gfx: None,
         live: None,

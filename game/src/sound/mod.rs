@@ -144,6 +144,7 @@ pub struct Sound {
 }
 impl Sound {
     /// Opens the speakers in the background. Without any, the game is simply silent.
+    /// Speed tests and the walk through all menus keep them closed.
     pub fn new(on: bool) -> Self {
         let (to, from) = sync_channel(512);
         let open = on.then(|| Arc::new(()));

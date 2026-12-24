@@ -1175,7 +1175,7 @@ impl ApplicationHandler for App {
                 _ if self.page.menu() => {}
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
-                PhysicalKey::Code(KeyCode::KeyM) => self.menus.map = (self.menus.map + 1) % watch::MAPS.len(),
+                PhysicalKey::Code(KeyCode::KeyH) => self.menus.map = (self.menus.map + 1) % watch::MAPS.len(),
                 PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
                 _ => {}

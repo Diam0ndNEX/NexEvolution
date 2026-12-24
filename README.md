@@ -22,7 +22,7 @@ cargo run --release -p nexevolution
 | Click with a brush | Heal, divide, remove or add the cells in the ring; hold to keep healing or removing |
 | Scroll with a brush | Change the size of the ring |
 | F | Follow the chosen cell |
-| M | Go through the heat maps |
+| H | Go through the heat maps |
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |

@@ -187,7 +187,7 @@ impl App {
         let g = self.gfx.as_ref().unwrap();
         self.live = None;
         let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
-        let world = World::new(&g.device, &g.queue, &g.life, self.cells, self.one_cell, self.plan, self.seed);
+        let world = World::new(&g.device, &g.queue, &g.life, self.cells, self.one_cell, self.plan, self.seed, self.options.balance);
         let fit = (g.config.width as f32 / world.size[0]).min(g.config.height as f32 / world.size[1]);
         self.center = [world.size[0] / 2.0, world.size[1] / 2.0];
         self.zoom = fit;

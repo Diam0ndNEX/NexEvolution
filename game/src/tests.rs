@@ -1,11 +1,11 @@
 use crate::{
     soak::Soak,
     species::{Start, ESSENTIAL},
-    world::World,
+    world::{World, BALANCE},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
-    let w = World::new(&s.device, &s.queue, &s.pipes, cells, one, start, seed);
+    let w = World::new(&s.device, &s.queue, &s.pipes, cells, one, start, seed, BALANCE);
     s.wait();
     w
 }
@@ -17,7 +17,7 @@ fn matter_is_never_made_or_lost() {
     let a = s.count(&mut w);
     assert!(a.alive > 1000 && a.carbon > 0 && a.nitrogen > 0);
     for _ in 0..6 {
-        s.steps(&mut w, 150);
+        s.steps(&mut w, 300, 1);
         let b = s.count(&mut w);
         assert_eq!(a.matter(), b.matter());
         // Everyone alive was a founder or was born, and has not died.
@@ -32,7 +32,7 @@ fn one_cell_fills_the_water() {
     let s = Soak::new().unwrap();
     let mut w = world(&s, 2000, true, Start::Full, 1);
     assert_eq!(s.count(&mut w).alive, 1);
-    s.steps(&mut w, 30 * 240);
+    s.steps(&mut w, 30 * 240, 1);
     let b = s.count(&mut w);
     assert!(b.alive > 20, "only {} cells after four minutes", b.alive);
 }
@@ -58,7 +58,7 @@ fn simple_cells_and_picked_cells_live() {
     // Without a nucleus, ER, Golgi or mitochondria, as bacteria do.
     let mut w = world(&s, 2000, false, Start::Early, 1);
     let a = s.count(&mut w);
-    s.steps(&mut w, 30 * 90);
+    s.steps(&mut w, 30 * 90, 1);
     let b = s.count(&mut w);
     assert!(b.alive > a.alive && b.born > 100, "{b:?}");
     assert_eq!(a.matter(), b.matter());
@@ -67,5 +67,24 @@ fn simple_cells_and_picked_cells_live() {
         for (n, want) in f.genes.want.iter().enumerate() {
             assert_eq!(*want > 0.0, ESSENTIAL >> n & 1 == 1);
         }
+    }
+}
+
+/// Prints how one cell develops: `cargo test --release peek -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn peek_inside_one_cell() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, true, Start::Full, 1);
+    for _ in 0..12 {
+        s.steps(&mut w, 300, 1);
+        w.ask_cell(&s.device, &s.queue, 0);
+        s.wait();
+        let (_, c, _) = w.cell().unwrap();
+        let b = c.body() as f32;
+        println!(
+            "{:3.0}s gen {} body {b} atp {:.2} volume {:.2} light {:.2} sugar {} starch {} lipid {} pyruvate {} amino {} ammonium {} phosphate {} nucleotides {} rna {} dna {} raw {} folded {} packed {} co2 {} o2 {} {:?}",
+            w.age(), c.generation, c.atp / b, c.volume / b, c.light, c.sugar, c.starch, c.lipid, c.pyruvate, c.amino, c.ammonium, c.phosphate, c.nucleo, c.mrna, c.dna, c.raw, c.folded, c.packed, c.co2, c.o2, c.org
+        );
     }
 }

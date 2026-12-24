@@ -36,6 +36,14 @@ struct Params {
   water_h: u32, water_side: u32, tick: u32, time: f32,
   world: vec2f, pick: vec2f,
   founders: u32, species: u32, pad: vec2u,
+  // The balance of the food chain, for grazers (x) and hunters (y).
+  cost: vec2f,                     // how much hotter they run than plants
+  grip: vec2f,                     // chance per 1/30 s to swallow prey that is within reach
+  crowd: vec2f,                    // how much smell of their own kind halves their growth
+  prey_smell: f32,                 // how much prey must be near before a hungry animal goes hunting
+  shade: f32,                      // how strongly crowded plants shade each other: lower is stronger
+  dt: f32, stride: f32,            // seconds in this step, and how many normal steps it stands for
+  pad2: vec2f,
 }
 // Water channels. Each patch of water holds 12 numbers.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;

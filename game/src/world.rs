@@ -7,6 +7,10 @@ pub const COMMON: &str = include_str!("shaders/common.wgsl");
 pub const STEPS_PER_SECOND: f64 = 30.0;
 const MAX_CELLS: u32 = 1 << 18;
 const STATS: u64 = 84;
+/// The most steps that go to the card at once.
+pub const BATCH: u32 = 64;
+/// Uniform data must start at multiples of this.
+const SLOT: u64 = 256;
 /// Numbers in each patch of water.
 const CHANNELS: u64 = 12;
 
@@ -26,7 +30,16 @@ struct Params {
     founders: u32,
     species: u32,
     pad: [u32; 2],
+    balance: Balance,
+    dt: f32,
+    stride: f32,
+    pad2: [f32; 2],
 }
+
+/// The few numbers that decide whether plants, grazers and hunters can live side by side:
+/// cost, grip and crowding for grazers and hunters, then prey smell and shade. See common.wgsl.
+pub type Balance = [f32; 8];
+pub const BALANCE: Balance = [1.5, 1.7, 0.02, 0.008, 130.0, 60.0, 40.0, 150.0];
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug, Default)]
@@ -158,7 +171,10 @@ pub struct LifePipelines {
 impl LifePipelines {
     pub fn new(device: &wgpu::Device) -> Self {
         let cs = wgpu::ShaderStages::COMPUTE;
-        let entries: Vec<_> = std::iter::once(uniform(cs)).chain((1..=13).map(|i| storage(i, false, cs))).collect();
+        // Many steps go to the card at once, each with its own numbers.
+        let mut per_step = uniform(cs);
+        per_step.ty = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: None };
+        let entries: Vec<_> = std::iter::once(per_step).chain((1..=13).map(|i| storage(i, false, cs))).collect();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("life"), entries: &entries });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("life"),
@@ -236,6 +252,7 @@ pub struct World {
     pub size: [f32; 2],
     pub bytes: u64,
     halfway: bool,
+    age: f64,
     pub founders: Vec<Founder>,
 }
 
@@ -248,7 +265,7 @@ impl Stats {
 
 impl World {
     /// `scale` is the number of cells the water can feed, roughly.
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, scale: u32, one_cell: bool, start: Start, seed: u32) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, scale: u32, one_cell: bool, start: Start, seed: u32, balance: Balance) -> Self {
         let founders = crate::species::founders(seed, start);
         let capacity = (scale + scale / 4).clamp(1024, MAX_CELLS).next_multiple_of(64);
         let area = scale as f32 * 13.0;
@@ -267,7 +284,7 @@ impl World {
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
         let st = wgpu::BufferUsages::STORAGE;
-        let params_buf = buf("params", size_of::<Params>() as u64, wgpu::BufferUsages::UNIFORM);
+        let params_buf = buf("params", SLOT * BATCH as u64 * 2, wgpu::BufferUsages::UNIFORM);
         let cells = buf("cells", n * size_of::<Cell>() as u64, st);
         let push = buf("contacts", n * 16, st);
         let counts = buf("grid counts", squares * 4, st);
@@ -285,11 +302,13 @@ impl World {
         let wiring: Vec<[u32; 2]> = founders.iter().flat_map(|f| f.links.iter().copied()).collect();
         let founder_links = buf("founder links", (wiring.len() * 8) as u64, st);
         queue.write_buffer(&founder_links, 0, bytemuck::cast_slice(&wiring));
-        let group = bind(
-            device,
-            &p.layout,
-            &[&params_buf, &cells, &push, &counts, &starts, &sorted, &signals, &links, &water, &meals, &free, &stats, &species, &founder_links],
-        );
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &params_buf, offset: 0, size: wgpu::BufferSize::new(size_of::<Params>() as u64) }),
+        }];
+        let rest = [&cells, &push, &counts, &starts, &sorted, &signals, &links, &water, &meals, &free, &stats, &species, &founder_links];
+        entries.extend(rest.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32 + 1, resource: b.as_entire_binding() }));
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("life"), layout: &p.layout, entries: &entries });
         let params = Params {
             capacity,
             grid_w: grid[0],
@@ -304,12 +323,16 @@ impl World {
             founders: if one_cell { 1 } else { scale * 2 / 5 },
             species: founders.len() as u32,
             pad: [seed, 0],
+            balance,
+            dt: (1.0 / STEPS_PER_SECOND) as f32,
+            stride: 1.0,
+            pad2: [0.0; 2],
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
         let mut enc = device.create_command_encoder(&Default::default());
         {
             let mut pass = enc.begin_compute_pass(&Default::default());
-            pass.set_bind_group(0, &group, &[]);
+            pass.set_bind_group(0, &group, &[0]);
             pass.set_pipeline(&p.init[0]);
             pass.dispatch_workgroups(capacity.div_ceil(64), 1, 1);
             pass.set_pipeline(&p.init[1]);
@@ -330,6 +353,7 @@ impl World {
             size,
             bytes,
             halfway: false,
+            age: 0.0,
             founders,
         }
     }
@@ -345,60 +369,91 @@ impl World {
     }
     /// Seconds that have passed inside the world.
     pub fn age(&self) -> f64 {
-        self.params.tick as f64 / STEPS_PER_SECOND
+        self.age
     }
 
-    fn run(&self, device: &wgpu::Device, queue: &wgpu::Queue, passes: &[(&'static str, wgpu::ComputePipeline)], copy: impl FnOnce(&mut wgpu::CommandEncoder)) {
-        queue.write_buffer(&self.params_buf, 0, bytemuck::bytes_of(&self.params));
+    fn put(&self, queue: &wgpu::Queue, slot: u32) {
+        queue.write_buffer(&self.params_buf, slot as u64 * SLOT, bytemuck::bytes_of(&self.params));
+    }
+
+    fn passes(&self, pass: &mut wgpu::ComputePass, slot: u32, passes: &[(&'static str, wgpu::ComputePipeline)]) {
         let squares = self.params.grid_w * self.params.grid_h;
         let l1 = squares.div_ceil(256);
         let l2 = l1.div_ceil(256);
         let water = (self.params.water_w * self.params.water_h).div_ceil(256);
-        let mut enc = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            pass.set_bind_group(0, &self.group, &[]);
-            for (name, pipe) in passes {
-                let groups = match *name {
-                    "sum1" | "scan0" => l1.div_ceil(64),
-                    "sum2" | "scan1" => l2.div_ceil(64),
-                    "scan2" | "stats_clear" => 1,
-                    "flow" | "stats_water" => water,
-                    "grid_count" | "scatter" | "contacts" => self.params.capacity.div_ceil(256),
-                    _ => self.params.capacity.div_ceil(64),
-                };
-                pass.set_pipeline(pipe);
-                pass.dispatch_workgroups(groups, 1, 1);
-            }
+        pass.set_bind_group(0, &self.group, &[slot * SLOT as u32]);
+        for (name, pipe) in passes {
+            let groups = match *name {
+                "sum1" | "scan0" => l1.div_ceil(64),
+                "sum2" | "scan1" => l2.div_ceil(64),
+                "scan2" | "stats_clear" => 1,
+                "flow" | "stats_water" => water,
+                "grid_count" | "scatter" | "contacts" => self.params.capacity.div_ceil(256),
+                _ => self.params.capacity.div_ceil(64),
+            };
+            pass.set_pipeline(pipe);
+            pass.dispatch_workgroups(groups, 1, 1);
         }
-        copy(&mut enc);
-        queue.submit([enc.finish()]);
     }
 
-    /// Runs half a step. Two halves make 1/30 second of life, which spreads the work
-    /// over frames. Returns true when a whole step is done.
+    /// Runs half a step. Two halves make one step, which spreads the work over frames.
+    /// Returns true when a whole step is done.
     pub fn half_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines) -> bool {
-        self.run(device, queue, if self.halfway { &p.second } else { &p.first }, |_| {});
+        let mut enc = device.create_command_encoder(&Default::default());
+        self.half(queue, p, 0, 1.0, &mut enc.begin_compute_pass(&Default::default()));
+        queue.submit([enc.finish()]);
+        !self.halfway
+    }
+
+    fn half(&mut self, queue: &wgpu::Queue, p: &LifePipelines, slot: u32, stride: f32, pass: &mut wgpu::ComputePass) {
+        if !self.halfway {
+            self.params.stride = stride;
+            self.params.dt = stride / STEPS_PER_SECOND as f32;
+        }
+        self.put(queue, slot);
+        self.passes(pass, slot, if self.halfway { &p.second } else { &p.first });
         if self.halfway {
             self.params.tick += 1;
+            self.age += self.params.stride as f64 / STEPS_PER_SECOND;
             // Kept small so that motion stays smooth in worlds that run for days.
-            self.params.time = (self.age() % 100_000.0) as f32;
+            self.params.time = (self.age % 100_000.0) as f32;
         } else {
             self.params.water_side ^= 1;
         }
         self.halfway = !self.halfway;
-        !self.halfway
     }
 
-    /// Counts the world, and looks for the cell nearest to `pick`. The answer comes from `stats`.
+    /// Sends up to `BATCH` whole steps to the card in one go. With a `stride` above 1 each step
+    /// covers more time, which is how the world runs very fast.
+    pub fn steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32) {
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            let mut slot = 0;
+            if self.halfway {
+                self.half(queue, p, slot, 1.0, &mut pass);
+                slot += 1;
+            }
+            for _ in 0..n.min(BATCH - 1) * 2 {
+                self.half(queue, p, slot, stride, &mut pass);
+                slot += 1;
+            }
+        }
+        queue.submit([enc.finish()]);
+    }
+
     pub fn ask_stats(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, pick: Option<[f32; 2]>) -> bool {
         // Between two halves nothing is being handed over, but swallowed matter may be: count only whole steps.
         if self.stats_back.rx.is_some() || self.halfway {
             return false;
         }
         self.params.pick = pick.unwrap_or([-1e6; 2]);
-        self.run(device, queue, &p.count, |enc| enc.copy_buffer_to_buffer(&self.stats, 0, &self.stats_back.buf, 0, STATS * 4));
-        let tick = self.params.tick;
+        self.put(queue, 0);
+        let mut enc = device.create_command_encoder(&Default::default());
+        self.passes(&mut enc.begin_compute_pass(&Default::default()), 0, &p.count);
+        enc.copy_buffer_to_buffer(&self.stats, 0, &self.stats_back.buf, 0, STATS * 4);
+        queue.submit([enc.finish()]);
+        let tick = (self.age * STEPS_PER_SECOND) as u32;
         self.stats_back.start(tick);
         true
     }

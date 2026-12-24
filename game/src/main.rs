@@ -13,6 +13,9 @@ pub struct Options {
     one_cell: bool,
     plan: species::Start,
     seed: u32,
+    balance: world::Balance,
+    /// How many normal steps each step of a soak stands for.
+    stride: u32,
     windowed: bool,
     /// Skip the menu.
     start: bool,
@@ -21,20 +24,31 @@ pub struct Options {
     out: Option<std::path::PathBuf>,
     /// Measure the frame rate for this many seconds, then close.
     bench: Option<f64>,
+    /// Look for a stable food chain for this many minutes of real time.
+    tune: Option<f64>,
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, windowed: false, start: false, soak: None, out: None, bench: None };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, stride: 1, windowed: false, start: false, soak: None, out: None, bench: None, tune: None };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
             "--one-cell" => o.one_cell = true,
+            "--stride" => o.stride = it.next().and_then(|v| v.parse().ok()).unwrap_or(1).clamp(1, 8),
+            // Eight numbers for trying out the food chain.
+            "--balance" => {
+                let v: Vec<f32> = it.next().unwrap_or_default().split(',').filter_map(|v| v.parse().ok()).collect();
+                if let Ok(v) = v.try_into() {
+                    o.balance = v;
+                }
+            }
             "--early" => o.plan = species::Start::Early,
             "--windowed" => o.windowed = true,
             "--start" => o.start = true,
             "--cells" => o.cells = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.cells).clamp(1000, 200_000),
             "--seed" => o.seed = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.seed),
             "--soak" => o.soak = it.next().and_then(|v| v.parse().ok()),
+            "--tune" => o.tune = it.next().and_then(|v| v.parse().ok()),
             "--bench" => {
                 o.bench = it.next().and_then(|v| v.parse().ok());
                 o.start = true;
@@ -55,13 +69,20 @@ pub fn report_error(e: &str) {
 fn main() {
     let o = options();
     if let Some(minutes) = o.soak {
-        match soak::run(o.cells, minutes, o.one_cell, o.plan, o.seed, o.out.as_deref()) {
+        match soak::run(o.cells, minutes, o.one_cell, o.plan, o.seed, o.stride, o.balance, o.out.as_deref()) {
             Ok(true) => {}
             Ok(false) => std::process::exit(1),
             Err(e) => {
                 report_error(&e);
                 std::process::exit(2);
             }
+        }
+        return;
+    }
+    if let Some(minutes) = o.tune {
+        if let Err(e) = soak::tune(&o, minutes) {
+            report_error(&e);
+            std::process::exit(2);
         }
         return;
     }

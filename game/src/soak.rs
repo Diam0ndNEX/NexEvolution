@@ -1,6 +1,6 @@
 //! Runs a world without a window, to check that life lasts and that no matter is made or lost.
-use crate::world::{best_adapter, open_device, LifePipelines, Stats, World};
-use crate::species::Start;
+use crate::world::{best_adapter, open_device, Balance, LifePipelines, Stats, World};
+use crate::species::{Dice, Start};
 use std::{io::Write, time::Instant};
 
 pub struct Soak {
@@ -19,15 +19,15 @@ impl Soak {
     pub fn wait(&self) {
         self.device.poll(wgpu::PollType::wait_indefinitely()).expect("graphics card stopped responding");
     }
-    pub fn steps(&self, w: &mut World, n: u32) {
-        for i in 0..n {
-            w.half_step(&self.device, &self.queue, &self.pipes);
-            w.half_step(&self.device, &self.queue, &self.pipes);
-            if i % 8 == 7 {
-                self.wait();
-            }
+    /// Runs `n` normal steps' worth of time, in steps that each stand for `stride` of them.
+    pub fn steps(&self, w: &mut World, n: u32, stride: u32) {
+        let mut left = n / stride;
+        while left > 0 {
+            let now = left.min(16);
+            w.steps(&self.device, &self.queue, &self.pipes, now, stride as f32);
+            self.wait();
+            left -= now;
         }
-        self.wait();
     }
     pub fn count(&self, w: &mut World) -> Stats {
         assert!(w.ask_stats(&self.device, &self.queue, &self.pipes, None));
@@ -37,7 +37,7 @@ impl Soak {
 }
 
 /// Returns false if life died out or matter changed.
-pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
+pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, stride: u32, balance: Balance, out: Option<&std::path::Path>) -> Result<bool, String> {
     let mut file = out.map(std::fs::File::create).transpose().map_err(|e| e.to_string())?;
     let mut say = |line: String| {
         println!("{line}");
@@ -46,7 +46,7 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, out
         }
     };
     let s = Soak::new()?;
-    let mut w = World::new(&s.device, &s.queue, &s.pipes, cells, one_cell, plan, seed);
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, cells, one_cell, plan, seed, balance);
     s.wait();
     let start = s.count(&mut w);
     say(format!("{}, room for {} cells, {:.0} MB, seed {seed}", s.card, w.capacity(), w.bytes as f64 / 1e6));
@@ -55,7 +55,7 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, out
     let every = if minutes > 12.0 { 60.0 } else { 15.0 };
     let mut last = start.clone();
     while w.age() < minutes * 60.0 {
-        s.steps(&mut w, (every * 30.0) as u32);
+        s.steps(&mut w, (every * 30.0) as u32, stride);
         last = s.count(&mut w);
         let mut kinds = [0; 4];
         for (n, f) in last.species.iter().zip(&w.founders) {
@@ -103,4 +103,78 @@ pub fn run(cells: u32, minutes: f64, one_cell: bool, plan: Start, seed: u32, out
     }
     say(format!("Life survived {minutes} minutes with {} cells, and no matter was made or lost.", last.alive));
     Ok(true)
+}
+
+/// Runs one world and scores it. Up to 1 for the share of the time that all groups lived,
+/// and above that for large and steady groups.
+fn score(s: &Soak, o: &crate::Options, balance: Balance, seed: u32, minutes: u32) -> (f64, String) {
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, o.cells, false, o.plan, seed, balance);
+    s.wait();
+    let mut logs: [Vec<f64>; 3] = Default::default();
+    let mut last = [0u32; 3];
+    let mut resting = 0;
+    for minute in 0..minutes {
+        s.steps(&mut w, 1800, o.stride);
+        let c = s.count(&mut w);
+        last = [0; 3];
+        for (n, f) in c.species.iter().zip(&w.founders) {
+            last[f.genes.kind as usize] += n;
+        }
+        resting = c.resting;
+        if last.contains(&0) {
+            return (minute as f64 / minutes as f64, format!("lost a group in minute {minute}: {last:?}"));
+        }
+        if minute >= minutes / 3 {
+            for (l, n) in logs.iter_mut().zip(last) {
+                l.push((n as f64).ln());
+            }
+        }
+    }
+    let mut total = 1.0;
+    for (l, goal) in logs.iter().zip([0.25, 0.06, 0.01]) {
+        let mean = l.iter().sum::<f64>() / l.len() as f64;
+        let swing = (l.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / l.len() as f64).sqrt();
+        let low = l.iter().copied().fold(f64::MAX, f64::min).exp() / (o.cells as f64 * goal);
+        total += low.min(1.0) + 0.5 * (1.0 - swing).max(0.0);
+    }
+    (total, format!("ends with {last:?}, {resting} resting"))
+}
+
+/// Tries many worlds and keeps the numbers that give the steadiest food chain.
+pub fn tune(o: &crate::Options, minutes: f64) -> Result<(), String> {
+    let s = Soak::new()?;
+    let mut file = o.out.as_ref().map(std::fs::File::create).transpose().map_err(|e| e.to_string())?;
+    let mut say = |line: String| {
+        println!("{line}");
+        if let Some(f) = &mut file {
+            let _ = writeln!(f, "{line}");
+        }
+    };
+    let clock = Instant::now();
+    let mut dice = Dice(o.seed.wrapping_add(77));
+    let mut best = (f64::MIN, o.balance);
+    let mut n = 0;
+    while clock.elapsed().as_secs_f64() < minutes * 60.0 {
+        let mut b = if n % 6 == 5 { o.balance } else { best.1 };
+        if n > 0 {
+            let far = if n % 6 == 5 { 1.6 } else { 0.7 };
+            for v in &mut b {
+                if dice.roll() < 0.6 {
+                    *v *= ((dice.roll() + dice.roll() - 1.0) * far * 1.2).exp();
+                }
+            }
+        }
+        let (mut points, note) = score(&s, o, b, 1 + n % 5, 60);
+        // A new favourite must also do well in a second world.
+        if points > best.0 && points > 1.0 {
+            points = points.min(score(&s, o, b, 100 + n, 60).0);
+        }
+        if points > best.0 {
+            best = (points, b);
+        }
+        say(format!("{n} {points:.2} (best {:.2}) {:.0}s {} | {note}", best.0, clock.elapsed().as_secs_f64(), b.map(|v| format!("{v:.4}")).join(",")));
+        n += 1;
+    }
+    say(format!("Best {:.2}: {}", best.0, best.1.map(|v| format!("{v:.4}")).join(",")));
+    Ok(())
 }

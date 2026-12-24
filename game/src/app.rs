@@ -8,6 +8,7 @@ use crate::world::{best_adapter, open_device, Cell, LifePipelines, Recipe, Stats
 use crate::Options;
 use egui::{Color32, RichText};
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -124,7 +125,9 @@ struct App {
     measured: (Instant, f64),
     /// How many steps to send to the card at once.
     bundle: f64,
-    flight: Option<Flight>,
+    flights: VecDeque<Flight>,
+    /// When the last bundle was done.
+    landed: Instant,
     drawn: Instant,
     /// The shortest time between two pictures, a little less than the screen takes.
     refresh: f64,
@@ -340,7 +343,7 @@ impl App {
         self.follow = alone;
         self.owed = 0.0;
         self.since_step = 0.0;
-        self.flight = None;
+        self.flights.clear();
         self.measured = (Instant::now(), 0.0);
         self.last = Instant::now();
     }
@@ -491,18 +494,16 @@ impl App {
             self.real_speed = (live.world.age() - self.measured.1) / since;
             self.measured = (Instant::now(), live.world.age());
         }
-        if let Some(f) = &self.flight {
-            if !f.done.load(Ordering::Acquire) {
-                return;
-            }
-            // Send more next time if there was time to spare, and less if the picture suffered.
-            let (took, limit) = if self.speed == TURBO { (f.sent.elapsed().as_secs_f64(), 0.1) } else { (f.sent.elapsed().as_secs_f64(), 0.01) };
-            if took > limit {
+        while let Some(f) = self.flights.front().filter(|f| f.done.load(Ordering::Acquire)) {
+            // Send more next time if there was time to spare, and less if the picture would suffer.
+            let took = f.sent.max(self.landed).elapsed().as_secs_f64();
+            if took > if self.speed == TURBO { 0.05 } else { 0.006 } {
                 self.bundle = (f.steps as f64 * 0.8).max(1.0);
             } else if f.steps as f64 >= self.bundle.floor() {
                 self.bundle = (self.bundle * 1.2).min(BATCH as f64 - 1.0);
             }
-            self.flight = None;
+            self.landed = Instant::now();
+            self.flights.pop_front();
         }
         if self.paused {
             return;
@@ -525,20 +526,20 @@ impl App {
         }
         // Fast: send a bundle of steps, as many as the card can finish without slowing the picture.
         let stride = SPEEDS.iter().find(|s| s.0 == self.speed).map_or(8.0, |s| s.1);
-        self.owed += dt * self.speed.min(100_000) as f64 * STEPS_PER_SECOND / stride as f64;
-        let steps = self.owed.min(self.bundle).max(1.0);
-        if self.owed < 1.0 {
-            return;
-        }
-        let steps = steps as u32;
-        live.world.steps(&g.device, &g.queue, &g.life, steps, stride);
-        // Time that could not be caught up with is dropped.
-        self.owed = (self.owed - steps as f64).min(4.0);
+        let rate = self.speed.min(100_000) as f64 * STEPS_PER_SECOND / stride as f64;
+        // Time that can't be caught up with is dropped.
+        self.owed = (self.owed + dt * rate).min((rate * 0.1).max(4.0));
         self.since_step = 1.0;
-        let done = Arc::new(AtomicBool::new(false));
-        let signal = done.clone();
-        g.queue.on_submitted_work_done(move || signal.store(true, Ordering::Release));
-        self.flight = Some(Flight { sent: Instant::now(), steps, done });
+        // One bundle waits while another runs, so the card never stands still.
+        while self.owed >= 1.0 && self.flights.len() < 2 {
+            let steps = self.owed.min(self.bundle).max(1.0) as u32;
+            live.world.steps(&g.device, &g.queue, &g.life, steps, stride);
+            self.owed -= steps as f64;
+            let done = Arc::new(AtomicBool::new(false));
+            let signal = done.clone();
+            g.queue.on_submitted_work_done(move || signal.store(true, Ordering::Release));
+            self.flights.push_back(Flight { sent: Instant::now(), steps, done });
+        }
     }
 
     /// Watches the whole world for the first half and zooms in for the second.
@@ -1361,7 +1362,8 @@ pub fn run(options: Options) {
         real_speed: 1.0,
         measured: (Instant::now(), 0.0),
         bundle: 1.0,
-        flight: None,
+        flights: VecDeque::new(),
+        landed: Instant::now(),
         drawn: Instant::now(),
         refresh: 1.0 / 180.0,
         dragging: false,

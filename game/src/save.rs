@@ -2,6 +2,7 @@
 use crate::{
     map::{MapPlan, Wish},
     species::Start,
+    tale::Tale,
     tree::{Event, Line, Tree},
     world::{Balance, Export, Recipe, MUTATION},
 };
@@ -69,6 +70,7 @@ pub struct Story {
     pub history_every: u32,
     /// Empty for worlds that were saved before species could change.
     pub tree: Tree,
+    pub tale: Tale,
 }
 
 /// One saved moment, as shown in lists.
@@ -186,6 +188,20 @@ pub fn picture_of(moment: &Path) -> PathBuf {
     moment.with_extension("png")
 }
 
+/// Where the game's notes about the world at this moment lie.
+fn tale_of(moment: &Path) -> PathBuf {
+    moment.with_extension("tale")
+}
+fn write_tale(path: &Path, tale: &Tale) -> io::Result<()> {
+    fs::write(path, lz4_flex::compress_prepend_size(&serde_json::to_vec(tale).map_err(bad)?))
+}
+/// Worlds from before there were notes, or with damaged ones, begin new ones.
+fn read_tale(path: &Path) -> Tale {
+    // The size comes from the file, so it is not trusted with memory.
+    let raw = fs::read(path).ok().filter(|r| r.first_chunk().is_some_and(|n| u32::from_le_bytes(*n) < 1 << 28));
+    raw.and_then(|r| lz4_flex::decompress_size_prepended(&r).ok()).and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default()
+}
+
 /// The name a world goes by. Until the player picks one, its folder decides.
 pub fn name(folder: &Path) -> String {
     if let Some(n) = fs::read_to_string(folder.join(NAME)).ok().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
@@ -251,6 +267,8 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
     }
     f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     let path = folder.join(format!("{:06}.nex", last + 1));
+    // The notes come first: a moment without them would lose them.
+    write_tale(&tale_of(&path), &story.tale)?;
     fs::rename(&half, &path)?;
     let mut all = moments(folder);
     // Large worlds keep fewer moments, so that they don't fill the disk.
@@ -258,6 +276,7 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
     while let Some(n) = least_useful(&all.iter().map(|m| m.when).collect::<Vec<_>>(), now(), room(&all).min(KEEP)) {
         fs::remove_file(&all[n].path)?;
         let _ = fs::remove_file(picture_of(&all[n].path));
+        let _ = fs::remove_file(tale_of(&all[n].path));
         all.remove(n);
     }
     Ok(path)
@@ -306,14 +325,14 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
         _ => Start::Pick(h.picked),
     };
     let recipe = Recipe { scale: h.scale, one_cell: h.one_cell != 0, start, map: MapPlan { areas }, seed: h.seed, balance: h.balance, mutation: more.mutation };
-    Ok((Story { recipe, age: h.age, tick: h.tick, kinds: h.kinds, history, history_every: h.history_every, tree: Tree::new(lines, events) }, raw))
+    Ok((Story { recipe, age: h.age, tick: h.tick, kinds: h.kinds, history, history_every: h.history_every, tree: Tree::new(lines, events), tale: read_tale(&tale_of(path)) }, raw))
 }
 
 /// Removes a saved world. Only files that the game made are deleted.
 pub fn delete(folder: &Path) -> io::Result<()> {
     for e in fs::read_dir(folder)?.flatten() {
         let p = e.path();
-        if p.extension().is_some_and(|x| x == "nex" || x == "tmp" || x == "png") || p.ends_with(NAME) {
+        if p.extension().is_some_and(|x| x == "nex" || x == "tmp" || x == "png" || x == "tale") || p.ends_with(NAME) {
             fs::remove_file(p)?;
         }
     }
@@ -329,7 +348,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("nex-test-{}", std::process::id()));
         let mut recipe = Recipe { scale: 5000, one_cell: true, start: Start::Pick(77), map: MapPlan::default(), seed: 9, balance: crate::world::BALANCE, mutation: 0.1 };
         recipe.map.areas[2] = Wish::Never;
-        let story = Story {
+        let mut story = Story {
             recipe,
             age: 1234.5,
             tick: 37035,
@@ -337,14 +356,16 @@ mod tests {
             history: vec![[0, 1, 2, 3, 4], [30, 5, 6, 7, 8]],
             history_every: 30,
             tree: Tree::new(vec![Line::new("Vela nova", bytemuck::Zeroable::zeroed(), 0, 1, 5.0)], vec![Event { age: 60.0, what: crate::tree::SPECIES_GONE, species: 0 }]),
+            tale: Tale::default(),
         };
+        story.tale.marks.push(crate::tale::Mark::Place { at: [1.0, 2.0], zoom: 3.0 });
         let raw: Vec<u8> = (0..CHUNK + 12345).map(|n| (n / 7 % 251) as u8).collect();
         for _ in 0..KEEP + 3 {
             let path = write_raw(&folder, &story, &raw).unwrap();
             fs::write(picture_of(&path), "picture").unwrap();
         }
-        // Pictures of forgotten moments go too.
-        assert_eq!(fs::read_dir(&folder).unwrap().count(), KEEP * 2);
+        // Pictures and notes of forgotten moments go too.
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), KEEP * 3);
         rename(&folder, " Blue ").unwrap();
         assert_eq!(name(&folder), "Blue");
         let all = moments(&folder);

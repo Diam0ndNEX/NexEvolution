@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! NexEvolution: a living world you watch as a god.
 mod app;
+mod census;
 mod drops;
 mod god;
 mod lang;
@@ -10,6 +11,7 @@ mod pictures;
 mod save;
 mod soak;
 mod species;
+mod tale;
 mod tree;
 mod ui;
 #[cfg(test)]

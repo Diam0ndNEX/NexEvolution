@@ -543,6 +543,7 @@ impl App {
             history: live.history.clone(),
             history_every: live.history_every,
             tree: live.world.tree.clone(),
+            tale: live.world.tale.clone(),
         };
         live.saved = Instant::now();
         live.saved_age = story.age;
@@ -589,7 +590,11 @@ impl App {
             self.live = None;
             let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
             let world = World::restore(&g.device, &g.queue, &g.life, story.recipe, story.age, story.tick, std::mem::take(&mut story.tree), &raw);
-            world.map(|w| (w, story)).ok_or_else(|| tr("the save is damaged").to_string())
+            let tale = std::mem::take(&mut story.tale);
+            world.map(|mut w| {
+                w.remember(&g.queue, tale);
+                (w, story)
+            }).ok_or_else(|| tr("the save is damaged").to_string())
         });
         match back {
             Ok((world, story)) => {

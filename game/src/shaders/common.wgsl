@@ -28,7 +28,7 @@ struct Cell {
   // The shape of the soft body: waves with 2 to 5 crests around it, each as cosine and sine.
   soft: array<u32, 4>,
   grab: f32,                       // how well it holds on to rock or other cells, for crawling
-  spare: f32,
+  meals: f32,                      // how many cells it has swallowed
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle

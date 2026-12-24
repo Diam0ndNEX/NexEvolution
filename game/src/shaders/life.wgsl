@@ -16,7 +16,8 @@
 const SIGNALS = 32u;
 const LINKS = 128u;
 const GRID = 3.2;
-const PREY_SMELL = 90.0;        // how much prey must be near before a hungry animal goes hunting
+const ANIMAL_SMELL = 0.25;
+const PREY_SMELL = 70.0;        // how much prey must be near before a hungry animal goes hunting
 const DT = 0.0333333;
 const S_BORN = 80u; const S_STARVED = 81u; const S_EATEN = 82u; const S_OLD = 83u;
 
@@ -467,7 +468,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (c.divide > 0.0) { c.divide += DT / 2.5; }
   else if (bf >= sp.size && c.atp > 0.35 * atp_max && c.health > 0.5) { c.divide = 0.001; }
 
-  give(at, SCENT_FOOD, whole(pace * bf * 0.05));
+  // Plants smell strongest, so a hungry swarm of grazers is not kept awake by its own smell.
+  give(at, SCENT_FOOD, whole(pace * bf * 0.05 * select(ANIMAL_SMELL, 1.0, c.org[CHLOROPLASTS] > 0)));
   give(at, SCENT_HUNTER, whole(pace * max(4.0 * f32(c.org[LYSOSOMES] + c.org[CYTOSKELETON]) - 0.8 * bf, 0.0) * 0.15));
   c.radius = mix(c.radius, radius_of(body(&c)), 0.1);
   cells[id.x] = c;

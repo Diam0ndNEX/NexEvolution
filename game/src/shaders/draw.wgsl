@@ -1,7 +1,3 @@
-struct Camera {
-  center: vec2f, zoom: f32, alpha: f32, screen: vec2f, world: vec2f,
-  time: f32, capacity: u32, water_w: u32, water_h: u32, water_offset: u32, selected: u32, pad: vec2u,
-}
 @group(0) @binding(0) var<uniform> C: Camera;
 @group(0) @binding(1) var<storage, read> cells: array<Cell>;
 @group(0) @binding(2) var<storage, read> list: array<u32>;
@@ -10,6 +6,7 @@ struct Camera {
 @group(0) @binding(5) var<storage, read> ground: array<u32>;
 @group(0) @binding(6) var<storage, read> parts: array<Part>;
 @group(0) @binding(7) var<storage, read> tiles: array<vec4u>;
+@group(0) @binding(8) var<storage, read> shown: array<Shown>;
 
 fn corner(v: u32) -> vec2f {
   return vec2f(f32((0x1au >> v) & 1u), f32((0x34u >> v) & 1u)) * 2.0 - 1.0;

@@ -1,6 +1,6 @@
 //! Runs a world without a window, to check that life lasts and that no matter is made or lost.
-use crate::world::{best_adapter, open_device, Balance, LifePipelines, Recipe, Stats, World};
 use crate::species::Dice;
+use crate::world::{best_adapter, open_device, Balance, LifePipelines, Recipe, Stats, World};
 use std::{io::Write, time::Instant};
 
 pub struct Soak {
@@ -87,8 +87,8 @@ pub fn run(recipe: Recipe, minutes: f64, stride: u32, out: Option<&std::path::Pa
             return Ok(false);
         }
     }
-    let groups = |s: &Stats| s.kinds.map(|n| n > 0);
-    if groups(&last) != groups(&start) {
+    // New groups may well appear.
+    if start.kinds.iter().zip(last.kinds).any(|(before, now)| *before > 0 && now == 0) {
         say("A whole group of life died out.".into());
         return Ok(false);
     }

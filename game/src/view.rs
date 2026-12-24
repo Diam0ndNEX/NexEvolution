@@ -1,6 +1,8 @@
 //! Drawing the world, and the glow around everything bright.
 use crate::world::{bind, storage, uniform, World, COMMON};
 use bytemuck::{Pod, Zeroable};
+use std::cell::Cell;
+use std::time::Instant;
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const GLOW_LEVELS: usize = 6;
@@ -8,6 +10,7 @@ const PARTS: &str = include_str!("shaders/parts.wgsl");
 /// These match parts.wgsl.
 const MAX_NEAR: u64 = 2048;
 const PART_BYTES: u64 = 96 * 32;
+const SHOWN_BYTES: u64 = 80;
 const TILE_BYTES: u64 = 12 * 12 * 16;
 
 #[repr(C)]
@@ -24,7 +27,20 @@ pub struct Camera {
     pub water_h: u32,
     pub water_offset: u32,
     pub selected: u32,
-    pub pad: [u32; 2],
+    /// Filled in by `View::draw`.
+    pub ease: f32,
+    pub passed: f32,
+}
+
+/// How pictures follow the world.
+#[derive(Clone, Copy)]
+struct Pace {
+    drawn: Instant,
+    age: f64,
+    /// How much faster than real time the world runs.
+    rate: f64,
+    /// Time for everything that sways and beats. It never runs wildly, also when the world does.
+    calm: f64,
 }
 
 pub struct ViewPipelines {
@@ -48,26 +64,17 @@ impl ViewPipelines {
         let cs = wgpu::ShaderStages::COMPUTE;
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let layout = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
-        let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs), storage(4, false, cs), storage(5, false, cs)]);
-        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=7).map(|i| storage(i, true, vf))).collect::<Vec<_>>());
+        let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs), storage(4, false, cs), storage(5, false, cs), storage(6, false, cs)]);
+        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=8).map(|i| storage(i, true, vf))).collect::<Vec<_>>());
         let tex = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
+            ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
             count: None,
         };
         let post_layout = layout(&[
             tex(0),
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
+            wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             tex(2),
         ]);
         let module = |label, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
@@ -117,11 +124,7 @@ impl ViewPipelines {
             down: render(&post_m, &post_pl, "vs", "down", HDR, None),
             up: render(&post_m, &post_pl, "vs", "up", HDR, Some(wgpu::BlendState { color: add, alpha: add })),
             finish: render(&post_m, &post_pl, "vs", "finish", format, None),
-            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            }),
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             cull_layout,
             draw_layout,
             post_layout,
@@ -181,6 +184,11 @@ pub struct View {
     camera: wgpu::Buffer,
     args: wgpu::Buffer,
     parts: wgpu::Buffer,
+    pace: Cell<Option<Pace>>,
+    /// For films: seconds between pictures, instead of the real clock.
+    pub beat: Cell<Option<f64>>,
+    /// Where each cell is drawn, see parts.wgsl.
+    pub shown: wgpu::Buffer,
     cull: wgpu::BindGroup,
     draw: wgpu::BindGroup,
 }
@@ -192,13 +200,17 @@ impl View {
         let list = buf(w.capacity() as u64 * 4 * 3, wgpu::BufferUsages::STORAGE);
         let parts = buf(MAX_NEAR * PART_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let tiles = buf(MAX_NEAR * TILE_BYTES, wgpu::BufferUsages::STORAGE);
+        let shown = buf(w.capacity() as u64 * SHOWN_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let args = buf(64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
-            cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles]),
-            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species, &w.ground, &parts, &tiles]),
+            cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles, &shown]),
+            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &w.water, &w.species, &w.ground, &parts, &tiles, &shown]),
             camera,
             args,
             parts,
+            pace: Cell::new(None),
+            beat: Cell::new(None),
+            shown,
         }
     }
     /// Where the parts of each near cell are, as laid out for the last picture.
@@ -212,6 +224,20 @@ impl View {
         cam.capacity = w.capacity();
         [cam.water_w, cam.water_h] = w.water_size();
         cam.water_offset = w.water_offset();
+        let (now, age) = (Instant::now(), w.age());
+        let mut pace = self.pace.get().unwrap_or(Pace { drawn: now, age, rate: 1.0, calm: cam.time as f64 });
+        let dt = self.beat.get().unwrap_or((now - pace.drawn).as_secs_f64());
+        if dt > 0.0 {
+            pace.rate += ((age - pace.age) / dt - pace.rate) * (1.0 - (-3.0 * dt).exp());
+        }
+        let passed = dt.min(0.1) * pace.rate.clamp(0.0, 1.5);
+        // Starts over once an hour, since small numbers keep motion exact.
+        pace.calm = (pace.calm + passed) % 3600.0;
+        // The faster the world runs, the longer the glide.
+        let glide = 0.07 * pace.rate.clamp(1.0, 16.0).powf(0.45);
+        (cam.time, cam.passed, cam.ease) = (pace.calm as f32, passed as f32, (1.0 - (-dt / glide).exp()) as f32);
+        (pace.drawn, pace.age) = (now, age);
+        self.pace.set(Some(pace));
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&cam));
         {
             let mut pass = enc.begin_compute_pass(&Default::default());

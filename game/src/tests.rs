@@ -1,8 +1,9 @@
 use crate::{
     map::{generate, MapPlan, Wish},
     soak::Soak,
-    species::{Start, ESSENTIAL},
-    world::{Recipe, World, BALANCE, MUTATION},
+    species::{Genes, Start, ESSENTIAL, TABLE},
+    tree::Tree,
+    world::{Cell, Recipe, World, BALANCE, MUTATION, NEWER_CELL},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -50,6 +51,45 @@ fn a_saved_world_goes_on_as_before() {
     assert_eq!(c.alive, c.born + a.alive - a.born - (c.starved - a.starved) - (c.eaten - a.eaten) - (c.old - a.old));
     assert!(c.born > a.born);
     assert!(World::restore(&s.device, &s.queue, &s.pipes, w.recipe, 0.0, 0, w.tree.clone(), &raw[4..]).is_none());
+}
+
+#[test]
+fn worlds_saved_before_evolution_open() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 60, 1);
+    let a = s.count(&mut w);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    // Those worlds had smaller cells, fewer counters at the end and no genes for each cell.
+    let (n, size) = (w.capacity() as usize, size_of::<Cell>());
+    let genes = (TABLE + n) * size_of::<Genes>();
+    let mut old: Vec<u8> = raw[..n * size].chunks(size).flat_map(|c| c[..size - NEWER_CELL].to_vec()).collect();
+    old.extend_from_slice(&raw[n * size..raw.len() - genes - 16]);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), Tree::default(), &old).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((a.matter(), a.alive, a.species), (b.matter(), b.alive, b.species));
+}
+
+#[test]
+fn bodies_bend_where_they_are_pressed() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 900, 1);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()]);
+    let bent = |c: &Cell| c.soft.iter().flat_map(|w| [*w as i16, (*w >> 16) as i16]).map(|v| (v as f32 / 32767.0).powi(2)).sum::<f32>().sqrt();
+    let mean = |pressed: bool| {
+        let v: Vec<f32> = cells.iter().filter(|c| c.alive == 1 && (c.touched > 0.3) == pressed && c.thrust < 0.5).map(bent).collect();
+        assert!(v.len() > 20, "{} cells", v.len());
+        v.iter().sum::<f32>() / v.len() as f32
+    };
+    let (pressed, alone) = (mean(true), mean(false));
+    assert!(pressed > alone * 1.5 && pressed > 0.02, "{pressed} {alone}");
+    assert!(cells.iter().any(|c| c.alive == 1 && c.grab > 0.3), "some hold on to others");
 }
 
 #[test]

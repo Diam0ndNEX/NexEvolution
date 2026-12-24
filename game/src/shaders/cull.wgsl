@@ -1,7 +1,3 @@
-struct Camera {
-  center: vec2f, zoom: f32, alpha: f32, screen: vec2f, world: vec2f,
-  time: f32, capacity: u32, water_w: u32, water_h: u32, water_offset: u32, selected: u32, pad: vec2u,
-}
 @group(0) @binding(0) var<uniform> C: Camera;
 @group(0) @binding(1) var<storage, read> cells: array<Cell>;
 // Three lists, one after the other: dots, middle and near. Each has room for every cell.
@@ -9,6 +5,8 @@ struct Camera {
 @group(0) @binding(3) var<storage, read_write> args: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> parts: array<Part>;
 @group(0) @binding(5) var<storage, read_write> tiles: array<vec4u>;
+
+@group(0) @binding(6) var<storage, read_write> shown: array<Shown>;
 
 @compute @workgroup_size(1)
 fn reset() {
@@ -24,12 +22,52 @@ fn reset() {
 @compute @workgroup_size(64)
 fn cull(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= C.capacity) { return; }
-  if (cells[id.x].alive == 0u) { return; }
-  let half = C.screen * 0.5 / C.zoom + cells[id.x].radius * 5.0 + 1.0;
-  var d = cells[id.x].pos - C.center;
+  let i = id.x;
+  var s = shown[i];
+  if (cells[i].alive == 0u) {
+    // The dead shrink away instead of vanishing.
+    if (s.radius <= 0.0) { return; }
+    s.radius = s.radius * (1.0 - 0.5 * C.ease) - 0.002;
+    if (s.radius < 0.06) { s.radius = 0.0; }
+  } else if (s.seed != cells[i].seed) {
+    // New here. Daughters start as large as the half that they were.
+    s.seed = cells[i].seed;
+    s.pos = cells[i].pos; s.angle = cells[i].angle; s.thrust = cells[i].thrust;
+    s.speed = vec2f(0.0); s.spin = 0.0;
+    s.beat = f32(s.seed & 1023u) * 0.0122;
+    s.radius = cells[i].radius * select(1.0, 1.13, cells[i].age < 1.0);
+    s.soft_a = wave(vec2u(cells[i].soft[0], cells[i].soft[1]));
+    s.soft_b = wave(vec2u(cells[i].soft[2], cells[i].soft[3]));
+  } else {
+    // The sea is joined at its sides: take the short way.
+    var go = mix(cells[i].prev, cells[i].pos, C.alpha) - s.pos;
+    go.x -= C.world.x * round(go.x / C.world.x);
+    // Pulled along by a spring that never swings over, so neither place nor speed ever jumps.
+    let k = 1.0 - C.ease;            // e^(-time / glide)
+    let x = -log(max(k, 1e-6));      // time in glides
+    let pull = s.speed - go;
+    s.speed = (s.speed - x * pull) * k;
+    s.pos += go - (go - x * pull) * k;
+    s.pos.x -= C.world.x * floor(s.pos.x / C.world.x);
+    let turn = cells[i].angle - s.angle;
+    let left = turn - 6.2831853 * round(turn / 6.2831853);
+    let twist = s.spin - left;
+    s.spin = (s.spin - x * twist) * k;
+    s.angle += left - (left - x * twist) * k;
+    s.radius = mix(s.radius, cells[i].radius, C.ease * 0.5);
+    s.thrust = mix(s.thrust, cells[i].thrust * (1.0 - cells[i].rest), C.ease * 0.6);
+    s.beat += C.passed * (3.0 + 16.0 * s.thrust);
+    s.beat -= 12.5663706 * floor(s.beat / 12.5663706);
+    s.soft_a = mix(s.soft_a, wave(vec2u(cells[i].soft[0], cells[i].soft[1])), C.ease);
+    s.soft_b = mix(s.soft_b, wave(vec2u(cells[i].soft[2], cells[i].soft[3])), C.ease);
+  }
+  shown[i] = s;
+  if (s.radius <= 0.0) { return; }
+  let half = C.screen * 0.5 / C.zoom + s.radius * 5.0 + 1.0;
+  var d = s.pos - C.center;
   d.x -= C.world.x * round(d.x / C.world.x);
   if (any(abs(d) > half)) { return; }
-  let size = cells[id.x].radius * C.zoom;
+  let size = s.radius * C.zoom;
   var which = select(1u, 0u, size < MID_AT);
   if (size >= NEAR_AT) {
     let n = atomicAdd(&args[12], 1u);

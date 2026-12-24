@@ -23,14 +23,14 @@ struct Far { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1
 const HALO = 2.2;
 @vertex fn far_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Far {
   let id = in_list(n, 0u);
-  let r = cells[id].radius;
+  let r = shown[id].radius;
   let q = corner(v) * HALO;
   let size = max(r, 0.8 / C.zoom);
   // Dots smaller than a pixel are dimmed instead, so crowds stay readable.
   let cover = min(pow(r * C.zoom / 0.8, 2.0), 1.0);
   let sp = TABLE + id;
   let heat = energy_of(cells[id].atp, cells[id].rest) * (0.3 + 0.7 * cover);
-  return Far(clip(place_at(cells[id].prev, cells[id].pos) + q * size), q, hue(species[sp].hue) * heat, 0.05 * heat);
+  return Far(clip(place_at(shown[id].pos) + q * size), q, hue(species[sp].hue) * heat, 0.05 * heat);
 }
 @fragment fn far_fs(in: Far) -> @location(0) vec4f {
   let d = dot(in.uv, in.uv);
@@ -39,8 +39,7 @@ const HALO = 2.2;
   return vec4f(in.color * (0.62 * a + 0.16 * halo) + in.core * a, a * 0.7);
 }
 // The sea is joined at its sides, so a cell is drawn at whichever of its places is nearer.
-fn place_at(prev: vec2f, now: vec2f) -> vec2f {
-  let p = mix(prev, now, C.alpha);
+fn place_at(p: vec2f) -> vec2f {
   return vec2f(p.x - C.world.x * round((p.x - C.center.x) / C.world.x), p.y);
 }
 
@@ -51,17 +50,18 @@ struct Tail {
 }
 const TAIL_WIDE = 0.62;
 fn tail(v: u32, id: u32) -> Tail {
-  let r = cells[id].radius;
+  let r = shown[id].radius;
   let q = corner(v);
   let units = cells[id].org[FLAGELLA];
   let share = f32(units) / 40.0;
   let len = r * (1.8 + 1.5 * clamp(share, 0.0, 1.2)) * select(0.0, 1.0, units > 1) * (1.0 - cells[id].rest);
   // It is rooted just inside the skin, also while the cell stretches.
-  let root = r * (0.9 + 0.75 * pinch(cells[id].divide));
+  let give = dot(shown[id].soft_a, vec4f(1.0, 0.0, -1.0, 0.0)) + dot(shown[id].soft_b, vec4f(1.0, 0.0, -1.0, 0.0));
+  let root = r * (0.9 * (1.0 + give) + 0.75 * pinch(cells[id].divide));
   let local = vec2f(-root - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
-  let p = place_at(cells[id].prev, cells[id].pos) + rot(cells[id].angle) * local;
+  let p = place_at(shown[id].pos) + rot(shown[id].angle) * local;
   return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), hue(species[TABLE + id].hue) * energy_of(cells[id].atp, cells[id].rest),
-    vec4f(C.time * (3.0 + 16.0 * cells[id].thrust) + f32(cells[id].seed & 63u), r, len, select(1.0, 2.0, units > 45)));
+    vec4f(shown[id].beat, r, len, select(1.0, 2.0, units > 45)));
 }
 @vertex fn tail_mid_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Tail { return tail(v, in_list(n, 1u)); }
 @vertex fn tail_near_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Tail { return tail(v, in_list(n, 2u)); }
@@ -96,24 +96,30 @@ struct Body {
   @location(3) @interpolate(flat) a: vec4f,                       // energy, nucleus, pinch, units
   @location(4) @interpolate(flat) b: vec4f,                       // chloroplasts, mitochondria, lysosomes, their size
   @location(5) @interpolate(flat) c: vec4f,                       // radius in pixels, light, rest, wall
+  @location(6) @interpolate(flat) soft_a: vec4f, @location(7) @interpolate(flat) soft_b: vec4f,
 }
 fn body_vs(v: u32, id: u32, slot: u32) -> Body {
   var units = 1;
   for (var k = 0u; k < PARTS; k++) { units += cells[id].org[k]; }
   let b = f32(units);
   let t = pinch(cells[id].divide);
-  let r = cells[id].radius;
-  let q = corner(v) * vec2f(mix(1.45, 2.2, t), 1.45);
+  let r = shown[id].radius;
+  // A cell that pinches in two becomes round first. Bulges need a larger picture.
+  let soft_a = shown[id].soft_a * (1.0 - t); let soft_b = shown[id].soft_b * (1.0 - t);
+  let bulge = min(length(soft_a.xy) + length(soft_a.zw) + length(soft_b.xy) + length(soft_b.zw), 0.45);
+  let q = corner(v) * vec2f(mix(1.45, 2.2, t), 1.45) * (1.0 + bulge);
   let unit = unit_of(b);
-  let p = place_at(cells[id].prev, cells[id].pos) + rot(cells[id].angle) * q * r;
+  let p = place_at(shown[id].pos) + rot(shown[id].angle) * q * r;
   return Body(clip(p), q, vec2u(id, slot), hue(species[TABLE + id].hue),
     vec4f(energy_of(cells[id].atp, cells[id].rest), nucleus_of(cells[id].org[NUCLEUS], b), t, b),
     vec4f(f32(cells[id].org[CHLOROPLASTS]) / unit, f32(cells[id].org[MITOCHONDRIA]) / unit, f32(cells[id].org[LYSOSOMES]) / (unit * 0.9), 1.22 * sqrt(0.42 * unit / b)),
-    vec4f(r * C.zoom, cells[id].light, cells[id].rest, clamp(f32(cells[id].org[WALL]) / b * 14.0, 0.0, 1.0)));
+    vec4f(r * C.zoom, cells[id].light, cells[id].rest, clamp(f32(cells[id].org[WALL]) / b * 14.0, 0.0, 1.0)), soft_a, soft_b);
 }
 @vertex fn mid_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Body { return body_vs(v, in_list(n, 1u), 0u); }
 @vertex fn near_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Body { return body_vs(v, in_list(n, 2u), n); }
 
+// Everything is drawn into a round cell, and this bends it into its real shape.
+fn bent(raw: Body) -> Body { var in = raw; in.p = soften(raw.p, raw.soft_a, raw.soft_b); return in; }
 fn drop_shape(p: vec2f, t: f32) -> f32 {
   let far = t * 0.95;
   let r = mix(1.0, 0.8, t);
@@ -156,7 +162,7 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
   o = mix(o, in.base * 0.66 * g + 0.05 * g, far);
   return vec4f(o * inside + in.base * halo * 0.085 * g, inside * mix(0.8, 0.7, far));
 }
-@fragment fn mid_fs(in: Body) -> @location(0) vec4f { return tint(in, mid_look(in, in.p)); }
+@fragment fn mid_fs(raw: Body) -> @location(0) vec4f { let in = bent(raw); return tint(in, mid_look(in, in.p)); }
 // Sick cells lose their colour, and the chosen one gets a ring.
 fn tint(in: Body, c: vec4f) -> vec4f {
   var o = c;
@@ -504,25 +510,23 @@ fn paint(part: Part, p0: vec2f) -> Ink {
   return ink;
 }
 
-// Distance to the membrane: one soft drop that wobbles, dents, stretches and pinches into two.
+// Distance to the membrane: one drop that trembles and pinches into two. How it bends is already in `p`.
 fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   let s = f32(cells[id].seed & 255u);
   let ropes = f32(cells[id].org[ACTIN] + cells[id].org[MICROTUBULES] + cells[id].org[FILAMENTS]);
   let loose = 0.035 * (1.2 - clamp(ropes / 60.0, 0.0, 1.0));
   let wob = loose * (sin(a * 3.0 + C.time * 1.3 + s) + 0.7 * sin(a * 5.0 - C.time * 1.7 + s * 1.7));
-  let press = transpose(rot(cells[id].angle)) * cells[id].squash;
-  let flat_side = 0.12 * clamp(dot(normalize(p + 1e-5), -press), 0.0, 1.0);
-  let swim = 0.05 * cells[id].thrust * (p.y * p.y - 0.6 * p.x * p.x);
   // A wall keeps the shape stiff and a little angular.
-  return drop_shape(p, t) - wob * (1.0 - 0.8 * stiff) + flat_side * (1.0 - 0.6 * stiff) + swim * (1.0 - stiff) + stiff * 0.018 * cos(a * 6.0 + s);
+  return drop_shape(p, t) - wob * (1.0 - 0.8 * stiff) + stiff * 0.018 * cos(a * 6.0 + s);
 }
 
-@fragment fn near_fs(in: Body) -> @location(0) vec4f {
+@fragment fn near_fs(raw: Body) -> @location(0) vec4f {
+  let in = bent(raw);
   let id = in.id.x;
   let g = in.a.x; let t = in.a.z; let b = in.a.w;
   let stiff = in.c.w;
   px = 1.0 / in.c.x;
-  lamp = transpose(rot(cells[id].angle)) * normalize(vec2f(-0.45, -0.9));
+  lamp = transpose(rot(shown[id].angle)) * normalize(vec2f(-0.45, -0.9));
   let half = select(-1.0, 1.0, in.p.x > 0.0);
   let u = in.p - vec2f(half * 0.95 * t, 0.0);
   let turn = atan2(u.y, u.x);
@@ -541,7 +545,7 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   var rgb = base * exp(-max(d, 0.0) * 7.0) * (1.0 - smoothstep(0.2, 0.45, d)) * 0.085 * g * (1.0 - inside);
   let hairs = f32(cells[id].org[CILIA]) / b;
   if (hairs > 0.002 && d > -0.02 && d < 0.24) {
-    let sway = sin(C.time * (3.0 + 6.0 * cells[id].thrust) + turn * 5.0);
+    let sway = sin(shown[id].beat * 0.5 + turn * 5.0);
     let k = (turn + d * (0.7 * sway + 2.0 * d * sway + 0.6)) * 96.0 / 6.2831853;
     let w = abs(fract(k) - 0.5) * 6.2831853 / 96.0;
     let long = (0.09 + 0.06 * clamp(hairs * 60.0, 0.0, 1.0)) * (0.85 + 0.3 * rnd(u32(i32(floor(k)) + 200)));

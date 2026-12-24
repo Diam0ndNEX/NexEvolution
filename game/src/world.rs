@@ -191,7 +191,9 @@ pub async fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu:
     if limits.max_storage_buffers_per_shader_stage < 14 {
         return Err(format!("{} cannot run this game.", adapter.get_info().name));
     }
-    adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() }).await.map_err(|e| e.to_string())
+    // Clocks on the card, for measuring.
+    let required_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+    adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, required_features, ..Default::default() }).await.map_err(|e| e.to_string())
 }
 
 pub struct LifePipelines {
@@ -476,6 +478,45 @@ impl World {
             };
             pass.set_pipeline(pipe);
             pass.dispatch_workgroups(groups, 1, 1);
+        }
+    }
+
+    /// Runs one long step part by part, and adds how many milliseconds the card took for each.
+    pub fn timed_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, stride: f32, sums: &mut Vec<(&'static str, f64)>) {
+        self.params.stride = stride;
+        self.params.dt = stride / STEPS_PER_SECOND as f32;
+        (self.params.hop, self.params.leak) = (1, 0.125);
+        self.put(queue, 0);
+        // The second half looks at the other side of the water.
+        self.params.water_side ^= 1;
+        self.put(queue, 1);
+        self.params.tick += 1;
+        self.age += stride as f64 / STEPS_PER_SECOND;
+        self.params.time = (self.age % 100_000.0) as f32;
+        let work: Vec<_> = p.first.iter().map(|w| (0, w)).chain(p.second.iter().map(|w| (1, w))).collect();
+        let n = work.len() as u32 * 2;
+        let marks = device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count: n });
+        let buf = |usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size: n as u64 * 8, usage, mapped_at_creation: false });
+        let (raw, back) = (buf(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC), buf(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST));
+        let mut enc = device.create_command_encoder(&Default::default());
+        for (i, (slot, one)) in work.iter().enumerate() {
+            let i = i as u32 * 2;
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: None,
+                timestamp_writes: Some(wgpu::ComputePassTimestampWrites { query_set: &marks, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }),
+            });
+            self.passes(&mut pass, *slot, std::slice::from_ref(*one));
+        }
+        enc.resolve_query_set(&marks, 0..n, &raw, 0);
+        enc.copy_buffer_to_buffer(&raw, 0, &back, 0, n as u64 * 8);
+        queue.submit([enc.finish()]);
+        back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let Ok(raw) = back.slice(..).get_mapped_range() else { return };
+        let times: Vec<u64> = bytemuck::pod_collect_to_vec(&raw[..]);
+        sums.resize(work.len(), ("", 0.0));
+        for ((sum, (_, one)), t) in sums.iter_mut().zip(&work).zip(times.chunks(2)) {
+            *sum = (one.0, sum.1 + t[1].wrapping_sub(t[0]) as f64 * queue.get_timestamp_period() as f64 / 1e6);
         }
     }
 

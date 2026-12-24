@@ -755,7 +755,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.atp -= spent + dt * pace * (0.045 * bf * select(1.0, P.cost[hunts], animal) + c.thrust * strokes);
   if (c.atp <= 0.0) {
     c.atp = 0.0;
-    c.health -= dt * select(0.12, 0.012, c.rest > 0.0);
+    // The cysts of animals outlast long times without prey, as those of real amoebas and ciliates do.
+    c.health -= dt * select(0.12, select(0.012, 0.003, animal), c.rest > 0.0);
     // Starving: lysosomes digest the cell's own parts (autophagy).
     var most = 0u;
     var size = 0;

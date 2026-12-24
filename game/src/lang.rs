@@ -156,7 +156,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Close", "Schließen"),
     // Recap
     ("While you were away", "Während du weg warst"),
-    ("{} passed in the world, in {} of your time.", "In der Welt sind {} vergangen, bei dir {}."),
+    ("{} passed in the world, in {} of your time.", "In der Welt sind {}, bei dir {} vergangen."),
     ("Before", "Vorher"),
     ("Now", "Jetzt"),
     ("Lowest", "Tiefststand"),

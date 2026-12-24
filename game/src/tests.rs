@@ -70,9 +70,9 @@ fn a_cell_can_be_picked_and_read() {
     assert!(w.ask_stats(&s.device, &s.queue, &s.pipes, Some(at)));
     s.wait();
     let slot = w.stats(&s.queue).unwrap().nearest.expect("a cell under the mouse");
-    w.ask_cell(&s.device, &s.queue, slot);
+    w.ask_cell(&s.device, &s.queue, slot, at);
     s.wait();
-    let (from, c, _, signals) = w.cell().unwrap();
+    let Closeup { slot: from, cell: c, signals, .. } = w.cell().unwrap();
     assert_eq!((from, c.alive, signals.len()), (slot, 1, 32));
     assert!(c.body() > 50 && (c.pos[0] - at[0]).abs() < 1.0);
 }
@@ -120,9 +120,9 @@ fn peek_inside_one_cell() {
     let mut w = world(&s, 2000, true, Start::Full, 1);
     for _ in 0..12 {
         s.steps(&mut w, 300, 1);
-        w.ask_cell(&s.device, &s.queue, 0);
+        w.ask_cell(&s.device, &s.queue, 0, [0.0; 2]);
         s.wait();
-        let (_, c, _, _) = w.cell().unwrap();
+        let c = w.cell().unwrap().cell;
         let b = c.body() as f32;
         println!(
             "{:3.0}s gen {} body {b} atp {:.2} volume {:.2} light {:.2} sugar {} starch {} lipid {} pyruvate {} amino {} ammonium {} phosphate {} nucleotides {} rna {} dna {} raw {} folded {} packed {} co2 {} o2 {} {:?}",

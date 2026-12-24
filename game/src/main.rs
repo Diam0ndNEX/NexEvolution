@@ -17,6 +17,8 @@ pub struct Options {
     /// How many normal steps each step of a soak stands for.
     stride: u32,
     windowed: bool,
+    /// Speed to start at, 1 to 100, or 0 for turbo.
+    speed: u32,
     /// Skip the menu.
     start: bool,
     /// Run without a window for this many minutes of world time.
@@ -29,7 +31,7 @@ pub struct Options {
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, stride: 1, windowed: false, start: false, soak: None, out: None, bench: None, tune: None };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, stride: 1, windowed: false, speed: 1, start: false, soak: None, out: None, bench: None, tune: None };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -44,6 +46,7 @@ fn options() -> Options {
             }
             "--early" => o.plan = species::Start::Early,
             "--windowed" => o.windowed = true,
+            "--speed" => o.speed = it.next().and_then(|v| v.parse().ok()).map_or(1, |v| if v == 0 { u32::MAX } else { v }),
             "--start" => o.start = true,
             "--cells" => o.cells = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.cells).clamp(1000, 200_000),
             "--seed" => o.seed = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.seed),

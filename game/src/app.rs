@@ -1,10 +1,17 @@
 //! The window, the camera and the menus.
 use crate::species::{Kind, Start, ESSENTIAL, JOBS, ORGANELLES};
 use crate::view::{Camera, Screen, View, ViewPipelines};
-use crate::world::{best_adapter, open_device, Cell, LifePipelines, Stats, World, STEPS_PER_SECOND};
+use crate::world::{best_adapter, open_device, Cell, LifePipelines, Stats, World, BATCH, STEPS_PER_SECOND};
 use crate::Options;
 use egui::{Color32, RichText};
-use std::{collections::VecDeque, sync::Arc, time::Instant};
+use std::{
+    collections::VecDeque,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalPosition,
@@ -14,7 +21,10 @@ use winit::{
     window::{Fullscreen, Window, WindowId},
 };
 
-const SPEEDS: [u32; 5] = [1, 2, 4, 8, 16];
+/// Speeds to choose from, and how many normal steps each step stands for at that speed.
+const SPEEDS: [(u32, f32); 5] = [(1, 1.0), (4, 1.0), (16, 4.0), (50, 8.0), (100, 8.0)];
+/// As fast as the card can go, with only a few pictures a second.
+const TURBO: u32 = u32::MAX;
 const TEAL: Color32 = Color32::from_rgb(110, 225, 205);
 const SOFT: Color32 = Color32::from_rgb(165, 185, 195);
 const HISTORY: usize = 600;
@@ -47,6 +57,13 @@ struct Live {
     ended: Option<&'static str>,
 }
 
+/// Steps that the card is still working on.
+struct Flight {
+    sent: Instant,
+    steps: u32,
+    done: Arc<AtomicBool>,
+}
+
 struct App {
     options: Options,
     gfx: Option<Gfx>,
@@ -65,6 +82,11 @@ struct App {
     since_step: f64,
     fps: f64,
     real_speed: f64,
+    measured: (Instant, f64),
+    /// How many steps to send to the card at once.
+    bundle: f64,
+    flight: Option<Flight>,
+    drawn: Instant,
     dragging: bool,
     moved: f64,
     cursor: PhysicalPosition<f64>,
@@ -214,36 +236,67 @@ impl App {
         self.follow = self.one_cell;
         self.owed = 0.0;
         self.since_step = 0.0;
+        self.flight = None;
+        self.measured = (Instant::now(), 0.0);
         self.last = Instant::now();
     }
 
     fn step_world(&mut self, dt: f64) {
         let (g, live) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
+        // How fast the world really runs, over the last second or so.
+        let since = self.measured.0.elapsed().as_secs_f64();
+        if since > 1.0 {
+            self.real_speed = (live.world.age() - self.measured.1) / since;
+            self.measured = (Instant::now(), live.world.age());
+        }
+        if let Some(f) = &self.flight {
+            if !f.done.load(Ordering::Acquire) {
+                return;
+            }
+            // Send more next time if there was time to spare, and less if the picture suffered.
+            let (took, limit) = if self.speed == TURBO { (f.sent.elapsed().as_secs_f64(), 0.1) } else { (f.sent.elapsed().as_secs_f64().max(dt), 0.014) };
+            if took > limit {
+                self.bundle = (f.steps as f64 * 0.8).max(1.0);
+            } else if f.steps as f64 >= self.bundle.floor() {
+                self.bundle = (self.bundle * 1.2).min(BATCH as f64 - 1.0);
+            }
+            self.flight = None;
+        }
         if self.paused {
-            self.real_speed = 0.0;
             return;
         }
-        let half = 0.5 / STEPS_PER_SECOND / self.speed as f64;
-        self.owed += dt;
-        self.since_step += dt;
-        // At high speed the picture comes first: stop once this frame has used its share.
-        let begin = Instant::now();
-        let most = if self.speed == 1 { 2 } else { self.speed * 2 };
-        let mut done = 0;
-        while self.owed >= half && done < most {
-            if live.world.half_step(&g.device, &g.queue, &g.life) {
-                self.since_step = self.owed - half;
+        if self.speed == 1 {
+            // Half a step at a time, so the work is spread evenly over the frames.
+            let half = 0.5 / STEPS_PER_SECOND;
+            self.owed += dt;
+            self.since_step += dt;
+            let mut done = 0;
+            while self.owed >= half && done < 2 {
+                if live.world.half_step(&g.device, &g.queue, &g.life) {
+                    self.since_step = self.owed - half;
+                }
+                self.owed -= half;
+                done += 1;
             }
-            self.owed -= half;
-            done += 1;
-            if begin.elapsed().as_secs_f64() > 0.012 {
-                break;
-            }
+            self.owed = self.owed.min(half);
+            return;
         }
-        let kept = self.owed.min(half);
-        self.owed = kept;
-        let ran = done as f64 * 0.5 / STEPS_PER_SECOND / dt.max(1e-4);
-        self.real_speed += (ran - self.real_speed) * 0.04;
+        // Fast: send a bundle of steps, as many as the card can finish without slowing the picture.
+        let stride = SPEEDS.iter().find(|s| s.0 == self.speed).map_or(8.0, |s| s.1);
+        self.owed += dt * self.speed.min(100_000) as f64 * STEPS_PER_SECOND / stride as f64;
+        let steps = self.owed.min(self.bundle).max(1.0);
+        if self.owed < 1.0 {
+            return;
+        }
+        let steps = steps as u32;
+        live.world.steps(&g.device, &g.queue, &g.life, steps, stride);
+        // Time that could not be caught up with is dropped.
+        self.owed = (self.owed - steps as f64).min(4.0);
+        self.since_step = 1.0;
+        let done = Arc::new(AtomicBool::new(false));
+        let signal = done.clone();
+        g.queue.on_submitted_work_done(move || signal.store(true, Ordering::Release));
+        self.flight = Some(Flight { sent: Instant::now(), steps, done });
     }
 
     /// Watches the whole world for the first half and zooms in for the second.
@@ -259,7 +312,7 @@ impl App {
         }
         let g = self.gfx.as_ref().unwrap();
         let alive = self.live.as_ref().and_then(|l| l.now.as_ref()).map_or(0, |s| s.alive);
-        let mut text = format!("{}, {} x {}, world for {}, {alive} cells alive, speed {:.2}x\n", g.card, g.config.width, g.config.height, self.cells, self.real_speed);
+        let mut text = format!("{}, {} x {}, world for {}, {alive} cells alive, running at {:.1}x\n", g.card, g.config.width, g.config.height, self.cells, self.real_speed);
         let mut t = 0.0;
         let split = self.frames.iter().position(|d| {
             t += d;
@@ -352,8 +405,17 @@ impl App {
             self.bench(dt, seconds, event_loop);
         }
         self.listen();
+        if self.speed == TURBO && !self.paused && !self.menu {
+            // Turbo spends its time on the world and draws only now and then.
+            if self.drawn.elapsed() < Duration::from_millis(200) {
+                let _ = self.gfx.as_ref().unwrap().device.poll(wgpu::PollType::Poll);
+                std::thread::sleep(Duration::from_micros(300));
+                return;
+            }
+        }
+        self.drawn = Instant::now();
         self.zoom *= (self.goal / self.zoom).powf(1.0 - (-12.0 * dt as f32).exp());
-        let alpha = (self.since_step * STEPS_PER_SECOND * self.speed as f64).clamp(0.0, 1.0) as f32;
+        let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
         if let (true, Some((c, _))) = (self.follow, self.live.as_ref().and_then(|l| l.looked_at.as_ref())) {
             let k = 1.0 - (-8.0 * dt as f32).exp();
             self.center[0] += (c.pos[0] - self.center[0]) * k;
@@ -388,7 +450,7 @@ impl App {
             zoom: self.zoom,
             alpha: if self.paused { 1.0 } else { alpha },
             screen: [g.config.width as f32, g.config.height as f32],
-            time: (live.world.age() % 100_000.0) as f32 + if self.paused { 0.0 } else { (self.since_step * self.speed as f64) as f32 },
+            time: (live.world.age() % 100_000.0) as f32 + if self.paused { 0.0 } else { self.since_step.min(0.1) as f32 },
             selected: live.selected.map_or(u32::MAX, |s| s.0),
             ..bytemuck::Zeroable::zeroed()
         };
@@ -575,8 +637,10 @@ impl App {
                     if ui.add(small_button(if self.paused { "Play" } else { "Pause" }, self.paused).min_size([64.0, 32.0].into())).clicked() {
                         self.paused = !self.paused;
                     }
-                    for s in SPEEDS {
-                        if ui.add(small_button(&format!("{s}x"), self.speed == s && !self.paused)).clicked() {
+                    for (s, t) in SPEEDS.iter().map(|s| (s.0, format!("{}x", s.0))).chain([(TURBO, "Turbo".into())]) {
+                        let button = ui.add(small_button(&t, self.speed == s && !self.paused));
+                        let button = if s == TURBO { button.on_hover_text("As fast as your graphics card can go, for leaving the world alone. The picture updates 5 times a second.") } else { button };
+                        if button.clicked() {
                             self.speed = s;
                             self.paused = false;
                             self.owed = 0.0;
@@ -585,9 +649,9 @@ impl App {
                     if ui.add(small_button("New world", false)).clicked() {
                         self.menu = true;
                     }
-                    let mut t = format!("{:.0} fps", self.fps);
-                    if !self.paused && self.speed > 1 && self.real_speed < self.speed as f64 * 0.9 {
-                        t += &format!(", running at {:.1}x", self.real_speed);
+                    let mut t = if self.speed == TURBO { format!("running at {:.0}x", self.real_speed) } else { format!("{:.0} fps", self.fps) };
+                    if !self.paused && self.speed > 1 && self.speed != TURBO && self.real_speed < self.speed as f64 * 0.9 {
+                        t += &format!(", running at {:.0}x", self.real_speed);
                     }
                     ui.label(RichText::new(t).size(14.0).color(TEAL));
                 });
@@ -798,6 +862,7 @@ pub fn run(options: Options) {
         cells: options.cells,
         one_cell: options.one_cell,
         plan: options.plan,
+        speed: options.speed,
         picked: u32::MAX,
         seed: options.seed,
         menu: !options.start,
@@ -809,13 +874,16 @@ pub fn run(options: Options) {
         goal: 1.0,
         follow: false,
         page: 0,
-        speed: 1,
         paused: false,
         last: Instant::now(),
         owed: 0.0,
         since_step: 0.0,
         fps: 60.0,
         real_speed: 1.0,
+        measured: (Instant::now(), 0.0),
+        bundle: 1.0,
+        flight: None,
+        drawn: Instant::now(),
         dragging: false,
         moved: 0.0,
         cursor: PhysicalPosition::new(0.0, 0.0),

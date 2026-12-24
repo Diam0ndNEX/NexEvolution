@@ -3,7 +3,7 @@ use crate::map::MapPlan;
 use crate::soak::Soak;
 use crate::species::{Dice, Founder, Kind, Start};
 use crate::view::{Camera, Screen, View, ViewPipelines};
-use crate::world::{Cell, World, BALANCE};
+use crate::world::{Cell, Recipe, World, BALANCE};
 use std::path::Path;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -82,7 +82,10 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
     let soak = Soak::new()?;
     let pipes = ViewPipelines::new(&soak.device, FORMAT);
     let s = Studio { soak, pipes };
-    let new = |cells, start| World::new(&s.soak.device, &s.soak.queue, &s.soak.pipes, cells, false, start, &MapPlan::default(), seed, BALANCE);
+    let new = |cells, start| {
+        let recipe = Recipe { scale: cells, one_cell: false, start, map: MapPlan::default(), seed, balance: BALANCE };
+        World::new(&s.soak.device, &s.soak.queue, &s.soak.pipes, recipe)
+    };
     let shoot = |name: &str, w: &World, v: &View, center, zoom, time| {
         let clock = std::time::Instant::now();
         let t = s.draw(w, v, center, zoom, time, size);

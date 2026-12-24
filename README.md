@@ -25,6 +25,8 @@ cargo run --release -p nexevolution
 
 Speeds go from 1x to 100x. Turbo runs as fast as the graphics card can and draws only 5 pictures a second.
 
+The game is in English and German. A world saves itself every two minutes and when you leave it, and Rewind goes back to a saved moment. Saves are in `%LOCALAPPDATA%\NexEvolution`. After turbo or a longer break, a recap shows what you missed.
+
 Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--speed 16` (0 is turbo), `--windowed`, and `--start` to skip the menu.
 
 ## How the world works

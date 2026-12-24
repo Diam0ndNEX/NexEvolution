@@ -1,0 +1,291 @@
+//! English and German. The code holds the English text, and the table below its translation.
+use std::{
+    collections::HashMap,
+    fmt::Display,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
+};
+
+static GERMAN: AtomicBool = AtomicBool::new(false);
+
+pub fn german() -> bool {
+    GERMAN.load(Ordering::Relaxed)
+}
+pub fn set_german(on: bool) {
+    GERMAN.store(on, Ordering::Relaxed);
+}
+
+/// The text in the player's language.
+pub fn tr(en: &'static str) -> &'static str {
+    static MAP: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+    if !german() {
+        return en;
+    }
+    MAP.get_or_init(|| WORDS.iter().copied().collect()).get(en).copied().unwrap_or(en)
+}
+/// The same, with each {} filled in, in order.
+pub fn fill(en: &'static str, with: &[&dyn Display]) -> String {
+    let mut parts = tr(en).split("{}");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for (n, p) in parts.enumerate() {
+        if let Some(w) = with.get(n) {
+            out += &w.to_string();
+        }
+        out += p;
+    }
+    out
+}
+/// 12,345 in English and 12.345 in German.
+pub fn thousands(n: u32) -> String {
+    let s = n.to_string();
+    let mut o = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            o.push(if german() { '.' } else { ',' });
+        }
+        o.push(c);
+    }
+    o
+}
+/// One digit after the point, or the comma.
+pub fn tenths(v: f32) -> String {
+    let s = format!("{v:.1}");
+    if german() {
+        s.replace('.', ",")
+    } else {
+        s
+    }
+}
+
+#[rustfmt::skip]
+const WORDS: &[(&str, &str)] = &[
+    // Start menu
+    ("Watch life feed, divide and die in a glowing sea.", "Sieh zu, wie Leben in einem leuchtenden Meer frisst, sich teilt und stirbt."),
+    ("How should life begin?", "Wie soll das Leben beginnen?"),
+    ("Many cells", "Viele Zellen"),
+    ("One single cell", "Eine einzige Zelle"),
+    ("What are the first cells made of?", "Woraus bestehen die ersten Zellen?"),
+    ("Early life", "Frühes Leben"),
+    ("Full cells", "Volle Zellen"),
+    ("My own pick", "Eigene Auswahl"),
+    ("Simple cells like the first on Earth: a membrane, ribosomes and loose DNA", "Einfache Zellen wie die ersten auf der Erde: eine Membran, Ribosomen und lose DNA"),
+    ("Plants, grazers and hunters with every organelle they need", "Pflanzen, Weidegänger und Jäger mit allen Organellen, die sie brauchen"),
+    ("Choose which organelles the first cells have", "Wähle, welche Organellen die ersten Zellen haben"),
+    ("World size, with room for up to this many cells", "Größe der Welt, mit Platz für bis zu so viele Zellen"),
+    ("Areas of the sea", "Gebiete im Meer"),
+    ("Random", "Zufall"),
+    ("Yes", "Ja"),
+    ("No", "Nein"),
+    ("Start this world", "Diese Welt starten"),
+    ("Keep watching", "Weiter zusehen"),
+    ("Surprise me", "Überrasch mich"),
+    ("Makes another sea at random, within your filters", "Erschafft ein anderes zufälliges Meer, das zu deinen Filtern passt"),
+    ("Quit", "Beenden"),
+    ("Your worlds", "Deine Welten"),
+    ("World age {}, {} cells", "Weltalter {}, {} Zellen"),
+    ("{}, {} MB on disk", "{}, {} MB Speicherplatz"),
+    ("Continue", "Fortsetzen"),
+    ("Delete", "Löschen"),
+    ("Really delete?", "Wirklich löschen?"),
+    ("Removes this world and all its saved moments for good", "Entfernt diese Welt und alle gespeicherten Momente für immer"),
+    ("just now", "gerade eben"),
+    ("{} min ago", "vor {} Min."),
+    ("{} h ago", "vor {} Std."),
+    ("{} days ago", "vor {} Tagen"),
+    ("1 day ago", "vor 1 Tag"),
+    // Areas
+    ("Sunny shallows", "Sonniges Flachwasser"),
+    ("Dark deep", "Dunkle Tiefe"),
+    ("Hot vents", "Heiße Quellen"),
+    ("Icy water", "Eiswasser"),
+    ("Salty pools", "Salzbecken"),
+    ("Rocks and caves", "Felsen und Höhlen"),
+    ("Bright and warm. Plants grow fastest here", "Hell und warm. Hier wachsen Pflanzen am schnellsten"),
+    ("Cold and nearly dark. Food only sinks in from above", "Kalt und fast dunkel. Nahrung sinkt nur von oben herab"),
+    ("Hot springs on the seabed feed life that needs no light", "Heiße Quellen am Meeresboden ernähren Leben, das kein Licht braucht"),
+    ("Under the ice, all life runs slower", "Unter dem Eis läuft alles Leben langsamer"),
+    ("Heavy brine in hollows of the seabed pulls the water out of cells", "Schwere Salzlake in Mulden am Meeresboden zieht den Zellen das Wasser heraus"),
+    ("Shelter, narrow tunnels and dark corners", "Schutz, enge Tunnel und dunkle Ecken"),
+    // Overview
+    ("cell", "Zelle"),
+    ("cells", "Zellen"),
+    ("World age {}", "Weltalter {}"),
+    ("{} h {} min", "{} Std. {} Min."),
+    ("All life has died. The water lives on.", "Alles Leben ist gestorben. Das Wasser bleibt."),
+    ("{} in 1 species", "{} in 1 Art"),
+    ("{} in {} species", "{} in {} Arten"),
+    ("Born {}   Eaten {}   Starved {}   Old age {}", "Geboren {}   Gefressen {}   Verhungert {}   Alter {}"),
+    ("{} resting in cysts", "{} ruhen in Zysten"),
+    ("Matter: every atom accounted for", "Materie: kein Atom fehlt"),
+    ("Matter: the count has changed", "Materie: die Zahl hat sich geändert"),
+    ("Plant-like", "Pflanzen"),
+    ("Grazer", "Weidegänger"),
+    ("Hunter", "Jäger"),
+    ("Simple cell", "Einfache Zellen"),
+    // Time bar
+    ("Play", "Weiter"),
+    ("Pause", "Pause"),
+    ("Turbo", "Turbo"),
+    ("As fast as your graphics card can go, for leaving the world alone. The picture updates 5 times a second.", "So schnell deine Grafikkarte kann, wenn du die Welt allein lässt. Das Bild wird 5-mal pro Sekunde erneuert."),
+    ("Rewind", "Zurückspulen"),
+    ("Menu", "Menü"),
+    ("running at {}x", "läuft mit {}x"),
+    ("Saving", "Speichert"),
+    ("Could not save the world: {}", "Die Welt konnte nicht gespeichert werden: {}"),
+    ("Could not open this world: {}", "Diese Welt konnte nicht geöffnet werden: {}"),
+    ("the save is damaged", "der Spielstand ist beschädigt"),
+    // Rewind
+    ("Go back to a saved moment", "Zu einem gespeicherten Moment zurück"),
+    ("The world saves itself every two minutes. The present is saved too, so you can return to it.", "Die Welt speichert sich alle zwei Minuten. Auch die Gegenwart wird gespeichert, du kannst also zu ihr zurück."),
+    ("Go there", "Dorthin"),
+    ("Close", "Schließen"),
+    // Recap
+    ("While you were away", "Während du weg warst"),
+    ("{} passed in the world, in {} of your time.", "In der Welt sind {} vergangen, bei dir {}."),
+    ("Before", "Vorher"),
+    ("Now", "Jetzt"),
+    ("Lowest", "Tiefststand"),
+    ("Highest", "Höchststand"),
+    ("{} were born. {} were eaten, {} starved and {} died of old age.", "{} wurden geboren. {} wurden gefressen, {} verhungerten und {} starben an Altersschwäche."),
+    ("No species died out.", "Keine Art ist ausgestorben."),
+    ("At {}: {} died out ({})", "Bei {}: {} ist ausgestorben ({})"),
+    ("At {}: the last living cell died", "Bei {}: die letzte lebende Zelle starb"),
+    ("and {} more species died out", "und {} weitere Arten starben aus"),
+    // Inspector
+    ("Scroll to zoom in on life", "Scrolle, um näher heranzugehen"),
+    ("Click a cell to look inside", "Klicke auf eine Zelle, um hineinzusehen"),
+    ("This cell has died.", "Diese Zelle ist gestorben."),
+    ("Follow", "Folgen"),
+    ("{}, generation {}, {} old", "{}, Generation {}, Alter {}"),
+    ("Resting in a cyst until food comes", "Ruht in einer Zyste, bis Nahrung kommt"),
+    ("Dividing", "Teilt sich"),
+    ("Starving", "Verhungert"),
+    ("Digesting a meal", "Verdaut eine Mahlzeit"),
+    ("Swimming", "Schwimmt"),
+    ("Drifting", "Treibt"),
+    ("Life", "Leben"),
+    ("Organelles", "Organellen"),
+    ("Chemistry", "Chemie"),
+    ("Energy (ATP)", "Energie (ATP)"),
+    ("Health", "Gesundheit"),
+    ("Growth", "Wachstum"),
+    ("DNA copied", "DNA kopiert"),
+    ("Voltage", "Spannung"),
+    ("Water inside", "Wasser innen"),
+    ("Peroxide", "Peroxid"),
+    ("Fuel", "Brennstoff"),
+    ("Sugar", "Zucker"),
+    ("Starch", "Stärke"),
+    ("Fat", "Fett"),
+    ("Pyruvate", "Pyruvat"),
+    ("Lactate", "Laktat"),
+    ("Food", "Nahrung"),
+    ("DNA to protein", "Von DNA zu Protein"),
+    ("Nucleotides", "Nukleotide"),
+    ("RNA", "RNA"),
+    ("Amino acids", "Aminosäuren"),
+    ("New proteins", "Neue Proteine"),
+    ("Folded", "Gefaltet"),
+    ("In vesicles", "In Vesikeln"),
+    ("Damaged", "Beschädigt"),
+    ("Salts and gases", "Salze und Gase"),
+    ("Sodium", "Natrium"),
+    ("Potassium", "Kalium"),
+    ("Phosphate", "Phosphat"),
+    ("Ammonium", "Ammonium"),
+    ("Oxygen", "Sauerstoff"),
+    ("CO\u{2082}", "CO\u{2082}"),
+    ("Chemical signals", "Chemische Signale"),
+    ("Top row: senses. Bottom row: decisions.", "Obere Reihe: Sinne. Untere Reihe: Entscheidungen."),
+    // Organelles
+    ("Cell membrane", "Zellmembran"),
+    ("Cell wall", "Zellwand"),
+    ("Nucleus", "Zellkern"),
+    ("Nucleolus", "Kernkörperchen"),
+    ("Ribosomes", "Ribosomen"),
+    ("Rough ER", "Raues ER"),
+    ("Smooth ER", "Glattes ER"),
+    ("Golgi", "Golgi-Apparat"),
+    ("Mitochondria", "Mitochondrien"),
+    ("Chloroplasts", "Chloroplasten"),
+    ("Lysosomes", "Lysosomen"),
+    ("Peroxisomes", "Peroxisomen"),
+    ("Food vacuoles", "Nahrungsvakuolen"),
+    ("Storage vacuole", "Speichervakuole"),
+    ("Water pump", "Wasserpumpe"),
+    ("Proteasomes", "Proteasomen"),
+    ("Centrosome", "Zentrosom"),
+    ("Microtubules", "Mikrotubuli"),
+    ("Actin", "Aktin"),
+    ("Tough filaments", "Zähe Filamente"),
+    ("Flagella", "Geißeln"),
+    ("Cilia", "Wimpern"),
+    ("Eyespot", "Augenfleck"),
+    ("Ion pumps", "Ionenpumpen"),
+    ("Lets oxygen and water through, holds everything else in", "Lässt Sauerstoff und Wasser durch und hält alles andere drinnen"),
+    ("Stiff shell that resists bursting and being swallowed", "Steife Hülle, die vor dem Platzen und Verschlucktwerden schützt"),
+    ("Keeps the DNA safe and copies its genes into RNA", "Schützt die DNA und kopiert ihre Gene in RNA"),
+    ("Makes new ribosomes, inside the nucleus", "Baut im Zellkern neue Ribosomen"),
+    ("Read RNA and string amino acids into proteins", "Lesen RNA und reihen Aminosäuren zu Proteinen auf"),
+    ("Folds new proteins into shape", "Faltet neue Proteine in ihre Form"),
+    ("Turns sugar into the fats that membranes are made of", "Macht aus Zucker die Fette, aus denen Membranen bestehen"),
+    ("Sorts proteins and packs them into vesicles", "Sortiert Proteine und verpackt sie in Vesikel"),
+    ("Burn fuel with oxygen for most of the cell's energy", "Verbrennen Brennstoff mit Sauerstoff und liefern die meiste Energie der Zelle"),
+    ("Turn light, water and carbon dioxide into sugar and oxygen", "Machen aus Licht, Wasser und Kohlendioxid Zucker und Sauerstoff"),
+    ("Digest food and worn-out parts", "Verdauen Nahrung und verschlissene Teile"),
+    ("Destroy harmful peroxide and break down fat", "Zerstören schädliches Peroxid und bauen Fett ab"),
+    ("Wrap around swallowed food", "Umschließen verschluckte Nahrung"),
+    ("Stores fat, starch and water for hard times", "Speichert Fett, Stärke und Wasser für schlechte Zeiten"),
+    ("Contractile vacuole: squeezes out water that seeps in", "Pulsierende Vakuole: drückt eingesickertes Wasser hinaus"),
+    ("Shred damaged proteins so they can be used again", "Zerlegen beschädigte Proteine, damit sie wiederverwendet werden können"),
+    ("Builds the spindle that pulls the DNA copies apart", "Baut die Spindel, die die DNA-Kopien auseinanderzieht"),
+    ("Tracks on which vesicles travel through the cell", "Schienen, auf denen Vesikel durch die Zelle reisen"),
+    ("Thin fibres that move the skin and grip prey", "Dünne Fasern, die die Hülle bewegen und Beute festhalten"),
+    ("Ropes that keep the cell from tearing", "Seile, die die Zelle vor dem Zerreißen schützen"),
+    ("Long whips for fast swimming, at a high cost", "Lange Peitschen für schnelles Schwimmen, das viel Energie kostet"),
+    ("Short hairs for turning and gentle swimming", "Kurze Härchen zum Drehen und sanften Schwimmen"),
+    ("Senses where the light comes from", "Spürt, woher das Licht kommt"),
+    ("Push sodium out and potassium in, which makes the voltage", "Drücken Natrium hinaus und Kalium herein, dadurch entsteht die Spannung"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        map::{ABOUT, AREAS},
+        species::{Kind, JOBS, ORGANELLES},
+    };
+
+    #[test]
+    fn everything_has_a_german_text() {
+        let known: HashMap<&str, &str> = WORDS.iter().copied().collect();
+        assert_eq!(known.len(), WORDS.len(), "a text is in the table twice");
+        for (en, de) in WORDS {
+            assert_eq!(en.matches("{}").count(), de.matches("{}").count(), "{en}");
+        }
+        let code = include_str!("app.rs");
+        let mut wanted: Vec<&str> = Vec::new();
+        // Texts marked in the code, also when the call is split over lines.
+        for start in ["tr(", "fill("] {
+            for part in code.split(start).skip(1) {
+                if let Some(t) = part.trim_start().strip_prefix('"') {
+                    wanted.push(&t[..t.find('"').unwrap()]);
+                }
+            }
+        }
+        assert!(wanted.len() > 40, "only {} texts found", wanted.len());
+        wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&AREAS).chain(&ABOUT));
+        wanted.extend(Kind::ALL.map(Kind::name));
+        for t in wanted {
+            assert!(known.contains_key(t), "no German for: {t}");
+        }
+        // And nothing in the table is left over from older versions.
+        for (en, _) in WORDS {
+            let shown = en.replace('\u{2082}', "\\u{2082}");
+            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || Kind::ALL.iter().any(|k| k.name() == *en);
+            assert!(there, "no longer used: {en}");
+        }
+    }
+}

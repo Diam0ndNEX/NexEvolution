@@ -133,7 +133,7 @@ impl Cell {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Stats {
     pub tick: u32,
     pub alive: u32,
@@ -287,6 +287,8 @@ pub struct Closeup {
     pub signals: Vec<f32>,
     /// From which signal, to which one, and how strongly, with what the cell has learned.
     pub links: Vec<(usize, usize, f32)>,
+    /// The links it was born with, as the card holds them, without what it has learned.
+    pub brain: Vec<u32>,
     /// What is in the patch of water where it was looked for, for each channel.
     pub water: [i32; CHANNELS as usize],
 }
@@ -833,6 +835,7 @@ impl World {
         let (signals, rest) = rest.split_at(128);
         let (genes, rest) = rest.split_at(size_of::<Genes>());
         let (links, water) = rest.split_at(LINKS * 8);
+        let brain = links.chunks_exact(8).map(|l| bytemuck::pod_read_unaligned(&l[..4])).collect();
         let links = links.chunks_exact(8).map(|l| {
             let [x, y]: [u32; 2] = bytemuck::pod_read_unaligned(l);
             let part = |v: u32| v as u16 as i16 as f32 / 32767.0;
@@ -844,6 +847,7 @@ impl World {
             genes: bytemuck::pod_read_unaligned(genes),
             signals: bytemuck::pod_collect_to_vec(signals),
             links: links.filter(|l| l.2 != 0.0).collect(),
+            brain,
             water: bytemuck::pod_read_unaligned(water),
         })
     }

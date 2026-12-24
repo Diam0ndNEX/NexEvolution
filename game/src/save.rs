@@ -271,9 +271,9 @@ fn list<T: Pod>(f: &mut impl Read, n: u32) -> io::Result<Vec<T>> {
     Ok(bytemuck::pod_collect_to_vec(&bytes[..bytes.len() / size * size]))
 }
 
-pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
-    let mut f = io::BufReader::new(fs::File::open(path)?);
-    let h = head(&mut f)?;
+/// The beginning of a file: what kind of world it holds.
+fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe)> {
+    let h = head(f)?;
     let mut areas = [Wish::Any; 6];
     for (a, n) in areas.iter_mut().zip(h.areas) {
         *a = [Wish::Any, Wish::Always, Wish::Never][n as usize % 3];
@@ -283,6 +283,22 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
     if h.version > 1 {
         f.read_exact(bytemuck::bytes_of_mut(&mut more))?;
     }
+    let start = match h.start {
+        0 => Start::Early,
+        1 => Start::Full,
+        _ => Start::Pick(h.picked),
+    };
+    let recipe = Recipe { scale: h.scale, one_cell: h.one_cell != 0, start, map: MapPlan { areas }, seed: h.seed, balance: h.balance, mutation: more.mutation };
+    Ok((h, more, recipe))
+}
+/// How the world of this moment was made.
+pub fn recipe(path: &Path) -> io::Result<Recipe> {
+    begin(&mut fs::File::open(path)?).map(|b| b.2)
+}
+
+pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
+    let mut f = io::BufReader::new(fs::File::open(path)?);
+    let (h, more, recipe) = begin(&mut f)?;
     let history: Vec<Count> = list(&mut f, h.history)?;
     let events: Vec<Event> = list(&mut f, h.events)?;
     let lines: Vec<Line> = list(&mut f, more.lines)?;
@@ -300,12 +316,6 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
         }
         raw.extend(got);
     }
-    let start = match h.start {
-        0 => Start::Early,
-        1 => Start::Full,
-        _ => Start::Pick(h.picked),
-    };
-    let recipe = Recipe { scale: h.scale, one_cell: h.one_cell != 0, start, map: MapPlan { areas }, seed: h.seed, balance: h.balance, mutation: more.mutation };
     Ok((Story { recipe, age: h.age, tick: h.tick, kinds: h.kinds, history, history_every: h.history_every, tree: Tree::new(lines, events) }, raw))
 }
 
@@ -351,6 +361,7 @@ mod tests {
         assert_eq!(all.len(), KEEP);
         assert!(all[0].path.ends_with("000001.nex") && all[KEEP - 1].path.ends_with(format!("{:06}.nex", KEEP + 3)));
         assert_eq!((all[0].alive, all[0].age), (10, 1234.5));
+        assert_eq!(super::recipe(&all[0].path).unwrap(), recipe);
         let (back, bytes) = read(&all[0].path).unwrap();
         assert!(back == story && bytes == raw);
         // A cut-off file is an error, not a crash.

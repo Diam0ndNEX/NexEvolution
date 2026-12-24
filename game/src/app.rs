@@ -4,6 +4,7 @@ mod menu;
 mod past;
 mod powers;
 mod stage;
+mod story;
 mod tour;
 mod watch;
 
@@ -259,7 +260,7 @@ struct Menus {
     /// The seed of a cell and the genes that the player wants for it.
     wish: Option<(u32, crate::species::Genes)>,
     /// The gene bank, once it was read.
-    kept: Option<Vec<powers::Kept>>,
+    kept: Option<Vec<crate::share::Kept>>,
     /// Everything but the world is hidden.
     bare: bool,
     news: Vec<watch::News>,
@@ -271,6 +272,16 @@ struct Menus {
     photo: bool,
     /// Open the page of the next cell that answers a click.
     enter: bool,
+    telling: story::Telling,
+    narrator: crate::narrator::Narrator,
+    /// When the narrator looks at the world again.
+    listen_at: f64,
+    voice: Option<crate::voice::Voice>,
+    guide: story::Guide,
+    /// The code of a world being typed.
+    typed: Option<String>,
+    /// A saved moment and the code of its world.
+    code: Option<(PathBuf, Option<String>)>,
 }
 
 impl Gfx {
@@ -335,7 +346,7 @@ impl Gfx {
     }
 }
 
-fn clock(s: f64) -> String {
+pub fn clock(s: f64) -> String {
     let s = s as u64;
     if s >= 3600 {
         fill("{} h {} min", &[&(s / 3600), &format!("{:02}", s / 60 % 60)])
@@ -423,6 +434,7 @@ impl App {
         self.menus.picking = false;
         self.menus.doomed = None;
         self.menus.naming = None;
+        self.menus.typed = None;
         self.menus.bare = false;
         self.menus.wish = None;
         if page != Page::World {
@@ -448,6 +460,7 @@ impl App {
             _ => {}
         }
         if page.menu() {
+            self.hush();
             self.mark = None;
             self.recap = None;
         }
@@ -508,6 +521,7 @@ impl App {
         self.follow = alone;
         self.hold = None;
         self.menus.news.clear();
+        self.menus.narrator = Default::default();
         self.menus.told = self.live.as_ref().map_or(0, |l| l.world.tree.events.len());
         self.owed = 0.0;
         self.since_step = 0.0;
@@ -593,11 +607,7 @@ impl App {
         });
         match back {
             Ok((world, story)) => {
-                let r = story.recipe;
-                (self.cells, self.one_cell, self.plan, self.map, self.seed, self.mutation) = (r.scale, r.one_cell, r.start, r.map, r.seed, r.mutation);
-                if let Start::Pick(bits) = r.start {
-                    self.picked = bits;
-                }
+                self.take_recipe(story.recipe);
                 self.enter(world, Some((story, path.parent().unwrap_or(path).to_path_buf())));
                 self.trouble = None;
                 self.go(Page::World);
@@ -1088,13 +1098,14 @@ impl App {
             Page::Tree => self.family_tree(k),
             Page::Bank => self.bank(k),
         }
+        self.story(k);
         self.wheel(k);
         self.notes(k);
     }
 
     /// One step back, as the Escape key does.
     fn back(&mut self) {
-        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.naming.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
+        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.naming.take().is_some() || self.menus.typed.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
             return;
         }
         if std::mem::take(&mut self.menus.bare) {
@@ -1160,6 +1171,7 @@ impl ApplicationHandler for App {
         let world = matches!(self.page, Page::World | Page::Cell) && self.next.is_none();
         let free = world && self.menus.wheel.is_none() && !self.solid.iter().any(|r| r.contains(mouse));
         match event {
+            WindowEvent::DroppedFile(path) => self.dropped(&path),
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => g.resize(s.width, s.height),
             WindowEvent::KeyboardInput { event: k, .. } if k.state == ElementState::Pressed && !k.repeat => match k.physical_key {

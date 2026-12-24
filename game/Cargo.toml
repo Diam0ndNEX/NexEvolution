@@ -14,3 +14,6 @@ pollster = "1"
 sys-locale = "0.3"
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
 winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Speech", "Win32_System_Com"] }

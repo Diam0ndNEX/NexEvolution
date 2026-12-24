@@ -1,5 +1,6 @@
 //! Walks through every screen in both languages and saves a picture of each, to check the menus.
 use super::*;
+use crate::ui::palette::{set_palette, Palette};
 
 #[derive(Default)]
 pub struct Tour {
@@ -9,8 +10,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 21] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 25] = [
+    "main-menu", "new-world", "type-code", "own-pick", "division", "world", "world-counts", "narrator", "hint", "red-green", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -80,6 +81,7 @@ impl App {
         self.recap = None;
         match name {
             "main-menu" => {
+                self.menus.guide.step = story::HINTS;
                 self.leave();
                 self.show(Page::Menu);
             }
@@ -87,7 +89,9 @@ impl App {
                 self.show(Page::New);
                 self.menus.seeds = vec![1];
             }
+            "type-code" => self.menus.typed = Some("7K2M-9".into()),
             "own-pick" => {
+                self.menus.typed = None;
                 self.plan = Start::Pick(0x0fff_f3ff);
                 self.menus.picking = true;
             }
@@ -124,13 +128,29 @@ impl App {
                 let l = self.live.as_mut().unwrap();
                 (l.selected, l.looked_at) = (None, None);
             }
+            "narrator" => {
+                // It only speaks while time runs.
+                (self.paused, self.speed) = (false, 1);
+                (self.menus.narrator, self.menus.listen_at) = Default::default();
+            }
+            "hint" => {
+                (self.paused, self.speed) = (true, 16);
+                self.menus.guide.step = 4;
+            }
+            "red-green" => {
+                self.menus.guide.step = story::HINTS;
+                set_palette(Palette::RedGreen);
+            }
             "brush" => {
                 self.menus.brush = Some(powers::Brush::new(powers::Hand::Heal));
                 self.cursor = PhysicalPosition::new(700.0, 420.0);
                 self.paint_life();
             }
             "gene-bank" => self.show(Page::Bank),
-            "wheel" => self.menus.wheel = Some(egui::pos2(800.0, 480.0)),
+            "wheel" => {
+                set_palette(Palette::Species);
+                self.menus.wheel = Some(egui::pos2(800.0, 480.0));
+            }
             "cell-life" | "find" => {
                 // Try one place after another until there is a cell.
                 let size = self.live.as_ref().unwrap().world.size;

@@ -29,7 +29,7 @@ const HALO = 2.2;
   let cover = min(pow(r * C.zoom / 0.8, 2.0), 1.0);
   let sp = TABLE + id;
   let heat = shown[id].energy * (0.3 + 0.7 * cover);
-  return Far(clip(place_at(shown[id].pos) + q * size), q, sickly(hue(species[sp].hue), shown[id].health) * heat, 0.05 * heat);
+  return Far(clip(place_at(shown[id].pos) + q * size), q, sickly(body_color(sp), shown[id].health) * heat, 0.05 * heat);
 }
 @fragment fn far_fs(in: Far) -> @location(0) vec4f {
   let d = dot(in.uv, in.uv);
@@ -59,7 +59,7 @@ fn tail(v: u32, id: u32) -> Tail {
   let root = r * (0.9 * (1.0 + give) + 0.75 * pinch(cells[id].divide));
   let local = vec2f(-root - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
   let p = place_at(shown[id].pos) + rot(shown[id].angle) * local;
-  return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), sickly(hue(species[TABLE + id].hue), shown[id].health) * shown[id].energy,
+  return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), sickly(body_color(TABLE + id), shown[id].health) * shown[id].energy,
     vec4f(shown[id].beat, r, len, select(1.0, 2.0, units > 45)));
 }
 @vertex fn tail_mid_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Tail { return tail(v, in_list(n, 1u)); }
@@ -109,7 +109,7 @@ fn body_vs(v: u32, id: u32, slot: u32) -> Body {
   let q = corner(v) * vec2f(mix(1.45, 2.2, t), 1.45) * (1.0 + bulge);
   let unit = unit_of(b);
   let p = place_at(shown[id].pos) + rot(shown[id].angle) * q * r;
-  return Body(clip(p), q, vec2u(id, slot), hue(species[TABLE + id].hue),
+  return Body(clip(p), q, vec2u(id, slot), body_color(TABLE + id),
     vec4f(shown[id].energy, nucleus_of(cells[id].org[NUCLEUS], b), t, b),
     vec4f(f32(cells[id].org[CHLOROPLASTS]) / unit, f32(cells[id].org[MITOCHONDRIA]) / unit, f32(cells[id].org[LYSOSOMES]) / (unit * 0.9), 1.22 * sqrt(0.42 * unit / b)),
     vec4f(r * C.zoom, cells[id].light, cells[id].rest, clamp(f32(cells[id].org[WALL]) / b * 14.0, 0.0, 1.0)), soft_a, soft_b);

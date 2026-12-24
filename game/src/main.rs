@@ -6,8 +6,10 @@ mod god;
 mod lang;
 mod map;
 mod motion;
+mod narrator;
 mod pictures;
 mod save;
+mod share;
 mod soak;
 mod species;
 mod tree;
@@ -15,6 +17,7 @@ mod ui;
 #[cfg(test)]
 mod tests;
 mod view;
+mod voice;
 mod world;
 
 pub struct Options {

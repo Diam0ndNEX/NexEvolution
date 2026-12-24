@@ -34,6 +34,12 @@ The game is in English and German. A world saves itself every two minutes and wh
 
 The powers are on the tool wheel and on the page of each cell: heal, divide, copy, remove, and change its genes. A cell with new genes rebuilds itself as its old parts wear out, and a big change starts a new species. Added cells bring their own matter, so the count of atoms starts anew from there. The gene bank keeps saved genes for all worlds, in `genes.txt` beside the saves, and can bring back every species of a world, also after all life died.
 
+A narrator tells what happens in short lines, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
+
+Every new world has a code of 12 letters and numbers at the top right (17 if you picked the organelles yourself). Someone who types it gets the same map and the same first cells. The gene bank saves a cell as a small `.nexcell` file in `Documents\NexEvolution`. To use a cell from someone else, put its file there or drop it onto the window.
+
+The settings also have two sets of colors for colour-blind players, one for red and green and one for blue and yellow. Cells then have the color of their kind instead of their species.
+
 Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--speed 16` (0 is turbo), `--mutation 0.3` (0 to 1), `--windowed`, and `--start` to skip the menu.
 
 ## How the world works
@@ -95,5 +101,8 @@ cargo run --release -p nexevolution -- --tour screens --size 1600x1000 --cells 2
 - The bright colors always mean plants, grazers, hunters and simple cells. A button only appears once it works.
 - `drops.rs` draws a world as a round drop of water: the left and right edges meet, the surface is outside and the seabed is in the middle.
 - The menu cell is a real cell of the game, drawn by the same shaders.
+- The four colors come from `ui/palette.rs`, and a test simulates colour blindness to check that they stay easy to tell apart.
+- `narrator.rs` chooses what is worth a line and keeps quiet in between, `voice.rs` speaks it, and `app/story.rs` shows it together with the hints.
+- `share.rs` makes the codes of worlds and the files of cells. A code has a version number, so old codes keep working when worlds get new choices.
 - Every text has a German line in `lang.rs`, and a test fails if one is missing.
 - The fonts Jost and Barlow Semi Condensed are under the SIL Open Font License, in `game/assets/`.

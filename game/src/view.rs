@@ -48,6 +48,9 @@ pub struct Camera {
     /// The cell whose parts the menus want to know, or `u32::MAX`.
     pub focus: u32,
     pub pad: [u32; 3],
+    /// The colours of life. Filled in by `View::draw`.
+    pub palette: u32,
+    pub pad_end: [u32; 3],
 }
 
 /// How pictures follow the world.
@@ -302,6 +305,7 @@ impl View {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&self, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, p: &ViewPipelines, s: &Screen, w: &World, mut cam: Camera, lock: bool, out: &wgpu::TextureView) {
         cam.world = w.size;
+        cam.palette = crate::ui::palette::palette() as u32;
         cam.capacity = w.capacity();
         [cam.water_w, cam.water_h] = w.water_size();
         cam.water_offset = w.water_offset();

@@ -21,6 +21,8 @@ struct Camera {
   passed: f32,                     // calm time since the last picture
   focus: u32,                      // the cell whose parts the menus want to know
   pad_a: u32, pad_b: u32, pad_c: u32,
+  palette: u32,                    // 0 shows species, 1 and 2 show kinds, see draw.wgsl
+  pad_d: u32, pad_e: u32, pad_f: u32,
 }
 // Where and how a cell is drawn. It glides after the real cell, so that shaking, sudden turns and the
 // leaps of fast-forward become smooth motion. The world itself knows nothing about it.

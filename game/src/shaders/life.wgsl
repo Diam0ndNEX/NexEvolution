@@ -398,8 +398,9 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   s[15] = roll() * 2.0 - 1.0;
   var acc: array<f32, 32>;
   let first = id.x * LINKS;
-  // Links learn on every fourth step, each cell in its own turn, and four times as much at once.
-  if (((id.x + P.tick) & 3u) == 0u) {
+  // Links learn on every fourth step, and four times as much at once.
+  // Cells that the card works on side by side take their turn together, or nothing would be saved.
+  if ((((id.x >> 6u) + P.tick) & 3u) == 0u) {
     let mood = 0.008 * clamp(c.atp / b - 0.4, -1.0, 1.0);
     for (var n = first; n < first + LINKS; n++) {
       let q = links[n];

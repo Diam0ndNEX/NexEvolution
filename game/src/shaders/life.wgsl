@@ -404,23 +404,24 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   s[15] = roll() * 2.0 - 1.0;
   var acc: array<f32, 32>;
   let first = id.x * LINKS;
-  // Links learn on every fourth step, and four times as much at once.
+  // Links learn on every eighth step, and eight times as much at once.
   // Cells that the card works on side by side take their turn together, or nothing would be saved.
-  if ((((id.x >> 6u) + P.tick) & 3u) == 0u) {
-    let mood = 0.008 * clamp(c.atp / b - 0.4, -1.0, 1.0);
+  if ((((id.x >> 6u) + P.tick) & 7u) == 0u) {
+    let mood = 0.016 * clamp(c.atp / b - 0.4, -1.0, 1.0);
     for (var n = first; n < first + LINKS; n++) {
       let q = links[n];
       let learned = unpack2x16snorm(q.y);
       let dst = (q.x >> 8u) & 31u;
       let v = s[q.x & 31u];
       acc[dst] += (unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3) * v;
-      let trace = learned.y * 0.656 + 0.344 * v * s[dst];
-      links[n].y = pack2x16snorm(vec2f(clamp(learned.x * 0.996 + mood * trace, -1.0, 1.0), trace));
+      let trace = learned.y * 0.43 + 0.57 * v * s[dst];
+      links[n].y = pack2x16snorm(vec2f(clamp(learned.x * 0.992 + mood * trace, -1.0, 1.0), trace));
     }
   } else {
     for (var n = first; n < first + LINKS; n++) {
       let q = links[n];
-      acc[(q.x >> 8u) & 31u] += (unpack2x16snorm(q.x).y * 2.0 + unpack2x16snorm(q.y).x * 0.3) * s[q.x & 31u];
+      // The same numbers as above, unpacked by hand, which takes fewer steps.
+      acc[(q.x >> 8u) & 31u] += (f32(bitcast<i32>(q.x) >> 16u) * (2.0 / 32767.0) + f32(bitcast<i32>(q.y << 16u) >> 16u) * (0.3 / 32767.0)) * s[q.x & 31u];
     }
   }
   for (var n = 0u; n < 16u; n++) { signals[base + n] = s[n]; }

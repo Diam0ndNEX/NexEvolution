@@ -193,7 +193,7 @@ impl App {
                 k.line(points, 1.0, faint(color, 0.13));
             }
         }
-        let names = SENSES.map(|n| tr(n));
+        let names = SENSES.map(tr);
         for n in 0..32 {
             let (p, v) = (dot(n), s[n]);
             k.dot(p, 8.0, Color32::from_rgb(11, 31, 44));

@@ -1,3 +1,4 @@
+use crate::world::Closeup;
 use crate::{
     map::{generate, MapPlan, Wish},
     soak::Soak,

@@ -896,7 +896,10 @@ impl App {
             self.center = [c.pos[0] + hold[0], c.pos[1] + hold[1]];
         } else {
             self.hold = None;
-            self.center[1] = self.center[1].clamp(0.0, size[1]);
+            // The world stays in view: it can be moved a little past its surface and seabed, not away from them.
+            let view = g.config.height as f32 / self.zoom;
+            let room = (size[1] / 2.0 - view * 0.25).max(0.0);
+            self.center[1] = self.center[1].clamp(size[1] / 2.0 - room, size[1] / 2.0 + room);
         }
         // Never show the same place twice.
         self.goal = self.goal.max(g.config.width as f32 / size[0]);

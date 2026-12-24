@@ -140,6 +140,9 @@ impl App {
         if let (true, Some(p)) = (a.is_pointer_button_down_on(), k.mouse()) {
             if let Some([u, v]) = place_under(at, half, 0.0, p) {
                 self.center = [u * size[0], v * size[1]];
+                // From far away there would be nothing to go to.
+                let far = self.gfx.as_ref().unwrap().config.width as f32 / size[0];
+                self.goal = self.goal.max(far * 4.0);
                 self.follow = false;
             }
         }

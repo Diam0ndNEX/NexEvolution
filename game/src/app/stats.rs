@@ -242,7 +242,8 @@ impl App {
     fn chart(&self, k: &mut Kit, c: &Card, r: Rect, time: (f64, f64), late: bool, large: bool) -> Option<f64> {
         let lines = self.curves(c, late);
         if !large {
-            let name = k.cut(tr(c.name), text(19.0), r.width());
+            let room = if c.unit == Unit::PerMinute { k.plain(pos2(r.right(), r.top() + 12.0), RIGHT, tr("in a minute"), text(16.0), SOFT).width() + 12.0 } else { 0.0 };
+            let name = k.cut(tr(c.name), text(19.0), r.width() - room);
             k.plain(pos2(r.left(), r.top() + 11.0), LEFT, name, text(19.0), BONE);
         }
         let top = if large { r.top() } else { r.top() + 28.0 };
@@ -274,7 +275,9 @@ impl App {
             }
         }
         if c.unit == Unit::PerMinute {
-            k.plain(pos2(r.right(), top + 18.0), RIGHT, tr("in a minute"), text(16.0), SOFT);
+            if large {
+                k.plain(pos2(r.right(), top + 18.0), RIGHT, tr("in a minute"), text(16.0), SOFT);
+            }
         } else if let ([one], None) = (lines.as_slice(), at) {
             // How much it changed in the time that is shown.
             let (a, b) = (one[0].1, one[one.len() - 1].1);
@@ -298,6 +301,8 @@ impl App {
             (0.0, top, parts)
         };
         let parts = if large && parts == 2 { 4 } else { parts };
+        // There are no half cells.
+        let parts = if c.unit == Unit::Count && (high / parts as f64).fract() > 1e-6 { 1 } else { parts };
         let depth = c.unit == Unit::Trait(3);
         let side = (0..=parts).map(|n| k.wide(short(c.unit, low + (high - low) * n as f64 / parts as f64), text(15.5))).fold(0.0, f32::max) + 10.0;
         let g = Rect::from_min_max(pos2(r.left() + side, top + if large { 56.0 } else { 44.0 }), pos2(r.right() - 5.0, r.bottom() - if large { 30.0 } else { 8.0 }));

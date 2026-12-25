@@ -69,6 +69,23 @@ pub enum Lens {
     XRay,
 }
 
+/// What one cell senses, for drawing the world as it knows it. The same as `Senses` in post.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Senses {
+    pub mid: [f32; 2],
+    pub radius: f32,
+    pub peek: f32,
+    pub fwd: [f32; 2],
+    pub time: f32,
+    pub touch: f32,
+    pub light: [f32; 4],
+    pub food: [f32; 4],
+    pub prey: [f32; 4],
+    pub foe: [f32; 4],
+    pub paint: [[f32; 4]; 3],
+}
+
 /// How pictures follow the world.
 #[derive(Clone, Copy)]
 struct Pace {
@@ -98,6 +115,8 @@ pub struct ViewPipelines {
     up: wgpu::RenderPipeline,
     /// One for each `Lens`.
     finish: [wgpu::RenderPipeline; 4],
+    senses: wgpu::RenderPipeline,
+    sense_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
 }
 
@@ -176,6 +195,8 @@ impl ViewPipelines {
         let draw_pl = pl(&draw_layout);
         let post_m = module("post", include_str!("shaders/post.wgsl").into());
         let post_pl = pl(&post_layout);
+        let sense_layout = layout(&[uniform(wgpu::ShaderStages::FRAGMENT)]);
+        let sense_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&post_layout), Some(&sense_layout)], immediate_size: 0 });
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
         Self {
@@ -187,6 +208,8 @@ impl ViewPipelines {
             down: render(&post_m, &post_pl, "vs", "down", HDR, None),
             up: render(&post_m, &post_pl, "vs", "up", HDR, Some(wgpu::BlendState { color: add, alpha: add })),
             finish: ["finish", "stained", "dark_field", "x_ray"].map(|f| render(&post_m, &post_pl, "vs", f, format, None)),
+            senses: render(&post_m, &sense_pl, "vs", "senses", format, None),
+            sense_layout,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             lock_layout,
             sea_layout,
@@ -259,6 +282,10 @@ pub struct View {
     /// For scenes whose world stands still while its cell lives on, like the menu.
     pub alive: Cell<bool>,
     pub lens: Cell<Lens>,
+    /// Instead of a lens, the world as one cell senses it.
+    pub senses: Cell<Option<Senses>>,
+    sensed: wgpu::Buffer,
+    sense: wgpu::BindGroup,
     /// Where each cell is drawn, see parts.wgsl.
     pub shown: wgpu::Buffer,
     /// The water as it is drawn, see sea.wgsl.
@@ -280,7 +307,11 @@ impl View {
         let [sea_w, sea_h] = w.water_size();
         let sea = buf(sea_w as u64 * sea_h as u64 * SEA_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let args = buf(64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
+        let sensed = buf(size_of::<Senses>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         Self {
+            sense: bind(device, &p.sense_layout, &[&sensed]),
+            sensed,
+            senses: Cell::new(None),
             focus: Readback::new(device, PART_BYTES),
             lock: bind(device, &p.lock_layout, &[&camera, &w.cells, &shown]),
             cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles, &shown]),
@@ -409,6 +440,16 @@ impl View {
         for i in (0..GLOW_LEVELS - 1).rev() {
             step(&s.glow[i], true, &p.up, &s.up[i]);
         }
-        step(out, false, &p.finish[self.lens.get() as usize], &s.finish);
+        if let Some(sensed) = self.senses.get() {
+            queue.write_buffer(&self.sensed, 0, bytemuck::bytes_of(&sensed));
+            full(enc, out, false, &mut |pass| {
+                pass.set_pipeline(&p.senses);
+                pass.set_bind_group(0, &s.finish, &[]);
+                pass.set_bind_group(1, &self.sense, &[]);
+                pass.draw(0..3, 0..1);
+            });
+        } else {
+            step(out, false, &p.finish[self.lens.get() as usize], &s.finish);
+        }
     }
 }

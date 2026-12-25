@@ -57,7 +57,7 @@ fn sign() -> &'static str {
     if german() { "\u{a0}%" } else { "%" }
 }
 
-fn live_name(live: Option<&Live>) -> Option<String> {
+pub(super) fn live_name(live: Option<&Live>) -> Option<String> {
     live?.world.tale.pet.as_ref().map(|p| p.name.clone())
 }
 
@@ -246,15 +246,17 @@ impl App {
             k.words(pos2(right - 222.0, y), LEFT, name, text(19.0), BONE);
             k.words(pos2(right, y), RIGHT, v, bold(19.0), BONE);
         }
-        self.brain(k, close);
+        self.brain(k, close, false);
     }
 
     /// The cell's own network: what it senses on the left, and what it does with that on the right.
-    fn brain(&self, k: &mut Kit, close: &Closeup) {
+    /// `large` is for the screen where there is more room for it.
+    pub(super) fn brain(&self, k: &mut Kit, close: &Closeup, large: bool) {
         let right = k.size.x;
-        let (x0, x1) = (right - 206.0, right - 132.0);
+        let (x0, x1) = (right - if large { 292.0 } else { 206.0 }, right - 132.0);
+        let gap = if large { 25.0 } else { 20.5 };
         let top = middle(k.size.y) - 135.0;
-        let y = |n: usize| top + n as f32 * 20.5;
+        let y = |n: usize| top + n as f32 * gap;
         k.words(pos2(right - 48.0, top - 112.0), RIGHT, tr("How it decides"), jost(26.0), BONE);
         k.words(pos2(right - 48.0, top - 84.0), RIGHT, tr("Senses in, decisions out"), text(17.0), SOFT);
         let s = &close.signals;

@@ -4,13 +4,10 @@ use crate::hall::{Find, Hall, Record, FINDS, RECORDS};
 use crate::groups::Group;
 use crate::lang::{cells, tenths, thousands};
 use crate::species::{Genes, ORGANELLES, PARTS};
-use crate::tale::{Sample, TRAITS};
+use crate::tale::Sample;
 use crate::ui::{bold, faint, icons, italic, jost, text, way, BONE, KINDS, LEFT, MID, RIGHT, SOFT};
 use egui::{pos2, vec2, Align, Pos2, Rect};
 
-pub fn trait_name(n: usize) -> &'static str {
-    [tr("Size"), tr("Top speed"), tr("Armor"), tr("Depth"), tr("Light gathering"), tr("Eyespots"), tr("Energy"), tr("Generation")][n % TRAITS]
-}
 pub fn trait_value(n: usize, v: f32) -> String {
     match n {
         0 | 7 => thousands(v.max(0.0) as u32),
@@ -20,7 +17,7 @@ pub fn trait_value(n: usize, v: f32) -> String {
     }
 }
 /// What was invented, and one sentence about it.
-fn discovery(n: usize) -> (&'static str, &'static str) {
+pub(super) fn discovery(n: usize) -> (&'static str, &'static str) {
     match n {
         0 => (tr("First nucleus"), tr("The DNA gets a room of its own")),
         1 => (tr("First power stations"), tr("Mitochondria burn sugar with oxygen")),
@@ -84,28 +81,20 @@ impl App {
         }
     }
 
-    // ---- traits over time ----
+    // ---- one trait of all large species over time ----
 
     pub(super) fn traits(&mut self, k: &mut Kit) {
         let what = self.menus.book.trait_n;
         let live = self.live.as_ref().unwrap();
         let (tree, tale) = (&live.world.tree, &live.world.tale);
-        let mut x = 94.0;
-        for n in 0..TRAITS {
-            let a = k.pill(("trait", n), pos2(x, 112.0), trait_name(n), 19.0, n == what);
-            x = a.rect.right() + 7.0;
-            if a.clicked() {
-                self.menus.book.trait_n = n;
-            }
-        }
-        let r = Rect::from_min_max(pos2(180.0, 210.0), pos2(k.size.x - 330.0, k.size.y - 110.0));
+        let r = Rect::from_min_max(pos2(180.0, 290.0), pos2(k.size.x - 330.0, k.size.y - 110.0));
         let end = live.world.age().max(1.0);
         // The species that matter most, now or in their best time.
         let mut list: Vec<usize> = (0..tree.lines.len().min(tale.folks.len())).filter(|n| tale.folks[*n].samples.len() > 1).collect();
         list.sort_by_key(|n| std::cmp::Reverse((tree.lines[*n].alive(), tree.lines[*n].peak.max(tree.lines[*n].now))));
         list.truncate(12);
         if list.is_empty() || tale.whole.len() < 2 {
-            k.words(pos2(100.0, 200.0), LEFT, tr("Give the world a little time, and the first lines appear here."), text(21.0), SOFT);
+            k.words(pos2(100.0, 290.0), LEFT, tr("Give the world a little time, and the first lines appear here."), text(21.0), SOFT);
             return;
         }
         let all = || list.iter().flat_map(|n| &tale.folks[*n].samples).chain(&tale.whole).map(|s| s.traits[what]);

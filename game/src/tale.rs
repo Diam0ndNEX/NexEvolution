@@ -336,6 +336,10 @@ pub struct Tale {
     pub bet: Option<Bet>,
     /// The bets that are over: the newest last.
     pub bets: Vec<Bet>,
+    /// The `FATES` of all species together, also of those that are forgotten.
+    pub fates: [u64; FATES],
+    /// The numbers of the statistics page over time.
+    pub ledger: crate::ledger::Ledger,
     heard: f64,
     /// Which line each slot of the table had last.
     #[serde(skip)]
@@ -389,6 +393,7 @@ impl Tale {
             let more = now.wrapping_sub(self.before[n]);
             if more > 0 {
                 self.before[n] = *now;
+                self.fates[n % FATES] += more as u64;
                 if let Some(f) = self.folks.get_mut(line((n / FATES) as u32) as usize) {
                     f.fates[n % FATES] += more;
                 }

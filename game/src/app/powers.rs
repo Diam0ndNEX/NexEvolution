@@ -537,6 +537,7 @@ impl App {
             } else {
                 copies(k, 160.0, "Second ways to feed", &[16, 17, 18, 19, 12, 13, 14, 15, 28]);
                 copies(k, 546.0, "Life and mind", &[20, 21, 22, 23, 24, 25]);
+                several(k, 774.0, 210, &mut [("Own smell", "Relatives smell alike and find each other by it. Prey that smells like its hunter often gets away", &mut g.odor)]);
             }
         } else {
             k.words(pos2(right + 146.0, 94.0 + low), RIGHT, tr("Share of the body"), jost(24.0), BONE);

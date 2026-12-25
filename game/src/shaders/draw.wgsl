@@ -75,7 +75,8 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
   // Hot vents shimmer, and brine lies like a second, heavier sea.
   let rising = vec2f(in.p.x * 0.3, in.p.y * 0.13 + C.time * 0.7);
   let shimmer = 0.35 + 0.9 * cloud(rising + cloud(rising * 2.1)) * (0.6 + 0.6 * cloud(rising * 3.0));
-  c += vec3f(0.16, 0.045, 0.012) * e.z * shimmer;
+  let here = ground[patch_id(i32(round(f.x)), i32(round(f.y)))];
+  c += select(vec3f(0.16, 0.045, 0.012), vec3f(0.075, 0.09, 0.1), white(here)) * e.z * shimmer;
   c = mix(c, vec3f(0.012, 0.045, 0.04) + 0.012 * sin(in.p.y * 2.0 + sin(in.p.x * 0.6 + C.time * 0.4)) * smoothstep(2.0, 6.0, C.zoom), smoothstep(0.45, 0.55, e.w) * 0.75);
   if (C.map > 0u) {
     var v = mix(mix(heat_at(i.x, i.y), heat_at(i.x + 1, i.y), t.x), mix(heat_at(i.x, i.y + 1), heat_at(i.x + 1, i.y + 1), t.x), t.y);
@@ -104,6 +105,12 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
     var stone = vec3f(0.0075, 0.0085, 0.012) * (0.55 + 0.25 * grain + 0.7 * lumps + 0.15 * speck) * (0.6 + 1.0 * sun);
     // Bright sand covers the shallows.
     stone = mix(stone, vec3f(0.05, 0.038, 0.02) * (0.6 + 0.5 * lumps + 0.3 * speck), 0.55 * sun * (1.0 - smoothstep(0.4, 0.62, uv.y + 0.08 * lumps)));
+    // Crumbly rock is lighter and full of holes, and minerals glint in green and gold.
+    if (crumbly(here)) { stone = mix(stone * 1.7 + vec3f(0.004, 0.003, 0.001), vec3f(0.0015, 0.004, 0.007), smoothstep(0.52, 0.62, cloud(in.p * 1.3 + 40.0))); }
+    if (mineral(here)) {
+      let vein = smoothstep(0.06, 0.0, abs(cloud(in.p * vec2f(0.16, 0.3) + 7.0) - 0.5));
+      stone += (vec3f(0.03, 0.022, 0.004) + vec3f(-0.022, 0.016, 0.012) * cloud(in.p * 0.07)) * (vein + step(0.93, speck) * 1.5) * (0.5 + sun);
+    }
     if (icy) { stone = vec3f(0.07, 0.16, 0.2) * (0.8 + 0.3 * grain); }
     let edge = 1.0 - smoothstep(0.5, 0.78, e.x);
     stone += select(vec3f(0.006, 0.03, 0.03), vec3f(0.08, 0.16, 0.18), icy) * edge * (0.25 + sun);

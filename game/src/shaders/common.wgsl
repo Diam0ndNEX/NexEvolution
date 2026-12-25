@@ -71,7 +71,7 @@ struct Species {
   ether: f32,                      // the tough lipids of archaea
   outside: f32,                    // digests scraps outside its body, as fungi do
   leftover: f32,                   // how well it lives from what others leave when they ferment
-  later: f32,                      // for a gene that is still to come. Zero means nothing special
+  odor: f32,                       // what it smells of, from 0 to 1. Relatives smell alike, and prey can copy its hunter
   // Second versions of parts: a gene was copied by mistake, and the copy changed. Each is the share of the new version,
   // from 0 to 1. See `V_` below and parts.rs.
   kinds: array<vec4f, 7>,
@@ -96,7 +96,7 @@ struct Params {
   season: f32,                     // how warm this time of the year is: 1 is the average
   sink: f32,                       // how much more dead matter spreads down than up, from 0 to 1
 }
-// Water channels. Each patch of water holds 18 numbers. After both copies of the water comes the air, which
+// Water channels. Each patch of water holds 19 numbers. After both copies of the water comes the air, which
 // holds carbon dioxide, oxygen and nitrogen in the same order.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;
 const DEBRIS_C = 4u; const DEBRIS_N = 5u; const PHOSPHATE = 6u; const SALT = 7u;
@@ -105,8 +105,9 @@ const SULFIDE = 12u; const IRON = 13u;
 const HEAT = 14u;                 // 1000 is the average sea
 const BROTH = 15u;                // what fermenting leaves behind: acids and alcohol
 const FIBER = 16u;                // tough fibers of dead walls
-const WAYS = 17u;                 // how the water moves here, see `ways_at` in life.wgsl
-const CHANNELS = 18u;
+const ODOR = 17u;                 // all scents here, each times the `odor` of its owner
+const WAYS = 18u;                 // how the water moves here, see `ways_at` in life.wgsl
+const CHANNELS = 19u;
 const PATCH_VOLUME = 600.0;       // turns amounts in a patch into concentrations
 
 // Which number of `kinds` stands for what, in the order of `VERSIONS` in parts.rs.
@@ -165,5 +166,10 @@ const AREA_ICE = 4u; const AREA_BRINE = 5u;
 fn shade_of(g: u32) -> f32 { return f32(g & 255u) / 255.0; }
 fn warmth_of(g: u32) -> f32 { return f32((g >> 8u) & 255u) / 127.5; }
 fn vent_of(g: u32) -> f32 { return f32((g >> 16u) & 255u) / 255.0; }
-fn area_of(g: u32) -> u32 { return (g >> 24u) & 15u; }
+fn area_of(g: u32) -> u32 { return (g >> 24u) & 7u; }
+// Kinds of rock and of vents: crumbly rock has pores that water and small cells get into, rock full of minerals helps to
+// break down what is dead, and white vents are mild and make food for microbes. The others are hard and black.
+fn crumbly(g: u32) -> bool { return (g & 0x98000000u) == 0x18000000u; }
+fn mineral(g: u32) -> bool { return (g & 0x98000000u) == 0x90000000u; }
+fn white(g: u32) -> bool { return (g & 0x18000000u) == 0x08000000u; }
 fn rock_of(g: u32) -> f32 { return f32((g >> 28u) & 1u); }

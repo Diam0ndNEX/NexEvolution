@@ -1,5 +1,5 @@
 //! Brushes that shape the sea itself: rock, warmth, light, and what is dissolved in the water.
-use crate::map::{calm, light_up, ICE, LAMP, ROCK, SHADE};
+use crate::map::{calm, light_up, ICE, KIND_A, KIND_B, LAMP, ROCK, SHADE};
 use crate::world::{LifePipelines, World, CHANNELS};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,7 +32,7 @@ impl Shape {
         match self {
             Self::Rock => ("Rock", "Builds rock, for walls, caves and closed seas"),
             Self::Open => ("Dig", "Takes rock away"),
-            Self::Warm => ("Warm", "Warms the ground here for good"),
+            Self::Warm => ("Heat", "Warms the ground here for good"),
             Self::Cold => ("Cool", "Cools the ground here for good, and puts out hot vents"),
             Self::Vent => ("Hot vent", "Opens a hot vent, which gives off heat and sulfide"),
             Self::Light => ("Light", "Lets light in, even under rock"),
@@ -103,13 +103,15 @@ impl World {
                     *g = *g & !(255 << from) | v << from;
                 };
                 match what {
-                    Shape::Rock => *g |= ROCK,
+                    Shape::Rock => *g = *g & !(KIND_A | KIND_B) | ROCK,
                     // Ice is rock too, and melts for good.
                     Shape::Open => {
-                        if *g & ROCK != 0 && *g >> 24 & 15 == ICE as u32 {
-                            *g &= !(15 << 24);
+                        if *g & ROCK != 0 && *g >> 24 & 7 == ICE as u32 {
+                            *g &= !(7 << 24);
                         }
-                        *g &= !ROCK;
+                        if *g & ROCK != 0 {
+                            *g &= !(ROCK | KIND_A | KIND_B);
+                        }
                     }
                     Shape::Warm => more(g, 8, 10.0),
                     Shape::Cold => {

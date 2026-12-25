@@ -3,12 +3,12 @@ use crate::world::Closeup;
 use crate::{
     groups::Group,
     god::{Act, Cells, Who},
-    map::{generate, MapPlan, Wish},
+    map::{generate, MapPlan, Wish, KIND_A, KIND_B, ROCK},
     shape::Shape,
     soak::Soak,
     species::{Genes, Start, ESSENTIAL, GENES_3, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
+    world::{CHANNELS, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -470,7 +470,7 @@ fn scraps_sink_at_every_speed() {
         s.queue.write_buffer(&w.ground, 0, &vec![0x80ff_u32; (wide * high) as usize].iter().flat_map(|g| g.to_le_bytes()).collect::<Vec<_>>());
         let row = high / 4;
         for x in 0..wide {
-            s.queue.write_buffer(&w.water, (((w.water_offset() + row * wide + x) * 16 + 4) * 4) as u64, &300i32.to_le_bytes());
+            s.queue.write_buffer(&w.water, (((w.water_offset() + row * wide + x) as u64 * CHANNELS + 4) * 4) as u64, &300i32.to_le_bytes());
         }
         let before = s.count(&mut w).matter();
         s.steps(&mut w, 240, stride);
@@ -479,7 +479,7 @@ fn scraps_sink_at_every_speed() {
         s.wait();
         let raw = copy.read().unwrap();
         let from = w.capacity() as usize * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8);
-        let water: Vec<[i32; 16]> = bytemuck::pod_collect_to_vec(&raw[from..from + (wide * high) as usize * 64]);
+        let water: Vec<[i32; CHANNELS as usize]> = bytemuck::pod_collect_to_vec(&raw[from..from + (wide * high) as usize * CHANNELS as usize * 4]);
         let (mut sum, mut all) = (0.0, 0.0);
         for (i, p) in water.iter().enumerate() {
             sum += p[4] as f64 * (i as u32 / wide) as f64;
@@ -541,7 +541,8 @@ fn nobody_stays_inside_ice() {
     s.steps(&mut w, 60, 1);
     let [wide, high] = w.water_size().map(|n| n as i32);
     let map = generate(wide as u32, high as u32, recipe.seed, &plan);
-    let rock = |x: i32, y: i32| (map.ground[(y.clamp(0, high - 1) * wide + x.rem_euclid(wide)) as usize] >> 28 & 1) as f32;
+    // Small cells may live in crumbly rock.
+    let rock = |x: i32, y: i32| (map.ground[(y.clamp(0, high - 1) * wide + x.rem_euclid(wide)) as usize] & (ROCK | KIND_A) == ROCK) as u32 as f32;
     // The same soft corners as `solid` in life.wgsl.
     let solid = |p: [f32; 2]| {
         let [x, y] = p.map(|v| v * 0.5 - 0.5);
@@ -571,4 +572,28 @@ fn nobody_stays_inside_ice() {
     let cells = read(&mut w);
     assert!(cells.iter().filter(|c| c.alive == 1).count() > 1000);
     assert_eq!(caught(&cells), 0);
+}
+
+#[test]
+fn small_cells_live_in_crumbly_rock() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 6000, false, Start::Early, 4);
+    const KINDS: u32 = ROCK | KIND_A | KIND_B;
+    for kind in [ROCK, ROCK | KIND_A, ROCK | KIND_B] {
+        assert!(w.land.iter().filter(|g| **g & KINDS == kind).count() > 50, "all three kinds of rock are there");
+    }
+    let before = s.count(&mut w);
+    s.steps(&mut w, 3600, 8);
+    assert_eq!(before.matter(), s.count(&mut w).matter());
+    let wide = w.water_size()[0] as usize;
+    let cells = s.cells(&mut w);
+    // Cells that have this kind of rock on all sides, because its corners are round.
+    let inside = |kind: u32| -> Vec<&Cell> {
+        let rock = |x: f32, y: f32| w.land.get((y / 2.0) as usize * wide + (x / 2.0) as usize % wide).is_some_and(|g| g & KINDS == kind);
+        cells.iter().filter(|c| c.alive == 1 && c.pos[0] > 2.0 && [-1.5, 1.5].iter().all(|dy| [-1.5, 1.5].iter().all(|dx| rock(c.pos[0] + dx, c.pos[1] + dy)))).collect()
+    };
+    let pores = inside(ROCK | KIND_A);
+    println!("{} cells in crumbly rock", pores.len());
+    assert!(!pores.is_empty() && pores.iter().filter(|c| c.radius > 0.55).count() * 10 <= pores.len(), "only small cells fit in");
+    assert_eq!(inside(ROCK).len() + inside(ROCK | KIND_B).len(), 0, "nobody gets into the other kinds");
 }

@@ -47,7 +47,7 @@ pub const SENSES: [&str; 16] = [
     "Always on", "Light", "Light to one side", "Light ahead", "Food to one side", "Food ahead", "Prey to one side", "Prey ahead", "Enemy to one side", "Enemy ahead", "Energy", "Touch", "Sugar", "Food here", "Inner clock", "Chance",
 ];
 /// The senses in signals 32 to 42.
-pub const MORE_SENSES: [&str; 11] = ["Warmth", "Salt", "Sourness", "Oxygen", "Movement nearby", "Up to one side", "Up ahead", "Own kind", "Flashes", "Broken DNA", "Stress"];
+pub const MORE_SENSES: [&str; 13] = ["Warmth", "Salt", "Sourness", "Oxygen", "Movement nearby", "Up to one side", "Up ahead", "Own kind", "Flashes", "Broken DNA", "Stress", "Smell of its kind", "Its kind to one side"];
 /// What signals 20 to 31 make a cell do.
 pub const DEEDS: [&str; 12] = ["Alarm", "Stretch", "Smell", "Flash", "Sink", "Grip", "Grow", "Rest", "Swim", "Turn", "Eat", "Divide"];
 
@@ -56,7 +56,7 @@ pub(super) fn signal_name(n: usize) -> &'static str {
     match n {
         0..16 => tr(SENSES[n]),
         20..32 => tr(DEEDS[n - 20]),
-        32..43 => tr(MORE_SENSES[n - 32]),
+        32..45 => tr(MORE_SENSES[n - 32]),
         _ => tr("Own signal"),
     }
 }

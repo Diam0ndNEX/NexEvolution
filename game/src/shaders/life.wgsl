@@ -69,9 +69,12 @@ fn patch_of(p: vec2f) -> u32 {
 }
 fn spot(p: vec2f) -> u32 { return (P.water_side * patches() + patch_of(p)) * CHANNELS; }
 // Rock with rounded corners: the same shape that is drawn.
+const PORE = 0.5;                  // the radius of the biggest cells that fit into the pores of crumbly rock
+var<private> slim: bool = false;   // whether this cell does
 fn rock_at(x: i32, y: i32) -> f32 {
   let w = i32(P.water_w);
-  return rock_of(ground[u32(clamp(y, 0, i32(P.water_h) - 1) * w + (x + w) % w)]);
+  let g = ground[u32(clamp(y, 0, i32(P.water_h) - 1) * w + (x + w) % w)];
+  return select(rock_of(g), 0.0, slim && crumbly(g));
 }
 fn solid(p: vec2f) -> bool {
   let f = p * 0.5 - 0.5;
@@ -92,6 +95,11 @@ fn look(at: u32, what: u32) -> f32 { return f32(max(atomicLoad(&water[at + what]
 // How well a mouth with this taste takes plants (x) and animals (y). Who eats both is a little worse at each.
 fn diet(taste: f32) -> vec2f { let meat = smoothstep(0.25, 0.75, taste); return vec2f(1.0 - meat * meat, meat * (2.0 - meat)); }
 fn prey_at(at: u32, likes: vec2f) -> f32 { return look(at, SCENT_PLANT) * likes.x + look(at, SCENT_GRAZER) * likes.y; }
+// How much the water there smells like a cell with this odor: 1 for its own kind only, below 0 for strangers only.
+fn familiar(at: u32, odor: f32) -> f32 {
+  let all = look(at, SCENT_PLANT) + look(at, SCENT_GRAZER) + look(at, SCENT_HUNTER);
+  return clamp(1.0 - 4.0 * abs(look(at, ODOR) / max(all, 1.0) - odor), -1.0, 1.0) * all / (all + 20.0);
+}
 fn give(at: u32, what: u32, n: i32) { if (n > 0) { atomicAdd(&water[at + what], n); } }
 // Takes up to n atoms. Safe when many cells drink from one patch: nothing is lost or made.
 fn take(at: u32, what: u32, n: i32) -> i32 {
@@ -158,7 +166,7 @@ fn init_water(@builtin(global_invocation_id) id: vec3u) {
   let a = (P.water_side * patches() + id.x) * CHANNELS;
   dice = pcg(id.x + 99u);
   let g = ground[id.x];
-  if (rock_of(g) > 0.0) { return; }
+  if (closed(g)) { return; }
   atomicStore(&water[a + CO2], i32(420.0 + 60.0 * roll()));
   atomicStore(&water[a + OXYGEN], i32(380.0 + 40.0 * roll()));
   atomicStore(&water[a + NITROGEN], i32(85.0 + 20.0 * roll()));
@@ -503,9 +511,11 @@ fn trade(own: u32, left: u32, right: u32, above: u32, below: u32, light: u32) ->
   let r = ends(right, light);
   return Trade(ends(own, light), ends(left, light).xy, vec2u(0u, r.x), ends(above, light).zw, ends(below, light).yz);
 }
-// Rock stops everything. Brine is heavy, so its salt stays in its pool.
+// What water can't get through.
+fn closed(g: u32) -> bool { return rock_of(g) > 0.0 && !crumbly(g); }
+// Rock stops everything, unless it is full of pores. Brine is heavy, so its salt stays in its pool.
 fn joined(a: u32, b: u32, what: u32) -> bool {
-  if (rock_of(a) + rock_of(b) > 0.0) { return false; }
+  if (closed(a) || closed(b)) { return false; }
   return what != SALT || (area_of(a) == AREA_BRINE) == (area_of(b) == AREA_BRINE);
 }
 @compute @workgroup_size(256)
@@ -540,7 +550,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   let scraps = trade(own_way, their.x, their.y, their.z, their.w, u32((1.0 - P.sink) * 65536.0));
   // Iron sinks only a little, or none would be left in the light.
   let metal = trade(own_way, their.x, their.y, their.z, their.w, 65536u - 65536u / P.water_h);
-  var v: array<i32, 18>;
+  var v: array<i32, CHANNELS>;
   for (var k = 0u; k < WAYS; k++) {
     let had = max(atomicLoad(&water[here + k]), 0);
     var a = had;
@@ -566,24 +576,29 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   v[FIBER] -= frayed; v[4] += frayed;
   let stale = min(min(whole(f32(v[BROTH]) * 0.002 * P.stride), v[BROTH]), v[1]);
   v[BROTH] -= stale; v[1] -= stale; v[0] += stale;
-  let soft = min(whole(f32(v[4]) * 0.0025 * P.stride), v[4]);
+  // On rock full of minerals it goes faster.
+  let help = select(1.0, 4.0, mineral(gl) || mineral(gr) || mineral(ga) || mineral(gb));
+  let soft = min(whole(f32(v[4]) * 0.0025 * help * P.stride), v[4]);
   v[4] -= soft; v[3] += soft;
-  let freed = min(whole(f32(v[5]) * 0.004 * P.stride), v[5]);
+  let freed = min(whole(f32(v[5]) * 0.004 * help * P.stride), v[5]);
   v[5] -= freed; v[2] += freed;
   let burn = min(min(whole(f32(v[4]) * 0.0015 * P.stride), v[4]), v[1]);
   v[4] -= burn; v[1] -= burn; v[0] += burn;
   let burn2 = min(min(whole(f32(v[3]) * 0.0008 * P.stride), v[3]), v[1]);
   v[3] -= burn2; v[1] -= burn2; v[0] += burn2;
   // Scents fade. They are signals, not matter.
+  v[ODOR] -= min(whole(f32(v[ODOR]) * 0.05 * P.stride), v[ODOR]);
   for (var k = SCENT_PLANT; k <= SCENT_HUNTER; k++) { v[k] -= min(whole(f32(v[k]) * 0.05 * P.stride), v[k]); }
-  if (rock_of(g) == 0.0) {
+  if (!closed(g)) {
     // Heat comes from the sun and the ground, and leaves again.
     let sunny = 1.0 + 0.06 * (P.day - 1.0) * exp(-12.0 * f32(y) / f32(P.water_h));
     v[HEAT] += i32(floor((1000.0 * warmth_of(g) * P.season * sunny - f32(v[HEAT])) * 0.0015 * P.stride + roll()));
     // Vents give off sulfide, and so does rot where no oxygen is left. Oxygen turns it back into harmless sulfate,
     // of which the sea has more than enough, so sulfur isn't counted as matter.
     let rot = (1.0 - min(f32(v[OXYGEN]) / 60.0, 1.0)) * min(f32(v[DEBRIS_C]) / 60.0, 1.0);
-    v[SULFIDE] += whole((2.5 * vent_of(g) + 0.4 * rot) * P.stride);
+    v[SULFIDE] += whole((select(2.5, 0.8, white(g)) * vent_of(g) + 0.4 * rot) * P.stride);
+    // In the rock under white vents, water and carbon dioxide turn into simple food by themselves.
+    if (white(g)) { let made = min(whole(0.5 * vent_of(g) * P.stride), v[0]); v[0] -= made; v[1] += made; v[BROTH] += made; }
     v[SULFIDE] -= min(whole(f32(v[SULFIDE]) * 0.004 * P.stride * (0.1 + f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 150.0))), v[SULFIDE]);
     // Microbes in dead water breathe with ammonium's oxides and send the nitrogen into the air.
     let lost = min(whole(f32(v[NITROGEN]) * 0.0006 * rot * P.stride), v[NITROGEN]);
@@ -691,6 +706,10 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   s[40] = c.seen;
   s[41] = min(c.harm, 1.0);
   s[42] = clamp(c.stress * 3.0, -1.0, 1.0);
+  // The smell of its own kind, here and more to one side.
+  let odor = species[TABLE + id.x].odor;
+  s[43] = familiar(here, odor);
+  s[44] = clamp((familiar(l, odor) - familiar(r, odor)) * 3.0, -1.0, 1.0);
   var acc: array<f32, 32>;
   let first = id.x * LINKS;
   // A small brain uses only the first of its links.
@@ -863,7 +882,10 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   let crowd = max(look(spot(c.pos), select(SCENT_PLANT, select(SCENT_GRAZER, SCENT_HUNTER, sort == 2u), animal)) - 0.25 * f32(body(&c)), 3.0) / (P.prey_smell * select(0.6, 1.0, animal));
   // A flash startles the attacker, and snap muscles jerk the body away.
   let escape = (1.0 - 0.4 * species[TABLE + id.x].spikes) * (1.0 - 0.5 * species[TABLE + id.x].glow * f32(c.flash > 0.4)) * (1.0 - 0.6 * species[TABLE + id.x].arms.w * f32(c.spark > 0.4) * (1.0 - c.rest));
-  if (roll() > P.grip[u32(animal)] * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
+  // Hunters spare what smells like their own children. Prey that copies their smell slips by.
+  let alike = 1.0 - clamp(abs(species[TABLE + id.x].odor - species[TABLE + eater - 1u].odor) * 12.0, 0.0, 1.0);
+  let fooled = 1.0 - 0.7 * alike * f32(animal && cells[eater - 1u].species != c.species && species[TABLE + eater - 1u].cannibal < 0.5);
+  if (roll() > P.grip[u32(animal)] * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
   if (is_torn(id.x)) { lose_a_piece(id.x, &c, eater - 1u, select(select(0u, sort, animal), 3u, cells[eater - 1u].species == c.species)); return; }
   atomicAdd(&stats[S_EATEN], 1u);
   let winner = cells[eater - 1u].species;
@@ -1352,6 +1374,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   else if (bf >= sp.size * (1.0 - 0.2 * clamp(act_b.w, 0.0, 1.0)) && act_b.w > -0.6 && c.dna >= 2 * genome && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
 
   let smell = pace * bf * 0.05 * P.stride * (1.0 + 0.4 * awake * act_a.y);
+  give(at, ODOR, whole(smell * sp.odor));
   give(at, SCENT_PLANT, whole(smell * select(1.0, leafy, animal)));
   if (animal) { give(at, SCENT_GRAZER, whole(smell * (1.0 - meat) * (1.0 - 0.7 * leafy))); }
   if (meat > 0.0) { give(at, SCENT_HUNTER, whole(smell * meat)); }
@@ -1365,7 +1388,8 @@ fn current(p: vec2f) -> vec2f {
   let t = P.time * 0.02;
   let a = vec2f(-sin(p.x * k.x + t) * cos(p.y * k.y), k.x / k.y * cos(p.x * k.x + t) * sin(p.y * k.y));
   let b = vec2f(-sin(p.x * k.z - t) * cos(p.y * k.w), k.z / k.w * cos(p.x * k.z - t) * sin(p.y * k.w));
-  return (a + b) * 0.9 - vec2f(0.0, 2.5) * vent_of(ground[patch_of(p)]);     // hot water rises from vents
+  let g = ground[patch_of(p)];
+  return ((a + b) * 0.9 - vec2f(0.0, select(2.5, 0.8, white(g))) * vent_of(g)) * (1.0 - 0.8 * rock_of(g));     // hot water rises from vents
 }
 // The way to the nearest open water, for a cell that rock or ice has closed in. Ice floats on top, so its way out is down.
 fn way_out(p: vec2f) -> vec2f {
@@ -1434,6 +1458,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let touch = felt.x * 4.0;
   let pressed = push[id.x * 2u + 1u];
   var dents = array<vec2f, 4>(unpack2x16snorm(bitcast<u32>(pressed.x)), unpack2x16snorm(bitcast<u32>(pressed.y)), unpack2x16snorm(bitcast<u32>(pressed.z)), unpack2x16snorm(bitcast<u32>(pressed.w)));
+  slim = c.radius < PORE;
   let ground_at = leaning(c.pos, c.radius);
   if (ground_at.z > 0.0) { dent(&dents, ground_at.xy, ground_at.z); }
   // Crawling: actin pushes the skin forward and holds on to rock or to other cells. A wall prevents it.
@@ -1529,7 +1554,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
 // ---- 8. division: every pool is split between the two daughters ----
 // Small mistakes in copying the genes. Which of them last is up to the world.
 // A sense to listen to, or a signal of the network itself.
-fn any_signal() -> u32 { let n = u32(roll() * 43.0) % 43u; return n; }
+fn any_signal() -> u32 { let n = u32(roll() * 45.0) % 45u; return n; }
 // Changes how genes are switched, and how a cell copes with heat, cold and broken DNA.
 fn rewire(g: ptr<function, Species>) {
   let what = roll();
@@ -1581,7 +1606,8 @@ fn retool(g: ptr<function, Species>) {
 // How new things begin: the gene of a part is copied by mistake. The cell now owns two versions of it, and the copy
 // can change. Copies that are of no use get lost again.
 fn vary(g: ptr<function, Species>) {
-  let k = u32(roll() * 29.0) % 29u;
+  let k = u32(roll() * 30.0) % 30u;
+  if (k == 29u) { (*g).odor = clamp((*g).odor + (roll() - 0.5) * 0.3, 0.0, 1.0); return; }
   if (k == 28u) { (*g).leftover = clamp((*g).leftover + (roll() - 0.45) * 0.5, 0.0, 1.0); return; }
   // The part whose gene is copied.
   var from_ = array<u32, 28>(FLAGELLA, FLAGELLA, CILIA, CILIA, EYESPOT, MEMBRANE, NUCLEUS, NUCLEUS, MITOCHONDRIA, CONTRACTILE, STORAGE_VACUOLE, STORAGE_VACUOLE,
@@ -1696,7 +1722,7 @@ fn far(a: ptr<function, Species>, t: u32) -> f32 {
   d += 0.06 * (dot(abs((*a).form - species[t].form), vec4f(1.0)) + dot(abs((*a).coat - species[t].coat), vec4f(1.0)) + abs((*a).rear - species[t].rear) + abs((*a).spikes - species[t].spikes));
   d += 0.06 * (dot(abs((*a).arms - species[t].arms), vec4f(1.0)) + abs((*a).glow - species[t].glow));
   d += 0.05 * (dot(abs((*a).eat - species[t].eat) + abs((*a).walls - species[t].walls) + abs((*a).cut - species[t].cut) + abs((*a).skin - species[t].skin), vec4f(1.0))
-    + 2.0 * abs((*a).ether - species[t].ether) + abs((*a).outside - species[t].outside) + abs((*a).leftover - species[t].leftover));
+    + 2.0 * abs((*a).ether - species[t].ether) + abs((*a).outside - species[t].outside) + abs((*a).leftover - species[t].leftover) + abs((*a).odor - species[t].odor));
   for (var n = 0u; n < 7u; n++) { d += 0.04 * dot(abs((*a).kinds[n] - species[t].kinds[n]), vec4f(1.0)); }
   d += 0.3 * abs((*a).taste - species[t].taste) + 0.15 * abs((*a).cannibal - species[t].cannibal);
   return d + 0.5 * (abs((*a).skin_light - species[t].skin_light) + abs((*a).skin_vent - species[t].skin_vent));
@@ -1740,7 +1766,7 @@ fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
         atomicStore(&stats[at + 68u + k], bitcast<u32>((*g).eat[k])); atomicStore(&stats[at + 72u + k], bitcast<u32>((*g).walls[k]));
         atomicStore(&stats[at + 76u + k], bitcast<u32>((*g).cut[k])); atomicStore(&stats[at + 80u + k], bitcast<u32>((*g).skin[k]));
       }
-      let more = vec4f((*g).ether, (*g).outside, (*g).leftover, (*g).later);
+      let more = vec4f((*g).ether, (*g).outside, (*g).leftover, (*g).odor);
       for (var k = 0u; k < 4u; k++) { atomicStore(&stats[at + 84u + k], bitcast<u32>(more[k])); }
       for (var k = 0u; k < 28u; k++) { atomicStore(&stats[at + 88u + k], bitcast<u32>((*g).kinds[k / 4u][k % 4u])); }
     }
@@ -1798,6 +1824,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   let mid = c.pos;
   c.pos = vec2f(mid.x + along.x, clamp(mid.y + along.y, r, P.world.y - r));
   d.pos = vec2f(mid.x - along.x, clamp(mid.y - along.y, r, P.world.y - r));
+  slim = r < PORE;
   if (solid(c.pos)) { c.pos = mid; }
   if (solid(d.pos)) { d.pos = mid; }
   c.pos.x = clamp(c.pos.x - P.world.x * floor(c.pos.x / P.world.x), 0.0, P.world.x - 0.001);
@@ -1909,7 +1936,7 @@ fn tray_genes() -> Species {
   g.rear = v[60]; g.spikes = v[61]; g.nitro = v[62]; g.cannibal = v[63];
   g.eat = vec4f(v[64], v[65], v[66], v[67]); g.walls = vec4f(v[68], v[69], v[70], v[71]);
   g.cut = vec4f(v[72], v[73], v[74], v[75]); g.skin = vec4f(v[76], v[77], v[78], v[79]);
-  g.ether = v[80]; g.outside = v[81]; g.leftover = v[82]; g.later = v[83];
+  g.ether = v[80]; g.outside = v[81]; g.leftover = v[82]; g.odor = v[83];
   for (var n = 0u; n < 7u; n++) { g.kinds[n] = vec4f(v[84u + n * 4u], v[85u + n * 4u], v[86u + n * 4u], v[87u + n * 4u]); }
   return g;
 }

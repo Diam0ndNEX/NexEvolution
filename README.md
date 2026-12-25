@@ -146,6 +146,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - `app/camera.rs` has the documentary, films and time-lapse. `film.rs` writes the videos (H.264 with the `openh264` crate, which compiles its own C++ code). The looks of the microscopes are versions of `finish` in `post.wgsl`.
 - `hall.rs` keeps records and discoveries, of each world in its `.tale` and of all worlds in `book.json` beside the saves. A new discovery needs a number at the end of `check`, and its words in `discovery` in `app/annals.rs`.
 - `app/cinema.rs` has the evolution film and the poster of a species. Both are drawn a second time without buttons when they are saved (`print_pages` in `app/camera.rs`). While a film is saved, its clock follows the pictures, so a slow computer only takes longer.
+- `app/pet.rs` is the pet: a cell that the player has adopted. The card itself enters its children behind the watched cells (`CHILD` in `life.wgsl`), so that none is missed at high speed.
 - `app/bets.rs` is the page of predictions. `Bet` in `tale.rs` counts the families and decides who won.
 - The notes are saved next to each saved moment as `.tale`. Without that file a world still opens, only its stories are gone.
 

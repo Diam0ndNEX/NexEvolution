@@ -69,6 +69,8 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Genes can be switched: a cell builds more or less of one organelle while a signal is high or low. Every cell has room for three such switches, and they evolve.
 - Every kind of life is made for some warmth. Too much heat unfolds its proteins, too much cold stiffens its membrane, and helper proteins widen the range.
 - Cells can evolve darts, venom, antidote, snap muscles and an alarm light. Darts cost protein, venom numbs whoever bites, and a jolt of calcium sets all of them off.
+- Nothing is forbidden: taste, size, bite and skin decide who eats whom, so there are mixed eaters, hunters that eat hunters, green cells that hunt, and cannibals. Each cell remembers for a few minutes what it lived from (`food_a`, `food_b`), and `groups.rs` turns that into the name of a way of life. The four kinds (`Genes::kind`) are only for colors, counts and old saves.
+- Founders drift, float, crawl, or swim with cilia or flagella (`moves` in species.rs). In a world of simple cells everyone starts out drifting.
 - Anyone can become prey, except to its own species: size, bite, skin and taste decide who eats whom.
 - Harsh light and peroxide break DNA. Repair costs energy, and a cell that divides before it is done makes more copying mistakes.
 - Hungry cells rest in a cyst until food returns.

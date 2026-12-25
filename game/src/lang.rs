@@ -151,7 +151,28 @@ const WORDS: &[(&str, &str)] = &[
     ("Plant-like", "Pflanzen"),
     ("Grazer", "Weidegänger"),
     ("Hunter", "Jäger"),
-    ("Simple cell", "Einfache Zellen"),
+    ("Omnivore", "Allesfresser"),
+    ("Green grazer", "Grüner Weidegänger"),
+    ("Green hunter", "Grüner Jäger"),
+    ("Light catcher", "Lichtfänger"),
+    ("Chemical eater", "Chemiefresser"),
+    ("Sugar drinker", "Zuckertrinker"),
+    ("Scavenger", "Aasfresser"),
+    ("Filter feeder", "Filtrierer"),
+    ("Top hunter", "Spitzenjäger"),
+    ("Unknown way of life", "Unbekannte Lebensweise"),
+    ("What it lives from", "Wovon sie lebt"),
+    ("Chemicals from hot vents", "Stoffe aus heißen Quellen"),
+    ("Dissolved sugar", "Gelöster Zucker"),
+    ("Scraps of dead cells", "Reste toter Zellen"),
+    ("Plants and simple cells", "Pflanzen und einfache Zellen"),
+    ("Plant eaters", "Pflanzenfresser"),
+    ("Its own species", "Die eigene Art"),
+    ("Cannibal", "Kannibale"),
+    ("Animals", "Tiere"),
+    ("Both", "Beides"),
+    ("Eats its own", "Frisst Artgenossen"),
+    ("From half on, an eater also swallows smaller cells of its own species", "Ab der Hälfte verschluckt ein Fresser auch kleinere Zellen seiner eigenen Art"),
     // Heat maps
     ("Heat maps", "Heatmaps"),
     ("No map", "Keine Karte"),
@@ -548,8 +569,6 @@ const WORDS: &[(&str, &str)] = &[
     ("From its best time with {} it took {}.", "Seit ihrer besten Zeit mit {} dauerte es {}."),
     ("Eats", "Frisst"),
     ("Eaten by", "Wird gefressen von"),
-    ("chemicals from hot vents", "Stoffe aus heißen Quellen"),
-    ("light, and what drifts in the water", "Licht und was im Wasser treibt"),
     ("How its cells die", "Wie ihre Zellen sterben"),
     ("Changed since its ancestor", "Seit dem Vorfahren verändert"),
     ("Visit one", "Eine besuchen"),
@@ -797,7 +816,7 @@ mod tests {
     use crate::{
         app::cell::{DEEDS, MORE_SENSES, SENSES},
         map::{ABOUT, AREAS},
-        species::{Kind, JOBS, LESSONS, ORGANELLES},
+        species::{JOBS, LESSONS, ORGANELLES},
     };
 
     #[test]
@@ -842,7 +861,7 @@ mod tests {
         }
         assert!(wanted.len() > 40, "only {} texts found", wanted.len());
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&LESSONS).chain(&AREAS).chain(&ABOUT));
-        wanted.extend(Kind::ALL.map(Kind::name));
+        wanted.extend(crate::groups::Group::ALL.map(|g| g.name()).into_iter().chain(crate::groups::SOURCES));
         wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&DEEDS));
         wanted.extend(crate::challenge::ALL.iter().flat_map(|c| [c.name, c.about]));
         wanted.extend(crate::app::watch::MAPS);
@@ -852,7 +871,7 @@ mod tests {
         // And nothing in the table is left over from older versions.
         for (en, _) in WORDS {
             let shown = en.replace('\u{2082}', "\\u{2082}");
-            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || Kind::ALL.iter().any(|k| k.name() == *en) || crate::app::watch::MAPS.contains(en);
+            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || crate::groups::Group::ALL.iter().any(|g| g.name() == *en) || crate::groups::SOURCES.contains(en) || crate::app::watch::MAPS.contains(en);
             assert!(there, "no longer used: {en}");
         }
     }

@@ -1,4 +1,5 @@
 //! Runs a world without a window, to check that life lasts and that no matter is made or lost.
+use crate::groups::{self, Group};
 use crate::species::Dice;
 use crate::world::{best_adapter, open_device, Balance, Cell, LifePipelines, Recipe, Stats, World};
 use std::{io::Write, time::Instant};
@@ -50,6 +51,12 @@ impl Soak {
         let at = |q: f64| looks.get((looks.len() as f64 * q) as usize).copied().unwrap_or(0);
         let all = looks.iter().map(|n| *n as u64).sum::<u64>() as f64;
         format!("neighbours  {:.1} on average, half up to {}, 99% up to {}, most {}\n", all / looks.len().max(1) as f64, at(0.5), at(0.99), looks.last().unwrap_or(&0))
+    }
+    pub fn cells(&self, w: &mut World) -> Vec<Cell> {
+        let copy = w.export(&self.device, &self.queue, &self.pipes);
+        self.wait();
+        let raw = copy.read().unwrap();
+        bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()])
     }
     pub fn count(&self, w: &mut World) -> Stats {
         assert!(w.ask_stats(&self.device, &self.queue, &self.pipes, None));
@@ -185,9 +192,25 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
     }
     let new: Vec<_> = w.tree.lines.iter().filter(|l| l.parent != crate::tree::NONE && l.notable()).collect();
     say(format!("{} new species, {} of them alive. {} found in all.", new.len(), new.iter().filter(|l| l.alive()).count(), w.tree.lines.len()));
+    let cells = s.cells(&mut w);
     let mut top: Vec<_> = w.tree.lines.iter().filter(|l| l.alive()).collect();
     top.sort_by_key(|l| std::cmp::Reverse(l.now));
+    // What each species lives from, and how many cells each group has.
+    let mut diets = vec![[0.0f32; 8]; crate::species::TABLE];
+    for c in cells.iter().filter(|c| c.alive == 1) {
+        let food = groups::remembered(c.food);
+        diets[c.species as usize].iter_mut().zip(food).for_each(|(d, f)| *d += f);
+    }
+    let group = |l: &crate::tree::Line| Group::of(&diets[l.slot as usize], &l.genes);
+    for g in Group::ALL {
+        let all: Vec<_> = top.iter().filter(|l| group(l) == g).collect();
+        if !all.is_empty() {
+            say(format!("{}: {} cells of {} species", g.name(), all.iter().map(|l| l.now).sum::<u32>(), all.len()));
+        }
+    }
     for l in top.iter().take(12) {
+        let sum = diets[l.slot as usize].iter().sum::<f32>().max(1.0);
+        say(format!("{} is a {:?} and lives from {:.2?}", l.name(), group(l), diets[l.slot as usize].map(|d| d / sum)));
         let from = if l.parent == crate::tree::NONE { "founder" } else { w.tree.lines[l.parent as usize].name() };
         say(format!("{} x {}, from {from}, since minute {:.0}: kind {}, size {:.0}, want {:.2?}", l.now, l.name(), l.born / 60.0, l.genes.kind, l.genes.size, l.genes.want));
     }

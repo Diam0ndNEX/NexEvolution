@@ -183,7 +183,9 @@ pub struct Cell {
     pub spark: f32,
     /// Poison of others in its body.
     pub venom: f32,
-    pub more: [f32; 8],
+    pub more: [f32; 6],
+    /// What it lived from lately, see `groups::remembered`.
+    pub food: [u32; 2],
 }
 /// The network of a cell: 16 senses, 16 signals of its own and 16 more senses.
 pub const SIGNALS: usize = 48;
@@ -464,7 +466,7 @@ impl World {
         // The links, then a short copy of each, see `short` in life.wgsl.
         let links = buf("links", n * LINKS as u64 * 12, st);
         let water = buf("water", w * CHANNELS * 4 * 2, st);
-        let meals = buf("meals", n * 12, st);
+        let meals = buf("meals", n * 16, st);
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", STATS * 4, st);
         let map = crate::map::generate(water_w, water_h, seed, &plan);

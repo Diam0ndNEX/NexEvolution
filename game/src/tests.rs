@@ -1,5 +1,7 @@
+use crate::tale::unpair;
 use crate::world::Closeup;
 use crate::{
+    groups::Group,
     god::{Act, Cells, Who},
     map::{generate, MapPlan, Wish},
     soak::Soak,
@@ -108,10 +110,7 @@ fn bodies_bend_where_they_are_pressed() {
     let s = Soak::new().unwrap();
     let mut w = world(&s, 2000, false, Start::Full, 5);
     s.steps(&mut w, 900, 1);
-    let copy = w.export(&s.device, &s.queue, &s.pipes);
-    s.wait();
-    let raw = copy.read().unwrap();
-    let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()]);
+    let cells = s.cells(&mut w);
     let bent = |c: &Cell| c.soft.iter().flat_map(|w| [*w as i16, (*w >> 16) as i16]).map(|v| (v as f32 / 32767.0).powi(2)).sum::<f32>().sqrt();
     let mean = |pressed: bool| {
         let v: Vec<f32> = cells.iter().filter(|c| c.alive == 1 && (c.touched > 0.3) == pressed && c.thrust < 0.5).map(bent).collect();
@@ -168,6 +167,63 @@ fn the_player_can_change_cells() {
     assert_eq!(after.matter(), more.matter());
     s.steps(&mut w, 600, 1);
     assert_eq!(s.count(&mut w).matter(), more.matter());
+}
+
+/// Nobody is told whom to eat: taste, size, bite and skin decide.
+#[test]
+fn every_diet_is_possible() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 3000, false, Start::Full, 5);
+    let line = |k: u32| w.tree.lines.iter().find(|l| l.genes.kind == k).unwrap().genes;
+    let (plant, grazer, hunter) = (line(0), line(1), line(2));
+    let mut omnivore = Genes { taste: 0.5, ..grazer };
+    omnivore.size = 1150.0;
+    let mut green = Genes { hue: 0.6, ..grazer };
+    green.want[9] = 0.35;
+    let top = Genes { size: 1150.0, hue: 0.5, ..hunter };
+    let small = Genes { size: 420.0, hue: 0.35, ..hunter };
+    let cannibal = Genes { cannibal: 1.0, taste: 0.9, hue: 0.7, ..grazer };
+    let names = [omnivore, green, cannibal, hunter, plant].map(|g| Group::likely(&g.tidy()));
+    assert_eq!(names, [Group::Omnivore, Group::GreenGrazer, Group::Cannibal, Group::Hunter, Group::Plant]);
+    let who = [omnivore, green, cannibal, top, small].map(|genes| {
+        for k in 0..4 {
+            let at = [w.size[0] * (0.1 + 0.2 * k as f32), w.size[1] * 0.2];
+            w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at, radius: 16.0, count: 12 });
+            // Smaller ones of the same species.
+            w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes: Genes { size: genes.size * 0.6, ..genes }, brain: Vec::new(), parent: None, at, radius: 16.0, count: 8 });
+        }
+        let slot = w.settle(&s.queue, &genes.tidy(), None).unwrap();
+        w.tree.lines.iter().position(|l| l.slot == slot).unwrap() as u32
+    });
+    assert!(who[0] != who[1] && who[1] != who[2] && who[3] != who[4], "species of their own: {who:?}");
+    // What its cells remember of their food, once they had time to eat and before many of them starve.
+    let mut cells = Vec::new();
+    for n in 0..60 {
+        s.steps(&mut w, 60, 1);
+        s.count(&mut w);
+        if n < 20 && n % 3 == 2 {
+            cells.extend(s.cells(&mut w));
+        }
+    }
+    let kind = |l: u32| w.tree.lines[l as usize].genes.kind;
+    let ate = |by: &dyn Fn(u32, u32) -> bool| w.tale.web.iter().filter(|m| by(unpair(*m.0).0, unpair(*m.0).1)).map(|m| m.1[0]).sum::<f32>();
+    let meals = [
+        ate(&|e, p| e == who[0] && kind(p) == 0),
+        ate(&|e, p| e == who[0] && matches!(kind(p), 1 | 2)),
+        ate(&|e, p| e == who[1] && kind(p) == 0),
+        ate(&|e, p| e == who[2] && p == e),
+        ate(&|e, p| kind(e) == 2 && kind(p) == 2 && e != p),
+    ];
+    assert!(meals.iter().all(|m| *m > 0.0), "omnivores ate plants and animals, green cells plants, cannibals each other, hunters hunters: {meals:?}");
+    let lived = |n: usize| {
+        let all: Vec<_> = cells.iter().filter(|c| c.alive == 1 && w.tree.lines[who[n] as usize].slot == c.species).map(|c| crate::groups::remembered(c.food)).collect();
+        all.iter().fold([0.0; 8], |sum: [f32; 8], d| std::array::from_fn(|k| sum[k] + d[k] / all.len() as f32))
+    };
+    let [o, g, c] = [0, 1, 2].map(lived);
+    println!("{meals:?} {o:?} {g:?} {c:?}");
+    assert!(o[4] > 0.05 && o[5] + o[6] > 0.05, "{o:?}");
+    assert!(g[0] > 0.05 && g[4] > 0.02, "{g:?}");
+    assert!(c[7] > 0.0, "{c:?}");
 }
 
 #[test]

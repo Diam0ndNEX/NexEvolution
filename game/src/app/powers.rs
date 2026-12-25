@@ -2,6 +2,7 @@
 use super::*;
 use crate::god::{Act, Cells, Who, MOST};
 use super::cell::{fine_percent, percent, signal_name};
+use crate::groups::Group;
 use crate::lang::{cells, thousands};
 use crate::share::{self, read_bank, write_bank, Kept};
 use crate::species::{distance, Genes, ORGANELLES, PARTS, SPLIT};
@@ -348,8 +349,9 @@ impl App {
                 tr("Takes the venom of others apart"),
                 tr("Shorten the body in a blink, to jerk away from an attacker"),
                 tr("Flashes when attacked, which startles the attacker"),
+                tr("From half on, an eater also swallows smaller cells of its own species"),
             ];
-            for (n, (name, v)) in [tr("Darts"), tr("Venom"), tr("Antidote"), tr("Snap muscles"), tr("Alarm light")].into_iter().zip(g.arms.iter_mut().chain([&mut g.glow])).enumerate() {
+            for (n, (name, v)) in [tr("Darts"), tr("Venom"), tr("Antidote"), tr("Snap muscles"), tr("Alarm light"), tr("Eats its own")].into_iter().zip(g.arms.iter_mut().chain([&mut g.glow, &mut g.cannibal])).enumerate() {
                 if let Some(t) = row(k, right, y(n), name, percent(*v), *v, 110 + n, false) {
                     *v = t;
                 }
@@ -397,7 +399,7 @@ impl App {
             if let Some(t) = row(k, right, y(2), tr("Color"), String::new(), g.hue, 102, true) {
                 g.hue = t.min(0.999);
             }
-            let prey = if g.taste > 0.5 { tr("Grazers") } else { tr("Plants") };
+            let prey = if g.taste > 0.6 { tr("Animals") } else if g.taste < 0.4 { tr("Plants") } else { tr("Both") };
             if let Some(t) = row(k, right, y(3), tr("Hunts"), prey.into(), g.taste, 103, false) {
                 g.taste = t;
             }
@@ -415,7 +417,7 @@ impl App {
             let founder = self.live.as_ref().and_then(|l| l.world.tree.lines.iter().find(|l| l.slot == c.species)).map(|l| l.genes);
             let mut t = String::new();
             if new.kind != own.kind {
-                t = fill("Its way of life becomes: {}. ", &[&tr(Kind::ALL[new.kind as usize % 4].name())]);
+                t = fill("Its way of life becomes: {}. ", &[&tr(Group::likely(&new).name())]);
             }
             if founder.is_some_and(|f| distance(&f, &new) >= SPLIT) {
                 t += tr("It starts a new species. ");
@@ -495,7 +497,7 @@ impl App {
                         let kind = g.genes.kind as usize % 4;
                         paint.circle_filled(at, 4.0, KINDS[kind]);
                         paint.text(pos2(r.left() + 80.0, r.center().y - 10.0), LEFT, &g.name, italic(23.0), BONE);
-                        let mut t = tr(Kind::ALL[kind].name()).to_string();
+                        let mut t = tr(Group::likely(&g.genes).name()).to_string();
                         if let Some(more) = about {
                             t = format!("{t}, {more}");
                         }

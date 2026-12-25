@@ -37,7 +37,9 @@ struct Cell {
   kin: f32,                        // how many of its own species it touches
   spark: f32,                      // calcium: jumps to 1 on an alarm and fades. Sets off darts, light and snap muscles
   venom: f32,                      // poison of others in its body
-  more: array<f32, 8>,           // for later
+  more: array<f32, 6>,           // for later
+  // What it lived from lately, one byte each: light, vents, dissolved sugar, scraps | plants, plant eaters, hunters, its own species.
+  food_a: u32, food_b: u32,
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
@@ -54,7 +56,9 @@ struct Species {
   repair: f32,                     // effort for mending DNA
   glow: f32,                       // a flash of light when alarmed, which startles an attacker
   arms: vec4f,                     // darts, venom, antidote and snap muscles, each from 0 to 1
-  room: array<vec4f, 3>,           // for later genes
+  room: array<vec4f, 2>,           // for later genes
+  room_b: vec3f,
+  cannibal: f32,                   // above a half it also swallows its own species
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;

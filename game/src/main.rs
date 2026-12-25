@@ -7,6 +7,7 @@ mod drops;
 mod film;
 mod hall;
 mod god;
+mod groups;
 mod lang;
 mod map;
 mod motion;

@@ -2047,10 +2047,10 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
 // ---- what the player does, see god.rs ----
 // The tray lies where the links of the first cells were: what to do and to whom, a place, genes, then links.
 const HEAL = 1u; const BREED = 2u; const REMOVE = 3u; const EDIT = 4u; const COPY = 5u;
-const TRAY_HEAD = 60u;
+const TRAY_HEAD = 64u;
 fn tray_genes() -> Species {
-  var v: array<f32, 112>;
-  for (var n = 0u; n < 56u; n++) { let q = founder_links[4u + n]; v[n * 2u] = bitcast<f32>(q.x); v[n * 2u + 1u] = bitcast<f32>(q.y); }
+  var v: array<f32, 120>;
+  for (var n = 0u; n < 60u; n++) { let q = founder_links[4u + n]; v[n * 2u] = bitcast<f32>(q.x); v[n * 2u + 1u] = bitcast<f32>(q.y); }
   var g: Species;
   for (var n = 0u; n < 6u; n++) { g.want[n] = vec4f(v[n * 4u], v[n * 4u + 1u], v[n * 4u + 2u], v[n * 4u + 3u]); }
   g.size = v[24]; g.hue = v[25]; g.life = v[26]; g.kind = bitcast<u32>(v[27]);

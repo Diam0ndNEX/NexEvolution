@@ -464,7 +464,7 @@ impl App {
         let apply = k.button("give genes", give, Some(icons::GENES), tr("Give the new genes"), changed).on_hover_text(tr("The cell rebuilds itself bit by bit, as its old parts wear out.")).clicked();
         let keep = k.small("keep genes", pos2(r.right() - 24.0, y + 24.0), 24.0, icons::SAVE, false, tr("Keep these genes in the gene bank")).clicked();
         let note = if changed { tr("Drag the labels around the cell, too. The cell shows how it will look.") } else { tr("Drag the labels around the cell to change it, or pick a group above.") };
-        k.fitted(pos2(r.center().x, r.bottom() - 9.0), MID, note, 15.5, r.width(), SOFT);
+        k.fitted(pos2(r.center().x, r.bottom() - 9.0), MID, note, 16.5, r.width(), SOFT);
         if undo && !self.unmake() {
             self.tell(tr("There is nothing to take back"), SOFT);
         }

@@ -92,14 +92,21 @@ impl App {
         }
     }
 
+    /// The middle of the water that no panel covers.
+    fn middle(&self, k: &Kit) -> f32 {
+        if self.page == Page::Cell { (k.size.x - super::cell::PANEL - super::sea::EDGE) / 2.0 } else { k.size.x / 2.0 }
+    }
+
     /// The line of the narrator, like the subtitle of a film.
     pub(super) fn subtitle(&self, k: &mut Kit) {
         let now = self.clock.elapsed().as_secs_f64();
         let Some(l) = self.menus.narrator.line(now).filter(|_| self.menus.telling != Telling::Off) else { return };
         let seen = ((now - l.at) / 0.6).min((l.at + l.lasts - now) / 0.8).clamp(0.0, 1.0) as f32;
-        let y = k.size.y - LOW;
-        k.glow(pos2(k.size.x / 2.0, y + 8.0), vec2(560.0, 78.0), faint(INK, 0.72 * seen), Color32::TRANSPARENT);
-        k.lines(pos2(k.size.x / 2.0, y - 14.0), 900.0, &l.text, jost(26.0), faint(BONE, seen), Align::Center);
+        // Beside the panel of a cell, right above its buttons.
+        let cell = self.page == Page::Cell;
+        let (x, y) = (self.middle(k), k.size.y - if cell { 204.0 } else { LOW });
+        k.glow(pos2(x, y + 8.0), vec2(560.0, 78.0), faint(INK, 0.72 * seen), Color32::TRANSPARENT);
+        k.lines(pos2(x, y - 14.0), if cell { k.size.x - super::cell::PANEL - 120.0 } else { 900.0 }, &l.text, jost(if cell { 22.0 } else { 26.0 }), faint(BONE, seen), Align::Center);
     }
 
     /// Whether the player has done what the hint asks for.
@@ -155,7 +162,7 @@ impl App {
         let seen = (shown / 0.5).min(1.0) * (1.0 - gone / 0.7);
         let before = k.opacity();
         k.ui.set_opacity(before * seen);
-        let mid = pos2(k.size.x / 2.0, k.size.y - if on_cell { 262.0 } else { LOW + 20.0 });
+        let mid = pos2(self.middle(k), k.size.y - if on_cell { 262.0 } else { LOW + 20.0 });
         let words = k.galley(t, jost(20.0), BONE);
         let r = Rect::from_center_size(mid, vec2(words.size().x + 108.0, 62.0));
         k.solid.push(r);

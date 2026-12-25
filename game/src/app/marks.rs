@@ -89,6 +89,8 @@ impl App {
         let x = low.x;
         let mut y = low.y;
         if tale.marks.len() < MARKS {
+            k.dot(low, 19.0, faint(INK, 0.8));
+            k.ring(low, 19.0, 1.5, faint(BONE, 0.45));
             if k.small("mark here", low, 19.0, icons::PLUS, false, tr("Mark this place, or the chosen cell, to find it again (B)")).clicked() {
                 self.mark_here();
                 return;

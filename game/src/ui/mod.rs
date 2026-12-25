@@ -455,7 +455,12 @@ impl<'a> Kit<'a> {
         let r = r.shrink(if a.is_pointer_button_down_on() { 1.5 } else { 0.0 });
         let color = if on { BONE } else { pale(rest + (0.24 - rest) * warm) };
         if on || rest + warm > 0.0 {
-            self.ui.painter().rect_filled(r, round, color);
+            // A round button is drawn as a circle: a square with such round corners gets a seam at its side.
+            if (r.width() - r.height()).abs() < 0.1 && round * 2.0 >= r.width() {
+                self.dot(r.center(), r.width() / 2.0, color);
+            } else {
+                self.ui.painter().rect_filled(r, round, color);
+            }
         }
         (a, if on { INK } else { BONE })
     }
@@ -518,7 +523,7 @@ impl<'a> Kit<'a> {
             self.fitted(pos2(x, r.center().y), LEFT, t, 18.0, room, color);
         } else {
             self.fitted(pos2(x, r.center().y - 10.0), LEFT, t, 18.0, room, color);
-            self.fitted(pos2(x, r.center().y + 11.0), LEFT, about, 15.5, room, SOFT);
+            self.fitted(pos2(x, r.center().y + 11.0), LEFT, about, 16.5, room, SOFT);
         }
         a
     }

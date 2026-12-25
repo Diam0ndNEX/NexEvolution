@@ -578,7 +578,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Holds on to rock or the seabed and filters food from the water", "Hält sich an Fels oder Meeresboden fest und filtert Nahrung aus dem Wasser"),
     ("Body", "Körper"),
     ("Weapons and defences", "Waffen und Abwehr"),
-    ("Hardiness", "Widerstandskraft"),
+    ("Hardiness", "Zähigkeit"),
     ("Darts", "Pfeile"),
     ("Venom", "Gift"),
     ("Antidote", "Gegengift"),

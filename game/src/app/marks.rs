@@ -1,8 +1,8 @@
 //! Following the life of the chosen cell, and the player's marks: favourite cells and places, one click away.
 use super::*;
 use crate::tale::{self, Mark, MARKS};
-use crate::ui::{bold, faint, icons, italic, text, Fill, BONE, KINDS, MID, RIGHT, SOFT};
-use egui::{pos2, vec2, Rect};
+use crate::ui::{bold, faint, icons, italic, text, BONE, KINDS, MID, RIGHT, SOFT};
+use egui::{pos2, vec2, Pos2, Rect};
 
 /// Writes down what happens to the chosen cell, as far as it can be seen from outside.
 pub fn follow_life(live: &mut Live, queue: &wgpu::Queue, close: &Closeup) {
@@ -65,6 +65,16 @@ impl App {
             self.tell(t, BONE);
         }
     }
+    /// Marks a place in the water.
+    pub(super) fn mark_place(&mut self, at: [f32; 2], zoom: f32) {
+        let Some(live) = &mut self.live else { return };
+        let marks = &mut live.world.tale.marks;
+        if marks.len() >= MARKS {
+            return self.tell(fill("There is room for {} marks. Right-click one to remove it.", &[&MARKS]), SOFT);
+        }
+        marks.push(Mark::Place { at, zoom });
+        self.tell(tr("This place is marked"), BONE);
+    }
     /// Whether the chosen cell is marked.
     pub(super) fn is_marked(&self) -> bool {
         let Some(live) = &self.live else { return false };
@@ -72,12 +82,19 @@ impl App {
         live.looked_at.as_ref().is_some_and(|l| tale.marks.iter().any(|m| matches!(m, Mark::Cell(n) if tale.lives.get(*n).is_some_and(|f| f.seed == l.cell.seed))))
     }
 
-    /// The marks, down the right side of the world.
-    pub(super) fn marks(&mut self, k: &mut Kit) {
+    /// The marks, in a column that grows upward from here.
+    pub(super) fn marks(&mut self, k: &mut Kit, low: Pos2) {
         let live = self.live.as_ref().unwrap();
         let tale = &live.world.tale;
-        let x = k.size.x - 60.0;
-        let mut y = 372.0 + (k.size.y - LEAST.y) * 0.3;
+        let x = low.x;
+        let mut y = low.y;
+        if tale.marks.len() < MARKS {
+            if k.small("mark here", low, 19.0, icons::PLUS, false, tr("Mark this place, or the chosen cell, to find it again (B)")).clicked() {
+                self.mark_here();
+                return;
+            }
+            y -= 50.0;
+        }
         let (mut go, mut gone) = (None, None);
         for (n, m) in tale.marks.iter().enumerate() {
             let at = pos2(x, y);
@@ -111,10 +128,7 @@ impl App {
             if a.secondary_clicked() {
                 gone = Some(n);
             }
-            y += 50.0;
-        }
-        if tale.marks.len() < MARKS && k.knob("mark here", pos2(x, y), 15.0, icons::PLUS, Fill::Hollow, "").on_hover_text(tr("Mark this place, or the chosen cell, to find it again (B)")).clicked() {
-            self.mark_here();
+            y -= 50.0;
         }
         if let Some(n) = gone {
             self.live.as_mut().unwrap().world.tale.marks.remove(n);

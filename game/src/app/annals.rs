@@ -93,7 +93,7 @@ impl App {
         let mut x = 94.0;
         for n in 0..TRAITS {
             let a = k.pill(("trait", n), pos2(x, 112.0), trait_name(n), 19.0, n == what);
-            x = a.rect.right() + 4.0;
+            x = a.rect.right() + 7.0;
             if a.clicked() {
                 self.menus.book.trait_n = n;
             }

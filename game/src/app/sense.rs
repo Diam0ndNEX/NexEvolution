@@ -1,14 +1,21 @@
 //! The world as one cell senses it: only what reaches its brain, and what the brain makes of it at this moment.
-use super::cell::{live_name, percent, signal_name};
+use super::cell::{percent, signal_name};
 use super::*;
-use crate::ui::{bold, faint, icons, italic, jost, text, way, BONE, KINDS, LEFT, SOFT, TROUBLE};
+use super::sea::EDGE;
+use crate::ui::{bold, faint, icons, jost, text, way, BONE, KINDS, LEFT, SOFT, TROUBLE};
+/// How far the words about its senses reach from the left.
+const LEFT_WIDE: f32 = 430.0;
 use crate::view::Senses;
 use crate::world::Closeup;
 use egui::{pos2, vec2, Color32, Pos2, Rect};
 use std::f32::consts::PI;
 
 /// The size of the cell on the screen. Around it there is room for its senses.
-pub(super) const RADIUS: f32 = 118.0;
+const RADIUS: f32 = 112.0;
+/// Where the cell lies on a screen of this size, and how large it is.
+pub(super) fn place(size: egui::Vec2) -> (Pos2, f32) {
+    (pos2((LEFT_WIDE + size.x - super::cell::PANEL) / 2.0, size.y * 0.47), RADIUS)
+}
 /// How many moments of its decisions are shown, and the seconds between them.
 const TRACE: (usize, f32) = (200, 0.06);
 const SWIM: usize = 28;
@@ -109,6 +116,21 @@ fn smells(kind: usize) -> [usize; 2] {
     }
 }
 
+/// What made this cell do what it does now, in a few words.
+pub(super) fn because(close: &Closeup) -> String {
+    let kind = close.genes.kind as usize % 4;
+    if close.cell.rest > 0.0 {
+        return tr("It waits for better times").into();
+    }
+    let v = &close.signals;
+    let what = if v[SWIM] > ENOUGH && v[SWIM] >= v[TURN].abs() { (SWIM, true) } else { (TURN, v[TURN] > 0.0) };
+    match reason(&close.links, v, what.0, what.1) {
+        Some(0) => fill("Mostly because of: {}", &[&tr("Habit")]),
+        Some(n) => fill("Mostly because of: {}", &[&told(n, v[n], kind, close.genes.taste)]),
+        None => tr("For no strong reason").into(),
+    }
+}
+
 impl App {
     pub(super) fn toggle_senses(&mut self) {
         self.menus.sense = match self.menus.sense {
@@ -177,38 +199,61 @@ impl App {
             }
             return;
         };
-        let (wide, high) = (k.size.x, k.size.y);
-        k.shade(Rect::from_min_size(Pos2::ZERO, vec2(560.0, high)), [0.86, 0.0, 0.0, 0.86]);
-        k.shade(Rect::from_min_size(pos2(wide - 560.0, 0.0), vec2(560.0, high)), [0.0, 0.97, 0.97, 0.0]);
-        k.shade(Rect::from_min_max(pos2(0.0, high - 260.0), pos2(wide, high)), [0.0, 0.0, 0.9, 0.9]);
-        let live = self.live.as_ref().unwrap();
-        let c = &close.cell;
-        let kind = close.genes.kind as usize % 4;
-        let species = live.world.tree.lines.iter().find(|l| l.slot == c.species).map_or("?", |l| l.name()).to_string();
-        let name = self.is_pet().then(|| live_name(self.live.as_ref())).flatten().unwrap_or(species);
-
-        let back = k.press("back", Rect::from_min_size(pos2(46.0, 36.0), vec2(k.wide(&name, italic(50.0)) + 64.0, 64.0)));
-        k.icon(icons::BACK, pos2(71.0, 70.0), 30.0, BONE);
-        k.words(pos2(100.0, 68.0), LEFT, &name, italic(50.0), BONE);
-        k.dot(pos2(108.0, 119.0), 6.0, KINDS[kind]);
-        k.words(pos2(124.0, 119.0), LEFT, tr("The world as it senses it"), text(20.0), BONE);
-
+        self.cell_name(k, &close);
         // The button comes first, since the picture depends on it.
-        let real = k.act("peek", pos2(140.0, high - 168.0), icons::LOOK, tr("What is really there"), false).on_hover_text(tr("Hold to see the real world around it"));
+        let (at, _) = place(k.size);
+        let t = tr("What is really there");
+        let b = Rect::from_center_size(pos2(at.x, k.size.y - 124.0), vec2(k.need(true, t) + 20.0, 48.0));
+        k.panel(b.expand(5.0), 29.0);
+        let open = self.menus.sense.as_ref().is_some_and(|s| s.open);
+        let real = k.button("peek", b, Some(icons::EYE), t, open).on_hover_text(tr("Hold to see the real world around it"));
         let dt = k.ui.input(|i| i.stable_dt).min(0.1);
         self.follow_senses(&close, dt, real.is_pointer_button_down_on());
-        self.inputs(k, &close);
-        self.outputs(k, &close);
-        self.brain(k, &close, true);
+        let left = Rect::from_min_max(pos2(EDGE, 110.0), pos2(EDGE + LEFT_WIDE - 40.0, (k.size.y - EDGE).min(110.0 + 760.0)));
+        k.panel(left, 25.0);
+        self.inputs(k, &close, left);
+        self.outputs(k, &close, left);
+        let right = Rect::from_min_max(pos2(k.size.x - EDGE - super::cell::PANEL, EDGE), pos2(k.size.x - EDGE, k.size.y - EDGE));
+        k.panel(right, 25.0);
+        k.plain(right.min + vec2(22.0, 36.0), LEFT, tr("How it decides"), jost(25.0), BONE);
+        k.plain(right.min + vec2(22.0, 64.0), LEFT, tr("Senses in, decisions out"), text(17.0), SOFT);
+        let half = (right.width() - 46.0) / 2.0;
+        let out = k.button("leave senses", Rect::from_min_size(pos2(right.left() + 20.0, right.bottom() - 60.0), vec2(half, 44.0)), Some(icons::BACK), tr("Leave its senses"), false).clicked();
+        let other = k.button("another", Rect::from_min_size(pos2(right.left() + 26.0 + half, right.bottom() - 60.0), vec2(half, 44.0)), Some(icons::DICE), tr("Another cell"), false).on_hover_text(tr("Jumps into the senses of someone else")).clicked();
+        self.brain(k, &close, Rect::from_min_max(right.min + vec2(16.0, 88.0), pos2(right.right() - 12.0, right.bottom() - 76.0)));
         self.heading(k, &close);
-        self.speeds(k);
-        if back.clicked() {
+        self.time_bar(k, place(k.size).0.x);
+        if out {
             self.menus.sense = None;
+        }
+        if other {
+            self.someone_else();
+        }
+    }
+
+    /// Goes on to a cell that something is happening to.
+    fn someone_else(&mut self) {
+        use crate::census::Pick;
+        let Some(live) = &mut self.live else { return };
+        let had = live.selected.map_or(u32::MAX, |s| s.0);
+        let picks = [Pick::Hunting, Pick::Fleeing, Pick::Fastest, Pick::Dividing, Pick::Rare, Pick::Largest, Pick::Oldest];
+        let turn = (self.clock.elapsed().as_millis() / 7) as usize;
+        let found = live.look.as_ref().and_then(|l| (0..picks.len()).filter_map(|n| l.pick(picks[(turn + n) % picks.len()])).find(|c| c.slot != had).copied());
+        match found {
+            Some(f) => {
+                live.selected = Some((f.slot, f.seed));
+                live.looked_at = None;
+                self.hold = None;
+                if let Some(s) = &mut self.menus.sense {
+                    *s = Sense { peek: 0.6, ..Default::default() };
+                }
+            }
+            None => self.tell(tr("Nobody else stands out right now"), SOFT),
         }
     }
 
     /// In words, what its senses tell it.
-    fn inputs(&self, k: &mut Kit, close: &Closeup) {
+    fn inputs(&self, k: &mut Kit, close: &Closeup, r: Rect) {
         let Some(s) = &self.menus.sense else { return };
         let (c, v) = (&close.cell, &s.soft);
         let kind = close.genes.kind as usize % 4;
@@ -216,9 +261,9 @@ impl App {
         let mut eats = smells(kind);
         eats[0] = prey(close.genes.taste).0;
         let prey_name = prey_name(close.genes.taste);
-        k.words(pos2(102.0, 172.0), LEFT, tr("What reaches its brain"), jost(24.0), BONE);
+        k.plain(r.min + vec2(22.0, 34.0), LEFT, tr("What reaches its brain"), jost(24.0), BONE);
         if c.rest > 0.0 {
-            k.lines(pos2(102.0, 200.0), 340.0, tr("It rests in a cyst and senses nothing until food comes"), text(19.0), SOFT, egui::Align::Min);
+            k.lines(r.min + vec2(22.0, 62.0), r.width() - 44.0, tr("It rests in a cyst and senses nothing until food comes"), text(19.0), SOFT, egui::Align::Min);
             return;
         }
         let smell = |side: f32, ahead: f32| match side.hypot(ahead) {
@@ -272,19 +317,20 @@ impl App {
             (SOFT, tr("Energy"), energy),
         ];
         for (n, (color, name, words)) in rows.into_iter().enumerate() {
-            let y = 208.0 + 47.0 * n as f32;
-            k.dot(pos2(108.0, y), 6.0, color);
-            k.words(pos2(124.0, y), LEFT, name, bold(19.0), BONE);
-            k.words(pos2(124.0, y + 21.0), LEFT, words, text(17.0), SOFT);
+            let y = r.top() + 76.0 + 50.0 * n as f32;
+            k.dot(pos2(r.left() + 30.0, y), 6.0, color);
+            k.plain(pos2(r.left() + 46.0, y), LEFT, name, bold(18.0), BONE);
+            k.fitted(pos2(r.left() + 46.0, y + 21.0), LEFT, &words, 17.0, r.width() - 64.0, SOFT);
         }
     }
 
     /// What it decides at this moment, how that went lately, and which sense was behind it.
-    fn outputs(&self, k: &mut Kit, close: &Closeup) {
+    fn outputs(&self, k: &mut Kit, close: &Closeup, r: Rect) {
         let Some(s) = self.menus.sense.as_ref().filter(|_| close.cell.rest <= 0.0) else { return };
         let v = &s.soft;
-        let top = 548.0 + (k.size.y - 1000.0).max(0.0) * 0.4;
-        k.words(pos2(102.0, top), LEFT, tr("What it does now"), jost(24.0), BONE);
+        let top = r.top() + 452.0;
+        k.line(vec![pos2(r.left() + 20.0, top - 28.0), pos2(r.right() - 20.0, top - 28.0)], 1.0, crate::ui::pale(0.18));
+        k.plain(pos2(r.left() + 22.0, top), LEFT, tr("What it does now"), jost(24.0), BONE);
         let rows = [
             (SWIM, v[SWIM] > ENOUGH, if v[SWIM] > ENOUGH { tr("Swims") } else { tr("Drifts") }),
             (TURN, v[TURN] > 0.0, if v[TURN] > ENOUGH { tr("Turns right") } else if v[TURN] < -ENOUGH { tr("Turns left") } else { tr("Keeps its direction") }),
@@ -292,16 +338,16 @@ impl App {
             (EAT, v[EAT] > -0.3, if v[EAT] > -0.3 { tr("Ready to eat") } else { tr("Doesn't eat") }),
         ];
         for (n, (signal, up, name)) in rows.into_iter().enumerate() {
-            let y = top + 42.0 + 62.0 * n as f32;
-            k.words(pos2(102.0, y), LEFT, name, bold(20.0), BONE);
+            let y = top + 48.0 + 78.0 * n as f32;
+            k.plain(pos2(r.left() + 22.0, y), LEFT, name, bold(18.0), BONE);
             let why = match reason(&close.links, v, signal, up) {
                 Some(0) => fill("Mostly because of: {}", &[&tr("Habit")]),
                 Some(n) => fill("Mostly because of: {}", &[&told(n, v[n], close.genes.kind as usize % 4, close.genes.taste)]),
                 None => tr("For no strong reason").to_string(),
             };
-            k.words(pos2(102.0, y + 24.0), LEFT, why, text(17.0), SOFT);
+            k.fitted(pos2(r.left() + 22.0, y + 27.0), LEFT, &why, 17.0, r.width() - 40.0, SOFT);
             // Its last seconds, with zero in the middle.
-            let (x, w) = (300.0, 150.0);
+            let (x, w) = (r.right() - 172.0, 150.0);
             k.line(vec![pos2(x, y), pos2(x + w, y)], 1.0, faint(BONE, 0.2));
             let first = TRACE.0 - s.trace.len();
             let points: Vec<Pos2> = s.trace.iter().enumerate().map(|(i, t)| pos2(x + w * (first + i) as f32 / TRACE.0 as f32, y - 12.0 * t[n].clamp(-1.0, 1.0))).collect();

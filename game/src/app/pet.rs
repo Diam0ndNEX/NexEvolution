@@ -3,7 +3,7 @@ use super::*;
 use crate::lang::thousands;
 use crate::tale::{self, Life, Pet};
 use crate::ui::{faint, icons, italic, jost, text, BONE, KINDS, LEFT, MID, RIGHT, SOFT, TROUBLE};
-use egui::{pos2, vec2, Align, Rect};
+use egui::{pos2, vec2, Pos2, Align, Rect};
 
 const NAMES: [&str; 16] = ["Pip", "Momo", "Luna", "Bubbles", "Nemo", "Kiwi", "Flick", "Olive", "Pixel", "Juno", "Mochi", "Taro", "Dot", "Coco", "Wiggles", "Nori"];
 /// Seconds between two messages about meals and births. Deaths don't wait.
@@ -113,23 +113,22 @@ impl App {
         self.tell(t, color);
     }
 
-    /// The pet on the world screen, below the drop.
-    pub(super) fn pet(&mut self, k: &mut Kit) {
+    /// The pet on the world screen, to the left of this place.
+    pub(super) fn pet(&mut self, k: &mut Kit, right: Pos2) {
         let live = self.live.as_ref().unwrap();
         let Some(p) = &live.world.tale.pet else { return };
         let (_, kind) = species(&live.world.tree, &p.life);
         let over = p.life.over;
-        let at = pos2(82.0, 290.0);
         let last = match p.life.moments.last() {
             Some(m) => format!("{}, {}", clock(m.age), book::tell_moment(&live.world.tree, m)),
             None => children(0),
         };
-        let wide = k.wide(&p.name, jost(22.0)).max(k.wide(&last, text(16.0))).min(330.0);
-        let r = Rect::from_min_max(at - vec2(34.0, 34.0), at + vec2(46.0 + wide, 34.0));
+        let wide = k.wide(&p.name, jost(22.0)).max(k.wide(&last, text(16.0))).min(230.0);
+        let at = right - vec2(34.0 + 46.0 + wide, 0.0);
+        let r = Rect::from_min_max(at - vec2(31.0, 31.0), at + vec2(50.0 + wide, 31.0));
         let about = if over { tr("Its story, and its children") } else { tr("Click to go to your pet. A right-click opens its page.") };
         let a = k.press("pet", r).on_hover_text(about);
-        k.solid.push(r);
-        k.ui.painter().rect_filled(r, 34.0, faint(INK, if a.hovered() { 0.9 } else { 0.66 }));
+        k.panel(r, 31.0);
         let color = if over { SOFT } else { KINDS[kind] };
         k.ring(at, 22.0, 2.4, color);
         k.icon(icons::PET, at, 24.0, color);

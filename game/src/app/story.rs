@@ -97,9 +97,7 @@ impl App {
         let now = self.clock.elapsed().as_secs_f64();
         let Some(l) = self.menus.narrator.line(now).filter(|_| self.menus.telling != Telling::Off) else { return };
         let seen = ((now - l.at) / 0.6).min((l.at + l.lasts - now) / 0.8).clamp(0.0, 1.0) as f32;
-        // Beside a cell there is only room below it.
-        // The camera menu lies where the words usually are.
-        let y = if self.menus.camera && self.page == Page::World { 120.0 } else { k.size.y - if self.page == Page::Cell { 232.0 } else { LOW } };
+        let y = k.size.y - LOW;
         k.glow(pos2(k.size.x / 2.0, y + 8.0), vec2(560.0, 78.0), faint(INK, 0.72 * seen), Color32::TRANSPARENT);
         k.lines(pos2(k.size.x / 2.0, y - 14.0), 900.0, &l.text, jost(26.0), faint(BONE, seen), Align::Center);
     }
@@ -112,8 +110,9 @@ impl App {
             0 => (self.goal / zoom).ln().abs() > 0.4,
             // Zooming moves the middle too, so only the hand counts.
             1 => self.dragging && self.moved > 120.0,
-            2 => self.page == Page::Cell,
-            3 => self.page == Page::World,
+            2 => self.live.as_ref().is_some_and(|l| l.looked_at.is_some()),
+            // Whoever does not want to look inside can go on without.
+            3 => self.page == Page::Cell || here > 20.0,
             4 => self.speed != speed || self.paused != paused,
             5 => self.menus.wheel.is_some(),
             // Only to know, not to do.
@@ -126,11 +125,7 @@ impl App {
         let step = self.menus.guide.step;
         // Some hints only make sense on one screen.
         let on_cell = self.page == Page::Cell;
-        if step == 3 && !on_cell && self.menus.guide.since.is_none() {
-            self.menus.guide.step += 1;
-            return;
-        }
-        if on_cell && step != 2 && step != 3 {
+        if on_cell && step != 3 {
             return;
         }
         let g = &mut self.menus.guide;
@@ -150,10 +145,10 @@ impl App {
         let t = [
             tr("Scroll to dive into the water. Scroll back to see the whole sea."),
             tr("Hold the left mouse button and drag to move around."),
-            tr("Click a cell to look inside it."),
-            tr("This cell is alive right now. The words at the top left show more of it, and Esc leads back to the sea."),
+            tr("Click a cell to choose it. The buttons around it show what you can do."),
+            tr("Inside shows how it lives, and Change gives it new genes. Esc always leads back."),
             tr("Time runs here. Pick a faster speed, or pause."),
-            tr("Press the right mouse button for your powers and tools."),
+            tr("Press the right mouse button in the water to see what it is like there, and to change it."),
             tr("These layers are the history of your world. Click them to travel back in time."),
             tr("That is all you need. This sea is yours now."),
         ][step.min(HINTS - 1)];
@@ -228,7 +223,7 @@ impl App {
                 self.copy_code(k, code);
             }
         }
-        if k.quiet("type code", pos2(right, 102.0), egui::Align2::RIGHT_CENTER, tr("Enter a code"), 19.0, SOFT).clicked() {
+        if k.quiet("type code", pos2(right, 112.0), egui::Align2::RIGHT_CENTER, tr("Enter a code"), 17.0, BONE).clicked() {
             self.menus.typed = Some(String::new());
         }
     }

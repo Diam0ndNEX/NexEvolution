@@ -2134,6 +2134,9 @@ fn touch_cells(@builtin(global_invocation_id) id: vec3u) {
     var d = cells[i].pos - bitcast<vec2f>(founder_links[2]);
     d.x -= P.world.x * round(d.x / P.world.x);
     if (length(d) > bitcast<f32>(founder_links[3].x)) { return; }
+  } else if (slot == 0xfffffffeu) {
+    // Everyone of one species.
+    if (cells[i].species != founder_links[1].x) { return; }
   } else if (i != slot || cells[i].seed != founder_links[1].x) { return; }
   var c = cells[i];
   let b = body(&c);

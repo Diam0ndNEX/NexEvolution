@@ -215,6 +215,37 @@ fn the_player_can_change_cells() {
     assert_eq!(s.count(&mut w).matter(), more.matter());
 }
 
+/// "Whole species" in the gene page: every living cell of it gets the new genes, and nobody else does.
+#[test]
+fn a_whole_species_can_get_new_genes() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 30, 1);
+    let look = |w: &mut World, slot: u32| {
+        w.ask_cell(&s.device, &s.queue, slot, [0.0; 2]);
+        s.wait();
+        w.cell().unwrap()
+    };
+    let slot = (0..200).find(|n| look(&mut w, *n).cell.alive == 1).unwrap();
+    let Closeup { cell, genes, .. } = look(&mut w, slot);
+    let before = s.count(&mut w);
+    let old: Vec<(u32, bool)> = (0..200).map(|n| (n, look(&mut w, n).cell)).filter(|c| c.1.alive == 1).map(|c| (c.0, c.1.species == cell.species)).collect();
+    assert!(old.iter().any(|c| c.1) && old.iter().any(|c| !c.1), "both kinds are there");
+    let mut wish = genes;
+    wish.want[20] += 0.3;
+    wish.size *= 1.5;
+    w.act(&s.device, &s.queue, &s.pipes, Act::Reform(Who::new(slot, &cell), wish));
+    let new = look(&mut w, slot).cell.species;
+    assert_ne!(new, cell.species);
+    for (n, same) in old {
+        let c = look(&mut w, n);
+        assert_eq!(c.cell.species == new, same, "cell {n}");
+        assert_eq!(c.genes == wish.tidy(), same, "cell {n}");
+    }
+    let after = s.count(&mut w);
+    assert_eq!((after.alive, after.matter()), (before.alive, before.matter()));
+}
+
 /// Nobody is told whom to eat: taste, size, bite and skin decide.
 #[test]
 fn every_diet_is_possible() {

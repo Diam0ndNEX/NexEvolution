@@ -122,14 +122,14 @@ impl App {
         let Some(p) = t.progress.filter(|_| self.menus.note.is_none() && self.menus.recording.is_none()) else { return };
         let c = &ALL[t.n];
         let mid = k.size.x / 2.0;
-        k.glow(pos2(mid, 30.0), vec2(460.0, 120.0), faint(INK, 0.85), Color32::TRANSPARENT);
-        k.words(pos2(mid, 34.0), MID, tr(c.name), jost(26.0), BONE);
+        k.glow(pos2(mid, 110.0), vec2(460.0, 100.0), faint(INK, 0.85), Color32::TRANSPARENT);
+        k.words(pos2(mid, 104.0), MID, tr(c.name), jost(22.0), BONE);
         if p.lost {
-            k.words(pos2(mid, 64.0), MID, tr("Lost. Go back in the history, or begin the challenge again."), text(19.0), TROUBLE);
+            k.words(pos2(mid, 130.0), MID, tr("Lost. Go back in the history, or begin the challenge again."), text(17.0), TROUBLE);
             return;
         }
-        k.words(pos2(mid, 62.0), MID, words(c.goal, &p), text(19.0), SOFT);
-        let line = |to: f32| vec![pos2(mid - 110.0, 82.0), pos2(mid - 110.0 + 220.0 * to, 82.0)];
+        k.words(pos2(mid, 130.0), MID, words(c.goal, &p), text(17.0), SOFT);
+        let line = |to: f32| vec![pos2(mid - 110.0, 150.0), pos2(mid - 110.0 + 220.0 * to, 150.0)];
         k.line(line(1.0), 3.0, faint(BONE, 0.25));
         if p.part > 0.0 {
             k.line(line(p.part as f32), 3.0, BONE);

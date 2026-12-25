@@ -13,8 +13,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 82] = [
-    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-shape", "cell-abilities", "cell-eating", "cell-skin", "cell-copies", "cell-diet", "cell-guests", "cell-health", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "cell-senses", "cell-peek", "book-species", "library", "library-typed", "library-shelf", "library-parts", "library-album", "library-light", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 95] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "chosen", "powers", "species", "one-species", "ways", "counters", "events", "until", "sky", "menu", "keys", "find", "moment", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-body", "cell-flow", "cell-parts", "cell-brain", "cell-ideas", "cell-shape", "cell-skin", "cell-moving", "cell-eating", "cell-defence", "cell-sight", "cell-inside", "cell-hardy", "cell-children", "genes-changed", "cell-stained", "cell-senses", "cell-peek", "book-species", "library", "library-typed", "library-shelf", "library-parts", "library-album", "library-light", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -41,7 +41,7 @@ impl App {
             // Nothing waits for a fade here.
             self.since = Instant::now().checked_sub(Duration::from_secs(9)).unwrap_or(self.since);
         }
-        if *name == "cell-organelles" || *name == "cell-life" {
+        if *name == "cell-body" || *name == "chosen" || *name == "cell-life" {
             self.zoom = self.goal;
         }
         let g = self.gfx.as_ref().unwrap();
@@ -68,7 +68,10 @@ impl App {
         // With `--only`, the walk hurries through all other screens. Several words are parted by commas.
         let wanted = self.options.only.split(',').any(|w| name.contains(w));
         if !wanted && t.drawn >= 3 && self.next.is_none() {
-            (t.step, t.drawn) = (t.step + 1, 0);
+            // Behind the last wanted screen there is nothing to hurry through.
+            let n = STEPS.len();
+            let more = STEPS[t.step % n..].iter().any(|s| self.options.only.split(',').any(|w| s.contains(w)));
+            (t.step, t.drawn) = (if more { t.step + 1 } else { (t.step / n + 1) * n }, 0);
         } else if t.drawn >= SETTLE && t.began.is_some_and(|b| b.elapsed().as_secs_f32() > 1.5) && self.next.is_none() {
             let mut enc = g.device.create_command_encoder(&Default::default());
             let mut shot = Shot::new(&g.device, &mut enc, &target, 0);
@@ -192,7 +195,7 @@ impl App {
                 self.menus.alerts = watch::Alerts::All;
                 self.menus.told = self.menus.told.saturating_sub(3);
                 self.show(Page::World);
-                self.stand("find");
+                self.stand("look for one");
                 self.mark_here();
                 (self.goal, self.zoom) = (26.0, 26.0);
                 let l = self.live.as_mut().unwrap();
@@ -201,6 +204,7 @@ impl App {
                 self.mark_here();
             }
             "narrator" => {
+                self.menus.moment = None;
                 // It only speaks while time runs.
                 (self.paused, self.speed) = (false, 1);
                 (self.menus.narrator, self.menus.listen_at) = Default::default();
@@ -231,12 +235,12 @@ impl App {
             }
             "maps" => {
                 self.live.as_mut().unwrap().trial = None;
-                (self.menus.map, self.menus.maps) = (3, true);
+                (self.menus.map, self.menus.hud.drawer) = (3, Some(sea::Drawer::View));
             }
-            "map-food" => (self.menus.map, self.menus.maps) = (1, false),
-            "camera-menu" => (self.menus.map, self.menus.camera) = (0, true),
+            "map-food" => (self.menus.map, self.menus.hud.drawer) = (1, None),
+            "camera-menu" => (self.menus.map, self.menus.hud.drawer) = (0, Some(sea::Drawer::Camera)),
             "stained" => {
-                self.menus.camera = false;
+                self.menus.hud.drawer = None;
                 self.menus.lens = crate::view::Lens::Stained;
             }
             "dark-field" => self.menus.lens = crate::view::Lens::DarkField,
@@ -259,9 +263,10 @@ impl App {
             }
             "wheel" => {
                 self.stop_recording();
-                self.menus.wheel = Some(egui::pos2(800.0, 480.0));
+                self.menus.wheel = Some(egui::pos2(900.0, 520.0));
+                self.menus.hud.probe = Some((self.center, None));
             }
-            "cell-life" | "find" => {
+            "cell-life" | "look for one" => {
                 // Try one place after another until there is a cell.
                 let size = self.live.as_ref().unwrap().world.size;
                 let mut dice = crate::species::Dice(5);
@@ -284,35 +289,66 @@ impl App {
                     self.show(Page::Cell);
                 }
             }
-            "cell-organelles" => self.menus.tab = 1,
-            "cell-chemistry" => self.menus.tab = 2,
-            "cell-genes" => {
+            "chosen" => {
+                let l = self.live.as_ref().unwrap();
+                if let Some(Some(n)) = l.look.as_ref().map(|c| c.pick(crate::census::Pick::Largest).copied()) {
+                    self.visit(n.slot, n.seed, 30.0);
+                    self.follow = true;
+                }
+            }
+            "powers" => self.menus.hud.drawer = Some(sea::Drawer::Powers),
+            "species" => (self.menus.hud.drawer, self.menus.hud.life) = (Some(sea::Drawer::Life), 0),
+            "one-species" => self.menus.hud.line = Some(self.newest()),
+            "ways" => (self.menus.hud.life, self.menus.hud.line) = (1, None),
+            "counters" => self.menus.hud.life = 2,
+            "events" => self.menus.hud.drawer = Some(sea::Drawer::Story),
+            "until" => (self.menus.hud.drawer, self.menus.hud.over) = (None, Some(sea::Over::Until)),
+            "sky" => self.menus.hud.over = Some(sea::Over::Sky),
+            "menu" => self.menus.hud.over = Some(sea::Over::Menu),
+            "keys" => self.menus.hud.over = Some(sea::Over::Keys),
+            "find" => {
+                self.menus.hud.over = Some(sea::Over::Find);
+                self.menus.hud.find = find::Find::typed("sa");
+            }
+            "moment" => {
+                self.menus.hud.over = None;
+                self.menus.moment = Some(self.moments.len() / 3);
+            }
+            "cell-body" => self.menus.tab = 1,
+            "cell-flow" => self.menus.body.show(1),
+            "cell-parts" => {
+                self.menus.body = Default::default();
+                self.menus.organelle = 0;
+            }
+            "cell-brain" => self.menus.tab = 2,
+            "cell-ideas" => {
                 self.menus.tab = 3;
+                self.menus.change.group = 0;
                 self.keep_genes();
             }
-            "cell-shape" => self.menus.side = 1,
-            "cell-abilities" => self.menus.side = 2,
-            "cell-eating" => self.menus.side = 3,
-            "cell-skin" => self.menus.side = 4,
-            "cell-copies" => self.menus.side = 5,
-            "cell-diet" => self.menus.side = 6,
-            "cell-guests" => self.menus.side = 7,
-            "cell-health" => self.menus.side = 8,
+            "cell-shape" => self.menus.change.group = 1,
+            "cell-skin" => self.menus.change.group = 2,
+            "cell-moving" => self.menus.change.group = 3,
+            "cell-eating" => self.menus.change.group = 4,
+            "cell-defence" => self.menus.change.group = 5,
+            "cell-sight" => self.menus.change.group = 6,
+            "cell-inside" => self.menus.change.group = 7,
+            "cell-hardy" => self.menus.change.group = 8,
+            "cell-children" => self.menus.change.group = 9,
             "genes-changed" => {
-                self.menus.side = 0;
+                self.menus.change.group = 5;
                 if let Some(l) = &self.live.as_ref().unwrap().looked_at {
                     let mut g = l.genes.tidy();
                     g.taste = 0.9;
+                    g.spikes = 0.8;
+                    g.form[0] = 0.7;
                     g.hue = 0.7;
                     self.menus.wish = Some((l.cell.seed, g));
                 }
             }
-            "cell-lesson" => self.menus.tab = 0,
-            "cell-story" => {
-                self.menus.lens = Default::default();
-                self.menus.tab = 4;
-            }
             "cell-senses" => {
+                self.menus.wish = None;
+                self.menus.lens = Default::default();
                 self.menus.tab = 0;
                 self.toggle_senses();
                 self.menus.sense.as_mut().unwrap().peek = 0.0;

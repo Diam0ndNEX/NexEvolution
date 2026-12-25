@@ -10,7 +10,6 @@ use crate::ui::palette::{palette, set_palette, Palette};
 use crate::ui::{bold, faint, icons, jost, text, Fill, BONE, LEFT, MID, RIGHT, SOFT, TROUBLE};
 use egui::{pos2, vec2, Align, Align2, Pos2, Rect};
 
-const VOLUMES: [&str; 11] = ["Off", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"];
 /// Seconds until a new sea has grown over the old one.
 const GROW: f32 = 1.3;
 
@@ -44,6 +43,11 @@ impl App {
         // The world that goes on where the player left it.
         let running = self.live.as_ref().and_then(|l| Some((l.folder.clone()?, l.world.age(), l.now.as_ref().map_or(0, |n| n.alive))));
         let last = running.or_else(|| self.worlds.first().and_then(|w| w.moments.last().map(|m| (w.folder.clone(), m.age, m.alive))));
+        let newest = self.worlds.first().and_then(|w| w.moments.last()).map(|m| m.path.clone());
+        let sea = match &self.live {
+            Some(l) => Some(l.strip.sea.clone()),
+            None => newest.and_then(|m| self.sea_of(&m, &mut false)),
+        };
         let mut items: Vec<Item> = Vec::new();
         if self.worlds.is_empty() {
             self.newer_worlds(k);
@@ -81,7 +85,10 @@ impl App {
             let color = faint(BONE, 0.86 + 0.14 * hot);
             k.words(pos2(x, line), LEFT, word, jost(size), color);
             if let (true, Some((folder, age, alive))) = (first, &last) {
-                k.words(pos2(x + 1.0, y + 78.0), LEFT, format!("{}, {}, {}", save::name(folder), clock(*age), cells(*alive)), text(20.0), SOFT);
+                k.words(pos2(x + 50.0, y + 84.0), LEFT, format!("{}, {}, {}", save::name(folder), clock(*age), cells(*alive)), text(18.0), SOFT);
+                if let Some(s) = &sea {
+                    k.add(paint(s, s, pos2(x + 18.0, y + 84.0), 21.0, Look { turn: 0.0, time: k.time, alpha: k.opacity(), life: if *alive > 0 { 1.0 } else { 0.0 }, change: 1.0 }));
+                }
             }
             // A line from the word to the living part.
             let to = self.menus.stage.as_ref().and_then(|s| if *part == u32::MAX { Some((s.tail(), 20.0)) } else { s.part(*part, pos2(500.0, line)).map(|(p, r)| (p, r + 14.0)) });
@@ -96,12 +103,12 @@ impl App {
             if a.clicked() {
                 pressed = Some((i, *page));
             }
-            y += if first { 128.0 } else if i == 0 { 104.0 } else { 78.0 };
+            y += if first { 132.0 } else if i == 0 { 104.0 } else { 74.0 };
         }
         let mut x = 80.0;
         for (de, name) in [(false, "English"), (true, "Deutsch")] {
-            let a = k.pill(("language", de), pos2(x, k.size.y - 100.0), name, 20.0, german() == de);
-            x = a.rect.right() + 4.0;
+            let a = k.pill(("language", de), pos2(x, k.size.y - 92.0), name, 19.0, german() == de);
+            x = a.rect.right() + 8.0;
             if a.clicked() {
                 self.speak(de);
             }
@@ -187,13 +194,13 @@ impl App {
                         k.dot(p, 5.0, faint(BONE, grown));
                     }
                     let name = tr(AREAS[i]);
-                    let r = k.words(pos2(x, y - 16.0), if left { RIGHT } else { LEFT }, name, jost(29.0), faint(BONE, if to.is_some() { 1.0 } else { 0.5 }));
+                    let r = k.words(pos2(x, y - 16.0), if left { RIGHT } else { LEFT }, name, jost(26.0), faint(BONE, if to.is_some() { 1.0 } else { 0.5 }));
                     k.ui.interact(r, egui::Id::unique(("about", i)), egui::Sense::hover()).on_hover_text(tr(ABOUT[i]));
                     let choices = [(Wish::Any, tr("Random")), (Wish::Always, tr("Yes")), (Wish::Never, tr("No"))];
-                    let widths = choices.map(|c| k.wide(c.1, bold(18.0)) + 18.0);
-                    let mut at = if left { x - widths.iter().sum::<f32>() + 9.0 } else { x - 9.0 };
+                    let widths = choices.map(|c| k.wide(c.1, bold(17.0)) + 17.0 + 5.0);
+                    let mut at = if left { x - widths.iter().sum::<f32>() + 5.0 } else { x };
                     for ((w, t), wide) in choices.into_iter().zip(widths) {
-                        if k.pill(("wish", i, t), pos2(at, y + 8.0), t, 18.0, self.map.areas[i] == w).clicked() && self.map.areas[i] != w {
+                        if k.pill(("wish", i, t), pos2(at, y + 8.0), t, 17.0, self.map.areas[i] == w).clicked() && self.map.areas[i] != w {
                             wish = Some((i, w));
                         }
                         at += wide;
@@ -212,7 +219,8 @@ impl App {
             }
         }
         let y = 885.0 + low;
-        if !self.menus.seeds.is_empty() && k.quiet("previous", pos2(mid, 772.0 + low), MID, tr("Previous"), 19.0, SOFT).clicked() {
+        k.pane(Rect::from_center_size(pos2(mid, y), vec2(1500.0, 128.0)), 64.0);
+        if !self.menus.seeds.is_empty() && k.quiet("previous", pos2(mid, 778.0 + low), MID, tr("Previous"), 17.0, BONE).clicked() {
             self.seed = self.menus.seeds.pop().unwrap();
             again = true;
         }
@@ -399,7 +407,7 @@ impl App {
         if let Some(name) = &mut self.menus.naming {
             let r = Rect::from_center_size(pos2(mid, y), vec2(560.0, 84.0));
             k.solid.push(r);
-            let edit = egui::TextEdit::singleline(name).font(jost(60.0)).text_color(BONE).char_limit(24).align(Align2::CENTER_CENTER).frame(egui::Frame::NONE).desired_width(560.0);
+            let edit = egui::TextEdit::singleline(name).font(jost(52.0)).text_color(BONE).char_limit(24).align(Align2::CENTER_CENTER).frame(egui::Frame::NONE).desired_width(560.0);
             let a = k.ui.put(r, edit);
             k.line(vec![pos2(mid - 200.0, y + 42.0), pos2(mid + 200.0, y + 42.0)], 2.0, BONE);
             if a.lost_focus() {
@@ -408,7 +416,7 @@ impl App {
                 a.request_focus();
             }
         } else {
-            k.words(pos2(mid, y), MID, save::name(&folder), jost(64.0), BONE);
+            k.words(pos2(mid, y), MID, save::name(&folder), jost(54.0), BONE);
         }
         if renamed {
             if let Some(name) = self.menus.naming.take() {
@@ -416,7 +424,7 @@ impl App {
             }
         }
         let about = if m.alive > 0 { fill("World age {}, {} cells", &[&clock(m.age), &thousands(m.alive)]) } else { tr("All life has died. The water lives on.").to_string() };
-        k.words(pos2(mid, y + 54.0), MID, about, text(22.0), SOFT);
+        k.words(pos2(mid, y + 54.0), MID, about, text(20.0), BONE);
         k.words(pos2(mid, y + 82.0), MID, fill("{}, {} MB on disk", &[&ago(m.when), &self.worlds[n].bytes().div_ceil(1_000_000)]), text(18.0), faint(SOFT, 0.8));
         if k.drop("continue", pos2(mid, y + 184.0), 74.0, Fill::Solid, None, tr("Continue")).clicked() {
             let running = self.live.as_ref().is_some_and(|l| l.folder.as_ref() == Some(&folder));
@@ -428,18 +436,18 @@ impl App {
             }
             return;
         }
-        if k.quiet("rename", pos2(mid - 112.0, y + 184.0), RIGHT, tr("Rename"), 20.0, SOFT).clicked() {
+        if k.quiet("rename", pos2(mid - 112.0, y + 184.0), RIGHT, tr("Rename"), 18.0, BONE).clicked() {
             self.menus.naming = Some(save::name(&folder));
         }
-        let left = pos2(mid - 112.0 - k.wide(tr("Rename"), text(20.0)) - 44.0, y + 184.0);
+        let left = pos2(mid - 112.0 - k.wide(tr("Rename"), text(18.0)) - 34.0, y + 184.0);
         if let Some(code) = self.code_of(&m.path) {
-            if k.quiet("copy code", left, RIGHT, tr("Copy code"), 20.0, SOFT).on_hover_text(tr("Whoever types this code gets the same sea with the same first cells")).clicked() {
+            if k.quiet("copy code", left, RIGHT, tr("Copy code"), 18.0, BONE).on_hover_text(tr("Whoever types this code gets the same sea with the same first cells")).clicked() {
                 self.copy_code(k, code);
             }
         }
         let sure = self.menus.doomed.as_ref() == Some(&folder);
-        let (t, color) = if sure { (tr("Really delete?"), TROUBLE) } else { (tr("Delete"), SOFT) };
-        if k.quiet("delete", pos2(mid + 112.0, y + 184.0), LEFT, t, 20.0, color).on_hover_text(tr("Removes this world and all its saved moments for good")).clicked() {
+        let (t, color) = if sure { (tr("Really delete?"), TROUBLE) } else { (tr("Delete"), BONE) };
+        if k.quiet("delete", pos2(mid + 112.0, y + 184.0), LEFT, t, 18.0, color).on_hover_text(tr("Removes this world and all its saved moments for good")).clicked() {
             if sure {
                 self.delete_world(&folder);
             }
@@ -447,10 +455,10 @@ impl App {
             return;
         }
         // Only Windows has a place behind the icons. The pictures of all screens show it too.
-        let right = pos2(mid + 112.0 + k.wide(tr("Delete"), text(20.0)) + 44.0, y + 184.0);
+        let right = pos2(mid + 112.0 + k.wide(tr("Delete"), text(18.0)) + 34.0, y + 184.0);
         if (cfg!(windows) || self.options.tour.is_some())
             && !sure
-            && k.quiet("wallpaper", right, LEFT, tr("As wallpaper"), 20.0, SOFT).on_hover_text(tr("The game closes, and this world lives on behind the icons of your desktop. Start the game to bring it back.")).clicked()
+            && k.quiet("wallpaper", right, LEFT, tr("As wallpaper"), 18.0, BONE).on_hover_text(tr("The game closes, and this world lives on behind the icons of your desktop. Start the game to bring it back.")).clicked()
         {
             self.to_desktop(&folder, event_loop);
             return;
@@ -504,8 +512,6 @@ impl App {
     }
 
     pub(super) fn settings(&mut self, k: &mut Kit) {
-        k.shade(Rect::from_min_size(Pos2::ZERO, vec2(500.0, k.size.y)), [0.94; 4]);
-        k.shade(Rect::from_min_size(pos2(500.0, 0.0), vec2(600.0, k.size.y)), [0.94, 0.0, 0.0, 0.94]);
         if k.back(tr("Settings")) {
             self.go(Page::Menu);
         }
@@ -513,38 +519,50 @@ impl App {
         let alerts = self.menus.alerts as usize;
         let rows = [
             (tr("Language"), vec!["English", "Deutsch"], usize::from(german())),
-            (tr("Alerts"), vec![tr("Important ones"), tr("All"), tr("Off")], alerts),
+            (tr("Size of the menus"), vec![tr("Small"), tr("Normal"), tr("Large")], crate::ui::size()),
             (tr("Screen"), vec![tr("Full screen"), tr("Window")], usize::from(!full)),
-            (tr("Music"), VOLUMES.map(tr).to_vec(), self.hearing.volume[0]),
-            (tr("Sounds"), VOLUMES.map(tr).to_vec(), self.hearing.volume[1]),
+            (tr("Music"), vec![], self.hearing.volume[0]),
+            (tr("Sounds"), vec![], self.hearing.volume[1]),
             (tr("Narrator"), vec![tr("Written"), tr("Written and spoken"), tr("Off")], self.menus.telling as usize),
+            (tr("Alerts"), vec![tr("Important ones"), tr("All"), tr("Off")], alerts),
             (tr("Colors of life"), vec![tr("Each species its own"), tr("For red-green weakness"), tr("For blue-yellow weakness")], palette() as usize),
             (tr("Food in the water"), vec![tr("Easy to see"), tr("Clear sea")], usize::from(self.menus.clear)),
             (tr("Hints"), vec![tr("On"), tr("Off")], usize::from(self.menus.guide.step >= HINTS)),
         ];
+        const ROW: f32 = 62.0;
+        let r = Rect::from_min_size(pos2(40.0, 124.0), vec2(700.0, 40.0 + ROW * rows.len() as f32 + 54.0));
+        k.panel(r, 25.0);
         for (i, (label, values, now)) in rows.into_iter().enumerate() {
-            let y = 217.0 + 72.0 * i as f32;
-            k.words(pos2(100.0, y), LEFT, label, text(23.0), BONE);
-            let r = Rect::from_min_max(pos2(350.0, y - 21.0), pos2(700.0, y + 21.0));
-            if let Some(n) = k.pick(["language", "alerts", "screen", "music", "water sounds", "narrator", "colors", "food", "hints"][i], r, "", values[now], now, values.len()) {
-                match i {
-                    0 => self.speak(n == 1),
-                    1 => self.menus.alerts = [watch::Alerts::Important, watch::Alerts::All, watch::Alerts::Off][n],
-                    2 => self.full_screen(Some(n == 0)),
-                    3 | 4 => {
-                        self.hearing.volume[i - 3] = n;
-                        self.hearing.mute = false;
-                    }
-                    5 => self.menus.telling = [Telling::Written, Telling::Spoken, Telling::Off][n],
-                    6 => set_palette(Palette::ALL[n]),
-                    7 => self.menus.clear = n == 1,
-                    _ => self.next_hint(if n == 0 { 0 } else { HINTS }),
-                }
-                self.write_settings();
+            let y = r.top() + 20.0 + ROW * (i as f32 + 0.5);
+            k.plain(pos2(r.left() + 34.0, y), LEFT, label, text(19.0), BONE);
+            let at = Rect::from_min_max(pos2(r.left() + 270.0, y - 21.0), pos2(r.right() - 24.0, y + 21.0));
+            let mut new = None;
+            if let 3 | 4 = i {
+                k.plain(pos2(at.right() - 12.0, y), RIGHT, super::cell::percent(now as f32 / 10.0), text(17.0), SOFT);
+                let bar = Rect::from_min_max(pos2(at.left() + 14.0, at.top()), pos2(at.right() - 74.0, at.bottom()));
+                new = k.slide(("volume", i), bar, now as f32 / 10.0, None).map(|v| (v * 10.0).round() as usize).filter(|n| *n != now);
+            } else if let Some(n) = k.pick(["language", "size", "screen", "", "", "narrator", "alerts", "colors", "food", "hints"][i], at, "", values[now], now, values.len()) {
+                new = Some(n);
             }
+            let Some(n) = new else { continue };
+            match i {
+                0 => self.speak(n == 1),
+                1 => crate::ui::set_size(n),
+                2 => self.full_screen(Some(n == 0)),
+                3 | 4 => {
+                    self.hearing.volume[i - 3] = n;
+                    self.hearing.mute = false;
+                }
+                5 => self.menus.telling = [Telling::Written, Telling::Spoken, Telling::Off][n],
+                6 => self.menus.alerts = [watch::Alerts::Important, watch::Alerts::All, watch::Alerts::Off][n],
+                7 => set_palette(Palette::ALL[n]),
+                8 => self.menus.clear = n == 1,
+                _ => self.next_hint(if n == 0 { 0 } else { HINTS }),
+            }
+            self.write_settings();
         }
         if let Some(g) = &self.gfx {
-            k.words(pos2(100.0, k.size.y - 60.0), Align2::LEFT_CENTER, &g.card, text(17.0), faint(SOFT, 0.7));
+            k.plain(pos2(r.left() + 34.0, r.bottom() - 30.0), LEFT, &g.card, text(16.0), faint(SOFT, 0.7));
         }
     }
 
@@ -559,7 +577,7 @@ impl App {
     }
     pub(super) fn write_settings(&self) {
         let text = format!(
-            "alerts {}\nwindow {}\nnarrator {}\ncolors {}\nhint {}\nmusic {}\nwater {}\nclear {}\n",
+            "alerts {}\nwindow {}\nnarrator {}\ncolors {}\nhint {}\nmusic {}\nwater {}\nclear {}\nsize {}\n",
             self.menus.alerts as u32,
             u32::from(self.options.windowed),
             self.menus.telling as u32,
@@ -567,7 +585,8 @@ impl App {
             self.menus.guide.step,
             self.hearing.volume[0],
             self.hearing.volume[1],
-            u32::from(self.menus.clear)
+            u32::from(self.menus.clear),
+            crate::ui::size()
         );
         let _ = std::fs::create_dir_all(&self.home).and_then(|_| std::fs::write(self.home.join("settings.txt"), text));
     }
@@ -584,6 +603,7 @@ impl App {
                 ("narrator", "2") => self.menus.telling = Telling::Off,
                 ("colors", "1") => set_palette(Palette::RedGreen),
                 ("colors", "2") => set_palette(Palette::BlueYellow),
+                ("size", v) => crate::ui::set_size(v.parse().unwrap_or(1)),
                 ("clear", v) => self.menus.clear = v == "1",
                 ("hint", n) => self.menus.guide.step = n.parse().unwrap_or(0),
                 _ => {}

@@ -56,6 +56,33 @@ pub const JOBS: [&str; PARTS] = [
     "Senses where the light comes from",
     "Push sodium out and potassium in, which makes the voltage",
 ];
+/// What is known about each organelle in real cells.
+pub const LESSONS: [&str; PARTS] = [
+    "Real cell membranes are two molecules thick. Stacked, ten thousand of them would be as thick as a sheet of paper.",
+    "Plants build theirs from cellulose, the stuff of wood, cotton and paper. Most bacteria have one too.",
+    "Stretched out, the DNA in the nucleus of one human cell would be about two meters long.",
+    "It has no skin of its own. It is simply the busiest place in the nucleus.",
+    "Every living thing on Earth has them, so our last common ancestor must have had them too.",
+    "It looks rough under the microscope because it is studded with ribosomes.",
+    "In your liver, it also breaks down poisons such as alcohol.",
+    "Named after Camillo Golgi, who found it in 1898. Many thought it was only a flaw of his method.",
+    "They were once free bacteria that a larger cell swallowed. They still have their own DNA.",
+    "They come from swallowed cyanobacteria. The two together make nearly all the oxygen we breathe.",
+    "Inside they are about as sour as coffee or tomatoes, and only there do their enzymes work well.",
+    "Fireflies glow with an enzyme that sits in their peroxisomes.",
+    "An amoeba flows around its prey and closes its skin behind it. White blood cells catch bacteria the same way.",
+    "In a grown plant cell it can fill nine tenths of the space. When it runs empty, the plant wilts.",
+    "A Paramecium in fresh water empties its pumps every few seconds. Without them it would burst.",
+    "Cells mark old proteins with a small tag, ubiquitin. Finding that out won a Nobel Prize in 2004.",
+    "Animal cells have one, but most plants divide well without it.",
+    "Motor proteins walk along them step by step and carry their load behind them.",
+    "The same protein moves your muscles.",
+    "Your hair and nails are made of filaments of this family.",
+    "Sperm cells swim with one. Those of bacteria are built quite differently and spin like a propeller.",
+    "Your airways are lined with them. They sweep dust and germs up and out.",
+    "Green algae such as Chlamydomonas have one. Eyes in animals began with simple light spots, too.",
+    "They use about a fifth of all the energy your body needs at rest.",
+];
 const MEMBRANE: u32 = 1 << 0;
 const RIBOSOMES: u32 = 1 << 4;
 /// No cell can live without these.
@@ -112,6 +139,27 @@ pub struct Genes {
     pub home: f32,
 }
 impl Genes {
+    /// Reads genes that an earlier version may have saved, when there were fewer of them.
+    /// Zero must mean "nothing special" for every number that is added later; otherwise fill it in here.
+    pub fn from_saved(raw: &[u8]) -> Option<Self> {
+        let mut g = Self::zeroed();
+        let n = raw.len().min(size_of::<Self>());
+        bytemuck::bytes_of_mut(&mut g)[..n].copy_from_slice(&raw[..n]);
+        (raw.len() >= 128).then_some(g)
+    }
+    /// Something between two sets of genes: 0 is this one, 1 the other.
+    pub fn toward(&self, to: &Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        let mut g = if t < 0.5 { *self } else { *to };
+        g.want = std::array::from_fn(|n| mix(self.want[n], to.want[n]));
+        g.size = mix(self.size, to.size);
+        // Colors go the short way around.
+        let turn = to.hue - self.hue;
+        g.hue = (self.hue + (turn - turn.round()) * t).rem_euclid(1.0);
+        g.skin_light = mix(self.skin_light, to.skin_light);
+        g.skin_vent = mix(self.skin_vent, to.skin_vent);
+        g
+    }
     /// Makes genes livable, whatever was asked for: every cell needs a membrane and ribosomes, all shares
     /// together make one body, and the way of life follows from the parts. The end of `mutate` in life.wgsl
     /// does the same.

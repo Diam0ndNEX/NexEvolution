@@ -116,10 +116,10 @@ impl App {
         self.tell(fill(t, &[&tr(ALL[n].name), &clock(age)]), BONE);
     }
 
-    /// The goal at the top of the screen. A note takes its place for a moment.
+    /// The goal at the top of the screen. A note or the sign of a film takes its place.
     pub(super) fn goal(&self, k: &mut Kit) {
         let Some(t) = self.live.as_ref().and_then(|l| l.trial.as_ref()).filter(|t| !t.met) else { return };
-        let Some(p) = t.progress.filter(|_| self.menus.note.is_none()) else { return };
+        let Some(p) = t.progress.filter(|_| self.menus.note.is_none() && self.menus.recording.is_none()) else { return };
         let c = &ALL[t.n];
         let mid = k.size.x / 2.0;
         k.glow(pos2(mid, 30.0), vec2(460.0, 120.0), faint(INK, 0.85), Color32::TRANSPARENT);

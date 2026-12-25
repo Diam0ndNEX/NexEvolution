@@ -33,8 +33,8 @@ const LOW: f32 = 252.0;
 
 impl App {
     /// The narrator and the guide, over a world. The guide goes first.
-    pub(super) fn story(&mut self, k: &mut Kit) {
-        if !matches!(self.page, Page::World | Page::Cell) || self.next.is_some() || self.recap.is_some() {
+    pub(super) fn talk(&mut self, k: &mut Kit) {
+        if self.menus.clean || !matches!(self.page, Page::World | Page::Cell) || self.next.is_some() || self.recap.is_some() {
             return;
         }
         self.narrate();

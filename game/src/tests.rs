@@ -5,7 +5,7 @@ use crate::{
     soak::Soak,
     species::{Genes, Start, ESSENTIAL, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{Cell, Recipe, Sky, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
+    world::{older_slots, Cell, Recipe, Sky, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -393,4 +393,55 @@ fn scraps_sink_at_every_speed() {
     };
     let (slow, fast) = (middle(1), middle(8));
     assert!(slow > 4.0 && (slow - fast).abs() < slow * 0.2, "{slow} {fast} patches deeper");
+}
+
+/// A saved world as it was when it had fewer slots.
+fn narrowed(w: &World, raw: &[u8], to: usize) -> Vec<u8> {
+    let n = w.capacity() as usize;
+    let (mut out, mut rest) = (Vec::new(), raw);
+    for size in [size_of::<Cell>(), SIGNALS * 4, LINKS * 8] {
+        let (part, after) = rest.split_at(n * size);
+        out.extend_from_slice(&part[..to * size]);
+        rest = after;
+    }
+    let (water, after) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>() - 32 - (n + 1) * 4);
+    out.extend_from_slice(water);
+    let (stack, after) = after.split_at((n + 1) * 4);
+    let stack: Vec<i32> = bytemuck::pod_collect_to_vec(stack);
+    let mut left: Vec<i32> = stack[1..=stack[0] as usize].iter().copied().filter(|s| (*s as usize) < to).collect();
+    left.insert(0, left.len() as i32);
+    left.resize(to + 1, 0);
+    out.extend_from_slice(bytemuck::cast_slice(&left));
+    out.extend_from_slice(&after[..32 + (TABLE + to) * size_of::<Genes>()]);
+    out
+}
+
+#[test]
+fn full_worlds_from_before_get_more_slots() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 300, 1);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    let few = older_slots(2000) as usize;
+    let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()]);
+    assert!(few < cells.len() && cells[few..].iter().all(|c| c.alive == 0), "the test needs them empty");
+    let a = s.count(&mut w);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &narrowed(&w, &raw, few)).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((a.matter(), a.alive, a.kinds, a.species), (b.matter(), b.alive, b.kinds, b.species));
+    // Every slot is either taken or waits in the stack, once.
+    let copy = back.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let now = copy.read().unwrap();
+    assert_eq!(now.len(), raw.len());
+    let stack = now.len() - (TABLE + cells.len()) * size_of::<Genes>() - 32 - (cells.len() + 1) * 4;
+    let stack: Vec<i32> = bytemuck::pod_collect_to_vec(&now[stack..][..(cells.len() + 1) * 4]);
+    let mut free: Vec<usize> = stack[1..=stack[0] as usize].iter().map(|n| *n as usize).collect();
+    free.sort_unstable();
+    assert_eq!(free, (0..cells.len()).filter(|n| cells[*n].alive == 0).collect::<Vec<_>>());
+    s.steps(&mut back, 300, 1);
+    let c = s.count(&mut back);
+    assert!(c.matter() == a.matter() && c.alive > a.alive / 2);
 }

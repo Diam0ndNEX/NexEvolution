@@ -112,6 +112,44 @@ pub fn timing(recipe: Recipe, minutes: u32, out: Option<&std::path::Path>) -> Re
     out.map_or(Ok(()), |p| std::fs::write(p, &text).map_err(|e| e.to_string()))
 }
 
+/// Runs a world one part of a step at a time. The file always names the part that is running, so when the card gives up,
+/// it says where. Every world minute it adds a line with the slowest part so far in that minute, and how crowded it is.
+pub fn trace(recipe: Recipe, minutes: u32, out: &std::path::Path) -> Result<(), String> {
+    use std::io::{Seek, SeekFrom};
+    let failed = |e: std::io::Error| e.to_string();
+    let s = Soak::new()?;
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
+    let mut file = std::fs::File::create(out).map_err(failed)?;
+    let mut lines = format!("{}\n", s.card);
+    for minute in 0..minutes {
+        let (mut step, mut slowest) = (0u32, ("", 0.0, 0));
+        for _ in 0..225 {
+            let now = std::cell::Cell::new(step);
+            w.traced_steps(
+                &s.device,
+                &s.queue,
+                &s.pipes,
+                1,
+                8.0,
+                |name| {
+                    let _ = file.seek(SeekFrom::Start(lines.len() as u64)).and_then(|_| write!(file, "running: minute {minute}, step {}, {name}               ", now.get()));
+                },
+                |name, ms| {
+                    if ms > slowest.1 {
+                        slowest = (name, ms, now.get());
+                    }
+                },
+            );
+            step += 1;
+        }
+        lines += &format!("minute {minute}: {} cells, slowest {} with {:.2} ms in step {}, {}", s.count(&mut w).alive, slowest.0, slowest.1, slowest.2, s.crowds(&w).lines().next().unwrap_or(""));
+        lines.push('\n');
+        file.seek(SeekFrom::Start(0)).and_then(|_| file.write_all(lines.as_bytes())).map_err(failed)?;
+    }
+    println!("{lines}");
+    Ok(())
+}
+
 /// Opens the newest moment of every saved world, without changing any, and says whether it works.
 pub fn check_saves(out: Option<&std::path::Path>) -> Result<(), String> {
     let s = Soak::new()?;

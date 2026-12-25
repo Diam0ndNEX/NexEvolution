@@ -731,6 +731,23 @@ impl World {
         }
     }
 
+    /// Runs `n` long steps and waits after every part. `before` hears the name of each part before it starts, and `after`
+    /// how many milliseconds it took. For finding out which part makes a card give up.
+    pub fn traced_steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32, mut before: impl FnMut(&'static str), mut after: impl FnMut(&'static str, f64)) {
+        for _ in 0..n * 2 {
+            let work: Vec<_> = self.half(queue, p, 0, stride).collect();
+            for (slot, one) in work.iter().flat_map(|(slot, parts)| parts.iter().map(move |one| (*slot, one))) {
+                before(one.0);
+                let clock = std::time::Instant::now();
+                let mut enc = device.create_command_encoder(&Default::default());
+                self.passes(&mut enc.begin_compute_pass(&Default::default()), slot, std::slice::from_ref(one));
+                queue.submit([enc.finish()]);
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                after(one.0, clock.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+    }
+
     /// Sends up to `BATCH` whole steps to the card in one go. With a `stride` above 1 each step
     /// covers more time, which is how the world runs very fast.
     pub fn steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32) {

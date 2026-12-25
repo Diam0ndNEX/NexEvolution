@@ -55,7 +55,11 @@ pub struct Camera {
     pub season: f32,
     /// The colours of life. Filled in by `View::draw`.
     pub palette: u32,
-    pub pad_end: [u32; 3],
+    /// The time of day, and how well days can be told apart at this pace. Filled in by `View::draw`.
+    pub hour: f32,
+    pub clear: f32,
+    /// How stormy the sky looks, from 0 to 1.
+    pub storm: f32,
 }
 
 /// How the microscope shows the world.
@@ -145,7 +149,7 @@ impl ViewPipelines {
                 cache: None,
             })
         });
-        let sea_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs)]);
+        let sea_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, true, cs)]);
         let sea = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("flow"),
             layout: Some(&pl(&sea_layout)),
@@ -172,7 +176,7 @@ impl ViewPipelines {
                 cache: None,
             })
         };
-        let draw_m = module("draw", format!("{COMMON}\n{PARTS}\n{}\n{}", include_str!("shaders/draw.wgsl"), include_str!("shaders/cells.wgsl")));
+        let draw_m = module("draw", format!("{COMMON}\n{PARTS}\n{}\n{}\n{}", include_str!("shaders/draw.wgsl"), include_str!("shaders/sky.wgsl"), include_str!("shaders/cells.wgsl")));
         let draw_pl = pl(&draw_layout);
         let post_m = module("post", include_str!("shaders/post.wgsl").into());
         let post_pl = pl(&post_layout);
@@ -280,14 +284,14 @@ impl View {
         let tiles = buf(MAX_NEAR * TILE_BYTES, wgpu::BufferUsages::STORAGE);
         let shown = buf(w.capacity() as u64 * SHOWN_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let [sea_w, sea_h] = w.water_size();
-        let sea = buf(sea_w as u64 * sea_h as u64 * SEA_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let sea = buf((sea_w as u64 * (sea_h as u64 + 1) + 1) * SEA_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let args = buf(64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
             focus: Readback::new(device, PART_BYTES),
             lock: bind(device, &p.lock_layout, &[&camera, &w.cells, &shown]),
             cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles, &shown]),
             draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &sea, &w.species, &w.ground, &parts, &tiles, &shown]),
-            flow: bind(device, &p.sea_layout, &[&camera, &w.water, &sea]),
+            flow: bind(device, &p.sea_layout, &[&camera, &w.water, &sea, &w.ground]),
             sea,
             camera,
             args,
@@ -352,9 +356,10 @@ impl View {
         (pace.drawn, pace.age) = (now, age);
         let sky = Sky::at(age);
         cam.season = sky.season;
+        // Days that fly past would flicker, so in fast-forward the light settles at its average.
+        let seen = 1.0 / (1.0 + (pace.rate / 9.0).powi(3)) as f32;
+        (cam.hour, cam.clear) = (sky.hour, seen);
         if cam.day == 0.0 {
-            // Days that fly past would flicker, so in fast-forward the light settles at its average.
-            let seen = 1.0 / (1.0 + (pace.rate / 9.0).powi(3)) as f32;
             cam.day = 1.0 + (sky.day - 1.0) * seen;
         }
         self.pace.set(Some(pace));
@@ -368,7 +373,7 @@ impl View {
             }
             pass.set_bind_group(0, &self.flow, &[]);
             pass.set_pipeline(&p.sea);
-            pass.dispatch_workgroups(cam.water_w.div_ceil(64), cam.water_h, 1);
+            pass.dispatch_workgroups((cam.water_w + 1).div_ceil(64), cam.water_h + 1, 1);
             pass.set_bind_group(0, &self.cull, &[]);
             pass.set_pipeline(&p.cull[0]);
             pass.dispatch_workgroups(1, 1, 1);

@@ -80,6 +80,8 @@ const DRIFT: f32 = 1.0 / STEPS_PER_SECOND as f32;
 pub struct Sky {
     /// Brightness of the daylight. A little moonlight is left at night.
     pub day: f32,
+    /// The time of day: 0 is midnight and 0.5 is noon.
+    pub hour: f32,
     /// How warm the season is.
     pub season: f32,
     /// Spring, summer, autumn and winter.
@@ -103,6 +105,7 @@ impl Sky {
         const MEAN: f64 = 0.5352;
         Self {
             day: (shine(height) / MEAN * (1.0 + 0.22 * wave)) as f32,
+            hour: days.fract() as f32,
             // Water warms up and cools down later than the light changes.
             season: (1.0 + 0.14 * ((year - 0.06) * std::f64::consts::TAU).sin()) as f32,
             quarter: (year * 4.0) as usize % 4,

@@ -24,7 +24,9 @@ struct Camera {
   map: u32,                        // which heat map lies over the water, or 0. In the order of MAPS in watch.rs
   season: f32,
   palette: u32,                    // 0 shows species, 1 and 2 show kinds, see draw.wgsl
-  pad_d: u32, pad_e: u32, pad_f: u32,
+  hour: f32,                       // the time of day: 0 is midnight, 0.5 noon
+  clear: f32,                      // 1 at a pace where days can be watched, and 0 when they fly past
+  storm: f32,                      // from 0 to 1
 }
 // Where and how a cell is drawn. It glides after the real cell, so that shaking, sudden turns and the
 // leaps of fast-forward become smooth motion. The world itself knows nothing about it.
@@ -38,6 +40,8 @@ fn energy_of(c_atp: f32, rest: f32) -> f32 { return (0.35 + 0.65 * clamp(c_atp /
 // One patch of the drawn water: how clear of sugar and of dead matter it looks, from 1 down to 0.
 // Exactly 0 means that it is not filled yet. See sea.wgsl.
 // `heat` is the value of the chosen heat map, from 0 to 1.
+// After the patches comes one entry for each column, with how thick the ice or rock at the surface is (`heat`) and
+// whether it is ice (`pad`), and then one for the air, with its oxygen (`shown.x`): 1 is as much as in a green world.
 struct Sea { half: vec2f, shown: vec2f, heat: f32, pad: f32 }
 fn wave(soft: vec2u) -> vec4f { return vec4f(unpack2x16snorm(soft.x), unpack2x16snorm(soft.y)); }
 // Turns a place in a soft body into the same place in a round one.

@@ -1638,6 +1638,11 @@ pub fn run(options: Options) {
     let _ = std::fs::create_dir_all(&home);
     let language = std::fs::read_to_string(home.join("language.txt")).ok().or_else(sys_locale::get_locale);
     set_german(language.is_some_and(|l| l.trim().starts_with("de")));
+    if options.tour.is_none() && options.bench.is_none() && options.wallpaper.is_none() {
+        // Worlds from before saves were packed this well get smaller beside the game.
+        let home = home.clone();
+        std::thread::spawn(move || save::repack(&home));
+    }
     let event_loop = EventLoop::new().expect("window system");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App {

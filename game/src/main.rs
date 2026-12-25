@@ -15,6 +15,7 @@ mod map;
 mod motion;
 mod narrator;
 mod night;
+mod pack;
 mod paper;
 mod parts;
 mod pictures;

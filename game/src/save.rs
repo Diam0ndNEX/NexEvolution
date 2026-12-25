@@ -1,16 +1,18 @@
 //! Worlds on disk. Every world has a folder with the moments it can be rewound to.
 use crate::{
     map::{MapPlan, Wish},
+    pack,
     species::{Genes, Start, GENES_3, GENES_4, OLDER_GENES, PLAIN},
     tale::Tale,
     tree::{Event, Line, Tree},
-    world::{Balance, Export, Recipe, MUTATION},
+    world::{rows, Balance, Export, Recipe, MUTATION},
 };
 use bytemuck::{Pod, Zeroable};
 use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -18,6 +20,13 @@ const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Goes up whenever a change to the game would make older saves behave wrongly.
 /// Version 1, without genes and family tree, and version 2, with fewer senses and no gene switches, can still be read.
 const VERSION: u32 = 5;
+/// This bit of the version number tells that everything behind the header is packed as in pack.rs.
+/// Older games then see a version that is too new for them.
+const PACKED: u32 = 1 << 31;
+/// The largest world on the card that is read, so that a damaged file can't ask for all memory.
+const MOST_RAW: u64 = 1 << 33;
+/// The most bytes the notes about a world may have.
+const MOST_TALE: u64 = 1 << 30;
 /// How many moments a world keeps.
 const KEEP: usize = 12;
 /// The file with the name that the player gave a world.
@@ -137,13 +146,16 @@ fn bad(e: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e.to_string())
 }
 
-fn head(file: &mut impl Read) -> io::Result<Head> {
+/// The header, and whether the rest of the file is packed.
+fn head(file: &mut impl Read) -> io::Result<(Head, bool)> {
     let mut h = Head::zeroed();
     file.read_exact(bytemuck::bytes_of_mut(&mut h))?;
+    let packed = h.version & PACKED != 0;
+    h.version &= !PACKED;
     if h.magic != MAGIC || !(1..=VERSION).contains(&h.version) {
         return Err(bad("made by another version of the game"));
     }
-    Ok(h)
+    Ok((h, packed))
 }
 
 /// The moments of one world, oldest first. Files that can't be read are left out.
@@ -158,7 +170,7 @@ pub fn moments(folder: &Path) -> Vec<Moment> {
                 return None;
             }
             let number = path.file_stem()?.to_str()?.parse().ok()?;
-            let h = head(&mut fs::File::open(&path).ok()?).ok()?;
+            let (h, _) = head(&mut fs::File::open(&path).ok()?).ok()?;
             Some((number, Moment { age: h.age, when: h.when, alive: h.kinds.iter().sum(), bytes: e.metadata().ok()?.len(), path }))
         })
         .collect();
@@ -183,7 +195,7 @@ pub fn worlds(home: &Path) -> Vec<Saved> {
 pub fn from_newer(home: &Path) -> usize {
     let newer = |p: &Path| {
         let mut h = Head::zeroed();
-        fs::File::open(p).and_then(|mut f| f.read_exact(bytemuck::bytes_of_mut(&mut h))).is_ok() && h.magic == MAGIC && h.version > VERSION
+        fs::File::open(p).and_then(|mut f| f.read_exact(bytemuck::bytes_of_mut(&mut h))).is_ok() && h.magic == MAGIC && h.version & !PACKED > VERSION
     };
     let made = |folder: &Path| fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "nex")).any(|p| newer(&p));
     fs::read_dir(home.join("worlds")).into_iter().flatten().flatten().map(|e| e.path()).filter(|w| moments(w).is_empty() && made(w)).count()
@@ -209,13 +221,20 @@ fn tale_of(moment: &Path) -> PathBuf {
     moment.with_extension("tale")
 }
 fn write_tale(path: &Path, tale: &Tale) -> io::Result<()> {
-    fs::write(path, lz4_flex::compress_prepend_size(&serde_json::to_vec(tale).map_err(bad)?))
+    fs::write(path, pack::text(&serde_json::to_vec(tale).map_err(bad)?)?)
+}
+/// What a file with notes says. Older ones were packed in another way.
+fn open_tale(raw: &[u8]) -> Option<Vec<u8>> {
+    if pack::is_text(raw) {
+        return pack::text_back(raw, MOST_TALE);
+    }
+    // The size comes from the file, so it is not trusted with memory.
+    raw.first_chunk().filter(|n| u32::from_le_bytes(**n) < 1 << 28)?;
+    lz4_flex::decompress_size_prepended(raw).ok()
 }
 /// Worlds from before there were notes, or with damaged ones, begin new ones.
 fn read_tale(path: &Path) -> Tale {
-    // The size comes from the file, so it is not trusted with memory.
-    let raw = fs::read(path).ok().filter(|r| r.first_chunk().is_some_and(|n| u32::from_le_bytes(*n) < 1 << 28));
-    raw.and_then(|r| lz4_flex::decompress_size_prepended(&r).ok()).and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default()
+    fs::read(path).ok().and_then(|r| open_tale(&r)).and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default()
 }
 
 /// The name a world goes by. Until the player picks one, its folder decides.
@@ -230,6 +249,153 @@ pub fn name(folder: &Path) -> String {
 pub fn rename(folder: &Path, name: &str) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     fs::write(folder.join(NAME), name.trim())
+}
+
+/// Held while the files of a world are swapped or deleted.
+static CHANGING: Mutex<()> = Mutex::new(());
+
+/// Everything behind the header: the lists, then the parts of the world that have rows, then the rest of it.
+fn write_rest(f: &mut impl Write, lists: &[u8], raw: &[u8], rows: &[(usize, usize)]) -> io::Result<()> {
+    pack::write(f, lists, 0)?;
+    let mut rest = raw;
+    for (size, wide) in rows {
+        let (part, after) = rest.split_at((*size).min(rest.len()));
+        pack::write(f, part, *wide)?;
+        rest = after;
+    }
+    pack::write(f, rest, 0)
+}
+/// How many bytes one line of the tree has in a file.
+fn line_size(version: u32) -> usize {
+    size_of::<Line>() - size_of::<Genes>() + genes_size(version)
+}
+/// Species had fewer genes, and before version 3 no gene switches.
+fn genes_size(version: u32) -> usize {
+    match version {
+        5.. => size_of::<Genes>(),
+        4 => GENES_4,
+        3 => GENES_3,
+        _ => OLDER_GENES,
+    }
+}
+/// Undoes `write_rest`, also for files from before it. Gives the lists and the world.
+fn read_rest(f: &mut impl Read, h: &Head, lines: u32, packed: bool) -> io::Result<(Vec<u8>, Vec<u8>)> {
+    let size = h.history as u64 * size_of::<Count>() as u64 + h.events as u64 * size_of::<Event>() as u64 + lines as u64 * line_size(h.version) as u64;
+    let (mut lists, mut raw) = (Vec::new(), Vec::new());
+    if packed {
+        pack::read(f, &mut lists, size)?;
+        while (raw.len() as u64) < h.raw {
+            pack::read(f, &mut raw, h.raw.min(MOST_RAW))?;
+        }
+    } else {
+        f.take(size).read_to_end(&mut lists)?;
+        let mut bytes = Vec::new();
+        while (raw.len() as u64) < h.raw {
+            let mut size = [0; 4];
+            f.read_exact(&mut size)?;
+            bytes.clear();
+            f.by_ref().take(u32::from_le_bytes(size) as u64).read_to_end(&mut bytes)?;
+            let part = (h.raw - raw.len() as u64).min(CHUNK as u64) as usize;
+            let got = lz4_flex::block::decompress(&bytes, part).map_err(bad)?;
+            if got.len() != part {
+                return Err(bad("the saved world is damaged"));
+            }
+            raw.extend(got);
+        }
+    }
+    if lists.len() as u64 != size {
+        return Err(bad("the saved world is damaged"));
+    }
+    Ok((lists, raw))
+}
+
+/// Packs all worlds from before pack.rs, one file after the other. Every new file is read back and compared
+/// before it takes the place of the old one. Runs beside the game. Returns how many bytes that saved.
+pub fn repack(home: &Path) -> u64 {
+    let mut saved = 0;
+    sweep(home);
+    for world in worlds(home) {
+        for m in &world.moments {
+            // A file that can't be packed stays as it is.
+            for done in [repack_moment(&m.path), repack_tale(&tale_of(&m.path))] {
+                saved += done.unwrap_or(0);
+            }
+        }
+    }
+    saved
+}
+/// Deletes what was half packed when the game was closed. Such a file lives for seconds, so one that is older
+/// than a minute doesn't belong to another game that is packing now.
+fn sweep(home: &Path) {
+    for p in fs::read_dir(home.join("worlds")).into_iter().flatten().flatten().flat_map(|w| fs::read_dir(w.path()).into_iter().flatten().flatten()).map(|e| e.path()) {
+        // Such as 000012.4711.tmp, see `swap`.
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let ours = matches!(name.split('.').collect::<Vec<_>>()[..], [n, id, "tmp"] if n.parse::<u32>().is_ok() && id.parse::<u32>().is_ok());
+        let old = || fs::metadata(&p).ok()?.modified().ok()?.elapsed().ok().map(|t| t.as_secs() > 60);
+        if ours && old() == Some(true) {
+            let _ = fs::remove_file(&p);
+        }
+    }
+}
+/// Puts `new` in the place of a file, unless that is gone or was changed meanwhile.
+fn swap(old: &Path, was: &[u8], new: &[u8], same: impl Fn(&[u8]) -> bool) -> io::Result<u64> {
+    let half = old.with_extension(format!("{}.tmp", std::process::id()));
+    let done = fs::File::create(&half).and_then(|mut f| f.write_all(new).and_then(|_| f.sync_all())).and_then(|_| {
+        if new.len() >= was.len() || !same(&fs::read(&half)?) {
+            return Err(bad("the packed file is not the same"));
+        }
+        let _alone = CHANGING.lock();
+        let time = fs::metadata(old)?;
+        if time.len() != was.len() as u64 {
+            return Err(bad("the file has changed"));
+        }
+        if let Ok(t) = time.modified() {
+            let _ = fs::File::options().write(true).open(&half).and_then(|f| f.set_modified(t));
+        }
+        fs::rename(&half, old)
+    });
+    if done.is_err() {
+        let _ = fs::remove_file(&half);
+    }
+    done.map(|_| (was.len() - new.len()) as u64)
+}
+/// The header with what version 2 added, the lists and the world, just as they are in the file.
+fn parts(mut f: &[u8]) -> io::Result<(Head, u32, Vec<u8>, Vec<u8>, bool)> {
+    let (h, packed) = head(&mut f)?;
+    let mut more = More::zeroed();
+    if h.version > 1 {
+        f.read_exact(bytemuck::bytes_of_mut(&mut more))?;
+    }
+    let (lists, raw) = read_rest(&mut f, &h, more.lines, packed)?;
+    Ok((h, more.lines, lists, raw, packed))
+}
+fn repack_moment(path: &Path) -> io::Result<u64> {
+    if head(&mut fs::File::open(path)?)?.1 {
+        return Ok(0);
+    }
+    let was = fs::read(path)?;
+    let (h, _, lists, raw, _) = parts(&was)?;
+    let begins = size_of::<Head>() + if h.version > 1 { size_of::<More>() } else { 0 };
+    let mut new = was[..begins].to_vec();
+    new[std::mem::offset_of!(Head, version)..][..4].copy_from_slice(&(h.version | PACKED).to_le_bytes());
+    write_rest(&mut new, &lists, &raw, &rows(h.version, h.scale, raw.len()))?;
+    swap(path, &was, &new, |n| {
+        // The bytes in front are the same but for the bit that tells that the rest is packed.
+        let mut front = n[..begins.min(n.len())].to_vec();
+        if front.len() < begins {
+            return false;
+        }
+        front[std::mem::offset_of!(Head, version)..][..4].copy_from_slice(&h.version.to_le_bytes());
+        front == was[..begins] && parts(n).is_ok_and(|p| p.2 == lists && p.3 == raw && p.4)
+    })
+}
+fn repack_tale(path: &Path) -> io::Result<u64> {
+    let was = fs::read(path)?;
+    if pack::is_text(&was) {
+        return Ok(0);
+    }
+    let text = open_tale(&was).ok_or_else(|| bad("the notes are damaged"))?;
+    swap(path, &was, &pack::text(&text)?, |n| open_tale(n).is_some_and(|t| t == text))
 }
 
 /// Waits for the graphics card to hand over the world, then writes it. Runs beside the game.
@@ -252,7 +418,7 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
         age: story.age,
         when: now(),
         raw: raw.len() as u64,
-        version: VERSION,
+        version: VERSION | PACKED,
         tick: story.tick,
         scale: r.scale,
         one_cell: r.one_cell as u32,
@@ -273,16 +439,11 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
     let mut f = io::BufWriter::new(fs::File::create(&half)?);
     f.write_all(bytemuck::bytes_of(&h))?;
     f.write_all(bytemuck::bytes_of(&more))?;
-    f.write_all(bytemuck::cast_slice(&story.history))?;
-    f.write_all(bytemuck::cast_slice(&story.tree.events))?;
-    f.write_all(bytemuck::cast_slice(&story.tree.lines))?;
-    for part in raw.chunks(CHUNK) {
-        let small = lz4_flex::block::compress(part);
-        f.write_all(&(small.len() as u32).to_le_bytes())?;
-        f.write_all(&small)?;
-    }
+    let lists: [&[u8]; 3] = [bytemuck::cast_slice(&story.history), bytemuck::cast_slice(&story.tree.events), bytemuck::cast_slice(&story.tree.lines)];
+    write_rest(&mut f, &lists.concat(), raw, &rows(VERSION, r.scale, raw.len()))?;
     f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     let path = folder.join(format!("{:06}.nex", last + 1));
+    let _alone = CHANGING.lock();
     // The notes come first: a moment without them would lose them.
     write_tale(&tale_of(&path), &story.tale)?;
     fs::rename(&half, &path)?;
@@ -307,8 +468,8 @@ fn list<T: Pod>(f: &mut impl Read, n: u32) -> io::Result<Vec<T>> {
 }
 
 /// The beginning of a file: what kind of world it holds.
-fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe)> {
-    let h = head(f)?;
+fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe, bool)> {
+    let (h, packed) = head(f)?;
     let mut areas = [Wish::Any; 6];
     for (a, n) in areas.iter_mut().zip(h.areas) {
         *a = [Wish::Any, Wish::Always, Wish::Never][n as usize % 3];
@@ -324,7 +485,7 @@ fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe)> {
         _ => Start::Pick(h.picked),
     };
     let recipe = Recipe { scale: h.scale, one_cell: h.one_cell != 0, start, map: MapPlan { areas }, seed: h.seed, balance: h.balance, mutation: more.mutation };
-    Ok((h, more, recipe))
+    Ok((h, more, recipe, packed))
 }
 /// How the world of this moment was made.
 pub fn recipe(path: &Path) -> io::Result<Recipe> {
@@ -333,22 +494,19 @@ pub fn recipe(path: &Path) -> io::Result<Recipe> {
 
 pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
     let mut f = io::BufReader::new(fs::File::open(path)?);
-    let (h, more, recipe) = begin(&mut f)?;
+    let (h, more, recipe, packed) = begin(&mut f)?;
+    let (lists, raw) = read_rest(&mut f, &h, more.lines, packed)?;
+    let mut f = &lists[..];
     let history: Vec<Count> = list(&mut f, h.history)?;
     let events: Vec<Event> = list(&mut f, h.events)?;
     let lines: Vec<Line> = if h.version > 4 {
         list(&mut f, more.lines)?
     } else {
-        // Species had fewer genes, and before version 3 no gene switches.
-        let had = match h.version {
-            4 => GENES_4,
-            3 => GENES_3,
-            _ => OLDER_GENES,
-        };
+        let had = genes_size(h.version);
         let missing = size_of::<Genes>() - had;
         let size = size_of::<Line>() - missing;
         let mut old = Vec::new();
-        f.by_ref().take(more.lines as u64 * size as u64).read_to_end(&mut old)?;
+        f.take(more.lines as u64 * size as u64).read_to_end(&mut old)?;
         let upto = std::mem::offset_of!(Line, genes) + had;
         let plain = bytemuck::bytes_of(&PLAIN);
         let new: Vec<u8> = old.chunks_exact(size).flat_map(|l| [&l[..upto], &plain[plain.len() - missing..], &l[upto..]].concat()).collect();
@@ -356,26 +514,13 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
         lines.iter_mut().for_each(|l| l.genes = l.genes.with_enzymes());
         lines
     };
-    let mut bytes = Vec::new();
-    let mut raw = Vec::new();
-    while (raw.len() as u64) < h.raw {
-        let mut size = [0; 4];
-        f.read_exact(&mut size)?;
-        bytes.clear();
-        f.by_ref().take(u32::from_le_bytes(size) as u64).read_to_end(&mut bytes)?;
-        let part = (h.raw - raw.len() as u64).min(CHUNK as u64) as usize;
-        let got = lz4_flex::block::decompress(&bytes, part).map_err(bad)?;
-        if got.len() != part {
-            return Err(bad("the saved world is damaged"));
-        }
-        raw.extend(got);
-    }
     Ok((Story { recipe, age: h.age, tick: h.tick, kinds: h.kinds, history, history_every: h.history_every, tree: Tree::new(lines, events), tale: read_tale(&tale_of(path)) }, raw))
 }
 
 /// Removes a saved world. Only files that the game made are deleted.
 pub fn delete(folder: &Path) -> io::Result<()> {
     crate::challenge::unmark(folder);
+    let _alone = CHANGING.lock();
     for e in fs::read_dir(folder)?.flatten() {
         let p = e.path();
         if p.extension().is_some_and(|x| x == "nex" || x == "tmp" || x == "png" || x == "tale") || p.ends_with(NAME) || crate::night::is_ours(&p) {
@@ -427,6 +572,65 @@ mod tests {
         assert!(read(&all[1].path).is_err());
         delete(&folder).unwrap();
         assert!(!folder.exists());
+    }
+
+    /// A file as the game wrote it before pack.rs.
+    fn older(path: &Path) {
+        let now = fs::read(path).unwrap();
+        let (h, _, lists, raw, packed) = parts(&now).unwrap();
+        assert!(packed);
+        let mut old = now[..size_of::<Head>() + size_of::<More>()].to_vec();
+        old[std::mem::offset_of!(Head, version)..][..4].copy_from_slice(&h.version.to_le_bytes());
+        old.extend(lists);
+        for part in raw.chunks(CHUNK) {
+            let small = lz4_flex::block::compress(part);
+            old.extend((small.len() as u32).to_le_bytes());
+            old.extend(small);
+        }
+        fs::write(path, old).unwrap();
+        let tale = tale_of(path);
+        fs::write(&tale, lz4_flex::compress_prepend_size(&open_tale(&fs::read(&tale).unwrap()).unwrap())).unwrap();
+    }
+
+    #[test]
+    fn older_worlds_are_packed_without_a_change() {
+        let home = std::env::temp_dir().join(format!("nex-repack-{}", std::process::id()));
+        let folder = home.join("worlds").join("1");
+        let mut story = Story {
+            recipe: Recipe { scale: 2000, one_cell: false, start: Start::Full, map: MapPlan::default(), seed: 3, balance: crate::world::BALANCE, mutation: 0.2 },
+            age: 77.0,
+            tick: 2310,
+            kinds: [9, 8, 7, 6],
+            history: vec![[0, 1, 2, 3, 4]; 50],
+            history_every: 30,
+            tree: Tree::new(vec![Line::new("Vela nova", bytemuck::Zeroable::zeroed(), 0, 1, 5.0)], Vec::new()),
+            tale: Tale::default(),
+        };
+        story.tale.marks.extend((0..99).map(|n| crate::tale::Mark::Place { at: [n as f32, 2.0], zoom: 3.0 }));
+        // Every third cell lives.
+        let raw: Vec<u8> = (0..4_000_000u32).flat_map(|n| if n / 98 % 3 == 0 { n % 98 * 1000 + n / 98 % 50 } else { 0 }.to_le_bytes()).collect();
+        let paths: Vec<PathBuf> = (0..2).map(|_| write_raw(&folder, &story, &raw).unwrap()).collect();
+        paths.iter().for_each(|p| older(p));
+        // One of them is damaged and has to stay as it is.
+        let cut = fs::read(&paths[1]).unwrap();
+        let cut = &cut[..cut.len() - 9];
+        fs::write(&paths[1], cut).unwrap();
+        let was = fs::metadata(&paths[0]).unwrap();
+        assert!(read(&paths[0]).unwrap() == (story.clone(), raw.clone()));
+        // Left behind by a game that was closed while it packed. The second one may still be in use.
+        let left = [folder.join("000001.4711.tmp"), folder.join("000002.4711.tmp")];
+        left.iter().for_each(|p| fs::write(p, "half").unwrap());
+        fs::File::options().write(true).open(&left[0]).unwrap().set_modified(SystemTime::now() - std::time::Duration::from_secs(99)).unwrap();
+        assert!(repack(&home) > 0);
+        assert!(!left[0].exists() && left[1].exists());
+        fs::remove_file(&left[1]).unwrap();
+        assert!(read(&paths[0]).unwrap() == (story, raw));
+        let is = fs::metadata(&paths[0]).unwrap();
+        assert!(is.len() < was.len() && is.modified().unwrap() == was.modified().unwrap());
+        assert!(fs::read(&paths[1]).unwrap() == cut && repack(&home) == 0);
+        // Two moments with their notes, and nothing half done.
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 4);
+        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

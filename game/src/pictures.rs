@@ -333,11 +333,12 @@ fn cost(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path) -> Resu
         c.seed = (dice.roll() * 1e9) as u32;
     }
     s.soak.queue.write_buffer(&w.cells, 0, bytemuck::cast_slice(&all));
-    let v = View::new(&s.soak.device, &s.pipes, &w);
+    let mut v = View::new(&s.soak.device, &s.pipes, &w);
     let mut text = format!("{}, {} x {}, {} cells\n", s.soak.card, size[0], size[1], all.len());
     let fit = (size[0] as f32 / w.size[0]).max(size[1] as f32 / w.size[1]);
     let middle = [w.size[0] / 2.0, w.size[1] * 0.35];
     let big = all.iter().filter(|c| c.org[2] > 0 && c.pos[1] > 20.0).max_by(|a, b| a.radius.total_cmp(&b.radius)).unwrap_or(&all[0]);
+    let ice = w.spots[crate::map::ICE - 1].map_or(0.5, |p| p[0]) * w.size[0];
     // Zooms around the points where the level of detail changes are the hardest ones.
     for (name, center, zoom) in [
         ("whole world", [w.size[0] / 2.0, w.size[1] / 2.0], fit),
@@ -347,7 +348,17 @@ fn cost(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path) -> Resu
         ("only near cells", middle, 35.0),
         ("close", middle, 90.0),
         ("one cell fills the screen", big.pos, size[1] as f32 * 0.6 / big.radius),
+        ("whole world with its sky", [w.size[0] / 2.0, w.size[1] / 2.0], size[0] as f32 / w.size[0]),
+        ("only sky", [ice, -0.17 * w.size[1]], size[1] as f32 / (0.3 * w.size[1])),
+        ("only sky, at midnight", [ice, -0.17 * w.size[1]], size[1] as f32 / (0.3 * w.size[1])),
     ] {
+        if name.ends_with("midnight") {
+            // The northern lights and stars cost the most. A world begins a quarter of a day after midnight.
+            let left = (0.75 * crate::world::DAY - w.age()).max(0.0) * 30.0;
+            s.soak.steps(&mut w, left as u32, 8);
+            // A new view, or it would take the leap for fast-forward and leave them out.
+            v = View::new(&s.soak.device, &s.pipes, &w);
+        }
         drop(s.draw(&w, &v, center, zoom, 1.0, size));
         s.soak.wait();
         let (mut frames, clock) = (0, std::time::Instant::now());

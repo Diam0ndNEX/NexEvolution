@@ -137,15 +137,68 @@ pub struct Genes {
     pub taste: f32,
     /// In the table of species: the slot of the parent species, or -1.
     pub home: f32,
+    /// See `Switch`.
+    pub switches: [Switch; 3],
+    /// The warmth it is made for. 1 is the average sea.
+    pub warm: f32,
+    /// Proteins that keep others in shape in heat and cold, from 0 to 1.
+    pub helper: f32,
+    /// Effort for mending DNA, from 0 to 1.
+    pub repair: f32,
+    pub gene: f32,
+    pub arms: [f32; 4],
+    pub room: [f32; 12],
+}
+/// How many bytes of the genes came before the switches, as in saves of version 2.
+pub const OLDER_GENES: usize = 128;
+
+/// Makes a cell build more or less of one organelle while a signal is strong or weak enough.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
+pub struct Switch {
+    /// The number of the signal + 1, below zero if a low signal turns it on, or 0 for no switch.
+    pub signal: f32,
+    pub from: f32,
+    pub part: f32,
+    /// In doublings: 1 is twice as much, -1 is half.
+    pub change: f32,
+}
+impl Switch {
+    pub const NONE: Self = Self { signal: 0.0, from: 0.0, part: 0.0, change: 0.0 };
+    const fn below(signal: usize, from: f32, part: usize, change: f32) -> Self {
+        Self { signal: -(signal as f32 + 1.0), from, part: part as f32, change }
+    }
+    fn tidy(self) -> Self {
+        let ok = [self.signal, self.from, self.part, self.change].iter().all(|v| v.is_finite()) && self.signal.abs() >= 1.0;
+        if !ok {
+            return Self::NONE;
+        }
+        Self { signal: self.signal.trunc().clamp(-43.0, 43.0), from: self.from.clamp(-1.0, 1.0), part: self.part.trunc().clamp(0.0, PARTS as f32 - 1.0), change: self.change.clamp(-2.0, 2.0) }
+    }
+}
+/// How cells react that were saved before they could.
+pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, gene: 0.0, arms: [0.0; 4], room: [0.0; 12] };
+/// The end of `Genes`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Reactions {
+    pub switches: [Switch; 3],
+    pub warm: f32,
+    pub helper: f32,
+    pub repair: f32,
+    pub gene: f32,
+    pub arms: [f32; 4],
+    pub room: [f32; 12],
 }
 impl Genes {
     /// Reads genes that an earlier version may have saved, when there were fewer of them.
     /// Zero must mean "nothing special" for every number that is added later; otherwise fill it in here.
     pub fn from_saved(raw: &[u8]) -> Option<Self> {
         let mut g = Self::zeroed();
+        bytemuck::bytes_of_mut(&mut g)[OLDER_GENES..].copy_from_slice(bytemuck::bytes_of(&PLAIN));
         let n = raw.len().min(size_of::<Self>());
         bytemuck::bytes_of_mut(&mut g)[..n].copy_from_slice(&raw[..n]);
-        (raw.len() >= 128).then_some(g)
+        (raw.len() >= OLDER_GENES).then_some(g)
     }
     /// Something between two sets of genes: 0 is this one, 1 the other.
     pub fn toward(&self, to: &Self, t: f32) -> Self {
@@ -158,6 +211,10 @@ impl Genes {
         g.hue = (self.hue + (turn - turn.round()) * t).rem_euclid(1.0);
         g.skin_light = mix(self.skin_light, to.skin_light);
         g.skin_vent = mix(self.skin_vent, to.skin_vent);
+        g.warm = mix(self.warm, to.warm);
+        g.helper = mix(self.helper, to.helper);
+        g.repair = mix(self.repair, to.repair);
+        g.gene = mix(self.gene, to.gene);
         g
     }
     /// Makes genes livable, whatever was asked for: every cell needs a membrane and ribosomes, all shares
@@ -183,6 +240,13 @@ impl Genes {
         } else {
             3
         };
+        self.switches = self.switches.map(Switch::tidy);
+        self.warm = number(self.warm).clamp(0.4, 2.0);
+        self.helper = number(self.helper).clamp(0.0, 1.0);
+        self.repair = number(self.repair).clamp(0.0, 1.0);
+        self.gene = number(self.gene).clamp(0.0, 1.0);
+        self.arms = self.arms.map(|v| number(v).clamp(0.0, 1.0));
+        self.room = self.room.map(number);
         self.home = -1.0;
         self
     }
@@ -233,7 +297,8 @@ pub fn descendant_name(parent: &str, new_life: bool, seed: u32, taken: impl Fn(&
 pub fn distance(a: &Genes, b: &Genes) -> f32 {
     let parts: f32 = a.want.iter().zip(&b.want).map(|(a, b)| (a - b).abs()).sum();
     let life = if a.kind == b.kind { 0.0 } else { 0.15 };
-    parts + 0.5 * (a.size.max(1.0) / b.size.max(1.0)).ln().abs() + 0.5 * ((a.skin_light - b.skin_light).abs() + (a.skin_vent - b.skin_vent).abs()) + life
+    let react = a.switches.iter().zip(&b.switches).map(|(a, b)| 0.04 * (a.change - b.change).abs()).sum::<f32>() + 0.15 * (a.warm - b.warm).abs() + 0.06 * ((a.helper - b.helper).abs() + (a.repair - b.repair).abs());
+    parts + react + 0.5 * (a.size.max(1.0) / b.size.max(1.0)).ln().abs() + 0.5 * ((a.skin_light - b.skin_light).abs() + (a.skin_vent - b.skin_vent).abs()) + life
 }
 
 fn link(from: u32, to: u32, w: f32) -> [u32; 2] {
@@ -275,6 +340,17 @@ pub fn instincts(kind: u32) -> Vec<[u32; 2]> {
     wired(kind.min(3) as usize, &mut Dice(kind + 1))
 }
 
+/// The one gene switch that cells of a kind start with. More of them evolve.
+fn reflex(kind: Kind) -> Switch {
+    match kind {
+        // Plants in the shade build more chloroplasts.
+        Kind::Plant => Switch::below(1, -0.3, 9, 0.4),
+        // Hungry grazers grow longer flagella and go searching.
+        Kind::Grazer => Switch::below(10, -0.4, 20, 0.4),
+        Kind::Hunter | Kind::Simple => Switch::NONE,
+    }
+}
+
 pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
     let mut d = Dice(seed.wrapping_mul(2654435761).wrapping_add(7));
     let allowed = match start {
@@ -307,7 +383,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste: if kind == Kind::Hunter { 0.85 } else { 0.15 }, home: -1.0 },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste: if kind == Kind::Hunter { 0.85 } else { 0.15 }, home: -1.0, switches: [reflex(kind), Switch::NONE, Switch::NONE], warm: if vents { 1.35 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, gene: 0.0, arms: PLAIN.arms, room: PLAIN.room },
                 links,
             });
         }

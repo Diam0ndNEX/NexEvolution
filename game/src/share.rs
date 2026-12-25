@@ -1,8 +1,8 @@
 //! Things to give to others: worlds as short codes, and cells as small files. The gene bank keeps its cells in the same form.
 use crate::{
     map::{MapPlan, Wish},
-    species::{Genes, Start, LINKS, PARTS},
-    world::{Recipe, BALANCE, MUTATION},
+    species::{Genes, Reactions, Start, LINKS, PARTS, PLAIN},
+    world::{Recipe, BALANCE, MUTATION, SIGNALS},
 };
 use std::{
     io,
@@ -128,7 +128,8 @@ impl Kept {
     /// One line: the name, all numbers of the genes, and the brain.
     fn line(&self) -> String {
         let g = &self.genes;
-        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).map(|v| v.to_string());
+        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.gene]).chain(g.arms).chain(g.room);
+        let numbers = numbers.map(|v| v.to_string());
         let brain = (!self.brain.is_empty()).then(|| self.brain.iter().fold("b".to_string(), |t, l| t + &format!("{l:08x}")));
         std::iter::once(self.name.clone()).chain(numbers).chain(brain).collect::<Vec<_>>().join("\t")
     }
@@ -140,11 +141,14 @@ impl Kept {
         let name = if name.trim().is_empty() { "Vita".to_string() } else { name.trim().to_string() };
         let v: Vec<f32> = parts.clone().map_while(|p| p.trim().parse().ok()).collect();
         let [size, hue, life, skin_light, skin_vent, taste] = *v.get(PARTS..)?.first_chunk()?;
-        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0 };
-        let brain = parts.nth(PARTS + 6).and_then(|b| b.trim().strip_prefix('b')).filter(|b| b.len() == LINKS * 8 && b.is_ascii());
+        // Cells that were kept before they had switches end here.
+        let more: Reactions = v.get(PARTS + 6..).and_then(|v| v.first_chunk::<32>()).map_or(PLAIN, |v| bytemuck::cast(*v));
+        let Reactions { switches, warm, helper, repair, gene, arms, room } = more;
+        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches, warm, helper, repair, gene, arms, room };
+        let brain = parts.find_map(|b| b.trim().strip_prefix('b')).filter(|b| b.len() == LINKS * 8 && b.is_ascii());
         let link = |n: usize| u32::from_str_radix(&brain?[n * 8..][..8], 16).ok();
-        // Each link starts at one of 32 signals and ends at one of the 16 that a cell decides.
-        let brain: Option<Vec<u32>> = (0..LINKS).map(|n| link(n).map(|l| l & 0xffff_0f1f | 0x1000)).collect();
+        // Each link starts at one of 48 signals and ends at one of the 16 that a cell decides.
+        let brain: Option<Vec<u32>> = (0..LINKS).map(|n| link(n).map(|l| l & 0xffff_0f00 | 0x1000 | (l & 0xff) % SIGNALS as u32)).collect();
         Some(Self { name, genes: genes.tidy(), brain: brain.unwrap_or_default(), file: None })
     }
 }
@@ -251,7 +255,8 @@ mod tests {
         let mut genes = <Genes as bytemuck::Zeroable>::zeroed();
         genes.want = [1.0 / PARTS as f32; PARTS];
         (genes.size, genes.hue, genes.life, genes.taste) = (300.0, 0.4, 900.0, 0.8);
-        let brain = (0..LINKS as u32).map(|n| n % 32 | (16 + n % 16) << 8 | (n * 500) << 16).collect();
+        (genes.warm, genes.helper, genes.repair) = (1.2, 0.4, 0.6);
+        let brain = (0..LINKS as u32).map(|n| n % 48 | (16 + n % 16) << 8 | (n * 500) << 16).collect();
         vec![Kept { name: "Vela mira".into(), genes: genes.tidy(), brain, file: None }, Kept { name: "Vela alta".into(), genes: Genes { hue: 0.1, ..genes }.tidy(), brain: vec![], file: None }]
     }
 
@@ -263,7 +268,7 @@ mod tests {
         let back = read_bank(&home);
         assert_eq!(back.len(), 2);
         for (a, b) in all.iter().zip(&back) {
-            assert!(a.same(b) && a.genes.kind == b.genes.kind);
+            assert!(a.same(b) && a.genes.kind == b.genes.kind && (a.genes.warm, a.genes.repair) == (b.genes.warm, b.genes.repair));
         }
         std::fs::write(home.join(BANK), "broken\t1\t2\n").unwrap();
         assert!(read_bank(&home).is_empty());
@@ -291,7 +296,11 @@ mod tests {
         std::fs::write(&odd, format!("{FIRST_LINE}\n../../evil:name|that goes on for much too long{}\tb{}", "\tNaN".repeat(PARTS + 6), "f".repeat(LINKS * 8))).unwrap();
         let c = read_cell(&odd).unwrap();
         assert!(c.name.len() <= 32 && !c.name.contains(['/', ':', '|']) && c.genes.want.iter().all(|w| w.is_finite()));
-        assert!(c.brain.iter().all(|l| l >> 8 & 0xff < 32 && l & 0xff < 32));
+        assert!(c.brain.iter().all(|l| l >> 8 & 0xff < 32 && l & 0xff < SIGNALS as u32));
+        // A cell from before they had switches.
+        std::fs::write(&odd, format!("{FIRST_LINE}\nVela{}\tb{}", "\t0.5".repeat(PARTS + 6), "00000105".repeat(LINKS))).unwrap();
+        let c = read_cell(&odd).unwrap();
+        assert!(c.brain == [0x1105; LINKS] && c.genes.helper == PLAIN.helper);
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

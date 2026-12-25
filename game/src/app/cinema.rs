@@ -33,6 +33,10 @@ impl Evolution {
     fn long(&self) -> f32 {
         self.step() * (self.stages.len() - 1) as f32 + Self::END
     }
+    /// How much of the film is over, from 0 to 1. The music grows with it.
+    pub fn share(&self) -> f32 {
+        self.at / self.long()
+    }
     /// Starts again.
     pub fn play_from_start(&mut self) {
         (self.at, self.playing) = (0.0, true);

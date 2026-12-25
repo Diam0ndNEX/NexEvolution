@@ -15,6 +15,7 @@ mod pictures;
 mod save;
 mod share;
 mod soak;
+mod sound;
 mod species;
 mod tale;
 mod tree;
@@ -59,6 +60,8 @@ pub struct Options {
     only: String,
     /// Walk through every screen in both languages and save pictures into this folder.
     tour: Option<std::path::PathBuf>,
+    /// Save examples of the music and the water into this folder.
+    sounds: Option<std::path::PathBuf>,
     size: [u32; 2],
     /// Run the world in this folder behind the icons of the desktop.
     wallpaper: Option<std::path::PathBuf>,
@@ -75,7 +78,7 @@ impl Options {
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -113,6 +116,7 @@ fn options() -> Options {
             "--check-saves" => o.check_saves = true,
             "--tune" => o.tune = it.next().and_then(|v| v.parse().ok()),
             "--pictures" => o.pictures = it.next().map(Into::into),
+            "--sounds" => o.sounds = it.next().map(Into::into),
             "--tour" => {
                 o.tour = it.next().map(Into::into);
                 o.windowed = true;
@@ -178,6 +182,13 @@ fn main() {
     if let Some(dir) = &o.pictures {
         if let Err(e) = pictures::run(dir, o.cells, o.seed, o.warm, &o.only, o.size) {
             report_error(&e);
+            std::process::exit(2);
+        }
+        return;
+    }
+    if let Some(dir) = &o.sounds {
+        if let Err(e) = sound::demo::run(dir) {
+            report_error(&e.to_string());
             std::process::exit(2);
         }
         return;

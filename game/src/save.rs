@@ -362,7 +362,7 @@ pub fn delete(folder: &Path) -> io::Result<()> {
     crate::challenge::unmark(folder);
     for e in fs::read_dir(folder)?.flatten() {
         let p = e.path();
-        if p.extension().is_some_and(|x| x == "nex" || x == "tmp" || x == "png" || x == "tale") || p.ends_with(NAME) {
+        if p.extension().is_some_and(|x| x == "nex" || x == "tmp" || x == "png" || x == "tale") || p.ends_with(NAME) || crate::night::is_ours(&p) {
             fs::remove_file(p)?;
         }
     }

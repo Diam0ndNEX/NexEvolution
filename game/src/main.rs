@@ -12,6 +12,8 @@ mod lang;
 mod map;
 mod motion;
 mod narrator;
+mod night;
+mod paper;
 mod pictures;
 mod save;
 mod share;

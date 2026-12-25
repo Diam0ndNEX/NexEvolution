@@ -10,8 +10,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 27] = [
-    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 29] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "maps", "map-food", "red-green", "goal", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -142,6 +142,7 @@ impl App {
                 self.menus.guide.step = 4;
             }
             "red-green" => {
+                self.menus.map = 0;
                 self.menus.guide.step = story::HINTS;
                 set_palette(Palette::RedGreen);
             }
@@ -150,6 +151,8 @@ impl App {
                 self.cursor = PhysicalPosition::new(700.0, 420.0);
                 self.paint_life();
             }
+            "maps" => (self.menus.map, self.menus.maps) = (3, true),
+            "map-food" => (self.menus.map, self.menus.maps) = (1, false),
             "gene-bank" => self.show(Page::Bank),
             "goal" => {
                 set_palette(Palette::Species);

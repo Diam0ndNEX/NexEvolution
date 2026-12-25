@@ -69,6 +69,16 @@ fn ground_at(x: i32, y: i32) -> vec4f {
 fn patch_at(x: i32, y: i32) -> vec2f {
   return 1.0 - sea[patch_id(x, y)].shown;
 }
+// Dark for little, bright for much. The same colours as HEAT in watch.rs.
+fn heat_color(v: f32) -> vec3f {
+  let k = clamp(v, 0.0, 1.0) * 4.0;
+  var c = mix(vec3f(0.002, 0.003, 0.016), vec3f(0.045, 0.012, 0.11), clamp(k, 0.0, 1.0));
+  c = mix(c, vec3f(0.26, 0.03, 0.10), clamp(k - 1.0, 0.0, 1.0));
+  c = mix(c, vec3f(0.55, 0.16, 0.02), clamp(k - 2.0, 0.0, 1.0));
+  return mix(c, vec3f(0.62, 0.52, 0.14), clamp(k - 3.0, 0.0, 1.0));
+}
+fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
+fn warm_at(x: i32, y: i32) -> f32 { return warmth_of(ground[patch_id(x, y)]); }
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
   let uv = in.p / C.world;
   if (uv.y < 0.0) { return vec4f(vec3f(0.004, 0.012, 0.022) * exp(uv.y * 14.0) + vec3f(0.0012, 0.002, 0.005), 1.0); }
@@ -77,12 +87,14 @@ fn patch_at(x: i32, y: i32) -> vec2f {
   let i = vec2i(floor(f));
   let t = smoothstep(vec2f(0.0), vec2f(1.0), fract(f));
   let w = mix(mix(patch_at(i.x, i.y), patch_at(i.x + 1, i.y), t.x), mix(patch_at(i.x, i.y + 1), patch_at(i.x + 1, i.y + 1), t.x), t.y);
-  let sun = exp(-2.2 * uv.y);
+  // At night only a little moonlight is left, and the sea turns a deeper blue.
+  let bright = clamp(0.16 + 0.74 * C.day, 0.0, 1.45);
+  let sun = exp(-2.2 * uv.y) * bright;
   var c = mix(vec3f(0.0008, 0.0025, 0.009), vec3f(0.002, 0.018, 0.034), sun);
   // Whole waves around the world, so nothing jumps at the seam.
   let slant = uv.x * 6.2831853 * 5.0 + uv.y * 3.5;
   let rays = pow(0.5 + 0.5 * sin(slant + C.time * 0.12), 6.0) + 0.6 * pow(0.5 + 0.5 * sin(slant * 2.0 - C.time * 0.09), 8.0);
-  c += vec3f(0.006, 0.02, 0.024) * rays * sun * sun;
+  c += vec3f(0.006, 0.02, 0.024) * rays * sun * sun / max(bright, 1.0);
   c += vec3f(0.02, 0.015, 0.003) * w.y;
   c += vec3f(0.0, 0.014, 0.012) * w.x;
   let e = mix(mix(ground_at(i.x, i.y), ground_at(i.x + 1, i.y), t.x), mix(ground_at(i.x, i.y + 1), ground_at(i.x + 1, i.y + 1), t.x), t.y);
@@ -92,6 +104,12 @@ fn patch_at(x: i32, y: i32) -> vec2f {
   let shimmer = 0.35 + 0.9 * cloud(rising + cloud(rising * 2.1)) * (0.6 + 0.6 * cloud(rising * 3.0));
   c += vec3f(0.16, 0.045, 0.012) * e.z * shimmer;
   c = mix(c, vec3f(0.012, 0.045, 0.04) + 0.012 * sin(in.p.y * 2.0 + sin(in.p.x * 0.6 + C.time * 0.4)) * smoothstep(2.0, 6.0, C.zoom), smoothstep(0.45, 0.55, e.w) * 0.75);
+  if (C.map > 0u) {
+    var v = mix(mix(heat_at(i.x, i.y), heat_at(i.x + 1, i.y), t.x), mix(heat_at(i.x, i.y + 1), heat_at(i.x + 1, i.y + 1), t.x), t.y);
+    if (C.map == 3u) { v = C.day * e.y * caught(uv.y, 0.0) / 1.5; }
+    if (C.map == 4u) { v = (C.season * mix(mix(warm_at(i.x, i.y), warm_at(i.x + 1, i.y), t.x), mix(warm_at(i.x, i.y + 1), warm_at(i.x + 1, i.y + 1), t.x), t.y) - 0.5) / 1.1; }
+    c = c * 0.25 + heat_color(v) * 0.42;
+  }
   // Scraps of dead matter drift as faint specks when you look closely.
   let near = smoothstep(6.0, 16.0, C.zoom);
   if (near > 0.0) {

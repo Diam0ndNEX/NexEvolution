@@ -22,6 +22,7 @@ cargo run --release -p nexevolution
 | Click with a brush | Heal, divide, remove or add the cells in the ring; hold to keep healing or removing |
 | Scroll with a brush | Change the size of the ring |
 | F | Follow the chosen cell |
+| H | Go through the heat maps |
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |
@@ -33,6 +34,8 @@ Speeds go from 1x to 100x. Turbo runs as fast as the graphics card can and draws
 The game is in English and German. A world saves itself every two minutes and when you leave it. The colored layers at the bottom are its history: click them to see the saved moments and go back to one. Saves are in `%LOCALAPPDATA%\NexEvolution`. After turbo or a longer break, a recap shows what you missed.
 
 The powers are on the tool wheel and on the page of each cell: heal, divide, copy, remove, and change its genes. A cell with new genes rebuilds itself as its old parts wear out, and a big change starts a new species. Added cells bring their own matter, so the count of atoms starts anew from there. The gene bank keeps saved genes for all worlds, in `genes.txt` beside the saves, and can bring back every species of a world, also after all life died.
+
+The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the smell of plants, grazers or hunters.
 
 A narrator tells what happens in short lines, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
 
@@ -53,6 +56,10 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Amounts are tracked, not single molecules: that would take days for one cell.
 - Fast speeds use longer steps, each standing for up to 8 normal ones.
 - Energy comes from light and from hot vents, and is lost as cells live.
+- A day lasts 3 minutes and a year 12 days. Nights are dark and summers are warmer, so chemistry runs faster. On average the sea gets as much light and warmth as without them. `Sky` in `world.rs` works both out.
+- Red light fades within the shallows and blue light reaches deep, so purple and red plants do better further down and green ones near the surface.
+- Harsh light just under the surface burns cells by day and causes more copying mistakes. A cell wall or a cyst protects.
+- Dead matter sinks as it dissolves, which feeds the deep.
 - Each cell decides through its own network of 32 chemical signals and 128 links.
 - Hungry cells rest in a cyst until food returns.
 - Every cell has its own genes: how much of each organelle it builds, its size, diet, colour and control network. Copying mistakes change them at division, and there is no goal or score.

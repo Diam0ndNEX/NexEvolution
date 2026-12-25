@@ -20,7 +20,9 @@ struct Camera {
   ease: f32,                       // how far each picture moves towards the newest state
   passed: f32,                     // calm time since the last picture
   focus: u32,                      // the cell whose parts the menus want to know
-  pad_a: u32, pad_b: u32, pad_c: u32,
+  day: f32,                        // how bright the daylight looks: 1 is the average
+  map: u32,                        // which heat map lies over the water, or 0. In the order of MAPS in watch.rs
+  season: f32,
   palette: u32,                    // 0 shows species, 1 and 2 show kinds, see draw.wgsl
   pad_d: u32, pad_e: u32, pad_f: u32,
 }
@@ -35,7 +37,8 @@ struct Shown {
 fn energy_of(c_atp: f32, rest: f32) -> f32 { return (0.35 + 0.65 * clamp(c_atp / 300.0, 0.0, 1.0)) * (1.0 - 0.45 * rest); }
 // One patch of the drawn water: how clear of sugar and of dead matter it looks, from 1 down to 0.
 // Exactly 0 means that it is not filled yet. See sea.wgsl.
-struct Sea { half: vec2f, shown: vec2f }
+// `heat` is the value of the chosen heat map, from 0 to 1.
+struct Sea { half: vec2f, shown: vec2f, heat: f32, pad: f32 }
 fn wave(soft: vec2u) -> vec4f { return vec4f(unpack2x16snorm(soft.x), unpack2x16snorm(soft.y)); }
 // Turns a place in a soft body into the same place in a round one.
 fn soften(p: vec2f, a: vec4f, b: vec4f) -> vec2f {

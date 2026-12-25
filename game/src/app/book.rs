@@ -32,6 +32,8 @@ pub struct Book {
     pub line: Option<usize>,
     /// The list shows species that died out.
     pub gone: bool,
+    /// The species with the most cysts come first.
+    pub by_cysts: bool,
     pub life: Option<usize>,
     pub name: Option<String>,
     /// Which cells are compared, counted from the one that was chosen last.
@@ -188,11 +190,13 @@ impl App {
         let mut chosen = self.menus.book.line;
         let live = self.live.as_ref().unwrap();
         let tree = &live.world.tree;
+        let cysts = |n: usize| live.now.as_ref().map_or(0, |s| s.cysts_of(&tree.lines[n]));
+        let by_cysts = self.menus.book.by_cysts && !gone;
         let mut list: Vec<usize> = (0..tree.lines.len()).filter(|n| if gone { !tree.lines[*n].alive() && tree.lines[*n].notable() && tree.lines[*n].peak > 0 } else { tree.lines[*n].now > 0 }).collect();
         if gone {
             list.sort_by(|a, b| tree.lines[*b].ended.total_cmp(&tree.lines[*a].ended));
         } else {
-            list.sort_by_key(|n| std::cmp::Reverse(tree.lines[*n].now));
+            list.sort_by_key(|n| std::cmp::Reverse((if by_cysts { cysts(*n) } else { 0 }, tree.lines[*n].now)));
         }
         chosen = chosen.filter(|n| *n < tree.lines.len()).or(list.first().copied());
         let mut side = None;
@@ -204,8 +208,19 @@ impl App {
                 side = Some(is);
             }
         }
-        let area = Rect::from_min_max(pos2(90.0, 166.0), pos2(410.0, k.size.y - 30.0));
-        const ROW: f32 = 34.0;
+        let mut order = by_cysts;
+        if !gone {
+            let mut x = 90.0;
+            for (is, t) in [(false, tr("Most cells")), (true, tr("Most cysts"))] {
+                let a = k.pill(("order", is), pos2(x, 160.0), t, 16.0, by_cysts == is);
+                x = a.rect.right() + 4.0;
+                if a.clicked() {
+                    order = is;
+                }
+            }
+        }
+        let area = Rect::from_min_max(pos2(90.0, if gone { 166.0 } else { 194.0 }), pos2(410.0, k.size.y - 30.0));
+        const ROW: f32 = 40.0;
         k.ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             egui::ScrollArea::vertical().id_salt(("species", gone)).auto_shrink([false, false]).show(ui, |ui| {
                 for n in &list {
@@ -221,7 +236,12 @@ impl App {
                     }
                     ui.painter().circle_filled(pos2(r.left() + 18.0, r.center().y), 6.0, KINDS[l.genes.kind as usize % 4]);
                     let right = if gone { clock(l.ended) } else { thousands(l.now) };
-                    let end = ui.painter().text(pos2(r.right() - 12.0, r.center().y), RIGHT, right, bold(16.0), SOFT);
+                    let resting = if gone { 0 } else { cysts(*n) };
+                    let up = if resting > 0 { 8.0 } else { 0.0 };
+                    let mut end = ui.painter().text(pos2(r.right() - 12.0, r.center().y - up), RIGHT, right, bold(16.0), SOFT);
+                    if resting > 0 {
+                        end = end.union(ui.painter().text(pos2(r.right() - 12.0, r.center().y + 9.0), RIGHT, fill("{} in cysts", &[&thousands(resting)]), text(14.0), faint(SOFT, 0.85)));
+                    }
                     let name = ui.painter().layout_no_wrap(l.name().to_string(), italic(20.0), BONE);
                     let clip = Rect::from_min_max(r.min, pos2(end.left() - 8.0, r.max.y));
                     ui.painter().with_clip_rect(clip).galley(pos2(r.left() + 34.0, r.center().y - name.size().y / 2.0), name, BONE);
@@ -238,6 +258,7 @@ impl App {
             self.menus.book.name = None;
         }
         self.menus.book.line = chosen;
+        self.menus.book.by_cysts = order;
         if let Some(is) = side {
             self.menus.book.gone = is;
             self.menus.book.line = None;
@@ -282,7 +303,14 @@ impl App {
             }
         }
         k.dot(pos2(left + 7.0, 196.0), 6.0, KINDS[kind]);
-        let state = if l.alive() { cells(l.now) } else { fill("died out at {}", &[&clock(l.ended)]) };
+        let resting = live.now.as_ref().map_or(0, |s| s.cysts_of(l));
+        let state = if !l.alive() {
+            fill("died out at {}", &[&clock(l.ended)])
+        } else if resting > 0 {
+            format!("{}, {}", cells(l.now), fill("{} in cysts", &[&thousands(resting)]))
+        } else {
+            cells(l.now)
+        };
         k.words(pos2(left + 22.0, 196.0), LEFT, format!("{}, {state}", tr(live.world.tale.group(tree, n).name())), text(20.0), BONE);
 
         // The portrait, and below it where the species lives.

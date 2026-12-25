@@ -84,7 +84,7 @@ pub struct Camera {
     pub wind_at: f32,
     pub reactor: f32,
     pub magnet: f32,
-    pub pad_end: u32,
+    pub layer: f32,
     pub slide: [f32; 4],
     /// One bit for each place in the table of species.
     pub spot: [u32; 16],
@@ -430,7 +430,7 @@ impl View {
         (cam.storm, cam.rain, cam.tide, cam.eclipse) = (weather.storm * seen, weather.rain * seen, weather.tide * seen, weather.eclipse * seen);
         (cam.moon, cam.dust, cam.meteor, cam.meteor_at, cam.climate) = (weather.moon, weather.dust, weather.meteor, weather.meteor_at, weather.climate);
         (cam.wind, cam.wind_at) = (weather.wind, weather.wind_at);
-        (cam.reactor, cam.magnet) = (weather.reactor, weather.magnet);
+        (cam.reactor, cam.magnet, cam.layer) = (weather.reactor, weather.magnet, weather.layer);
         cam.slide = [weather.slide_at[0] * 2.0, weather.slide_at[1] * 2.0, weather.slide, (w.size[1] * 0.09).clamp(6.0, 60.0)];
         if weather.quake > 0.0 && cam.day == 0.0 {
             // The ground shakes by a few pixels.

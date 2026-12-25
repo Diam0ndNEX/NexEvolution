@@ -124,6 +124,11 @@ fn arrows(p: vec2f) -> f32 {
   let head = smoothstep(wide, 0.0, abs(v.y) - 0.45 * (long + 0.1 - v.x)) * smoothstep(long - 0.07 - wide, long - 0.07, v.x) * smoothstep(long + 0.1, long + 0.1 - wide, v.x);
   return max(shaft, head) * sin(3.1415927 * go) * (0.35 + 0.65 * min(fast, 1.0));
 }
+fn rock_near(p: vec2f) -> f32 {
+  let f = p * 0.5 - 0.5;
+  let i = vec2i(floor(f)); let t = smoothstep(vec2f(0.0), vec2f(1.0), fract(f));
+  return mix(mix(ground_at(i.x, i.y).x, ground_at(i.x + 1, i.y).x, t.x), mix(ground_at(i.x, i.y + 1).x, ground_at(i.x + 1, i.y + 1).x, t.x), t.y);
+}
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
   var uv = in.p / C.world;
   // Above the surface: sky, and in front of it waves and whatever floats on the water.
@@ -257,6 +262,12 @@ fn arrows(p: vec2f) -> f32 {
     let chalk = smoothstep(0.3, 0.7, much_of(i, t, CHALKY) / max(e.x, 0.01));
     let pale = vec3f(0.05, 0.05, 0.044) * (0.75 + 0.2 * sin(in.p.y * 0.9 + 6.0 * cloud(in.p * 0.03)) + 0.35 * lumps + 0.12 * speck) * (0.35 + 0.9 * sun);
     stone = mix(stone, mix(pale, vec3f(0.004, 0.006, 0.007), 0.85 * hole * soft), chalk);
+    // The dust of the last meteor: a thin dark line with metal in it, which follows the ground of that time.
+    if (C.layer > 0.0) {
+      let up = in.p.y - C.layer * (0.85 + 0.3 * cloud(in.p * vec2f(0.05, 0.0) + 3.0));
+      let film = smoothstep(0.4, 0.55, rock_near(vec2f(in.p.x, up + 0.35))) * smoothstep(0.6, 0.45, rock_near(vec2f(in.p.x, up - 0.35)));
+      stone = mix(stone, vec3f(0.0012, 0.001, 0.0014) + vec3f(0.12, 0.11, 0.14) * f32(speck > 0.965), 0.9 * film);
+    }
     // Mud is brown and smooth, in thin wavy layers.
     let mud = smoothstep(0.3, 0.7, much_of(i, t, MUD) / max(e.x, 0.01));
     stone = mix(stone, vec3f(0.021, 0.0135, 0.0085) * (0.8 + 0.12 * sin(in.p.y * 1.7 + 9.0 * cloud(in.p * 0.05)) + 0.4 * lumps + 0.15 * speck) * (0.55 + sun), mud);

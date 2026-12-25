@@ -185,6 +185,8 @@ pub struct Weather {
     /// Seconds since a meteor came into sight, or below 0, and where it comes down, from 0 to 1.
     pub meteor: f32,
     pub meteor_at: f32,
+    /// How deep the dark film that the last meteor left lies under the seabed by now, or below 0.
+    pub layer: f32,
     /// How strongly the wind blows over the sea, about 1 most of the time, and how far its pattern has moved around the world.
     /// In lazy years it hardly blows, and less food comes up from the deep.
     pub wind: f32,
@@ -264,7 +266,7 @@ impl Nature {
 
     pub fn weather(&self, sites: &Sites, age: f64) -> Weather {
         let month = (age / MONTH + 0.2).fract();
-        let mut w = Weather { moon: month as f32, meteor: -1.0, magnet: 1.0, ..Default::default() };
+        let mut w = Weather { moon: month as f32, meteor: -1.0, layer: -1.0, magnet: 1.0, ..Default::default() };
         if self.wild == Wild::Off {
             return w;
         }
@@ -287,11 +289,11 @@ impl Nature {
             let t = (age - at) / 16.0;
             w.eclipse = (1.0 - smooth(t.abs())) as f32;
         }
+        w.climate = self.climate(age) as f32;
         if !self.classic {
             w.wind = self.wind(age) as f32 * (1.0 + 0.3 * w.climate) + 0.6 * w.storm;
             w.wind_at = (age / (5.0 * DAY)).fract() as f32;
         }
-        w.climate = self.climate(age) as f32;
         if self.wild.calm() || self.classic {
             return w;
         }
@@ -302,6 +304,8 @@ impl Nature {
                 w.meteor = (t + FALL) as f32;
             }
             if t > 0.0 {
+                // New ground slowly covers it.
+                w.layer = (0.8 + 7.0 * (t / METEORS).min(1.0)) as f32;
                 w.dust = (smooth(t / 12.0) * smooth((DUST - t) / (DUST * 0.6))) as f32;
                 w.quake = (1.0 - t / 9.0).max(0.0) as f32;
             }

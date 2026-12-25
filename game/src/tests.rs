@@ -876,3 +876,33 @@ fn a_changing_sea_keeps_its_matter() {
     w.redraw(&s.device, &s.queue, &s.pipes, before);
     assert!(w.land[here] & ROCK != 0);
 }
+
+/// Cells that dissolve things outside their body dig homes in chalk, and at night a storm makes those flash that can glow.
+#[test]
+fn cells_dig_in_chalk_and_waves_glow() {
+    let s = Soak::new().unwrap();
+    let recipe = Recipe { scale: 5000, one_cell: false, start: Start::Full, map: MapPlan::default(), seed: 9, balance: BALANCE, mutation: MUTATION };
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
+    assert!(w.sites.chalk.len() > 200, "only {} patches of chalk", w.sites.chalk.len());
+    let mut genes = s.genes(&mut w);
+    genes.iter_mut().for_each(|g| (g.outside, g.glow) = (1.0, 1.0));
+    let size = size_of::<crate::species::Genes>();
+    s.queue.write_buffer(&w.species, (crate::species::TABLE * size) as u64, bytemuck::cast_slice(&genes));
+    let soft = |w: &World| w.sketch().iter().filter(|g| **g & (ROCK | KIND_A) == ROCK | KIND_A).count();
+    let before = soft(&w);
+    let night = (0..40_000).map(f64::from).find(|t| {
+        let a = w.nature.weather(&w.sites, *t);
+        a.storm > 0.7 && crate::nature::sky(*t, &a).day < 0.4
+    });
+    // First a calm day, then a night with a storm.
+    let flashing = |w: &mut World| s.cells(w).iter().filter(|c| c.alive == 1 && c.flash > 0.9).count();
+    s.steps(&mut w, 240, 8);
+    let calm = flashing(&mut w);
+    s.steps(&mut w, 2400, 8);
+    s.count(&mut w);
+    assert!(soft(&w) > before, "nobody dug");
+    w.wait_until(&s.device, &s.queue, &s.pipes, night.expect("a storm at night"));
+    s.steps(&mut w, 80, 8);
+    let wild = flashing(&mut w);
+    assert!(wild > 20 + 2 * calm, "{calm} flash on a calm day, {wild} in the storm");
+}

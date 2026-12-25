@@ -8,7 +8,7 @@ use crate::{
     soak::Soak,
     species::{Genes, Start, ESSENTIAL, GENES_3, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{CHANNELS, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
+    world::{older_slots, CHANNELS, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_4, OLDER_SIGNALS, SIGNALS, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -58,6 +58,9 @@ fn a_saved_world_goes_on_as_before() {
     assert!(World::restore(&s.device, &s.queue, &s.pipes, w.recipe, 0.0, 0, w.tree.clone(), &raw[4..]).is_none());
 }
 
+/// How long a cell was in version 3.
+const CELL_3: usize = size_of::<Cell>() - NEW_IN_4;
+
 /// A saved world as version 3 kept it: less in the water, no air above it, fewer genes, and not the ground.
 fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
     let (n, patches) = (w.capacity() as usize, w.water_cells());
@@ -65,7 +68,10 @@ fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
     let (water, rest) = rest.split_at(patches * crate::world::CHANNELS as usize * 4);
     let rest = &rest[..rest.len() - 16 - patches * 4];
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
-    let mut old = cells.to_vec();
+    // Nobody could be ill.
+    let (cells, inner) = cells.split_at(n * size_of::<Cell>());
+    let mut old: Vec<u8> = cells.chunks(size_of::<Cell>()).flat_map(|c| &c[..CELL_3]).copied().collect();
+    old.extend_from_slice(inner);
     // What fermenting left and the fibers of walls are newer, too. They count as scraps here.
     old.extend(water.chunks(crate::world::CHANNELS as usize * 4).flat_map(|c| {
         let mut v: Vec<i32> = bytemuck::pod_collect_to_vec(c);
@@ -83,13 +89,13 @@ fn older_matter(s: &Stats) -> [u32; 4] {
 
 /// A saved world as version 2 kept it, with `less` bytes missing from every cell.
 fn shrunk(w: &World, raw: &[u8], less: usize) -> Vec<u8> {
-    let (n, size) = (w.capacity() as usize, size_of::<Cell>());
+    let (n, size) = (w.capacity() as usize, CELL_3);
     let (cells, rest) = raw.split_at(n * size);
     let (signals, rest) = rest.split_at(n * SIGNALS * 4);
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_3);
     // Shells of chalk came later, so their carbon dioxide goes back into the cell.
     let before = |c: &[u8]| {
-        let mut c: Cell = bytemuck::pod_read_unaligned(c);
+        let mut c: Cell = bytemuck::pod_read_unaligned(&[c, &[0; NEW_IN_4]].concat());
         c.co2 += std::mem::take(&mut c.shell);
         bytemuck::bytes_of(&c)[..size - less].to_vec()
     };
@@ -380,7 +386,7 @@ fn the_card_notes_what_happens() {
     let b = s.count(&mut w);
     let sum = |k: usize| w.tale.folks.iter().map(|f| f.fates[k]).sum::<u32>();
     assert_eq!((sum(EATEN), sum(BORN), sum(OLD_AGE)), (b.eaten, b.born, b.old));
-    assert_eq!((1..FATES).filter(|k| tale::deadly(*k)).filter(|k| *k != OLD_AGE).map(sum).sum::<u32>(), b.starved);
+    assert_eq!((1..FATES).filter(|k| crate::tale::deadly(*k)).filter(|k| *k != OLD_AGE).map(sum).sum::<u32>(), b.starved);
     assert_eq!(sum(FED), b.eaten);
     let web: f32 = w.tale.web.values().map(|v| v[0]).sum();
     assert!((web - b.eaten as f32).abs() < 1.0 + b.eaten as f32 * 0.01, "{web} meals in the web, {} eaten", b.eaten);
@@ -490,6 +496,58 @@ fn scraps_sink_at_every_speed() {
     };
     let (slow, fast) = (middle(1), middle(8));
     assert!(slow > 4.0 && (slow - fast).abs() < slow * 0.2, "{slow} {fast} patches deeper");
+}
+
+/// A world saved in version 3 as it was when it had fewer slots.
+fn narrowed(w: &World, raw: &[u8], to: usize) -> Vec<u8> {
+    let n = w.capacity() as usize;
+    let (mut out, mut rest) = (Vec::new(), raw);
+    for size in [CELL_3, SIGNALS * 4, LINKS * 8] {
+        let (part, after) = rest.split_at(n * size);
+        out.extend_from_slice(&part[..to * size]);
+        rest = after;
+    }
+    let (water, after) = rest.split_at(rest.len() - (TABLE + n) * GENES_3 - 32 - (n + 1) * 4);
+    out.extend_from_slice(water);
+    let (stack, after) = after.split_at((n + 1) * 4);
+    let stack: Vec<i32> = bytemuck::pod_collect_to_vec(stack);
+    let mut left: Vec<i32> = stack[1..=stack[0] as usize].iter().copied().filter(|s| (*s as usize) < to).collect();
+    left.insert(0, left.len() as i32);
+    left.resize(to + 1, 0);
+    out.extend_from_slice(bytemuck::cast_slice(&left));
+    out.extend_from_slice(&after[..32 + (TABLE + to) * GENES_3]);
+    out
+}
+
+#[test]
+fn full_worlds_from_before_get_more_slots() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 300, 1);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    let few = older_slots(2000) as usize;
+    let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()]);
+    assert!(few < cells.len() && cells[few..].iter().all(|c| c.alive == 0), "the test needs them empty");
+    let a = s.count(&mut w);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &narrowed(&w, &before_the_air(&w, &raw), few)).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((older_matter(&a), a.alive, a.kinds, a.species), (older_matter(&b), b.alive, b.kinds, b.species));
+    // Every slot is either taken or waits in the stack, once.
+    let copy = back.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let now = copy.read().unwrap();
+    assert_eq!(now.len(), raw.len());
+    let now = before_the_air(&back, &now);
+    let stack = now.len() - (TABLE + cells.len()) * GENES_3 - 32 - (cells.len() + 1) * 4;
+    let stack: Vec<i32> = bytemuck::pod_collect_to_vec(&now[stack..][..(cells.len() + 1) * 4]);
+    let mut free: Vec<usize> = stack[1..=stack[0] as usize].iter().map(|n| *n as usize).collect();
+    free.sort_unstable();
+    assert!(free == (0..cells.len()).filter(|n| cells[*n].alive == 0).collect::<Vec<_>>());
+    s.steps(&mut back, 300, 1);
+    let c = s.count(&mut back);
+    assert!(c.matter() == b.matter() && c.alive > a.alive / 2);
 }
 
 #[test]

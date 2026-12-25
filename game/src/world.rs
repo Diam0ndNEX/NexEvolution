@@ -2,14 +2,24 @@
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::species::{Genes, Start, GENES_3, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
-use crate::tale::{Life, Tale, PET, SEATS, S_MEALS, S_WATCHED};
+use crate::tale::{Life, Tale, PET, SEATS, S_CYSTS, S_MEALS, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::mpsc};
 
 pub const COMMON: &str = include_str!("shaders/common.wgsl");
 pub const STEPS_PER_SECOND: f64 = 30.0;
-const MAX_CELLS: u32 = 1 << 18;
+/// Neighbours find each other by numbers of 18 bits.
+const MAX_CELLS: u32 = (1 << 18) - 64;
+/// How many cells fit into the memory of a world for `scale` cells. Food ends their growth before that:
+/// at about `scale` full cells, or twice as many simple ones, which are small.
+pub fn slots(scale: u32) -> u32 {
+    (scale * 5 / 2).clamp(1024, MAX_CELLS).next_multiple_of(64)
+}
+/// The same in worlds that were saved when memory was tight, and stopped growing.
+pub fn older_slots(scale: u32) -> u32 {
+    (scale + scale / 4).clamp(1024, 1 << 18).next_multiple_of(64)
+}
 /// Counts that come back from the card, laid out as at the top of life.wgsl.
 const STATS: u64 = crate::tale::S_END as u64;
 const S_SPECIES: usize = 16;
@@ -239,6 +249,8 @@ pub struct Stats {
     pub free_nitrogen: u32,
     /// Hungry cells waiting in cysts.
     pub resting: u32,
+    /// The same for each species, by its slot in the table on the card.
+    pub cysts: Vec<u32>,
     /// Plants, grazers, hunters and simple cells.
     pub kinds: [u32; 4],
     /// Species with at least one living cell.
@@ -420,6 +432,31 @@ impl Export {
     }
 }
 
+/// Puts more empty slots behind the cells of a world saved in version 3.
+fn add_slots(raw: &[u8], had: usize, now: usize) -> Vec<u8> {
+    let more = now - had;
+    let mut out = Vec::with_capacity(raw.len() / had * now);
+    let mut rest = raw;
+    for size in [size_of::<Cell>() - NEW_IN_4, SIGNALS * 4, LINKS * 8] {
+        let (part, after) = rest.split_at(had * size);
+        out.extend_from_slice(part);
+        out.resize(out.len() + more * size, 0);
+        rest = after;
+    }
+    // The water, then the stack of empty slots. New ones go to its bottom, to be used last.
+    let genes = (TABLE + had) * GENES_3;
+    let (water, after) = rest.split_at(rest.len() - genes - 32 - (had + 1) * 4);
+    out.extend_from_slice(water);
+    let (stack, after) = after.split_at((had + 1) * 4);
+    let free = i32::from_le_bytes(stack[..4].try_into().unwrap());
+    out.extend((free.max(0) + more as i32).to_le_bytes());
+    out.extend((had..now).rev().flat_map(|n| (n as i32).to_le_bytes()));
+    out.extend_from_slice(&stack[4..]);
+    out.extend_from_slice(after);
+    out.resize(out.len() + more * GENES_3, 0);
+    out
+}
+
 /// Puts the same bytes behind every `size` bytes, for things that have grown since they were saved.
 pub fn widen(raw: &[u8], size: usize, more: &[u8]) -> Vec<u8> {
     raw.chunks_exact(size).flat_map(|c| [c, more].concat()).collect()
@@ -460,6 +497,18 @@ pub struct World {
 }
 
 impl Stats {
+    /// How many cells of this species rest in cysts.
+    pub fn cysts_of(&self, l: &Line) -> u32 {
+        self.cysts.get(l.slot as usize).copied().unwrap_or(0).min(l.now)
+    }
+    /// The same for plants, grazers, hunters and simple cells, going by what their species is.
+    pub fn cysts_by_kind(&self, tree: &Tree) -> [u32; 4] {
+        let mut sums = [0; 4];
+        for l in tree.lines.iter().filter(|l| l.now > 0) {
+            sums[l.genes.kind as usize % 4] += self.cysts_of(l);
+        }
+        sums
+    }
     /// Everything that can never change: carbon, nitrogen, phosphorus, sodium, potassium, the two gases together, and iron.
     pub fn matter(&self) -> [u32; 7] {
         [self.carbon, self.nitrogen, self.phosphorus, self.sodium, self.potassium, self.gases, self.iron]
@@ -470,7 +519,7 @@ impl World {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe) -> Self {
         let Recipe { scale, one_cell, start, map: plan, seed, balance, mutation } = recipe;
         let founders = crate::species::founders(seed, start);
-        let capacity = (scale + scale / 4).clamp(1024, MAX_CELLS).next_multiple_of(64);
+        let capacity = slots(scale);
         let area = scale as f32 * 13.0;
         // Wide like an ocean, with a seam where left meets right.
         let water_w = ((area * WIDE).sqrt() / 2.0).ceil() as u32;
@@ -663,7 +712,7 @@ impl World {
                 "sum1" | "scan0" => l1.div_ceil(64),
                 "sum2" | "scan1" => l2.div_ceil(64),
                 "scan2" | "add_cells" => 1,
-                "stats_clear" => 3,
+                "stats_clear" => 5,
                 "flow" | "stats_water" | "pour" => water,
                 "grid_count" | "scatter" | "contacts" => self.params.capacity.div_ceil(256),
                 _ => self.params.capacity.div_ceil(64),
@@ -862,9 +911,20 @@ impl World {
         let whole4 = parts.iter().map(|p| p.2).sum::<u64>() as usize;
         // Before version 4 the water held fewer substances, and there was no air above it.
         let patches = (w.params.water_w * w.params.water_h) as usize;
-        let count = w.params.capacity as usize;
+        let now = w.params.capacity as usize;
         let more_genes = size_of::<Genes>() - GENES_3;
-        let whole = whole4 - AIR as usize - patches * 4 - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4 - (TABLE + count) * more_genes - count * NEW_IN_4;
+        let all = whole4 - AIR as usize - patches * 4 - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4 - (TABLE + now) * more_genes - now * NEW_IN_4;
+        // Bytes that each slot took in version 3: its cell, signals and links, a place in the stack of empty slots, and genes.
+        let slot = size_of::<Cell>() - NEW_IN_4 + SIGNALS * 4 + LINKS * 8 + 4 + GENES_3;
+        let fits = |count: usize| {
+            let whole = all - now * slot + count * slot;
+            let less = count * (NEW_IN_3 + (SIGNALS - OLDER_SIGNALS) * 4) + (TABLE + count) * (GENES_3 - OLDER_GENES);
+            let first = whole - less - (count * NEWER_CELL + (TABLE + count) * OLDER_GENES + 16);
+            [whole, whole - less, first].contains(&raw.len())
+        };
+        // How many slots it had when it was saved.
+        let count = if raw.len() == whole4 { now } else { [now, older_slots(recipe.scale) as usize].into_iter().find(|n| fits(*n))? };
+        let whole = all - now * slot + count * slot;
         let mut older = Vec::new();
         // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
         let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_4 - NEW_IN_3, OLDER_SIGNALS * 4);
@@ -913,6 +973,14 @@ impl World {
         }
         if older.len().max(raw.len()) == whole {
             let raw = if older.is_empty() { raw } else { &older };
+            let grown;
+            let raw = if count < now {
+                grown = add_slots(raw, count, now);
+                &grown
+            } else {
+                raw
+            };
+            let (count, genes) = (now, (TABLE + now) * GENES_3);
             let before = count * (cell3 + inner3 + LINKS * 8);
             let (cells, rest) = raw.split_at(before);
             // Nobody was ill yet.
@@ -1007,6 +1075,7 @@ impl World {
             air: [v[S_BORN + 6], v[S_BORN + 7]],
             free_nitrogen: v[6],
             resting: v[7],
+            cysts: v[S_CYSTS..S_CYSTS + TABLE].to_vec(),
             kinds: [v[11], v[12], v[13], v[14]],
             species: counts.iter().filter(|n| **n > 0).count() as u32,
             born: v[S_BORN],

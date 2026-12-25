@@ -39,7 +39,8 @@ struct Cell {
   venom: f32,                      // poison of others in its body
   shell: i32,                      // chalk: carbon dioxide turned to stone
   anchor_x: f32, anchor_y: f32,    // where its stalk holds on to rock or the seabed, or 0
-  more_a: f32, more_b: vec2f, more_c: vec2f,           // for later
+  iron: i32,                       // iron, which chloroplasts need
+  more_a: vec2f, more_b: vec2f,    // for later
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
@@ -59,7 +60,8 @@ struct Species {
   form: vec4f,                     // the shape at rest: how long, how large its arms, how many of them (0 to 1: 3 to 5), how bent
   coat: vec4f,                     // chalk shell, floats, sunscreen and stalk, each from 0 to 1
   rear: f32,                       // where its tail sits: 0 behind, 1 in front
-  room_a: f32, room_b: f32, room_c: f32,               // for later genes
+  nitro: f32,                      // nitroplasts, which make ammonium from the nitrogen of the air
+  room_a: f32, room_b: f32,        // for later genes
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;
@@ -67,7 +69,7 @@ struct Params {
   capacity: u32, grid_w: u32, grid_h: u32, water_w: u32,
   water_h: u32, water_side: u32, tick: u32, time: f32,
   world: vec2f, pick: vec2f,
-  founders: u32, species: u32, pad: vec2u,
+  founders: u32, species: u32, seed: u32, drift: f32,       // drift: the share that a stream of one patch a second carries on
   // The balance of the food chain, for grazers (x) and hunters (y).
   cost: vec2f,                     // how much hotter they run than plants
   grip: vec2f,                     // chance per 1/30 s to swallow prey that is within reach
@@ -81,11 +83,15 @@ struct Params {
   season: f32,                     // how warm this time of the year is: 1 is the average
   sink: f32,                       // how much more dead matter spreads down than up, from 0 to 1
 }
-// Water channels. Each patch of water holds 12 numbers.
+// Water channels. Each patch of water holds 16 numbers. After both copies of the water comes the air, which
+// holds carbon dioxide, oxygen and nitrogen in the same order.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;
 const DEBRIS_C = 4u; const DEBRIS_N = 5u; const PHOSPHATE = 6u; const SALT = 7u;
 const POTASSIUM = 8u; const SCENT_PLANT = 9u; const SCENT_GRAZER = 10u; const SCENT_HUNTER = 11u;
-const CHANNELS = 12u;
+const SULFIDE = 12u; const IRON = 13u;
+const HEAT = 14u;                 // 1000 is the average sea
+const WAYS = 15u;                 // how the water moves here, see `ways_at` in life.wgsl
+const CHANNELS = 16u;
 const PATCH_VOLUME = 600.0;       // turns amounts in a patch into concentrations
 
 fn pcg(v: u32) -> u32 {

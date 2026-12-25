@@ -156,7 +156,9 @@ pub struct Genes {
     /// Where the tail sits: 0 behind, 1 in front.
     pub rear: f32,
     /// For later genes.
-    pub room: [f32; 3],
+    /// Nitroplasts, which make ammonium from the nitrogen of the air.
+    pub nitro: f32,
+    pub room: [f32; 2],
 }
 /// How many bytes of the genes came before the switches, as in saves of version 2.
 pub const OLDER_GENES: usize = 128;
@@ -186,7 +188,7 @@ impl Switch {
     }
 }
 /// How cells react that were saved before they could.
-pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, room: [0.0; 3] };
+pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, nitro: 0.0, room: [0.0; 2] };
 /// The end of `Genes`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -200,7 +202,9 @@ pub struct Reactions {
     pub form: [f32; 4],
     pub coat: [f32; 4],
     pub rear: f32,
-    pub room: [f32; 3],
+    /// Nitroplasts, which make ammonium from the nitrogen of the air.
+    pub nitro: f32,
+    pub room: [f32; 2],
 }
 impl Genes {
     /// Reads genes that an earlier version may have saved, when there were fewer of them.
@@ -231,6 +235,7 @@ impl Genes {
         g.form = std::array::from_fn(|n| mix(self.form[n], to.form[n]));
         g.coat = std::array::from_fn(|n| mix(self.coat[n], to.coat[n]));
         g.rear = mix(self.rear, to.rear);
+        g.nitro = mix(self.nitro, to.nitro);
         g
     }
     /// Makes genes livable, whatever was asked for: every cell needs a membrane and ribosomes, all shares
@@ -265,6 +270,7 @@ impl Genes {
         self.form = self.form.map(|v| number(v).clamp(0.0, 1.0));
         self.coat = self.coat.map(|v| number(v).clamp(0.0, 1.0));
         self.rear = number(self.rear).clamp(0.0, 1.0);
+        self.nitro = number(self.nitro).clamp(0.0, 1.0);
         self.room = self.room.map(number);
         self.home = -1.0;
         self
@@ -431,6 +437,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread - if vents { 0.06 } else { 0.0 };
             // Every sort starts with a few weapons or defences, except in worlds of simple cells, where they must evolve.
             let (arms, glow) = if start == Start::Early { ([0.0; 4], 0.0) } else { arms(kind, i) };
+            let nitro = if start != Start::Early && kind == Kind::Plant && i == 4 { 0.6 } else { 0.0 };
             let (form, coat, rear) = if start == Start::Early { (PLAIN.form, PLAIN.coat, 0.0) } else { build(kind, i) };
             let mut n = name(&mut d);
             while out.iter().any(|f: &Founder| f.name == n) {
@@ -438,7 +445,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste: if kind == Kind::Hunter { 0.85 } else { 0.15 }, home: -1.0, switches: [reflex(kind), Switch::NONE, Switch::NONE], warm: if vents { 1.35 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, room: PLAIN.room },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste: if kind == Kind::Hunter { 0.85 } else { 0.15 }, home: -1.0, switches: [reflex(kind), Switch::NONE, Switch::NONE], warm: if vents { 1.35 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, nitro, room: PLAIN.room },
                 links,
             });
         }

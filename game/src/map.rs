@@ -77,6 +77,35 @@ fn noise(seed: u32, x: f32, y: f32, wrap: i32) -> f32 {
     mix(mix(at(ix, iy), at(ix + 1, iy), fx), mix(at(ix, iy + 1), at(ix + 1, iy + 1), fx), fy)
 }
 
+/// How freely the water can stream at the upper left corner of each patch: 0 at rock and at the seabed, 1 far from
+/// them. These are the bits of numbers from 0 to 1.
+pub fn calm(ground: &[u32], w: usize) -> Vec<u32> {
+    let h = ground.len() / w;
+    // Patches from the corner to the nearest rock, counted in two sweeps.
+    const FAR: f32 = 24.0;
+    let rock = |x: usize, y: usize| ground[y * w + x % w] >> 28 & 1 == 1;
+    let mut d: Vec<f32> = (0..h * w).map(|i| {
+        let (x, y) = (i % w, i / w);
+        let above = y.saturating_sub(1);
+        if [(x, y), (x + w - 1, y), (x, above), (x + w - 1, above)].iter().any(|p| rock(p.0, p.1)) { 0.0 } else { FAR.min((h - y) as f32) }
+    }).collect();
+    for turn in 0..4 {
+        for i in 0..h * w {
+            let i = if turn % 2 == 0 { i } else { h * w - 1 - i };
+            let (x, y) = (i % w, i / w);
+            let mut near = d[i];
+            for (dx, dy) in [(0, 1), (1, 0), (1, 1), (w - 1, 1)] {
+                let far = if dx > 0 && dy > 0 { 1.414 } else { 1.0 };
+                let (l, r) = ((x + w - dx) % w, (x + dx) % w);
+                if y >= dy { near = near.min(d[(y - dy) * w + l] + far); }
+                if y + dy < h { near = near.min(d[(y + dy) * w + r] + far); }
+            }
+            d[i] = near;
+        }
+    }
+    d.iter().map(|d| { let t = d / FAR; (t * t * (3.0 - 2.0 * t)).to_bits() }).collect()
+}
+
 pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     let mut d = Dice(seed.wrapping_mul(747796405).wrapping_add(3));
     d.roll();

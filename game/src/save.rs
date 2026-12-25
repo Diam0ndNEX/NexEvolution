@@ -17,7 +17,7 @@ use std::{
 const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Goes up whenever a change to the game would make older saves behave wrongly.
 /// Version 1, without genes and family tree, and version 2, with fewer senses and no gene switches, can still be read.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// How many moments a world keeps.
 const KEEP: usize = 12;
 /// The file with the name that the player gave a world.

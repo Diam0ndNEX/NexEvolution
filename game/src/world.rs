@@ -24,8 +24,12 @@ const SLOTS: u32 = 2;
 const WIDE: f32 = 2.6;
 /// Uniform data must start at multiples of this.
 const SLOT: u64 = 256;
+/// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and one spare number.
+const AIR: u64 = 16;
 /// Numbers in each patch of water.
-const CHANNELS: u64 = 12;
+const CHANNELS: u64 = 16;
+/// The same in saves before version 4.
+const OLDER_CHANNELS: usize = 12;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -42,7 +46,8 @@ struct Params {
     pick: [f32; 2],
     founders: u32,
     species: u32,
-    pad: [u32; 2],
+    seed: u32,
+    drift: f32,
     balance: Balance,
     dt: f32,
     stride: f32,
@@ -66,6 +71,8 @@ pub const DAY: f64 = 180.0;
 pub const YEAR: f64 = 12.0;
 /// How much more dead matter spreads down than up in a normal step.
 const SINK: f32 = 0.28;
+/// What share of a patch moves on in a normal step where the water streams one patch a second.
+const DRIFT: f32 = 1.0 / STEPS_PER_SECOND as f32;
 
 /// Light and warmth at one moment. Both are 1 on average, so the sea gets as much energy as without them.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,7 +194,9 @@ pub struct Cell {
     pub shell: i32,
     /// Where its stalk holds on, or 0.
     pub anchor: [f32; 2],
-    pub more: [f32; 5],
+    /// Iron, which chloroplasts need.
+    pub iron: i32,
+    pub more: [f32; 4],
 }
 /// The network of a cell: 16 senses, 16 signals of its own and 16 more senses.
 pub const SIGNALS: usize = 48;
@@ -214,6 +223,9 @@ pub struct Stats {
     pub sodium: u32,
     pub potassium: u32,
     pub oxygen: u32,
+    pub iron: u32,
+    /// Carbon dioxide and oxygen in the air.
+    pub air: [u32; 2],
     pub free_nitrogen: u32,
     /// Hungry cells waiting in cysts.
     pub resting: u32,
@@ -430,9 +442,9 @@ pub struct World {
 }
 
 impl Stats {
-    /// Everything that can never change: carbon, nitrogen, phosphorus, sodium, potassium, and the two gases together.
-    pub fn matter(&self) -> [u32; 6] {
-        [self.carbon, self.nitrogen, self.phosphorus, self.sodium, self.potassium, self.gases]
+    /// Everything that can never change: carbon, nitrogen, phosphorus, sodium, potassium, the two gases together, and iron.
+    pub fn matter(&self) -> [u32; 7] {
+        [self.carbon, self.nitrogen, self.phosphorus, self.sodium, self.potassium, self.gases, self.iron]
     }
 }
 
@@ -467,13 +479,17 @@ impl World {
         let signals = buf("signals", n * SIGNALS as u64 * 4, st);
         // The links, then a short copy of each, see `short` in life.wgsl.
         let links = buf("links", n * LINKS as u64 * 12, st);
-        let water = buf("water", w * CHANNELS * 4 * 2, st);
+        let water = buf("water", w * CHANNELS * 4 * 2 + AIR, st);
         let meals = buf("meals", n * 12, st);
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", STATS * 4, st);
         let map = crate::map::generate(water_w, water_h, seed, &plan);
-        let ground = buf("ground", w * 4, st);
+        let ground = buf("ground", w * 8, st);
         queue.write_buffer(&ground, 0, bytemuck::cast_slice(&map.ground));
+        queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::map::calm(&map.ground, water_w as usize)));
+        // The air holds a quarter as much as the sea. Before there are plants, it has hardly any oxygen.
+        let (co2, o2) = if start == Start::Early { (120, 20) } else { (112, 100) };
+        queue.write_buffer(&water, w * CHANNELS * 8, bytemuck::cast_slice(&[co2, o2, 100, 0].map(|n| n * w as i32)));
         let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
         // The table of species, then the genes of each cell.
         let species = buf("species", (TABLE as u64 + n) * size_of::<Genes>() as u64, st);
@@ -503,7 +519,8 @@ impl World {
             pick: [-1e6; 2],
             founders: if one_cell { 1 } else { scale * 2 / 5 },
             species: founders.len() as u32,
-            pad: [seed, 0],
+            seed,
+            drift: DRIFT,
             balance,
             dt: (1.0 / STEPS_PER_SECOND) as f32,
             stride: 1.0,
@@ -678,11 +695,13 @@ impl World {
     fn spread<'a>(&mut self, queue: &wgpu::Queue, p: &'a LifePipelines, slot: u32, stride: f32) -> Option<Work<'a>> {
         let mut first = None;
         if stride <= 1.0 {
-            (self.params.hop, self.params.leak, self.params.sink) = (1, 0.125, SINK);
+            (self.params.hop, self.params.leak, self.params.sink, self.params.drift) = (1, 0.125, SINK, DRIFT);
         } else {
             // A jump twice as far counts four times, so both turns together do the work of `stride` steps.
             // For sinking it counts only twice, so scraps lean down more to get as deep.
             self.params.sink = SINK / 0.6;
+            // A stream carries things two patches far in the first turn and one in the second.
+            self.params.drift = DRIFT * stride / 3.0;
             (self.params.hop, self.params.leak) = (2, stride / 40.0);
             self.params.stride = stride / 2.0;
             let tick = self.params.tick;
@@ -749,11 +768,11 @@ impl World {
     }
 
     /// What makes up a living world between two steps: the buffer, where to start and how much.
-    fn parts(&self) -> [(&wgpu::Buffer, u64, u64); 7] {
-        let water = self.water.size() / 2;
+    fn parts(&self) -> [(&wgpu::Buffer, u64, u64); 8] {
+        let water = (self.water.size() - AIR) / 2;
         let all = |b| (b, 0, wgpu::Buffer::size(b));
-        // The last part counts births and deaths.
-        [all(&self.cells), all(&self.signals), (&self.links, 0, self.links.size() / 3 * 2), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species)]
+        // The stats count births and deaths, and the last part is the air.
+        [all(&self.cells), all(&self.signals), (&self.links, 0, self.links.size() / 3 * 2), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species), (&self.water, water * 2, AIR)]
     }
 
     /// Copies the world as it is now, to be saved.
@@ -786,7 +805,10 @@ impl World {
     pub fn restore(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, age: f64, tick: u32, tree: Tree, raw: &[u8]) -> Option<Self> {
         let mut w = Self::new(device, queue, p, recipe);
         let parts = w.parts();
-        let whole = parts.iter().map(|p| p.2).sum::<u64>() as usize;
+        let whole4 = parts.iter().map(|p| p.2).sum::<u64>() as usize;
+        // Before version 4 the water held fewer substances, and there was no air above it.
+        let patches = (w.params.water_w * w.params.water_h) as usize;
+        let whole = whole4 - AIR as usize - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4;
         let mut older = Vec::new();
         let count = w.params.capacity as usize;
         // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
@@ -834,8 +856,18 @@ impl World {
             new.extend(widen(genes, OLDER_GENES, bytemuck::bytes_of(&PLAIN)));
             older = new;
         }
+        if older.len().max(raw.len()) == whole {
+            let raw = if older.is_empty() { raw } else { &older };
+            let before = count * (cell3 + inner3 + LINKS * 8);
+            let (cells, rest) = raw.split_at(before);
+            let (water, rest) = rest.split_at(patches * OLDER_CHANNELS * 4);
+            // No sulfide yet, some iron, and average warmth. The rest settles within seconds.
+            let more: [i32; 4] = [0, 8, 1000, 0xcc00_0000u32 as i32];
+            let air = [112, 100, 100, 0].map(|n| n * patches as i32);
+            older = [cells, &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), rest, bytemuck::bytes_of(&air)].concat();
+        }
         let raw = if older.is_empty() { raw } else { &older };
-        if raw.len() != whole {
+        if raw.len() != whole4 {
             return None;
         }
         let parts = w.parts();
@@ -908,6 +940,8 @@ impl World {
             sodium: v[9],
             potassium: v[10],
             oxygen: v[5],
+            iron: v[15],
+            air: [v[S_BORN + 6], v[S_BORN + 7]],
             free_nitrogen: v[6],
             resting: v[7],
             kinds: [v[11], v[12], v[13], v[14]],

@@ -343,7 +343,7 @@ fn scraps_sink_at_every_speed() {
         s.queue.write_buffer(&w.ground, 0, &vec![0x80ff_u32; (wide * high) as usize].iter().flat_map(|g| g.to_le_bytes()).collect::<Vec<_>>());
         let row = high / 4;
         for x in 0..wide {
-            s.queue.write_buffer(&w.water, (((w.water_offset() + row * wide + x) * 12 + 4) * 4) as u64, &300i32.to_le_bytes());
+            s.queue.write_buffer(&w.water, (((w.water_offset() + row * wide + x) * 16 + 4) * 4) as u64, &300i32.to_le_bytes());
         }
         let before = s.count(&mut w).matter();
         s.steps(&mut w, 240, stride);
@@ -352,7 +352,7 @@ fn scraps_sink_at_every_speed() {
         s.wait();
         let raw = copy.read().unwrap();
         let from = w.capacity() as usize * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8);
-        let water: Vec<[i32; 12]> = bytemuck::pod_collect_to_vec(&raw[from..from + (wide * high) as usize * 48]);
+        let water: Vec<[i32; 16]> = bytemuck::pod_collect_to_vec(&raw[from..from + (wide * high) as usize * 64]);
         let (mut sum, mut all) = (0.0, 0.0);
         for (i, p) in water.iter().enumerate() {
             sum += p[4] as f64 * (i as u32 / wide) as f64;

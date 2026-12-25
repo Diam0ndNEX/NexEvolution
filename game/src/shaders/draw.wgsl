@@ -78,7 +78,6 @@ fn heat_color(v: f32) -> vec3f {
   return mix(c, vec3f(0.62, 0.52, 0.14), clamp(k - 3.0, 0.0, 1.0));
 }
 fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
-fn warm_at(x: i32, y: i32) -> f32 { return warmth_of(ground[patch_id(x, y)]); }
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
   let uv = in.p / C.world;
   if (uv.y < 0.0) { return vec4f(vec3f(0.004, 0.012, 0.022) * exp(uv.y * 14.0) + vec3f(0.0012, 0.002, 0.005), 1.0); }
@@ -107,7 +106,6 @@ fn warm_at(x: i32, y: i32) -> f32 { return warmth_of(ground[patch_id(x, y)]); }
   if (C.map > 0u) {
     var v = mix(mix(heat_at(i.x, i.y), heat_at(i.x + 1, i.y), t.x), mix(heat_at(i.x, i.y + 1), heat_at(i.x + 1, i.y + 1), t.x), t.y);
     if (C.map == 3u) { v = C.day * e.y * caught(uv.y, 0.0) / 1.5; }
-    if (C.map == 4u) { v = (C.season * mix(mix(warm_at(i.x, i.y), warm_at(i.x + 1, i.y), t.x), mix(warm_at(i.x, i.y + 1), warm_at(i.x + 1, i.y + 1), t.x), t.y) - 0.5) / 1.1; }
     c = c * 0.25 + heat_color(v) * 0.42;
   }
   // Scraps of dead matter drift as faint specks when you look closely.

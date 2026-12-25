@@ -34,6 +34,8 @@ const S_MEALS = 1024u; const S_OWN = 1025u; const S_FATES = 1040u;
 const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES = 13328u; const OWN_NOTES = 256u;
 // The seeds of the watched cells. After those of the player come the pet and its children, which the card enters itself.
 const S_WATCHED = 15376u; const PET = 8u; const WATCHED = 16u;
+// Behind the genes of new species: how many cells of each species rest in cysts.
+const S_CYSTS = 16896u;
 const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u; const ACID = 11u; const WEATHER = 8u; const BROKEN = 9u; const VENOMOUS = 10u;
 const BORN = 12u; const FED = 13u; const JOINED = 14u; const CHILD = 15u;
 
@@ -916,6 +918,15 @@ fn able(have: i32, share: f32, bf: f32) -> f32 {
 // How much of `n` a pool can really give.
 fn some(pool: i32, n: i32) -> i32 { return clamp(n, 0, max(pool, 0)); }
 
+// Starving: lysosomes digest the cell's own parts (autophagy), first those it has most of.
+fn digest_self(c: ptr<function, Cell>, want: i32) {
+  var most = 0u;
+  var size = 0;
+  for (var k = 0u; k < PARTS; k++) { if ((*c).org[k] > size) { size = (*c).org[k]; most = k; } }
+  let n = clamp(want, 0, size - 1);
+  (*c).org[most] -= n; (*c).lipid += n * 2; (*c).amino += n;
+}
+
 // Which part a gene switch changes right now, and how many times as much of it the cell then builds.
 fn switched(w: vec4f, own: u32) -> vec2f {
   if (w.x == 0.0) { return vec2f(-1.0, 1.0); }
@@ -1023,7 +1034,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (c_diff > 0.0) { c.co2 += take(at, CO2, whole(seep * c_diff)); } else { let out_co2 = some(c.co2, whole(-seep * c_diff)); c.co2 -= out_co2; give(at, CO2, out_co2); }
 
   // Carrier proteins bring in sugar, ammonium and phosphate. The voltage drives them.
-  // The shell of a cyst keeps food out as well.
+  // The shell of a cyst keeps food out, and shades what catches light. So a cyst lives on what it has, and not for ever.
   let open = 1.0 - 0.9 * c.rest;
   // Around a large cell that only drifts, poor water is soon used up. Swimmers keep reaching fresh water.
   let stir = min(12.0 * c.thrust * sqrt((f32(c.org[FLAGELLA]) + 0.5 * f32(c.org[CILIA])) / bf), 1.0);
@@ -1072,7 +1083,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let co2 = f32(c.co2) / vol;
   let full = clamp(f32(c.sugar + c.starch) / (bf * 0.9 + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
   // The enzyme that catches carbon dioxide is quick and sloppy, or slow and exact.
-  let made = some(c.co2, whole(dt * 1.7 * (1.0 - 0.3 * sp.kinds[4].y) * work * co2 / (0.12 * (1.0 - 0.75 * sp.kinds[4].y) + co2) * (1.0 - full * full)));
+  let fixed = 1.7 * (1.0 - 0.3 * sp.kinds[4].y) * work * co2 / (0.12 * (1.0 - 0.75 * sp.kinds[4].y) + co2);
+  let made = some(c.co2, whole(dt * fixed * open * (1.0 - full * full)));
   c.co2 -= made;
   c.sugar += made; c.o2 += made;
   if (by_vent > 0.0) { let eaten = take(at, SULFIDE, whole(f32(made) * 0.3 * by_vent / work)); }
@@ -1333,16 +1345,32 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.sugar -= excess;
   give(at, SUGAR, excess);
 
-  // Hungry cells do what real ones do: they form a cyst and rest, almost without cost.
+  // Hungry cells do what real ones do. First they live on their own body and go on looking for food.
+  // Only when they have grown thin, they form a cyst and rest, almost without cost.
   // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
   // Hunters are large, so a chase only pays off where prey is plentiful.
   let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 1.6, meat) * P.prey_smell;
-  // The network can hold out longer, or rest before it has to.
+  // Light, sulfide, dissolved sugar, scraps outside and what fermenting leaves keep others awake, or wake them,
+  // where these bring in more than staying alive costs.
+  let upkeep = 0.045 * bf * select(1.0, mix(P.cost.x, P.cost.y, meat), animal);
+  let fare = 14.0 * hands * skin * drive * sug / (40.0 * calm + sug) + fixed + 0.9 * bf * sp.outside * power * deb / (70.0 + deb)
+    + 0.5 * (1.0 + 9.0 * sp.leftover) * skin * broth / (30.0 + broth);
+  let earns = fare + 4.2 * min(fare, 1.1 * breath * oxy / (0.08 + oxy));
+  let starving = c.divide <= 0.0 && c.gut_c < 8 && f32(c.sugar) < bf * 0.05 && c.atp < atp_max * 0.2;
+  // Hunters wait for prey without growing thin: a small one could not swallow any.
+  let waits = animal && meat > 0.5 && !prey;
+  // Is there anything to live from here? And does harsh light, heat or cold make a shell worth having?
+  let good = prey || (!animal && earns > upkeep * (1.0 + 0.5 * c.rest));
+  let harsh = burnt > 0.1 || abs(c.stress) > 0.1;
+  // The network can hold out longer, or rest before it has to, but not in good times: worlds would fill up
+  // with sleepers, whom nothing harms. A shell that is made early costs energy.
   let sleepy = act_b.z;
+  let early = sleepy > 0.6 && (harsh || (!good && c.atp < 0.6 * atp_max));
   if (c.rest <= 0.0) {
-    if (c.divide <= 0.0 && sleepy > 0.6) { c.rest = 1.0; }
-    else if (!prey && sleepy > -0.6 && c.divide <= 0.0 && c.gut_c < 8 && f32(c.sugar) < bf * 0.05 && c.atp < atp_max * 0.2) { c.rest = 1.0; }
-  } else if (sleepy < 0.55 && (c.atp > 0.35 * atp_max || prey)) { c.rest = 0.0; }
+    if (c.divide <= 0.0 && early) { c.rest = 1.0; spent += 0.1 * bf; }
+    else if (starving && bf > 0.42 * sp.size && !waits) { digest_self(&c, whole(dt * bf * 0.006)); }
+    else if (starving && !good && sleepy > -0.6) { c.rest = 1.0; }
+  } else if (!early && (c.atp > 0.35 * atp_max || good)) { c.rest = 0.0; }
 
   // Flashing, changing its smell and floating or sinking on purpose cost energy too.
   c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && (flashes(act_a.w) || (c.spark > 0.5 && sp.glow > 0.05)));
@@ -1354,23 +1382,20 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (c.atp <= 0.0) {
     c.atp = 0.0;
     // The cysts of animals outlast long times without prey, as those of real amoebas and ciliates do.
-    c.health -= dt * select(0.12, select(0.012, 0.003, fauna), c.rest > 0.0);
-    // Starving: lysosomes digest the cell's own parts (autophagy).
-    var most = 0u;
-    var size = 0;
-    for (var k = 0u; k < PARTS; k++) { if (c.org[k] > size) { size = c.org[k]; most = k; } }
-    let n = clamp(whole(dt * bf * 0.006 * pace * pace), 0, size - 1);
-    c.org[most] -= n; c.lipid += n * 2; c.amino += n;
+    c.health -= dt * select(0.12, select(0.006, 0.003, fauna), c.rest > 0.0);
+    digest_self(&c, whole(dt * bf * 0.006 * pace * pace));
   } else if (c.atp > 0.25 * atp_max) {
     c.health = min(c.health + dt * 0.02, 1.0);
   }
   c.atp = min(c.atp, atp_max);
-  c.age += dt * pace;
+  // Time wears on cysts too, so that they don't wait for ever.
+  c.age += dt * max(pace, 0.25);
   if (c.age > sp.life) { c.health -= dt * 0.05; }
   // In a sea that is nearly full, waste and touch wear everyone down, and the hungriest first.
   let packed = 1.0 - clamp(f32(atomicLoad(&free[0])) / (0.12 * f32(P.capacity)), 0.0, 1.0);
+  // A shell keeps out only half of that, or cysts would be all that is left in the end.
   // Animals live thinly spread, so it hardly reaches them.
-  c.health -= dt * 0.05 * packed * (0.35 + hungry) * pace * select(1.0, 0.2, fauna);
+  c.health -= dt * 0.05 * packed * (0.35 + hungry) * max(pace, 0.5) * select(1.0, 0.2, fauna);
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
   if (c.divide > 0.0) { c.divide += dt / 5.0 * (1.0 + 0.9 * k5.z - 0.4 * k5.y) * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }
@@ -2050,8 +2075,10 @@ fn add_cells() {
 
 @compute @workgroup_size(256)
 fn stats_clear(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= S_BORN) { return; }
-  atomicStore(&stats[id.x], select(0u, 0xffffffffu, id.x == 4u));
+  if (id.x >= S_BORN + TABLE) { return; }
+  // What lies between the counts and the cysts lasts for the whole life of a world.
+  let at = select(id.x, S_CYSTS + id.x - S_BORN, id.x >= S_BORN);
+  atomicStore(&stats[at], select(0u, 0xffffffffu, at == 4u));
 }
 @compute @workgroup_size(64)
 fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
@@ -2069,7 +2096,7 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
   atomicAdd(&stats[15], u32(c.iron));
   atomicAdd(&stats[S_SPECIES + c.species], 1u);
   atomicAdd(&stats[S_KINDS + species[TABLE + id.x].kind], 1u);
-  if (c.rest > 0.0) { atomicAdd(&stats[7], 1u); }
+  if (c.rest > 0.0) { atomicAdd(&stats[7], 1u); atomicAdd(&stats[S_CYSTS + c.species], 1u); }
   // The cell nearest to where the player clicked.
   let d = distance(c.pos, P.pick) - c.radius;
   if (d < 6.0) { atomicMin(&stats[4], (u32((d + 2.0) * 1000.0) << 18u) | id.x); }

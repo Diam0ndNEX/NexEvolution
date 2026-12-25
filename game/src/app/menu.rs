@@ -222,7 +222,7 @@ impl App {
         let start = k.drop("start", pos2(mid + 84.0, y), 74.0, Fill::Solid, None, tr("Start")).clicked();
         let row = |x: f32, wide: f32| Rect::from_center_size(pos2(x, y), vec2(wide, 78.0));
         let size = SIZES.iter().position(|s| *s == self.cells).unwrap_or(2);
-        if let Some(n) = k.pick("size", row(mid - 610.0, 260.0), tr("Room for"), &cells(self.cells), size, SIZES.len()) {
+        if let Some(n) = k.pick("size", row(mid - 610.0, 260.0), tr("Food for about"), &cells(self.cells), size, SIZES.len()) {
             self.cells = SIZES[n];
             again = true;
         }

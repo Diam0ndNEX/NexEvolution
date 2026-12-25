@@ -17,7 +17,10 @@ pub const S_WATCHED: usize = S_OWN_NOTES + OWN_NOTES * 8;
 /// Where the genes of new species are, in world.rs.
 pub const S_STRAY_GENES: usize = 15400;
 const _: () = assert!(S_WATCHED + SEATS <= S_STRAY_GENES);
-pub const S_END: usize = S_STRAY_GENES + 7 * 116;
+/// Cysts of each species.
+pub const S_CYSTS: usize = 16896;
+const _: () = assert!(S_STRAY_GENES + 7 * size_of::<crate::species::Genes>() / 4 <= S_CYSTS);
+pub const S_END: usize = S_CYSTS + crate::species::TABLE;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 /// Behind them sits the pet, and then its children, which the card enters by itself.

@@ -178,7 +178,8 @@ pub fn check_saves(out: Option<&std::path::Path>) -> Result<(), String> {
 }
 
 /// Returns false if life died out or matter changed.
-pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
+/// Goes on from a saved moment if there is one, which stays as it is.
+pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usize>, minutes: f64, stride: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
     let mut file = out.map(std::fs::File::create).transpose().map_err(|e| e.to_string())?;
     let mut say = |line: String| {
         println!("{line}");
@@ -187,23 +188,31 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
         }
     };
     let s = Soak::new()?;
-    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
+    let mut w = match from {
+        Some(path) => {
+            let (story, raw) = crate::save::read(path).map_err(|e| e.to_string())?;
+            World::restore(&s.device, &s.queue, &s.pipes, story.recipe, story.age, story.tick, story.tree, &raw).ok_or("The size of the saved world does not fit.")?
+        }
+        None => World::new(&s.device, &s.queue, &s.pipes, recipe),
+    };
+    let recipe = w.recipe;
+    let end = w.age() + minutes * 60.0;
     s.wait();
     let start = s.count(&mut w);
     say(format!("{}, room for {} cells, {:.0} MB, seed {}", s.card, w.capacity(), w.bytes as f64 / 1e6, recipe.seed));
-    say("minute,alive,plants,grazers,hunters,simple,resting,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed".into());
+    say("minute,alive,plants,grazers,hunters,simple,resting,of these plants/grazers/hunters/simple,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed".into());
     let clock = Instant::now();
     let every = if minutes > 12.0 { 60.0 } else { 15.0 };
     let mut last = start.clone();
     let mut history = vec![[start.tick, start.kinds[0], start.kinds[1], start.kinds[2], start.kinds[3]]];
     let mut met = false;
-    while w.age() < minutes * 60.0 - 1.0 {
+    while w.age() < end - 1.0 {
         s.steps(&mut w, (every * 30.0) as u32, stride);
         last = s.count(&mut w);
         let kinds = last.kinds;
         let same = last.matter() == start.matter();
         say(format!(
-            "{:.2},{},{},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x",
+            "{:.2},{},{},{},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x",
             w.age() / 60.0,
             last.alive,
             kinds[0],
@@ -211,6 +220,7 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
             kinds[2],
             kinds[3],
             last.resting,
+            last.cysts_by_kind(&w.tree).map(|n| n.to_string()).join("/"),
             last.species,
             last.born,
             last.starved,
@@ -219,7 +229,7 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
             last.oxygen as f64 / last.gases as f64 * 100.0,
             last.free_nitrogen as f64 / last.nitrogen as f64 * 100.0,
             if same { "exact" } else { "CHANGED" },
-            w.age() / clock.elapsed().as_secs_f64(),
+            (w.age() + minutes * 60.0 - end) / clock.elapsed().as_secs_f64(),
         ));
         if let Some(c) = challenge.map(|n| &crate::challenge::ALL[n]) {
             history.push([last.tick, kinds[0], kinds[1], kinds[2], kinds[3]]);
@@ -276,7 +286,7 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
         let sum = diets[l.slot as usize].iter().sum::<f32>().max(1.0);
         say(format!("{} is a {:?} and lives from {:.2?}", l.name(), group(l), diets[l.slot as usize].map(|d| d / sum)));
         let from = if l.parent == crate::tree::NONE { "founder" } else { w.tree.lines[l.parent as usize].name() };
-        say(format!("{} x {}, from {from}, since minute {:.0}: kind {}, size {:.0}, want {:.2?}", l.now, l.name(), l.born / 60.0, l.genes.kind, l.genes.size, l.genes.want));
+        say(format!("{} x {}, {} of them cysts, from {from}, since minute {:.0}: kind {}, size {:.0}, want {:.2?}", l.now, l.name(), last.cysts_of(l), l.born / 60.0, l.genes.kind, l.genes.size, l.genes.want));
     }
     say(format!("Life survived {minutes} minutes with {} cells, and no matter was made or lost.", last.alive));
     Ok(true)

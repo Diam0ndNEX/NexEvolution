@@ -3,6 +3,7 @@ use super::*;
 use crate::sound::Tap;
 use crate::god::{Act, Cells, Who, MOST};
 use super::cell::{fine_percent, percent, signal_name};
+use crate::groups::Group;
 use crate::lang::{cells, thousands};
 use crate::share::{self, read_bank, write_bank, Kept};
 use crate::species::{distance, Genes, ORGANELLES, PARTS, SPLIT};
@@ -329,64 +330,124 @@ impl App {
         const LARGEST: f32 = 0.6;
         let low = (k.size.y - LEAST.y) * 0.4;
         let (left, right) = (48.0, k.size.x - 48.0 - 362.0);
-        for (n, name) in ORGANELLES.iter().enumerate() {
-            let (x, y) = if n < 14 { (left, 256.0 + 39.0 * n as f32) } else { (right, 128.0 + 38.0 * (n - 14) as f32) };
+        let scale = |v: f32, a: f32, b: f32| (v / a).ln() / (b / a).ln();
+        let back = |t: f32, a: f32, b: f32| a * (b / a).powf(t);
+        // The right side has three pages: what the body is made of, how it is built, and what it can do.
+        let side = self.menus.side;
+        let mut x = right + 4.0;
+        for (n, t) in [tr("Body"), tr("Shape"), tr("Abilities")].into_iter().enumerate() {
+            let on = side == n;
+            let w = k.wide(t, jost(22.5));
+            let a = k.press(("genes of", n), Rect::from_min_size(pos2(x - 8.0, 22.0 + low), vec2(w + 16.0, 44.0)));
+            k.words(pos2(x, 42.0 + low), LEFT, t, jost(22.5), if on || a.hovered() { BONE } else { SOFT });
+            if on {
+                k.line(vec![pos2(x, 61.0 + low), pos2(x + w, 61.0 + low)], 2.0, BONE);
+            }
+            if a.clicked() {
+                self.menus.side = n;
+            }
+            x += w + 22.0;
+        }
+        for (n, name) in ORGANELLES.iter().enumerate().filter(|(n, _)| *n < 14 || side == 0) {
+            let (x, y) = if n < 14 { (left, 256.0 + 39.0 * n as f32) } else { (right, 138.0 + 38.0 * (n - 14) as f32) };
             let v = g.want[n];
             let value = if v < 0.0995 { fine_percent(v) } else { percent(v) };
             if let Some(t) = row(k, x, y + low, tr(name), value, (v / LARGEST).sqrt(), n, false) {
                 share(&mut g, n, t * t * LARGEST);
             }
         }
-        k.words(pos2(right + 146.0, 82.0 + low), RIGHT, tr("Share of the body"), jost(24.0), BONE);
-        k.words(pos2(right + 146.0, 542.0 + low), RIGHT, tr("The whole cell"), jost(24.0), BONE);
-        let scale = |v: f32, a: f32, b: f32| (v / a).ln() / (b / a).ln();
-        let back = |t: f32, a: f32, b: f32| a * (b / a).powf(t);
-        let y = |n: usize| 588.0 + low + 38.0 * n as f32;
-        if let Some(t) = row(k, right, y(0), tr("Size"), thousands(g.size as u32), scale(g.size, 40.0, 1150.0), 100, false) {
-            g.size = back(t, 40.0, 1150.0);
-        }
-        if let Some(t) = row(k, right, y(1), tr("Lifespan"), clock(g.life as f64), scale(g.life, 30.0, 5000.0), 101, false) {
-            g.life = back(t, 30.0, 5000.0);
-        }
-        if let Some(t) = row(k, right, y(2), tr("Color"), String::new(), g.hue, 102, true) {
-            g.hue = t.min(0.999);
-        }
-        let prey = if g.taste > 0.5 { tr("Grazers") } else { tr("Plants") };
-        if let Some(t) = row(k, right, y(3), tr("Hunts"), prey.into(), g.taste, 103, false) {
-            g.taste = t;
-        }
-        if let Some(t) = row(k, right, y(4), tr("Light skin"), percent(g.skin_light * 2.0), g.skin_light * 2.0, 104, false) {
-            g.skin_light = t * 0.5;
-        }
-        if let Some(t) = row(k, right, y(5), tr("Vent skin"), percent(g.skin_vent), g.skin_vent, 105, false) {
-            g.skin_vent = t;
-        }
-        let y = |n: usize| 256.0 + low + 39.0 * (14 + n) as f32;
-        // The sea is about 20 degrees warm on average.
-        if let Some(t) = row(k, left, y(0), tr("Likes warmth"), format!("{:.0} °C", g.warm * 20.0), scale(g.warm, 0.4, 2.0), 106, false) {
-            g.warm = back(t, 0.4, 2.0);
-        }
-        if let Some(t) = row(k, left, y(1), tr("Helper proteins"), percent(g.helper), g.helper, 107, false) {
-            g.helper = t;
-        }
-        if let Some(t) = row(k, left, y(2), tr("DNA repair"), percent(g.repair), g.repair, 108, false) {
-            g.repair = t;
-        }
-        // What its gene switches do, in words.
-        k.words(pos2(right + 146.0, 838.0 + low), RIGHT, tr("Gene switches"), jost(24.0), BONE);
-        let on: Vec<_> = g.switches.iter().filter(|s| s.signal != 0.0 && s.change.abs() > 0.05).collect();
-        if on.is_empty() {
-            k.words(pos2(right + 158.0, 839.0 + low), LEFT, tr("none yet"), text(17.0), SOFT);
-        }
-        for (n, s) in on.into_iter().enumerate() {
-            let (signal, part) = (signal_name(s.signal.abs() as usize - 1), tr(ORGANELLES[(s.part as usize).min(PARTS - 1)]));
-            let line = match (s.signal > 0.0, s.change > 0.0) {
-                (true, true) => fill("{} high: more {}", &[&signal, &part]),
-                (true, false) => fill("{} high: less {}", &[&signal, &part]),
-                (false, true) => fill("{} low: more {}", &[&signal, &part]),
-                (false, false) => fill("{} low: less {}", &[&signal, &part]),
-            };
-            k.words(pos2(k.size.x - 48.0, 872.0 + low + 27.0 * n as f32), RIGHT, &line, text(17.0), SOFT);
+        // Rows for genes that go from 0 to 1, each with a word about what it does.
+        let several = |k: &mut Kit, top: f32, id: usize, list: &mut [(&'static str, &'static str, &mut f32)]| {
+            for (n, (name, about, v)) in list.iter_mut().enumerate() {
+                let y = top + low + 38.0 * n as f32;
+                if let Some(t) = row(k, right, y, tr(name), percent(**v), **v, id + n, false) {
+                    **v = t;
+                }
+                let r = Rect::from_min_max(pos2(right, y - 17.0), pos2(right + 146.0, y + 17.0));
+                k.ui.interact(r, egui::Id::unique(("about gene", id + n)), egui::Sense::hover()).on_hover_text(tr(about));
+            }
+        };
+        if side == 1 {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Shape"), jost(24.0), BONE);
+            let [long, arms, many, bent] = &mut g.form;
+            several(k, 172.0, 120, &mut [
+                ("Long", "Long cells glide faster but turn worse, and are harder to swallow", long),
+                ("Arms", "Arms catch more food and protect, but slow the cell down", arms),
+                ("Number of arms", "From three to five", many),
+                ("Bent", "Curved like a banana", bent),
+                ("Tail in front", "Pulls instead of pushing: slower, but it steers better", &mut g.rear),
+            ]);
+            k.words(pos2(right + 146.0, 402.0 + low), RIGHT, tr("Outside and floats"), jost(24.0), BONE);
+            let [shell, floats, screen, stalk] = &mut g.coat;
+            several(k, 448.0, 130, &mut [
+                ("Chalk shell", "Strong armour made of carbon dioxide. It is heavy, so the cell sinks", shell),
+                ("Floats", "Gas and oil lift the cell without swimming", floats),
+                ("Sunscreen", "Dark pigment against harsh light. It also catches some useful light", screen),
+                ("Stalk", "Holds on to rock or the seabed and filters food from the water", stalk),
+                ("Spikes", "Hard to swallow, and they hurt whoever does. They slow the cell down", &mut g.spikes),
+            ]);
+        } else if side == 2 {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Weapons and defences"), jost(24.0), BONE);
+            let [darts, venom, antidote, snap] = &mut g.arms;
+            several(k, 172.0, 110, &mut [
+                ("Darts", "Shot at strangers that touch it, and at attackers", darts),
+                ("Venom", "Leaks out and hurts strangers nearby. Darts carry more of it", venom),
+                ("Antidote", "Takes the venom of others apart", antidote),
+                ("Snap muscles", "Shorten the body in a blink, to jerk away from an attacker", snap),
+                ("Alarm light", "Flashes when attacked, which startles the attacker", &mut g.glow),
+                ("Eats its own", "From half on, an eater also swallows smaller cells of its own species", &mut g.cannibal),
+            ]);
+            k.words(pos2(right + 146.0, 442.0 + low), RIGHT, tr("Hardiness"), jost(24.0), BONE);
+            let y = |n: usize| 488.0 + low + 38.0 * n as f32;
+            // The sea is about 20 degrees warm on average.
+            if let Some(t) = row(k, right, y(0), tr("Likes warmth"), format!("{:.0} °C", g.warm * 20.0), scale(g.warm, 0.4, 2.0), 106, false) {
+                g.warm = back(t, 0.4, 2.0);
+            }
+            if let Some(t) = row(k, right, y(1), tr("Helper proteins"), percent(g.helper), g.helper, 107, false) {
+                g.helper = t;
+            }
+            if let Some(t) = row(k, right, y(2), tr("DNA repair"), percent(g.repair), g.repair, 108, false) {
+                g.repair = t;
+            }
+            // What its gene switches do, in words.
+            k.words(pos2(right + 146.0, 650.0 + low), RIGHT, tr("Gene switches"), jost(24.0), BONE);
+            let on: Vec<_> = g.switches.iter().filter(|s| s.signal != 0.0 && s.change.abs() > 0.05).collect();
+            if on.is_empty() {
+                k.words(pos2(right + 158.0, 651.0 + low), LEFT, tr("none yet"), text(17.0), SOFT);
+            }
+            for (n, s) in on.into_iter().enumerate() {
+                let (signal, part) = (signal_name(s.signal.abs() as usize - 1), tr(ORGANELLES[(s.part as usize).min(PARTS - 1)]));
+                let line = match (s.signal > 0.0, s.change > 0.0) {
+                    (true, true) => fill("{} high: more {}", &[&signal, &part]),
+                    (true, false) => fill("{} high: less {}", &[&signal, &part]),
+                    (false, true) => fill("{} low: more {}", &[&signal, &part]),
+                    (false, false) => fill("{} low: less {}", &[&signal, &part]),
+                };
+                k.words(pos2(k.size.x - 48.0, 688.0 + low + 27.0 * n as f32), RIGHT, &line, text(17.0), SOFT);
+            }
+        } else {
+            k.words(pos2(right + 146.0, 94.0 + low), RIGHT, tr("Share of the body"), jost(24.0), BONE);
+            k.words(pos2(right + 146.0, 542.0 + low), RIGHT, tr("The whole cell"), jost(24.0), BONE);
+            let y = |n: usize| 588.0 + low + 38.0 * n as f32;
+            if let Some(t) = row(k, right, y(0), tr("Size"), thousands(g.size as u32), scale(g.size, 40.0, 1150.0), 100, false) {
+                g.size = back(t, 40.0, 1150.0);
+            }
+            if let Some(t) = row(k, right, y(1), tr("Lifespan"), clock(g.life as f64), scale(g.life, 30.0, 5000.0), 101, false) {
+                g.life = back(t, 30.0, 5000.0);
+            }
+            if let Some(t) = row(k, right, y(2), tr("Color"), String::new(), g.hue, 102, true) {
+                g.hue = t.min(0.999);
+            }
+            let prey = if g.taste > 0.6 { tr("Animals") } else if g.taste < 0.4 { tr("Plants") } else { tr("Both") };
+            if let Some(t) = row(k, right, y(3), tr("Hunts"), prey.into(), g.taste, 103, false) {
+                g.taste = t;
+            }
+            if let Some(t) = row(k, right, y(4), tr("Light skin"), percent(g.skin_light * 2.0), g.skin_light * 2.0, 104, false) {
+                g.skin_light = t * 0.5;
+            }
+            if let Some(t) = row(k, right, y(5), tr("Vent skin"), percent(g.skin_vent), g.skin_vent, 105, false) {
+                g.skin_vent = t;
+            }
         }
         let changed = changed || g != before;
         if changed {
@@ -395,7 +456,7 @@ impl App {
             let founder = self.live.as_ref().and_then(|l| l.world.tree.lines.iter().find(|l| l.slot == c.species)).map(|l| l.genes);
             let mut t = String::new();
             if new.kind != own.kind {
-                t = fill("Its way of life becomes: {}. ", &[&tr(Kind::ALL[new.kind as usize % 4].name())]);
+                t = fill("Its way of life becomes: {}. ", &[&tr(Group::likely(&new).name())]);
             }
             if founder.is_some_and(|f| distance(&f, &new) >= SPLIT) {
                 t += tr("It starts a new species. ");
@@ -475,7 +536,7 @@ impl App {
                         let kind = g.genes.kind as usize % 4;
                         paint.circle_filled(at, 4.0, KINDS[kind]);
                         paint.text(pos2(r.left() + 80.0, r.center().y - 10.0), LEFT, &g.name, italic(23.0), BONE);
-                        let mut t = tr(Kind::ALL[kind].name()).to_string();
+                        let mut t = tr(Group::likely(&g.genes).name()).to_string();
                         if let Some(more) = about {
                             t = format!("{t}, {more}");
                         }

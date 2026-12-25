@@ -1,6 +1,7 @@
 //! What the game remembers about a world, so that the player can look things up: how every species lived and
 //! died, who eats whom, the life stories of watched cells, and the player's marks.
 //! It is saved in a small file beside each moment, so going back in time also turns this back.
+use crate::groups::{Diet, Group};
 use crate::tree::{Tree, NONE};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -34,6 +35,7 @@ pub const CROWDED: usize = 6;
 pub const SUNBURN: usize = 7;
 pub const WEATHER: usize = 8;
 pub const BROKEN: usize = 9;
+pub const VENOM: usize = 10;
 pub const BORN: usize = 12;
 #[allow(dead_code)] // the card counts them, and the tests check them
 pub const FED: usize = 13;
@@ -103,6 +105,8 @@ pub struct Folk {
     every: f64,
     /// Where its cells were last seen: 16 by 6 fields, one bit each.
     pub range: [u32; 3],
+    /// What it lived from when it was last looked at.
+    pub diet: Diet,
     pub end: Option<End>,
 }
 impl Folk {
@@ -306,6 +310,8 @@ pub struct Tale {
     pub pet_news: Vec<PetNews>,
     /// How all cells together were, over time.
     pub whole: Vec<Sample>,
+    /// When each `Group` was first seen in this world.
+    pub firsts: Vec<Option<f64>>,
     whole_every: f64,
     pub records: Vec<Option<crate::hall::Record>>,
     pub finds: Vec<crate::hall::Find>,
@@ -538,6 +544,15 @@ impl Tale {
         for (n, l) in tree.lines.iter().enumerate().filter(|l| l.1.slot != NONE) {
             let (Some(f), Some(Some(m))) = (self.folks.get_mut(n), all.get(l.slot as usize)) else { continue };
             f.range = m.range;
+            // In the first minute nobody knows yet what they live from.
+            if m.diet.iter().sum::<f32>() > 0.0 {
+                f.diet = m.diet;
+                // A handful of cells is too few to name a new way of life.
+                if m.count >= 10 {
+                    self.firsts.resize(Group::ALL.len(), None);
+                    self.firsts[Group::of(&f.diet, &l.genes) as usize].get_or_insert(age);
+                }
+            }
             // While going back in time, the future is not known yet.
             f.samples.retain(|s| s.age <= age);
             if f.samples.last().is_some_and(|s| age - s.age < f.every) {
@@ -553,6 +568,11 @@ impl Tale {
             self.whole.push(Sample { age, count, traits: std::array::from_fn(mean), fates: [0; FATES] });
             thin(&mut self.whole, &mut self.whole_every);
         }
+    }
+
+    /// What a line of the tree is called by its food.
+    pub fn group(&self, tree: &Tree, line: usize) -> Group {
+        Group::of(&self.folks.get(line).map_or([0.0; 8], |f| f.diet), &tree.lines[line].genes)
     }
 
     /// How many generations have passed since the bet was made.
@@ -635,6 +655,8 @@ pub struct Measure {
     pub count: u32,
     pub traits: [f32; TRAITS],
     pub range: [u32; 3],
+    /// What it lives from.
+    pub diet: Diet,
 }
 
 #[cfg(test)]
@@ -661,7 +683,7 @@ mod tests {
         (counts[0], counts[1]) = (400, 50);
         tree.update(10.0, 450, 0, &counts, &[]);
         t.owners(&tree);
-        let m = |count| Some(Measure { count, traits: [1.0; TRAITS], range: [1, 0, 0] });
+        let m = |count| Some(Measure { count, traits: [1.0; TRAITS], range: [1, 0, 0], diet: [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] });
         t.measure(&tree, 10.0, &[m(400), m(50)]);
         // 300 are eaten by the grazer, and 100 starve.
         let mut v = vec![0; S_END];

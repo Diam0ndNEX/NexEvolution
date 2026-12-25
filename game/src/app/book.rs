@@ -2,6 +2,7 @@
 use super::cell::fine_percent;
 use super::*;
 use crate::census::MAP_SIZE;
+use crate::groups::{Group, SOURCES};
 use crate::drops::{paint, place, Look};
 use crate::lang::{cells, thousands};
 use crate::species::{Genes, ORGANELLES, PARTS};
@@ -58,6 +59,7 @@ pub fn cause(k: usize) -> &'static str {
         tale::SUNBURN => tr("Sunburn"),
         tale::WEATHER => tr("Heat or cold"),
         tale::BROKEN => tr("Broken DNA"),
+        tale::VENOM => tr("Venom"),
         _ => tr("Other causes"),
     }
 }
@@ -88,6 +90,7 @@ pub fn why(tree: &Tree, n: usize, e: &End) -> String {
         tale::SUNBURN => tr("The harsh light near the surface burned its cells.").to_string(),
         tale::WEATHER => tr("The water got too warm or too cold for it.").to_string(),
         tale::BROKEN => tr("Its DNA broke faster than its cells could mend it.").to_string(),
+        tale::VENOM => tr("The venom of its enemies killed its cells.").to_string(),
         _ => tr("Many things came together.").to_string(),
     };
     if let Some(h) = e.heir {
@@ -123,6 +126,7 @@ pub fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
         tale::SUNBURN => tr("Burned by the harsh light at the surface").into(),
         tale::WEATHER => tr("Died of heat or cold").into(),
         tale::BROKEN => tr("Died of broken DNA").into(),
+        tale::VENOM => tr("Killed by venom").into(),
         _ => tr("Died").into(),
     }
 }
@@ -303,7 +307,7 @@ impl App {
         } else {
             cells(l.now)
         };
-        k.words(pos2(left + 22.0, 196.0), LEFT, format!("{}, {state}", tr(Kind::ALL[kind].name())), text(20.0), BONE);
+        k.words(pos2(left + 22.0, 196.0), LEFT, format!("{}, {state}", tr(live.world.tale.group(tree, n).name())), text(20.0), BONE);
 
         // The portrait, and below it where the species lives.
         let low = (k.size.y - LEAST.y) * 0.5;
@@ -388,19 +392,20 @@ impl App {
             }
             y = k.lines(pos2(right, y + 20.0), 400.0, t, text(19.0), TROUBLE, Align::Min).bottom() + 34.0;
         }
+        let mut diet: Vec<(usize, f32)> = folk.diet.iter().copied().enumerate().filter(|d| d.1 >= 0.03).collect();
+        diet.sort_by(|a, b| b.1.total_cmp(&a.1));
+        if !diet.is_empty() {
+            k.words(pos2(right, y), LEFT, tr("What it lives from"), jost(24.0), BONE);
+            y += 30.0;
+            for (source, share) in diet.into_iter().take(4) {
+                k.words(pos2(right, y), LEFT, tr(SOURCES[source]), text(18.0), SOFT);
+                k.words(pos2(end, y), RIGHT, whole_percent(share), bold(18.0), BONE);
+                y += 26.0;
+            }
+            y += 14.0;
+        }
         for (prey, title) in [(true, tr("Eats")), (false, tr("Eaten by"))] {
             let list = live.world.tale.table(n as u32, prey);
-            if prey && matches!(kind, 0 | 3) {
-                k.words(pos2(right, y), LEFT, title, jost(24.0), BONE);
-                let t = if l.genes.skin_vent > 0.2 {
-                    tr("chemicals from hot vents")
-                } else {
-                    tr("light, and what drifts in the water")
-                };
-                k.words(pos2(end, y), RIGHT, t, text(19.0), SOFT);
-                y += 40.0;
-                continue;
-            }
             if list.is_empty() {
                 continue;
             }
@@ -663,7 +668,7 @@ pub fn changes(a: &Genes, b: &Genes) -> Vec<(&'static str, String, String)> {
     let mut all: Vec<(f32, &'static str, String, String)> = (0..PARTS).map(|n| ((a.want[n] - b.want[n]).abs(), tr(ORGANELLES[n]), fine_percent(a.want[n]), fine_percent(b.want[n]))).collect();
     all.push(((a.size / b.size.max(1.0)).ln().abs() * 0.3, tr("Size"), format!("{:.0}", a.size), format!("{:.0}", b.size)));
     if a.kind != b.kind {
-        all.push((9.0, tr("Way of life"), tr(Kind::ALL[a.kind as usize % 4].name()).into(), tr(Kind::ALL[b.kind as usize % 4].name()).into()));
+        all.push((9.0, tr("Way of life"), tr(Group::likely(a).name()).into(), tr(Group::likely(b).name()).into()));
     }
     all.retain(|c| c.0 > 0.012);
     all.sort_by(|a, b| b.0.total_cmp(&a.0));

@@ -57,7 +57,24 @@ fn tail(v: u32, id: u32) -> Tail {
   // It is rooted just inside the skin, also while the cell stretches.
   let give = dot(shown[id].soft_a, vec4f(1.0, 0.0, -1.0, 0.0)) + dot(shown[id].soft_b, vec4f(1.0, 0.0, -1.0, 0.0));
   let root = r * (0.9 * (1.0 + give) + 0.75 * pinch(cells[id].divide));
-  let local = vec2f(-root - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
+  var local = vec2f(-root - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
+  // The tail may sit anywhere from behind to in front, and then follows the edge of the body there.
+  let at = species[TABLE + id].rear * 3.1415927;
+  if (at > 0.05 && cells[id].divide <= 0.0) {
+    let u = vec2f(-cos(at), -sin(at));
+    let edge_at = r * 0.9 * (1.0 + dot(shown[id].soft_a.xy, vec2f(cos(2.0 * at), sin(2.0 * at))));
+    local = rot(at) * vec2f(-edge_at - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
+  }
+  // A stalk holds on to the ground, and the cell has no use for its tail then.
+  if (cells[id].anchor_y > 0.0) {
+    var to = vec2f(cells[id].anchor_x, cells[id].anchor_y) - shown[id].pos;
+    to.x -= C.world.x * round(to.x / C.world.x);
+    let far = max(length(to), 0.01);
+    let u = to / far;
+    let from_ = min(r * 0.85, far * 0.9);
+    let along = place_at(shown[id].pos) + u * mix(from_, far, q.x * 0.5 + 0.5) + vec2f(-u.y, u.x) * q.y * r * TAIL_WIDE;
+    return Tail(clip(along), vec2f(q.x * 0.5 + 0.5, q.y), sickly(hue(species[TABLE + id].hue), shown[id].health) * shown[id].energy, vec4f(shown[id].beat, r, max(far - from_, 0.01), 0.0));
+  }
   let p = place_at(shown[id].pos) + rot(shown[id].angle) * local;
   return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), sickly(body_color(TABLE + id), shown[id].health) * shown[id].energy,
     vec4f(shown[id].beat, r, len, select(1.0, 2.0, units > 45)));
@@ -68,6 +85,15 @@ fn tail(v: u32, id: u32) -> Tail {
   let half = in.wave.y * TAIL_WIDE;
   let p = 1.0 / (C.zoom * half);
   var light = 0.0; var solid = 0.0; var core = 0.0;
+  if (in.wave.w == 0.0) {
+    // The stalk: a clear tube with a thread inside, wider at its foot.
+    let d = abs(in.uv.y - 0.06 * sin(in.uv.x * 6.0 + C.time * 0.6) * in.uv.x * (1.0 - in.uv.x) * 4.0);
+    let w = 0.10 + 0.16 * smoothstep(0.8, 1.0, in.uv.x);
+    let tube = line(d, w, p);
+    let rim = line(abs(d - w), 0.018, p);
+    let thread = line(abs(in.uv.y - 0.05 * sin(in.uv.x * 22.0)), 0.02, p);
+    return vec4f(in.color * (0.12 * tube + 0.55 * rim + 0.6 * thread), 0.5 * tube);
+  }
   for (var i = 0.0; i < in.wave.w; i += 1.0) {
     let phase = in.uv.x * 9.0 - in.wave.x + i * 2.4;
     let grow = smoothstep(0.0, 0.45, in.uv.x) * 0.55;
@@ -131,6 +157,18 @@ const EMBER = vec3f(1.0, 0.27, 0.035);
 const ROSE = vec3f(0.95, 0.05, 0.32);
 const VIOLET = vec3f(0.42, 0.13, 1.0);
 
+// Spikes: stiff needles all around, thick at the skin and sharp at the end. They fold away in a cyst.
+fn spines(p: vec2f, d: f32, id: u32, px: f32) -> f32 {
+  let have = species[TABLE + id].spikes * (1.0 - cells[id].rest);
+  if (have < 0.05 || d < -0.02) { return 0.0; }
+  let n = floor(11.0 + 9.0 * have);
+  let k = (atan2(p.y, p.x) / 6.2831853 + 0.5) * n;
+  let long = (0.16 + 0.26 * have) * (0.8 + 0.2 * rnd(u32(k) * 91u + cells[id].seed));
+  let x = abs(fract(k) - 0.5) / n * 6.2831853 * length(p);
+  let up = clamp(d / long, 0.0, 1.0);
+  return line(x, 0.03 * (1.0 - up) + 0.002, px) * (1.0 - smoothstep(0.92, 1.0, up)) * (1.1 - 0.5 * up);
+}
+
 // ---- middle: a lit drop with a soft light for each large part ----
 fn mid_look(in: Body, p: vec2f) -> vec4f {
   let t = in.a.z; let g = in.a.x;
@@ -162,9 +200,12 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
     let e = length(u - way(0.95) * 0.5) / in.prey.w;
     o = mix(o, in.prey.rgb * (0.35 + 0.6 * smoothstep(0.35, 0.85, e)) + CRUMB * 0.12, (1.0 - smoothstep(0.85, 1.15, e)) * 0.9);
   }
+  let chalk = clamp(5.0 * f32(cells[in.id.x].shell) / in.a.w, 0.0, 1.0);
+  o = mix(o, vec3f(0.62, 0.6, 0.52) * g, chalk * (1.0 - smoothstep(0.08, 0.16, deep)) * 0.8);
   let far = 1.0 - smoothstep(MID_AT, MID_AT * 2.2, in.c.x);
   o = mix(o, in.base * 0.66 * g + 0.05 * g, far);
-  return vec4f(o * inside + in.base * halo * 0.085 * g, inside * mix(0.8, 0.7, far));
+  let needles = spines(p, d, in.id.x, pix) * (1.0 - far) * (1.0 - inside);
+  return vec4f(o * inside + in.base * (halo * 0.085 + needles * 0.8) * g, inside * mix(0.8, 0.7, far));
 }
 @fragment fn mid_fs(raw: Body) -> @location(0) vec4f { let in = bent(raw); return tint(in, mid_look(in, in.p)); }
 // Sick cells lose their colour.
@@ -559,6 +600,18 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let hair = line(w, 0.0062 * (1.0 - 0.6 * clamp(d / long, 0.0, 1.0)), px) * (1.0 - smoothstep(long * 0.7, long, d)) * calm;
     rgb += (base * 0.65 + 0.05) * hair * g * (1.0 - inside) * (0.5 + 0.5 * clamp(hairs * 60.0, 0.0, 1.0));
   }
+  rgb += spines(in.p, d, in.id.x, px) * warm * g * calm * (1.0 - inside);
+  // Darts that fly out on an alarm, with venom on their tips.
+  let arms = species[TABLE + id].arms;
+  let fires = cells[id].spark * arms.x;
+  if (fires > 0.02 && d > 0.0) {
+    let k = (turn / 6.2831853 + 0.5) * 22.0;
+    let h = pcg(u32(k) * 77u + seed);
+    let fly = fract(C.time * 2.2 + rnd(h)) * 0.44;
+    let x = (fract(k) - 0.5) / 22.0 * 6.2831853 * (1.0 + d);
+    let rod = line(abs(x), 0.009, px) * smoothstep(fly - 0.16, fly - 0.02, d) * (1.0 - smoothstep(fly, fly + 0.015, d));
+    rgb += mix(vec3f(1.1, 0.9, 0.55), vec3f(0.5, 1.3, 0.2), clamp(arms.y * 2.0, 0.0, 1.0)) * rod * step(rnd(h + 1u), 0.3 + arms.x) * min(fires * 4.0, 1.0) * (1.0 - fly * 1.8);
+  }
   if (inside <= 0.0) { return tint(in, near_blend(in, vec4f(rgb, 0.0))); }
 
   // Cell fluid: dark and clear, a little brighter where it is thin, with fine grain.
@@ -659,6 +712,44 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let spark = 1.0 - smoothstep(0.004, 0.011, length(vec2f(x, y - mix(0.07, -0.07, beat))));
     o += (vec3f(0.22, 0.6, 1.2) * gate + vec3f(1.2, 0.85, 0.35) * spark * sin(beat * 3.14159) * g) * seen(8.0, px) * calm * 0.9;
   }
+  // Darts wait below the skin, and venom in small green drops between them.
+  if (arms.x > 0.02 && deep > skin_at + 0.02 && deep < skin_at + 0.19) {
+    let n = floor(8.0 + 34.0 * arms.x);
+    let k = (turn / 6.2831853 + 0.5) * n;
+    let x = (fract(k) - 0.5) / n * 6.2831853 * (1.0 - deep);
+    let y = (deep - skin_at - 0.04) / 0.13;
+    let rod = line(abs(x), 0.004 + 0.008 * clamp(y, 0.0, 1.0), px) * smoothstep(0.0, 0.08, y) * (1.0 - smoothstep(0.9, 1.0, y));
+    o = mix(o, vec3f(1.05, 0.85, 0.5) * (0.6 + 0.4 * sin(y * 30.0) * seen(12.0, px)) * shade, rod * calm * 0.9);
+  }
+  if (arms.y > 0.02 && deep > skin_at + 0.03 && deep < skin_at + 0.2) {
+    let n = floor(6.0 + 26.0 * arms.y);
+    let k = (turn / 6.2831853 + 0.5) * n + 0.5;
+    let h = pcg(u32(k) * 31u + seed);
+    let v = vec2f((fract(k) - 0.5) / n * 6.2831853 * (1.0 - deep), deep - skin_at - 0.09 - 0.05 * rnd(h));
+    let ball = length(v) / 0.026;
+    o = mix(o, vec3f(0.35, 1.0, 0.12) * (1.15 - 0.6 * ball) * shade, edge(ball - 1.0, px / 0.026) * calm * 0.9) + vec3f(0.1, 0.35, 0.03) * exp(-ball * 1.3) * calm * 0.4;
+  }
+  // Calcium runs through the alarmed cell as a wave of light, and venom of others turns it a sick green.
+  let spark = clamp(cells[id].spark, 0.0, 1.0);
+  o += vec3f(0.35, 0.75, 1.1) * spark * exp(-abs(length(in.p) - fract(C.time * 1.4)) * 9.0) * 0.22;
+  o = mix(o, dot(o, vec3f(0.4)) * vec3f(0.55, 1.05, 0.25), clamp(cells[id].venom, 0.0, 1.0) * 0.6);
+  // Floats: clear bubbles of gas near the top of the cell, whichever way it lies.
+  let coat = species[TABLE + id].coat;
+  if (coat.y > 0.05) {
+    let above = transpose(rot(shown[id].angle)) * vec2f(0.0, -1.0);
+    let cross_ = vec2f(-above.y, above.x);
+    for (var i = 0; i < 3; i++) {
+      let size = (0.07 + 0.09 * coat.y) * (1.0 - 0.2 * abs(f32(i) - 1.0));
+      let q = (in.p - above * (0.66 - 0.05 * abs(f32(i) - 1.0)) - cross_ * (f32(i) - 1.0) * 0.28) / size;
+      let r = length(q);
+      if (r < 1.3) { o = mix(o, vec3f(0.35, 0.6, 0.7) * (0.10 + 0.9 * pow(min(r, 1.0), 6.0)) + 0.5 * exp(-dot(q - lamp * 0.45, q - lamp * 0.45) * 14.0), edge(r - 1.0, px / size) * 0.75); }
+    }
+  }
+  // Sunscreen: brown grains below the skin.
+  if (coat.z > 0.05 && deep < 0.4) {
+    let grain_ = smoothstep(0.45, 0.6, cloud(in.p * 26.0 + sf));
+    o = mix(o, vec3f(0.20, 0.09, 0.03) * (0.6 + 0.6 * dome), grain_ * coat.z * smoothstep(0.4, 0.1, deep) * smoothstep(0.03, 0.08, deep) * 0.85);
+  }
   // Wall: layers of stiff fibres outside the skin.
   if (stiff > 0.0 && deep < skin_at) {
     let y = deep / skin_at;
@@ -666,6 +757,16 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let layers = 0.72 + 0.28 * sin(y * 25.0) * seen(4.0 / skin_at, px);
     let c = (base * 0.55 + vec3f(0.10, 0.13, 0.07)) * weave * layers * (0.30 + 0.5 * pow(abs(y * 2.0 - 1.0), 3.0)) * g * lit_side;
     o = mix(o, c, stiff * 0.95);
+  }
+  // A shell of chalk: overlapping plates with a rib in the middle of each.
+  let chalk = clamp(5.0 * f32(cells[id].shell) / b, 0.0, 1.0);
+  if (chalk > 0.03 && deep < 0.16) {
+    let k = (turn / 6.2831853 + 0.5) * 18.0;
+    let x = abs(fract(k) - 0.5) * 2.0;
+    let y = deep / (0.06 + 0.08 * chalk);
+    let plate = 1.0 - smoothstep(0.85, 1.0, y + 0.35 * x * x);
+    let ribs = 0.62 + 0.38 * cos(x * 9.0) * seen(20.0, px) + 0.35 * exp(-x * x * 60.0);
+    o = mix(o, vec3f(0.86, 0.84, 0.74) * ribs * (0.35 + 0.65 * smoothstep(1.0, 0.75, x)) * lit_side * shade * 0.8, plate * calm * min(chalk * 3.0, 1.0) * 0.95);
   }
   // Something touched it: light runs through the skin, as in glowing plankton.
   let touch = clamp(cells[id].touched, 0.0, 1.0);

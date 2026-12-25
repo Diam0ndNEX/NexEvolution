@@ -35,10 +35,14 @@ struct Cell {
   shaken: f32,                     // how strongly others swim nearby
   seen: f32,                       // how strongly others flash nearby
   kin: f32,                        // how many of its own species it touches
-  later: vec2f,
-  more: array<f32, 4>,           // for later
+  spark: f32,                      // calcium: jumps to 1 on an alarm and fades. Sets off darts, light and snap muscles
+  venom: f32,                      // poison of others in its body
+  shell: i32,                      // chalk: carbon dioxide turned to stone
+  anchor_x: f32, anchor_y: f32,    // where its stalk holds on to rock or the seabed, or 0
+  more: f32,                       // for later
   acts: vec2u,                     // what its network wants it to do, see `pack_acts` in life.wgsl
-  more_b: vec2f,
+  // What it lived from lately, one byte each: light, vents, dissolved sugar, scraps | plants, plant eaters, hunters, its own species.
+  food_a: u32, food_b: u32,
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
@@ -53,9 +57,14 @@ struct Species {
   warm: f32,                       // the warmth it is made for: 1 is the average sea
   helper: f32,                     // proteins that keep others in shape in heat and cold
   repair: f32,                     // effort for mending DNA
-  gene: f32,
-  arms: vec4f,
-  room: array<vec4f, 3>,           // for later genes
+  glow: f32,                       // a flash of light when alarmed, which startles an attacker
+  arms: vec4f,                     // darts, venom, antidote and snap muscles, each from 0 to 1
+  form: vec4f,                     // the shape at rest: how long, how large its arms, how many of them (0 to 1: 3 to 5), how bent
+  coat: vec4f,                     // chalk shell, floats, sunscreen and stalk, each from 0 to 1
+  rear: f32,                       // where its tail sits: 0 behind, 1 in front
+  spikes: f32,                     // hard to swallow, from 0 to 1
+  room: f32,                       // for a later gene
+  cannibal: f32,                   // above a half it also swallows its own species
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;

@@ -1,12 +1,12 @@
 //! The newspaper of a world: once every season, its biggest events as a front page that takes nothing too seriously.
 //! The facts are true. They come from the tree of life, the counts and the notes, so old issues can be read at any time.
 use crate::{
-    app::{book::{cause, changes}, cell::percent, clock},
+    app::{book::{cause, changes, tell_moment}, cell::percent, clock},
     hall::{Find, Record},
     lang::{fill, thousands, tr},
     save::Count,
     species::{Dice, Genes, Kind},
-    tale::{self, unpair, Folk, Tale, DEATHS, FATES},
+    tale::{self, unpair, Folk, Life, Pet, Tale, DEATHS, FATES},
     tree::{self, Tree, NONE},
     world::{DAY, STEPS_PER_SECOND, YEAR},
 };
@@ -261,6 +261,34 @@ impl Desk<'_> {
         self.out.push(Story { weight: 31.0 - what as f32, head, text, face, caption: fill("{}, the record holder", &[name]), line });
     }
 
+    /// The cell that the player has adopted.
+    fn pet(&mut self, p: &Pet) {
+        let gone = p.until.is_some_and(|u| u < self.from);
+        if gone || p.since >= self.to && !self.now {
+            return;
+        }
+        let name = &p.name;
+        let left = p.until.filter(|u| self.within(*u));
+        let end = p.life.moments.last().filter(|_| p.life.over && left.is_some());
+        let count = |what: usize| p.life.moments.iter().filter(|m| m.what == what && self.within(m.age)).map(|m| m.times).sum::<u32>();
+        let [ate, split, fled] = [tale::ATE, tale::SPLIT, tale::ESCAPED].map(count);
+        let (weight, head, text) = if let Some(m) = end {
+            let text = fill("The most famous cell of this sea is no more. The report says: “{}”. Its children: {}. The great eye has been rather damp ever since, which is hard to tell down here.", &[&tell_moment(self.s.tree, m), &p.life.count(tale::SPLIT)]);
+            (84.0, fill("The sea mourns {}", &[name]), text)
+        } else if left.is_some() {
+            (50.0, fill("{} retires from public life", &[name]), tr("The great eye no longer follows this cell. It says that it wants to spend more time with its organelles.").to_string())
+        } else if self.within(p.since) {
+            (54.0, fill("{} gets a name", &[name]), tr("Of all the cells in this sea, the great eye has chosen this one. The others say that they never wanted a name, and that this one sounds silly.").to_string())
+        } else if ate + split + fled > 0 {
+            (46.0, fill("At home with {}", &[name]), fill("Swallowed this season: {}. Daughters: {}. Narrow escapes: {}. The most famous cell of this sea says that fame has not changed it. Only its genes have.", &[&ate, &split, &fled]))
+        } else {
+            (44.0, fill("{} does nothing at all", &[name]), tr("The most famous cell of this sea has not done a thing all season. Our photographer was there for every minute of it.").to_string())
+        };
+        let genes = pet_genes(self.s.tree, &p.life);
+        let line = Some(p.life.line as usize).filter(|l| *l < self.s.tree.lines.len());
+        self.out.push(Story { weight, head, text, face: genes.map(|genes| Face { genes, seed: p.life.seed }), caption: fill("{}, the pet of the great eye", &[name]), line });
+    }
+
     fn counts(&self) -> [[u32; 2]; 4] {
         let tick = |age: f64| (age * STEPS_PER_SECOND) as u32;
         let h = self.s.history;
@@ -362,9 +390,13 @@ impl Desk<'_> {
                 self.about(f.0 as usize, 34.0, fill("Sports: {} is in the lead", &[&self.name(f.0 as usize)]), text);
             }
         }
-        // The cell that the player follows is a star down there.
+        for p in tale.pets.iter().chain(&tale.pet) {
+            self.pet(p);
+        }
+        // The cell that the player follows is a star down there. The pet has a story of its own.
+        let lives = tale.lives.iter().filter(|l| tale.pet.as_ref().is_none_or(|p| p.life.seed != l.seed));
         let busy = |l: &tale::Life| l.moments.iter().filter(|m| self.within(m.age)).map(|m| m.times).sum::<u32>();
-        if let Some(l) = tale.lives.iter().filter(|l| busy(l) > 0 && l.line != NONE).max_by_key(|l| (busy(l), l.seed)) {
+        if let Some(l) = lives.filter(|l| busy(l) > 0 && l.line != NONE).max_by_key(|l| (busy(l), l.seed)) {
             let count = |what: usize| l.moments.iter().filter(|m| m.what == what && self.within(m.age)).map(|m| m.times).sum::<u32>();
             let died = l.over && l.moments.last().is_some_and(|m| self.within(m.age));
             let line = l.line as usize;
@@ -377,6 +409,11 @@ impl Desk<'_> {
             self.about(line, weight, head, text);
         }
     }
+}
+
+/// How a pet looks: as it was last seen, or else like its species.
+pub fn pet_genes(tree: &Tree, l: &Life) -> Option<Genes> {
+    l.body.as_ref().and_then(|b| b.genes()).or_else(|| tree.lines.get(l.line as usize).map(|l| l.genes))
 }
 
 /// Writes one issue.
@@ -516,6 +553,28 @@ mod tests {
             assert_eq!(write(&s, p.issue).stories, p.stories, "it always reads the same");
         }
         assert_ne!(all[0].ads, all[1].ads);
+    }
+
+    #[test]
+    fn the_pet_is_famous() {
+        let (tree, mut tale, history) = world();
+        let life = Life { seed: 5, slot: 1, line: 0, since: 600.0, generation: 3, moments: vec![], over: false, place: None, body: None };
+        let moment = |age, what, who, times| tale::Moment { age, what, who, times };
+        let pet = Pet { name: "Pip".into(), life, kin: vec![], mother: None, since: 600.0, until: None, late: 0 };
+        tale.pet = Some(pet);
+        let heads = |tale: &Tale, n: u32| -> Vec<String> {
+            let s = Sources { seed: 4, age: 2400.0, tree: &tree, tale, history: &history, kinds: [500, 0, 500, 0] };
+            write(&s, n).stories.iter().filter(|s| s.head.contains("Pip")).map(|s| s.head.clone()).collect()
+        };
+        assert!(heads(&tale, 0).is_empty(), "nobody knew it yet");
+        assert_eq!((heads(&tale, 1), heads(&tale, 2)), (vec!["Pip gets a name".to_string()], vec!["Pip does nothing at all".to_string()]));
+        let p = tale.pet.as_mut().unwrap();
+        p.life.moments = vec![moment(1200.0, tale::ATE, Some(1), 2), moment(1700.0, tale::EATEN, Some(3), 1)];
+        (p.life.over, p.until) = (true, Some(1700.0));
+        assert_eq!((heads(&tale, 2), heads(&tale, 3)), (vec!["At home with Pip".to_string()], vec!["The sea mourns Pip".to_string()]));
+        // The same, once another one is the pet.
+        tale.pets = tale.pet.take().into_iter().collect();
+        assert_eq!(heads(&tale, 3), ["The sea mourns Pip"]);
     }
 
     #[test]

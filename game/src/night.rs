@@ -177,13 +177,18 @@ pub enum Scene {
     Sea,
     /// One of `Fates::changes`.
     Change(usize),
+    /// What the pet did.
+    Pet,
     News,
     End,
 }
 /// All scenes with their lengths in seconds.
-pub fn script(sights: usize, f: &Fates) -> Vec<(Scene, f32)> {
+pub fn script(sights: usize, f: &Fates, pet: bool) -> Vec<(Scene, f32)> {
     let mut s = vec![(Scene::Title, 5.0), (Scene::Sea, (sights as f32 * 0.55).clamp(8.0, 20.0))];
     s.extend((0..f.changes.len()).map(|n| (Scene::Change(n), 8.0)));
+    if pet {
+        s.push((Scene::Pet, 8.0));
+    }
     if f.counts != [0; 2] {
         s.push((Scene::News, 8.0));
     }
@@ -273,7 +278,8 @@ mod tests {
         assert_eq!(f.changes.iter().map(|c| (c.line, c.old, c.steps)).collect::<Vec<_>>(), [(3, 0, 2), (5, 1, 1), (4, 0, 2)]);
         assert_eq!((f.born, f.gone, f.counts), (vec![3, 4, 5], vec![0], [4, 2]), "what came after the night doesn't count");
         let f = fates(&tree, &n);
-        let s = script(30, &f);
+        assert!(script(30, &f, true).iter().any(|s| s.0 == Scene::Pet));
+        let s = script(30, &f, false);
         let long: f32 = s.iter().map(|s| s.1).sum();
         assert!((40.0..70.0).contains(&long), "{long}");
         assert_eq!((at(&s, 0.0).0, at(&s, 6.0).0, at(&s, long + 5.0)), (Scene::Title, Scene::Sea, (Scene::End, 1.0, [7.0, 0.0])));

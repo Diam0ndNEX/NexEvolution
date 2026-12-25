@@ -134,7 +134,11 @@ impl App {
         k.words(pos2(at.x, 768.0 + low * 1.5), MID, &s.name, italic(48.0), faint(BONE, seen));
         k.words(pos2(at.x, 812.0 + low * 1.5), MID, &s.when, text(21.0), faint(SOFT, seen));
         for (i, t) in s.news.iter().enumerate() {
-            k.words(pos2(at.x + 380.0, 400.0 + low + 38.0 * (i as f32 - (s.news.len() - 1) as f32 / 2.0)), LEFT, t, text(22.0), faint(BONE, seen));
+            let mut size = 22.0;
+            while k.wide(t, text(size)) > k.size.x - at.x - 380.0 - 48.0 && size > 14.0 {
+                size -= 0.5;
+            }
+            k.words(pos2(at.x + 380.0, 400.0 + low + 38.0 * (i as f32 - (s.news.len() - 1) as f32 / 2.0)), LEFT, t, text(size), faint(BONE, seen));
         }
         // The way so far, with a dot for each species.
         let y = k.size.y - 92.0;

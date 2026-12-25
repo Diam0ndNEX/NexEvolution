@@ -8,6 +8,8 @@ pub struct Tour {
     step: usize,
     /// Pictures drawn of this step so far.
     drawn: u32,
+    /// When this step began. Some screens fade in by the clock.
+    began: Option<Instant>,
     target: Option<wgpu::Texture>,
 }
 
@@ -28,7 +30,12 @@ impl App {
         let dir = self.options.tour.clone().unwrap();
         if t.drawn == 0 {
             set_german(german);
+            if t.step == STEPS.len() {
+                // It was said in the other language.
+                self.menus.note = None;
+            }
             self.stand(name);
+            t.began = Some(Instant::now());
         }
         if self.next.is_none() {
             // Nothing waits for a fade here.
@@ -62,7 +69,7 @@ impl App {
         let wanted = self.options.only.split(',').any(|w| name.contains(w));
         if !wanted && t.drawn >= 3 && self.next.is_none() {
             (t.step, t.drawn) = (t.step + 1, 0);
-        } else if t.drawn >= SETTLE && self.next.is_none() {
+        } else if t.drawn >= SETTLE && t.began.is_some_and(|b| b.elapsed().as_secs_f32() > 1.5) && self.next.is_none() {
             let mut enc = g.device.create_command_encoder(&Default::default());
             let mut shot = Shot::new(&g.device, &mut enc, &target, 0);
             g.queue.submit([enc.finish()]);
@@ -335,7 +342,10 @@ impl App {
                 }
                 self.touched();
             }
-            "main-menu-again" => self.show(Page::Menu),
+            "main-menu-again" => {
+                self.menus.note = None;
+                self.show(Page::Menu);
+            }
             "your-worlds" => self.show(Page::Worlds),
             "settings" => self.show(Page::Settings),
             _ => {}

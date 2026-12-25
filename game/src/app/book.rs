@@ -669,7 +669,11 @@ pub fn tell_story(k: &Kit, tree: &Tree, l: &Life, at: Pos2, low: f32) -> f32 {
             k.words(pos2(x - 22.0, y), RIGHT, clock(age), text(17.0), SOFT);
             k.dot(pos2(x, y), if big { 7.5 } else { 5.0 }, color);
         }
-        k.words(pos2(x + 22.0, y), LEFT, t, if big { jost_medium(20.0) } else { text(20.0) }, if age.is_finite() { BONE } else { SOFT });
+        let font = if big { jost_medium(20.0) } else { text(20.0) };
+        // Beside a cell, long lines reach into it.
+        let back = Rect::from_min_size(pos2(x + 14.0, y - 15.0), vec2(k.wide(&t, font.clone()) + 16.0, 30.0));
+        k.ui.painter().rect_filled(back, 12.0, faint(INK, 0.72));
+        k.words(pos2(x + 22.0, y), LEFT, t, font, if age.is_finite() { BONE } else { SOFT });
     }
     last
 }

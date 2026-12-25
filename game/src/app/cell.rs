@@ -118,19 +118,19 @@ impl App {
         };
         k.words(pos2(102.0, 147.0), LEFT, doing, text(19.0), SOFT);
         let mut x = 102.0;
-            k.glow(pos2(300.0, 190.0), vec2(420.0, 70.0), faint(INK, 0.85), Color32::TRANSPARENT);
+            k.glow(pos2(290.0, 190.0), vec2(480.0, 84.0), faint(INK, 0.95), Color32::TRANSPARENT);
         for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry"), tr("Genes"), tr("Story")].into_iter().enumerate() {
             let on = self.menus.tab == n;
-            let w = k.wide(t, jost(22.5));
+            let w = k.wide(t, jost(19.5));
             let a = k.press(("tab", n), Rect::from_min_size(pos2(x - 8.0, 170.0), vec2(w + 16.0, 44.0)));
-            k.words(pos2(x, 190.0), LEFT, t, jost(22.5), if on || a.hovered() { BONE } else { SOFT });
+            k.words(pos2(x, 190.0), LEFT, t, jost(19.5), if on || a.hovered() { BONE } else { SOFT });
             if on {
                 k.line(vec![pos2(x, 209.0), pos2(x + w, 209.0)], 2.0, BONE);
             }
             if a.clicked() {
                 self.menus.tab = n;
             }
-            x += w + 18.0;
+            x += w + 15.0;
         }
         if self.menus.tab != 3 {
             self.deeds(k);

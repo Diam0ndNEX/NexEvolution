@@ -454,6 +454,8 @@ impl App {
     /// Leaves the world that is running and frees its place on the card.
     fn leave(&mut self) {
         self.stop_recording();
+        // What was said about this world is over with it.
+        self.menus.note = None;
         self.save();
         let g = self.gfx.as_ref().unwrap();
         self.live = None;
@@ -702,6 +704,7 @@ impl App {
     }
 
     fn open_menu(&mut self) {
+        self.menus.note = None;
         self.save();
         self.go(Page::Menu);
     }
@@ -917,7 +920,7 @@ impl App {
                     if ended {
                         live.selected = None;
                         live.looked_at = None;
-                        if self.follow || self.page == Page::Cell {
+                        if (self.follow || self.page == Page::Cell) && !self.page.menu() {
                             self.menus.note = Some((Instant::now(), tr("This cell has died.").into(), SOFT));
                         }
                         self.follow = false;

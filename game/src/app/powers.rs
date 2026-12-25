@@ -2,7 +2,7 @@
 use super::*;
 use crate::sound::Tap;
 use crate::god::{Act, Cells, Who, MOST};
-use super::cell::{fine_percent, percent};
+use super::cell::{fine_percent, percent, signal_name};
 use crate::lang::{cells, thousands};
 use crate::share::{self, read_bank, write_bank, Kept};
 use crate::species::{distance, Genes, ORGANELLES, PARTS, SPLIT};
@@ -360,6 +360,33 @@ impl App {
         }
         if let Some(t) = row(k, right, y(5), tr("Vent skin"), percent(g.skin_vent), g.skin_vent, 105, false) {
             g.skin_vent = t;
+        }
+        let y = |n: usize| 256.0 + low + 39.0 * (14 + n) as f32;
+        // The sea is about 20 degrees warm on average.
+        if let Some(t) = row(k, left, y(0), tr("Likes warmth"), format!("{:.0} °C", g.warm * 20.0), scale(g.warm, 0.4, 2.0), 106, false) {
+            g.warm = back(t, 0.4, 2.0);
+        }
+        if let Some(t) = row(k, left, y(1), tr("Helper proteins"), percent(g.helper), g.helper, 107, false) {
+            g.helper = t;
+        }
+        if let Some(t) = row(k, left, y(2), tr("DNA repair"), percent(g.repair), g.repair, 108, false) {
+            g.repair = t;
+        }
+        // What its gene switches do, in words.
+        k.words(pos2(right + 146.0, 838.0 + low), RIGHT, tr("Gene switches"), jost(24.0), BONE);
+        let on: Vec<_> = g.switches.iter().filter(|s| s.signal != 0.0 && s.change.abs() > 0.05).collect();
+        if on.is_empty() {
+            k.words(pos2(right + 158.0, 839.0 + low), LEFT, tr("none yet"), text(17.0), SOFT);
+        }
+        for (n, s) in on.into_iter().enumerate() {
+            let (signal, part) = (signal_name(s.signal.abs() as usize - 1), tr(ORGANELLES[(s.part as usize).min(PARTS - 1)]));
+            let line = match (s.signal > 0.0, s.change > 0.0) {
+                (true, true) => fill("{} high: more {}", &[&signal, &part]),
+                (true, false) => fill("{} high: less {}", &[&signal, &part]),
+                (false, true) => fill("{} low: more {}", &[&signal, &part]),
+                (false, false) => fill("{} low: less {}", &[&signal, &part]),
+            };
+            k.words(pos2(k.size.x - 48.0, 872.0 + low + 27.0 * n as f32), RIGHT, &line, text(17.0), SOFT);
         }
         let changed = changed || g != before;
         if changed {

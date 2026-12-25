@@ -92,6 +92,7 @@ pub struct Senses {
     pub food: [f32; 4],
     pub prey: [f32; 4],
     pub foe: [f32; 4],
+    pub more: [f32; 4],
     pub paint: [[f32; 4]; 3],
 }
 

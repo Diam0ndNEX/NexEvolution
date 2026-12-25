@@ -397,6 +397,32 @@ const WORDS: &[(&str, &str)] = &[
     ("Food here", "Nahrung hier"),
     ("Inner clock", "Innere Uhr"),
     ("Chance", "Zufall"),
+    ("Salt", "Salz"),
+    ("Sourness", "Säure"),
+    ("Movement nearby", "Bewegung in der Nähe"),
+    ("Up to one side", "Oben seitlich"),
+    ("Up ahead", "Oben vorne"),
+    ("Own kind", "Eigene Art"),
+    ("Flashes", "Blitze"),
+    ("Broken DNA", "Kaputte DNA"),
+    ("Stress", "Stress"),
+    ("Own signal", "Eigenes Signal"),
+    ("Stretch", "Strecken"),
+    ("Smell", "Duften"),
+    ("Flash", "Blitzen"),
+    ("Sink", "Sinken"),
+    ("Grip", "Festhalten"),
+    ("Grow", "Wachsen"),
+    ("Rest", "Ruhen"),
+    ("Likes warmth", "Mag Wärme"),
+    ("Helper proteins", "Helferproteine"),
+    ("DNA repair", "DNA-Reparatur"),
+    ("Gene switches", "Genschalter"),
+    ("none yet", "noch keine"),
+    ("{} high: more {}", "{} hoch: mehr {}"),
+    ("{} high: less {}", "{} hoch: weniger {}"),
+    ("{} low: more {}", "{} niedrig: mehr {}"),
+    ("{} low: less {}", "{} niedrig: weniger {}"),
     ("Damaged proteins", "Defekte Proteine"),
     ("In the cell", "In der Zelle"),
     ("In the water", "Im Wasser"),
@@ -704,6 +730,11 @@ const WORDS: &[(&str, &str)] = &[
     ("Sunburn", "Sonnenbrand"),
     ("The harsh light near the surface burned its cells.", "Das grelle Licht nahe der Oberfläche hat ihre Zellen verbrannt."),
     ("Burned by the harsh light at the surface", "Vom grellen Licht an der Oberfläche verbrannt"),
+    ("Heat or cold", "Hitze oder Kälte"),
+    ("The water got too warm or too cold for it.", "Das Wasser wurde ihr zu warm oder zu kalt."),
+    ("Its DNA broke faster than its cells could mend it.", "Ihre DNA ging schneller kaputt, als ihre Zellen sie flicken konnten."),
+    ("Died of heat or cold", "An Hitze oder Kälte gestorben"),
+    ("Died of broken DNA", "An kaputter DNA gestorben"),
     ("Its family", "Ihre Familie"),
     ("From the world {}, at {}", "Aus der Welt {}, bei {}"),
     ("Save as picture", "Als Bild sichern"),
@@ -763,6 +794,17 @@ const WORDS: &[(&str, &str)] = &[
     ("on the left", "links"),
     ("ahead on the left", "vorne links"),
     ("Something touches it", "Etwas berührt sie"),
+    ("Water", "Wasser"),
+    ("Its own kind touches it", "Ihre eigene Art berührt sie"),
+    ("Something swims nearby", "In der Nähe schwimmt etwas"),
+    ("Warm", "Warm"),
+    ("Cold", "Kalt"),
+    ("Mild", "Mild"),
+    ("salty", "salzig"),
+    ("little salt", "wenig Salz"),
+    ("much oxygen", "viel Sauerstoff"),
+    ("little oxygen", "wenig Sauerstoff"),
+    ("its DNA is damaged", "ihre DNA ist beschädigt"),
     ("Nothing touches it", "Nichts berührt sie"),
     ("{} of its energy left", "Noch {} ihrer Energie"),
     ("It rests in a cyst and senses nothing until food comes", "Sie ruht in einer Zyste und spürt nichts, bis Nahrung kommt"),
@@ -1082,7 +1124,7 @@ const WORDS: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use crate::{
-        app::cell::SENSES,
+        app::cell::{DEEDS, MORE_SENSES, SENSES},
         map::{ABOUT, AREAS},
         species::{Kind, JOBS, LESSONS, ORGANELLES},
     };
@@ -1136,7 +1178,7 @@ mod tests {
         assert!(wanted.len() > 40, "only {} texts found", wanted.len());
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&LESSONS).chain(&AREAS).chain(&ABOUT));
         wanted.extend(Kind::ALL.map(Kind::name));
-        wanted.extend(SENSES);
+        wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&DEEDS));
         wanted.extend(crate::challenge::ALL.iter().flat_map(|c| [c.name, c.about]));
         wanted.extend(crate::app::watch::MAPS);
         for t in wanted {

@@ -54,6 +54,8 @@ pub fn cause(k: usize) -> &'static str {
         tale::REMOVED => tr("Removed by you"),
         tale::CROWDED => tr("Worn down in the crowd"),
         tale::SUNBURN => tr("Sunburn"),
+        tale::WEATHER => tr("Heat or cold"),
+        tale::BROKEN => tr("Broken DNA"),
         _ => tr("Other causes"),
     }
 }
@@ -82,6 +84,8 @@ pub fn why(tree: &Tree, n: usize, e: &End) -> String {
         tale::REMOVED => tr("You removed its last cells.").to_string(),
         tale::CROWDED => tr("The sea was too full, and waste and touch wore it down.").to_string(),
         tale::SUNBURN => tr("The harsh light near the surface burned its cells.").to_string(),
+        tale::WEATHER => tr("The water got too warm or too cold for it.").to_string(),
+        tale::BROKEN => tr("Its DNA broke faster than its cells could mend it.").to_string(),
         _ => tr("Many things came together.").to_string(),
     };
     if let Some(h) = e.heir {
@@ -115,6 +119,8 @@ pub fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
         tale::REMOVED => tr("You removed it").into(),
         tale::CROWDED => tr("Worn down in the crowd").into(),
         tale::SUNBURN => tr("Burned by the harsh light at the surface").into(),
+        tale::WEATHER => tr("Died of heat or cold").into(),
+        tale::BROKEN => tr("Died of broken DNA").into(),
         _ => tr("Died").into(),
     }
 }

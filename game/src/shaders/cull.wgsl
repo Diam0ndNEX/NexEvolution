@@ -75,7 +75,7 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
     s.seed = cells[i].seed;
     s.pos = cells[i].pos; s.angle = cells[i].angle; s.thrust = cells[i].thrust;
     s.speed = vec2f(0.0); s.spin = 0.0;
-    s.health = cells[i].health; s.energy = energy_of(cells[i].atp, cells[i].rest);
+    s.health = cells[i].health; s.energy = energy_of(cells[i].atp, cells[i].rest) + 1.6 * cells[i].flash;
     s.beat = f32(s.seed & 1023u) * 0.0122;
     s.radius = cells[i].radius * select(1.0, 1.13, cells[i].age < 1.0);
     s.soft_a = wave(vec2u(cells[i].soft[0], cells[i].soft[1]));
@@ -99,7 +99,7 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
     s.radius = mix(s.radius, cells[i].radius, C.ease * 0.5);
     // Colours change as calmly as places do.
     s.health = mix(s.health, clamp(cells[i].health, 0.0, 1.0), C.ease);
-    s.energy = mix(s.energy, energy_of(cells[i].atp, cells[i].rest), C.ease);
+    s.energy = mix(s.energy, energy_of(cells[i].atp, cells[i].rest) + 1.6 * cells[i].flash, C.ease);
     s.thrust = mix(s.thrust, cells[i].thrust * (1.0 - cells[i].rest), C.ease * 0.6);
     s.beat += C.passed * (3.0 + 16.0 * s.thrust);
     s.beat -= 12.5663706 * floor(s.beat / 12.5663706);

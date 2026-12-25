@@ -30,6 +30,8 @@ pub const BURST: usize = 4;
 pub const REMOVED: usize = 5;
 pub const CROWDED: usize = 6;
 pub const SUNBURN: usize = 7;
+pub const WEATHER: usize = 8;
+pub const BROKEN: usize = 9;
 pub const BORN: usize = 12;
 #[allow(dead_code)] // the card counts them, and the tests check them
 pub const FED: usize = 13;

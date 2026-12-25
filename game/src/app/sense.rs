@@ -1,5 +1,5 @@
 //! The world as one cell senses it: only what reaches its brain, and what the brain makes of it at this moment.
-use super::cell::{live_name, percent, SENSES};
+use super::cell::{live_name, percent, signal_name};
 use super::*;
 use crate::ui::{bold, faint, icons, italic, jost, text, way, BONE, KINDS, LEFT, SOFT, TROUBLE};
 use crate::view::Senses;
@@ -32,7 +32,7 @@ pub(super) struct Sense {
 
 /// Whether this signal comes from outside the network.
 fn is_sense(n: usize) -> bool {
-    n < SENSES.len()
+    !(16..32).contains(&n)
 }
 
 /// The sense that pushes a signal most in the direction it has now, also through other nerve cells.
@@ -63,7 +63,7 @@ fn linear(c: Color32) -> [f32; 4] {
 /// One sense in words, with the side that it comes from right now.
 fn told(n: usize, v: f32, kind: usize) -> String {
     if !(2..10).contains(&n) {
-        return tr(SENSES[n]).to_string();
+        return signal_name(n).to_string();
     }
     let kinds = [tr("Smell of plants"), tr("Smell of grazers"), tr("Smell of hunters")];
     let what = match n / 2 {
@@ -113,6 +113,7 @@ impl App {
             food: [v[4], v[5], v[13], v[14]],
             prey: [v[6], v[7], 0.0, 0.0],
             foe: [v[8], v[9], 0.0, 0.0],
+            more: [v[32], v[36].max(0.0), v[40].max(0.0), 0.0],
             paint: [linear(BONE), linear(KINDS[eats[0]]), linear(KINDS[eats[1]])],
         })
     }
@@ -213,19 +214,39 @@ impl App {
             0.05..0.5 => tr("A little here"),
             _ => tr("None here"),
         };
+        let touch = if v[39] > 0.15 {
+            tr("Its own kind touches it")
+        } else if v[11] > 0.1 {
+            tr("Something touches it")
+        } else if v[36] > 0.2 {
+            tr("Something swims nearby")
+        } else {
+            tr("Nothing touches it")
+        };
+        let mut water = vec![if v[32] > 0.3 { tr("Warm") } else if v[32] < -0.3 { tr("Cold") } else { tr("Mild") }];
+        for (n, much, little) in [(33, tr("salty"), tr("little salt")), (35, tr("much oxygen"), tr("little oxygen"))] {
+            if v[n].abs() > 0.3 {
+                water.push(if v[n] > 0.0 { much } else { little });
+            }
+        }
+        let mut energy = fill("{} of its energy left", &[&percent((v[10] * 0.5 + 0.5).clamp(0.0, 1.0))]);
+        if v[41] > 0.2 {
+            energy = format!("{energy}, {}", tr("its DNA is damaged"));
+        }
         let rows = [
             (Color32::from_rgb(110, 190, 215), tr("Light"), light),
             (BONE, tr("Food"), format!("{here}, {}", more(v[4], v[5]))),
             (KINDS[eats[0]], names[eats[0]], smell(v[6], v[7])),
             (KINDS[eats[1]], names[eats[1]], smell(v[8], v[9])),
-            (SOFT, tr("Touch"), if v[11] > 0.1 { tr("Something touches it") } else { tr("Nothing touches it") }.to_string()),
-            (SOFT, tr("Energy"), fill("{} of its energy left", &[&percent((v[10] * 0.5 + 0.5).clamp(0.0, 1.0))])),
+            (SOFT, tr("Touch"), touch.to_string()),
+            (SOFT, tr("Water"), water.join(", ")),
+            (SOFT, tr("Energy"), energy),
         ];
         for (n, (color, name, words)) in rows.into_iter().enumerate() {
-            let y = 210.0 + 52.0 * n as f32;
+            let y = 208.0 + 47.0 * n as f32;
             k.dot(pos2(108.0, y), 6.0, color);
             k.words(pos2(124.0, y), LEFT, name, bold(19.0), BONE);
-            k.words(pos2(124.0, y + 23.0), LEFT, words, text(17.0), SOFT);
+            k.words(pos2(124.0, y + 21.0), LEFT, words, text(17.0), SOFT);
         }
     }
 
@@ -288,7 +309,7 @@ mod tests {
 
     #[test]
     fn the_reason_is_a_sense_also_through_other_nerve_cells() {
-        let mut s = vec![0.0; 32];
+        let mut s = vec![0.0; 48];
         (s[0], s[3], s[8], s[17]) = (1.0, 0.5, -0.8, -0.6);
         // Food ahead makes it swim, but an enemy on the left makes it turn right by way of signal 17.
         let links = [(0, SWIM, 0.2), (3, SWIM, 1.0), (8, 17, 1.0), (17, TURN, -1.0), (3, TURN, -0.5)];

@@ -91,6 +91,7 @@ struct Senses {
   light: vec4f,                    // how bright, how much more to its right, how much more ahead, its energy
   food: vec4f,                     // to its right, ahead, how much is here, its inner clock
   prey: vec4f, foe: vec4f,         // to its right, ahead
+  more: vec4f,                     // warmth, how strongly others swim nearby, flashes
   paint: array<vec4f, 3>,          // the colours of food, prey and enemies
 }
 @group(1) @binding(0) var<uniform> S: Senses;
@@ -122,7 +123,13 @@ fn plume(p: vec2f, v: vec2f) -> f32 {
   let real = tone(seen(in.uv));
   // Light has no shapes for a cell. An eyespot only tells on which side there is more of it.
   let slope = clamp(1.0 + 0.45 * dot(p, toward(S.light.y, S.light.z)), 0.15, 2.6);
-  var c = vec3f(0.045, 0.13, 0.17) * S.light.x * slope * (0.75 + 0.4 * mist(p * 0.5 + S.time * 0.06)) * exp(-0.13 * d);
+  // Warm water looks redder, cold water bluer.
+  let warm = clamp(S.more.x, -1.0, 1.0);
+  var c = (vec3f(0.045, 0.13, 0.17) + warm * vec3f(0.05, -0.012, -0.045)) * S.light.x * slope * (0.75 + 0.4 * mist(p * 0.5 + S.time * 0.06)) * exp(-0.13 * d);
+  // Flashes of others reach the whole cell, and their strokes arrive as waves.
+  c += vec3f(0.12, 0.3, 0.42) * S.more.z * exp(-0.3 * d);
+  let wave = 0.5 + 0.5 * sin(d * 9.0 + S.time * 7.0);
+  c += vec3f(0.1, 0.17, 0.2) * S.more.y * wave * wave * wave * exp(-0.9 * max(d - 1.1, 0.0)) * smoothstep(1.1, 1.3, d);
   // Food: fine grains.
   let food = S.food.z * 0.6 * exp(-0.5 * max(d - 1.0, 0.0)) + plume(p, toward(S.food.x, S.food.y));
   let g = p * 4.5 + toward(S.food.x, S.food.y) * S.time * 0.4 + vec2f(sin(S.time * 0.3 + p.y), cos(S.time * 0.25 + p.x)) * 0.2;

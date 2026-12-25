@@ -10,6 +10,7 @@ mod goals;
 mod hear;
 mod marks;
 mod menu;
+mod night;
 mod past;
 mod portrait;
 mod powers;
@@ -79,6 +80,8 @@ enum Page {
     Film,
     Poster,
     Paper,
+    Night,
+    Morning,
 }
 /// What is behind the words of a screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -94,6 +97,10 @@ impl Page {
             Page::New | Page::Worlds | Page::Challenges => Scene::Water,
             _ => Scene::World,
         }
+    }
+    /// Whether it hides the water behind it, so that nobody has to draw it.
+    fn hides(self) -> bool {
+        matches!(self, Page::Night | Page::Morning)
     }
     /// Whether the player is in the menus and not in a world.
     fn menu(self) -> bool {
@@ -322,6 +329,12 @@ struct Menus {
     issue: Option<u32>,
     /// How many issues the player has seen.
     read: u32,
+    /// The night that is going on, its film, and the last night of this world once it was read from disk.
+    vigil: Option<night::Vigil>,
+    morning: Option<night::Morning>,
+    last_night: Option<Option<crate::night::Night>>,
+    /// Which length of a night is chosen.
+    hours: usize,
     /// This picture is for a file, so it shows no buttons.
     clean: bool,
     /// The records and discoveries of all worlds, once they were read.
@@ -551,6 +564,7 @@ impl App {
 
     /// Shows a world, either new or with the story it was saved with.
     fn enter(&mut self, world: World, story: Option<(Story, PathBuf)>) {
+        self.drop_night();
         let g = self.gfx.as_ref().unwrap();
         let fit = (g.config.width as f32 / world.size[0]).min(g.config.height as f32 / world.size[1]);
         self.center = [world.size[0] / 2.0, world.size[1] / 2.0];
@@ -670,7 +684,9 @@ impl App {
         let Some(live) = &self.live else { return };
         let Some(now) = &live.now else { return };
         // The very start is worth keeping. A dead world is saved once, so it never pushes out the living past.
-        let due = live.saved_age < 0.0 || (live.saved.elapsed().as_secs_f64() > SAVE_EVERY && !self.paused);
+        // Hundreds of saves in one night would only wear out the disk.
+        let every = if self.menus.vigil.is_some() { SAVE_EVERY * 5.0 } else { SAVE_EVERY };
+        let due = live.saved_age < 0.0 || (live.saved.elapsed().as_secs_f64() > every && !self.paused);
         let over = now.alive == 0 && live.world.tree.events.iter().any(|e| e.what == tree::LIFE_GONE && e.age <= live.saved_age);
         if due && !over && self.writer.is_none() {
             self.save();
@@ -725,7 +741,9 @@ impl App {
         let kinds = now.kinds;
         if let Some(m) = &self.mark {
             let away = m.at.elapsed().as_secs_f64();
-            if away > if m.turbo { AWAY / 5.0 } else { AWAY } && live.world.age() - m.age > 60.0 {
+            // A night has a film instead.
+            let asleep = self.menus.vigil.is_some();
+            if !asleep && away > if m.turbo { AWAY / 5.0 } else { AWAY } && live.world.age() - m.age > 60.0 {
                 let from = (m.age * STEPS_PER_SECOND) as u32;
                 let history: Vec<Count> = live.history.iter().copied().filter(|h| h[0] >= from).collect();
                 let (mut low, mut high) = ([0; 4], [0; 4]);
@@ -896,7 +914,7 @@ impl App {
             if live.world.tale.judge(&live.world.tree, look.age) {
                 let right = live.world.tale.bets.last().is_some_and(|b| b.right());
                 self.menus.note = Some((Instant::now(), if right { tr("Your prediction came true. See the field book.") } else { tr("Your prediction is over. See the field book.") }.into(), crate::ui::BONE));
-                if self.speed == TURBO {
+                if self.speed == TURBO && self.menus.vigil.is_none() {
                     self.speed = 1;
                 }
             }
@@ -963,9 +981,12 @@ impl App {
             self.touched();
         }
         self.autosave();
+        self.watch_over();
         // Pictures nobody can see would only take power from the world. At high speeds the world
         // gets nearly everything, and turbo draws just now and then.
         let gap = match self.speed {
+            _ if self.menus.vigil.as_ref().is_some_and(|v| v.dark()) => 1.0,
+            _ if self.page.hides() => self.refresh,
             _ if self.paused || self.page.menu() || self.options.tour.is_some() || self.film_due() => self.refresh,
             TURBO => 0.2,
             16.. => 1.0 / 75.0,
@@ -1107,7 +1128,7 @@ impl App {
         let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
         let mut enc = g.device.create_command_encoder(&Default::default());
         let mut asked = false;
-        if let (Some(l), true, Some((cam, lock))) = (&mut self.live, scene == Scene::World, cam) {
+        if let (Some(l), true, Some((cam, lock))) = (&mut self.live, scene == Scene::World && !self.page.hides(), cam) {
             l.view.lens.set(self.menus.lens);
             l.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &l.world, cam, lock, view);
             asked = self.page == Page::Cell && lock && l.view.ask(&mut enc);
@@ -1143,7 +1164,7 @@ impl App {
                         view,
                         depth_slice: None,
                         resolve_target: None,
-                        ops: wgpu::Operations { load: if scene == Scene::Water { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store },
+                        ops: wgpu::Operations { load: if scene == Scene::Water || self.page.hides() { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store },
                     })],
                     ..Default::default()
                 })
@@ -1239,6 +1260,8 @@ impl App {
             Page::Film => self.evolution(k),
             Page::Poster => self.poster(k),
             Page::Paper => self.newspaper(k),
+            Page::Night => self.night(k),
+            Page::Morning => self.morning(k),
         }
         self.judge();
         self.talk(k);
@@ -1259,11 +1282,17 @@ impl App {
         }
         match self.page {
             Page::World => self.open_menu(),
+            // Only the button ends a night, not a cat on the keyboard.
+            Page::Night if self.menus.vigil.is_some() => {}
+            Page::Morning => {
+                self.stop_film();
+                self.go(Page::World);
+            }
             Page::Film | Page::Poster => {
                 self.stop_film();
                 self.go(Page::Book);
             }
-            Page::Cell | Page::Past | Page::Tree | Page::Bank | Page::Book | Page::Paper => self.go(Page::World),
+            Page::Cell | Page::Past | Page::Tree | Page::Bank | Page::Book | Page::Paper | Page::Night => self.go(Page::World),
             Page::Menu if self.live.is_some() => self.go(Page::World),
             Page::Menu | Page::Split => {}
             _ => self.go(Page::Menu),
@@ -1328,6 +1357,9 @@ impl ApplicationHandler for App {
         }
         if matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. }) {
             self.touched();
+            if let Some(v) = &mut self.menus.vigil {
+                v.stirred = Instant::now();
+            }
         }
         let Some(g) = self.gfx.as_mut() else { return };
         // Tab hides the menus instead of walking through them.
@@ -1353,7 +1385,9 @@ impl ApplicationHandler for App {
                 PhysicalKey::Code(KeyCode::ArrowRight) => self.arrow(1),
                 PhysicalKey::Code(KeyCode::KeyM) => self.toggle_mute(),
                 _ if self.page.menu() => {}
-                PhysicalKey::Code(KeyCode::Space) if self.page == Page::Film => self.pause_film(),
+                PhysicalKey::Code(KeyCode::Space) if matches!(self.page, Page::Film | Page::Morning) => self.pause_film(),
+                // At night, the keys do nothing.
+                _ if self.page == Page::Night => {}
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
                 PhysicalKey::Code(KeyCode::KeyB) => self.mark_here(),
@@ -1448,6 +1482,10 @@ impl ApplicationHandler for App {
                 self.shown = true;
             }
             g.window.request_redraw();
+            // While the screen is off, some systems ask for no more pictures. The night goes on without them.
+            if self.menus.vigil.is_some() && self.last.elapsed().as_secs_f32() > 0.25 {
+                self.frame(event_loop);
+            }
         }
     }
 }

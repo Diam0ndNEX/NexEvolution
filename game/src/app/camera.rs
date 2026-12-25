@@ -50,7 +50,7 @@ pub struct Recording {
     /// speed to go back to.
     lapse: Option<(f64, f64, u32)>,
     /// It films a page of the menus instead of the world.
-    page: bool,
+    pub page: bool,
 }
 /// Films are at most this long, in seconds.
 const LONGEST: u32 = 60;
@@ -225,7 +225,11 @@ impl App {
     }
     /// Draws a page once more for a file, without its buttons.
     pub(super) fn print_pages(&mut self, alpha: f32, event_loop: &ActiveEventLoop) {
-        let film = self.page == Page::Film && self.menus.evolution.as_ref().is_some_and(|e| e.saving);
+        let film = match self.page {
+            Page::Film => self.menus.evolution.as_ref().is_some_and(|e| e.saving),
+            Page::Morning => self.menus.morning.as_ref().is_some_and(|m| m.saving),
+            _ => false,
+        };
         let print = std::mem::take(&mut self.menus.print) && matches!(self.page, Page::Poster | Page::Paper);
         if !film && !print {
             return;
@@ -235,7 +239,7 @@ impl App {
             let r = self.menus.recording.as_ref();
             if r.is_none_or(|r| r.writer.is_finished()) {
                 // Stopped, or the disk is full. The writer tells why.
-                self.menus.evolution.as_mut().unwrap().saving = false;
+                self.stop_film();
                 return self.stop_recording();
             }
             // The writer takes its time, and the film waits for it.
@@ -289,7 +293,7 @@ impl App {
             return self.stop_recording();
         }
         // A page of the menus is filmed as large as it is.
-        let page = self.page == Page::Film;
+        let page = matches!(self.page, Page::Film | Page::Morning);
         let (Some(live), Some(g)) = (&self.live, &self.gfx) else { return };
         // At most as wide as Full HD. Videos need even sides.
         let scale = if page { 1.0 } else { (1920.0 / g.config.width as f32).min(1.0) };

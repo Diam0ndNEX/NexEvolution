@@ -123,6 +123,21 @@ fn each_tap_is_heard_and_ends() {
     }
 }
 
+#[test]
+fn what_happens_in_silence_is_not_heard_later() {
+    let with = |taps: bool| {
+        loud(&play(6.0, |t, e| {
+            e.set(Scene { volume: [if t < 3.0 { 0.0 } else { 1.0 }; 2], ..Default::default() });
+            if taps && t < 2.9 {
+                e.event(Event::Tap(Tap::Heal));
+                e.event(Event::Swallow { size: 0.8, pan: 0.0, loud: 1.0, wait: 0.2 });
+                e.event(Event::Loss(1.0));
+            }
+        }))
+    };
+    assert_eq!(with(true), with(false));
+}
+
 /// Hundreds of events at once must neither crack nor pile up.
 #[test]
 fn a_crowd_is_not_too_loud() {

@@ -198,6 +198,7 @@ impl App {
         }
         if let (Page::Morning, Some(m)) = (self.page, &self.menus.morning) {
             mix.life = 0.2 + 0.8 * m.share();
+            (mix.place, mix.night, mix.danger, mix.swim) = (Place::Open, 0.0, 0.0, 0.0);
             if m.saving {
                 mix.volume = [0.0; 2];
             }

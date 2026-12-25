@@ -158,10 +158,15 @@ impl Engine {
         self.scene = scene;
     }
     pub fn event(&mut self, e: Event) {
-        self.music.event(&e);
-        self.water.event(&e);
-        if let Event::Tap(t) = e {
-            self.taps.tap(t, self.music.chord());
+        // What happens while the sound is off is forgotten. Otherwise all of it would sound at once later.
+        if self.scene.volume[0] > 0.0 {
+            self.music.event(&e);
+        }
+        if self.scene.volume[1] > 0.0 {
+            self.water.event(&e);
+            if let Event::Tap(t) = e {
+                self.taps.tap(t, self.music.chord());
+            }
         }
     }
     /// The next sample, left and right.

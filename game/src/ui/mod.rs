@@ -87,6 +87,11 @@ pub enum Fill {
     Solid,
 }
 
+/// Where a click on any button is noted, for its sound.
+pub fn pressed() -> egui::Id {
+    egui::Id::unique("pressed")
+}
+
 /// Draws one screen of the menus and notes which places react to the mouse.
 pub struct Kit<'a> {
     pub ui: &'a mut egui::Ui,
@@ -273,6 +278,9 @@ impl<'a> Kit<'a> {
         let a = self.ui.interact(r, egui::Id::unique(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         if a.has_focus() {
             self.ui.painter().rect_stroke(r.expand(4.0), 8.0, Stroke::new(2.0, BONE), StrokeKind::Outside);
+        }
+        if a.clicked() {
+            self.ui.ctx().data_mut(|d| d.insert_temp(pressed(), true));
         }
         a
     }

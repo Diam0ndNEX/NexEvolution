@@ -504,7 +504,7 @@ impl App {
             (tr("Alerts"), vec![tr("Important ones"), tr("All"), tr("Off")], alerts),
             (tr("Screen"), vec![tr("Full screen"), tr("Window")], usize::from(!full)),
             (tr("Music"), VOLUMES.map(tr).to_vec(), self.hearing.volume[0]),
-            (tr("Water sounds"), VOLUMES.map(tr).to_vec(), self.hearing.volume[1]),
+            (tr("Sounds"), VOLUMES.map(tr).to_vec(), self.hearing.volume[1]),
             (tr("Narrator"), vec![tr("Written"), tr("Written and spoken"), tr("Off")], self.menus.telling as usize),
             (tr("Colors of life"), vec![tr("Each species its own"), tr("For red-green weakness"), tr("For blue-yellow weakness")], palette() as usize),
             (tr("Food in the water"), vec![tr("Easy to see"), tr("Clear sea")], usize::from(self.menus.clear)),

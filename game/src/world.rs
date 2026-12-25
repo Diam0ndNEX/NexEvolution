@@ -429,6 +429,8 @@ pub struct World {
     pub has: [bool; 6],
     /// Where each area lies, from 0 to 1 across and down.
     pub spots: [Option<[f32; 2]>; 6],
+    /// Which areas each field of the census lies in, see map.rs.
+    pub fields: [u8; 96],
     pub signals: wgpu::Buffer,
     links: wgpu::Buffer,
     /// Used once for the first cells, and after that as the tray for what the player does.
@@ -560,6 +562,7 @@ impl World {
             species,
             ground,
             spots: map.spots(water_w),
+            fields: crate::map::fields(&map.ground, water_w),
             land: map.ground,
             has: map.has,
             signals,

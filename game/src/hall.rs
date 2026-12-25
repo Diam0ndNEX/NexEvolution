@@ -102,6 +102,7 @@ pub fn look(tale: &mut Tale, tree: &Tree, look: &Look) {
 pub struct Hall {
     pub records: Vec<Option<Record>>,
     pub finds: Vec<Find>,
+    pub album: Vec<crate::library::Found>,
 }
 const FILE: &str = "book.json";
 impl Hall {
@@ -121,6 +122,12 @@ impl Hall {
         for f in &tale.finds {
             if !self.finds.iter().any(|g| g.what == f.what) {
                 self.finds.push(Find { world: world.into(), ..f.clone() });
+                new = true;
+            }
+        }
+        for f in &tale.album {
+            if !self.album.iter().any(|g| g.what == f.what) {
+                self.album.push(crate::library::Found { world: world.into(), ..f.clone() });
                 new = true;
             }
         }

@@ -15,27 +15,36 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
   let h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
   return mix(b, a, h) - k * h * (1.0 - h);
 }
+// Whether the player wants to see this species, while the others fade.
+fn spotted(id: u32) -> bool {
+  let s = cells[id].species & 511u;
+  return ((C.spot[s >> 7u][(s >> 5u) & 3u] >> (s & 31u)) & 1u) == 1u;
+}
+// How visible a cell is then.
+fn there(id: u32) -> f32 { return select(1.0 - 0.95 * C.lit, 1.0, spotted(id)); }
 fn in_list(n: u32, which: u32) -> u32 { return list[which * C.capacity + n]; }
 
 // ---- far away: one glowing dot ----
-struct Far { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) color: vec3f, @location(2) @interpolate(flat) core: f32 }
+struct Far { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) color: vec3f, @location(2) @interpolate(flat) core: f32, @location(3) @interpolate(flat) there: f32 }
 const HALO = 2.2;
 @vertex fn far_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Far {
   let id = in_list(n, 0u);
   let r = shown[id].radius;
   let q = corner(v) * HALO;
-  let size = max(r, 0.8 / C.zoom);
+  // Whom the player looks for is easy to find, also from far away.
+  let glow = select(0.0, C.lit, spotted(id));
+  let size = max(r, (0.8 + 1.0 * glow) / C.zoom);
   // Dots smaller than a pixel are dimmed instead, so crowds stay readable.
-  let cover = min(pow(r * C.zoom / 0.8, 2.0), 1.0);
+  let cover = mix(min(pow(r * C.zoom / 0.8, 2.0), 1.0), 1.0, glow);
   let sp = TABLE + id;
   let heat = shown[id].energy * (0.3 + 0.7 * cover);
-  return Far(clip(place_at(shown[id].pos) + q * size), q, sickly(body_color(sp), shown[id].health) * heat, 0.05 * heat);
+  return Far(clip(place_at(shown[id].pos) + q * size), q, sickly(body_color(sp), shown[id].health) * heat * (1.0 + 0.9 * glow), (0.05 + 0.12 * glow) * heat, there(id));
 }
 @fragment fn far_fs(in: Far) -> @location(0) vec4f {
   let d = dot(in.uv, in.uv);
   let a = 1.0 - smoothstep(0.5, 1.25, d);
   let halo = max(exp(-d * 1.1) - 0.0048, 0.0);
-  return vec4f(in.color * (0.62 * a + 0.16 * halo) + in.core * a, a * 0.7);
+  return vec4f(in.color * (0.62 * a + 0.16 * halo) + in.core * a, a * 0.7) * in.there;
 }
 // The sea is joined at its sides, so a cell is drawn at whichever of its places is nearer.
 fn place_at(p: vec2f) -> vec2f {
@@ -46,6 +55,7 @@ fn place_at(p: vec2f) -> vec2f {
 struct Tail {
   @builtin(position) clip: vec4f, @location(0) uv: vec2f,
   @location(1) @interpolate(flat) color: vec3f, @location(2) @interpolate(flat) wave: vec4f,
+  @location(3) @interpolate(flat) there: f32,
 }
 const TAIL_WIDE = 0.62;
 fn tail(v: u32, id: u32) -> Tail {
@@ -73,11 +83,11 @@ fn tail(v: u32, id: u32) -> Tail {
     let u = to / far;
     let from_ = min(r * 0.85, far * 0.9);
     let along = place_at(shown[id].pos) + u * mix(from_, far, q.x * 0.5 + 0.5) + vec2f(-u.y, u.x) * q.y * r * TAIL_WIDE;
-    return Tail(clip(along), vec2f(q.x * 0.5 + 0.5, q.y), sickly(hue(species[TABLE + id].hue), shown[id].health) * shown[id].energy, vec4f(shown[id].beat, r, max(far - from_, 0.01), 0.0));
+    return Tail(clip(along), vec2f(q.x * 0.5 + 0.5, q.y), sickly(hue(species[TABLE + id].hue), shown[id].health) * shown[id].energy, vec4f(shown[id].beat, r, max(far - from_, 0.01), 0.0), there(id));
   }
   let p = place_at(shown[id].pos) + rot(shown[id].angle) * local;
   return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), sickly(body_color(TABLE + id), shown[id].health) * shown[id].energy,
-    vec4f(shown[id].beat, r, len, select(1.0, 2.0, units > 45)));
+    vec4f(shown[id].beat, r, len, select(1.0, 2.0, units > 45)), there(id));
 }
 @vertex fn tail_mid_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Tail { return tail(v, in_list(n, 1u)); }
 @vertex fn tail_near_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Tail { return tail(v, in_list(n, 2u)); }
@@ -92,7 +102,7 @@ fn tail(v: u32, id: u32) -> Tail {
     let tube = line(d, w, p);
     let rim = line(abs(d - w), 0.018, p);
     let thread = line(abs(in.uv.y - 0.05 * sin(in.uv.x * 22.0)), 0.02, p);
-    return vec4f(in.color * (0.12 * tube + 0.55 * rim + 0.6 * thread), 0.5 * tube);
+    return vec4f(in.color * (0.12 * tube + 0.55 * rim + 0.6 * thread), 0.5 * tube) * in.there;
   }
   for (var i = 0.0; i < in.wave.w; i += 1.0) {
     let phase = in.uv.x * 9.0 - in.wave.x + i * 2.4;
@@ -110,7 +120,7 @@ fn tail(v: u32, id: u32) -> Tail {
     core += line(d, w * 0.35, p) * pulse * fade * smoothstep(3.0, 8.0, 0.1 / p);
     solid = max(solid, a * fade);
   }
-  return vec4f(in.color * light * 0.8 + (in.color + 0.12) * core * 0.5, solid * 0.55);
+  return vec4f(in.color * light * 0.8 + (in.color + 0.12) * core * 0.5, solid * 0.55) * in.there;
 }
 
 // ---- bodies ----
@@ -211,6 +221,7 @@ fn sickly(c: vec3f, health: f32) -> vec3f {
 fn tint(in: Body, c: vec4f) -> vec4f {
   var o = c;
   o = vec4f(sickly(o.rgb, shown[in.id.x].health), o.a);
+  if (C.lit > 0.0) { o = select(o * there(in.id.x), vec4f(o.rgb * (1.0 + 0.3 * C.lit), o.a), spotted(in.id.x)); }
   if (in.id.x == C.selected) {
     let pix = 1.0 / in.c.x;
     let d = drop_shape(in.p, in.a.z) - 0.3;

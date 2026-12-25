@@ -25,6 +25,11 @@ pub fn tr(en: &'static str) -> &'static str {
     }
     MAP.get_or_init(|| WORDS.iter().copied().collect()).get(en).copied().unwrap_or(en)
 }
+/// The text in English and in German, whatever the player's language is.
+pub fn both(en: &'static str) -> [&'static str; 2] {
+    static MAP: OnceLock<HashMap<&str, &str>> = OnceLock::new();
+    [en, MAP.get_or_init(|| WORDS.iter().copied().collect()).get(en).copied().unwrap_or(en)]
+}
 /// The same, with each {} filled in, in order.
 pub fn fill(en: &'static str, with: &[&dyn Display]) -> String {
     let mut parts = tr(en).split("{}");
@@ -690,6 +695,93 @@ const WORDS: &[(&str, &str)] = &[
     ("Mark this place, or the chosen cell, to find it again (B)", "Markiere diesen Ort oder die gewählte Zelle, um sie wiederzufinden (B)"),
     ("Mark", "Markieren"),
     ("Keep it at hand: marked cells wait at the right side of the world", "Behalte sie griffbereit: Markierte Zellen warten am rechten Rand der Welt"),
+    // Library
+    ("Library", "Bibliothek"),
+    ("Search", "Suche"),
+    ("Parts", "Teile"),
+    ("Album", "Album"),
+    ("green hunters with spikes", "grüne Jäger mit Stacheln"),
+    ("Clear", "Leeren"),
+    ("or", "oder"),
+    ("not {}", "nicht {}"),
+    ("name with “{}”", "Name mit „{}“"),
+    ("“{}” is unknown", "„{}“ ist unbekannt"),
+    ("Your collections", "Deine Sammlungen"),
+    ("Favorites", "Favoriten"),
+    ("+ New", "+ Neu"),
+    ("A new collection with a name of your own", "Eine neue Sammlung mit eigenem Namen"),
+    ("Collection {}", "Sammlung {}"),
+    ("Name of the collection", "Name der Sammlung"),
+    ("Click what a species should have. A click with the right button picks what it should not have.", "Klicke an, was eine Art haben soll. Ein Klick mit der rechten Taste wählt, was sie nicht haben soll."),
+    ("All species", "Alle Arten"),
+    ("Show in the world", "In der Welt zeigen"),
+    ("Matching cells shine in the sea, and all others fade", "Passende Zellen leuchten im Meer, und alle anderen verblassen"),
+    ("Number", "Anzahl"),
+    ("Speed", "Tempo"),
+    ("Name", "Name"),
+    ("Also died out", "Auch ausgestorbene"),
+    ("No species like that has lived here yet.", "So eine Art hat hier noch nie gelebt."),
+    ("No living species is like that. Maybe one that died out was.", "Keine lebende Art ist so. Vielleicht war es eine ausgestorbene."),
+    ("Its page", "Ihre Seite"),
+    ("Light up", "Leuchten lassen"),
+    ("What it is like", "So ist sie"),
+    ("Find others like that", "Andere finden, die so sind"),
+    ("In your collections", "In deinen Sammlungen"),
+    ("Close family", "Nahe Verwandte"),
+    ("its ancestor", "ihr Vorfahr"),
+    ("its descendant", "ihr Nachkomme"),
+    ("{} steps apart", "{} Schritte entfernt"),
+    ("Doubles that are not family", "Doppelgänger, die nicht verwandt sind"),
+    ("is built nearly the same", "ist fast gleich gebaut"),
+    ("both came up with: {}", "beide erfanden: {}"),
+    ("First seen in", "Zuerst bei"),
+    ("from the very beginning", "von Anfang an"),
+    ("at {}", "bei {}"),
+    ("{} of {} living species have it, and {} of all cells.", "{} von {} lebenden Arten haben es, und {} aller Zellen."),
+    ("{} of {} living species have it, and {} of all cells. {} times it was lost again.", "{} von {} lebenden Arten haben es, und {} aller Zellen. {}-mal ging es wieder verloren."),
+    ("Nobody in this world has ever had it.", "In dieser Welt hatte es noch niemand."),
+    ("How it spread", "So breitete es sich aus"),
+    ("The first cells had it already. Nobody had to come up with it again.", "Schon die ersten Zellen hatten es. Niemand musste es neu erfinden."),
+    ("One species came up with it on its own", "Eine Art hat es selbst erfunden"),
+    ("{} species came up with it on their own", "{} Arten haben es selbst erfunden"),
+    ("Who has it", "Wer es hat"),
+    ("Nobody who is alive now.", "Niemand, der gerade lebt."),
+    ("This world has filled {} of {} places. In all your worlds it is {}.", "Diese Welt hat {} von {} Plätzen gefüllt. In all deinen Welten sind es {}."),
+    ("nobody alive now", "gerade niemand am Leben"),
+    ("Go to one", "Zu einer gehen"),
+    ("Everyone shines again", "Alle leuchten wieder"),
+    ("Cell type", "Zelltyp"),
+    ("Movement", "Bewegung"),
+    ("Home", "Zuhause"),
+    ("Size and build", "Größe und Bau"),
+    ("Stands out", "Fällt auf"),
+    ("Hunts others", "Jagt andere"),
+    ("Without a nucleus", "Ohne Zellkern"),
+    ("With a nucleus", "Mit Zellkern"),
+    ("Plant cell", "Pflanzenzelle"),
+    ("Animal cell", "Tierzelle"),
+    ("Green cell without a wall", "Grüne Zelle ohne Wand"),
+    ("Fast", "Schnell"),
+    ("Slow", "Langsam unterwegs"),
+    ("Only drifts", "Treibt nur"),
+    ("Middle water", "Mittleres Wasser"),
+    ("Deep down", "Tief unten"),
+    ("Nearly everywhere", "Fast überall"),
+    ("In one small place", "An einem kleinen Ort"),
+    ("Thick skin", "Dicke Haut"),
+    ("Large", "Groß"),
+    ("Small", "Klein"),
+    ("Elongated", "Länglich"),
+    ("With arms", "Mit Armen"),
+    ("Giant", "Riese"),
+    ("Dwarf", "Zwerg"),
+    ("Fastest", "Die Schnellste"),
+    ("Most numerous", "Die Häufigste"),
+    ("Nearly extinct", "Fast ausgestorben"),
+    ("Living fossil", "Lebendes Fossil"),
+    ("Newcomer", "Neuling"),
+    ("On the rise", "Im Aufstieg"),
+    ("Took in a lodger", "Nahm einen Untermieter auf"),
     // Camera
     ("Living light", "Lebendes Licht"),
     ("Stained", "Gefärbt"),
@@ -1166,6 +1258,8 @@ mod tests {
             include_str!("paper.rs"),
             include_str!("app/watch.rs"),
             include_str!("narrator.rs"),
+            include_str!("library.rs"),
+            include_str!("app/library.rs"),
             include_str!("lang.rs"),
         );
         // This file holds the table itself, which does not count as a use.
@@ -1183,6 +1277,7 @@ mod tests {
         assert!(wanted.len() > 40, "only {} texts found", wanted.len());
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&LESSONS).chain(&AREAS).chain(&ABOUT));
         wanted.extend(crate::groups::Group::ALL.map(|g| g.name()).into_iter().chain(crate::groups::SOURCES));
+        wanted.extend(crate::library::texts());
         wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&DEEDS));
         wanted.extend(crate::challenge::ALL.iter().flat_map(|c| [c.name, c.about]));
         wanted.extend(crate::app::watch::MAPS);

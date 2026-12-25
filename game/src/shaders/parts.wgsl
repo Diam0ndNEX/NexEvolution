@@ -24,7 +24,9 @@ struct Camera {
   map: u32,                        // which heat map lies over the water, or 0. In the order of MAPS in watch.rs
   season: f32,
   palette: u32,                    // 0 shows species, 1 and 2 show kinds, see draw.wgsl
-  pad_d: u32, pad_e: u32, pad_f: u32,
+  lit: f32,                        // how far everything fades except the species in `spot`, from 0 to 1
+  pad_e: u32, pad_f: u32,
+  spot: array<vec4u, 4>,           // one bit for each place in the table of species
 }
 // Where and how a cell is drawn. It glides after the real cell, so that shaking, sudden turns and the
 // leaps of fast-forward become smooth motion. The world itself knows nothing about it.

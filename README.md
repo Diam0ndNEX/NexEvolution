@@ -27,6 +27,7 @@ cargo run --release -p nexevolution
 | Tab | Hide or show the menus |
 | P | Take a picture |
 | N | Open the newspaper, and close it again |
+| S | Search the library of species |
 | M | Sound on or off |
 | B | Mark the chosen cell, or this place |
 | C | Documentary: the camera finds something worth filming |
@@ -46,6 +47,8 @@ The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the s
 A narrator tells what happens in short lines, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
 
 Each world has a newspaper, "The Daily Cell". A new issue comes out every season (9 minutes of world time) and tells the biggest events as a funny front page: who died out, who moved in, who ate whom. The arrows lead to older issues, a click on a story opens the species in the field book, and an issue can be saved as a picture.
+
+The field book has a library of all species, living and extinct. Click what a species should have (a click with the right button picks what it should not have), or type it, as in "green hunters with spikes" or "fast grazers without a nucleus". Favorites and your own collections are saved with the world. "Show in the world" lets the matching cells shine in the sea while all others fade, and leads you to them. Each species also shows its close family, and doubles that found the same solution without being related. "Parts" tells who came up with each organelle or weapon and how it spread, and the album has a place for every way of life and type of cell, dark until it first evolves.
 
 The moon beside the speeds starts an overnight run: the world runs at full speed while you sleep, behind a dark, silent screen, until you wake up or for 4 to 10 hours. The PC stays awake as long as it is plugged in, and a laptop has to stay open. In the morning, a film of about half a minute shows the sea through the night, how the largest families changed, who is new and who died out. It can be saved as a video, and seen again from the same page until the next night.
 
@@ -153,6 +156,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - `app/book.rs` is the field book, `app/portrait.rs` draws the living portraits, and `app/marks.rs` keeps the marks and follows the chosen cell.
 - `app/camera.rs` has the documentary, films and time-lapse. `film.rs` writes the videos (H.264 with the `openh264` crate, which compiles its own C++ code). The looks of the microscopes are versions of `finish` in `post.wgsl`.
 - `hall.rs` keeps records and discoveries, of each world in its `.tale` and of all worlds in `book.json` beside the saves. A new discovery needs a number at the end of `check`, and its words in `discovery` in `app/annals.rs`.
+- `library.rs` has everything that species can be searched by, as one list of traits (`traits()`). The search, the categories, the tags, the parts and the album all follow it, so a new trait needs only an entry there and its German text in `lang.rs`; ways of life, foods, areas and organelles come from their own tables. `app/library.rs` has the pages. The light in the sea is `spot` and `lit` in the camera (`parts.wgsl`), one bit for each species.
 - `app/cinema.rs` has the evolution film and the poster of a species. Both are drawn a second time without buttons when they are saved (`print_pages` in `app/camera.rs`). While a film is saved, its clock follows the pictures, so a slow computer only takes longer.
 - `app/pet.rs` is the pet: a cell that the player has adopted. The card itself enters its children behind the watched cells (`CHILD` in `life.wgsl`), so that none is missed at high speed.
 - `app/bets.rs` is the page of predictions. `Bet` in `tale.rs` counts the families and decides who won.

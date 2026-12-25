@@ -134,5 +134,5 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
     stone += select(vec3f(0.006, 0.03, 0.03), vec3f(0.08, 0.16, 0.18), icy) * edge * (0.25 + sun);
     c = mix(c, stone, smoothstep(0.485, 0.515, e.x));
   }
-  return vec4f(c, 1.0);
+  return vec4f(c * (1.0 - 0.5 * C.lit), 1.0);
 }

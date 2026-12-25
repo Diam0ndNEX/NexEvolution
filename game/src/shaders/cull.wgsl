@@ -7,6 +7,22 @@
 @group(0) @binding(5) var<storage, read_write> tiles: array<vec4u>;
 
 @group(0) @binding(6) var<storage, read_write> shown: array<Shown>;
+@group(0) @binding(7) var<storage, read> species: array<Species>;
+@group(0) @binding(8) var<storage, read_write> scraps: array<Scrap>;
+@group(0) @binding(9) var<storage, read_write> bites: array<Bite>;
+
+// A cell just died where the player can see it: it leaves pieces. Later ones take the place of the oldest.
+fn fall_apart(s: Shown, color: vec3f, green: f32) {
+  if (C.food == 0u || s.radius * C.zoom < 1.5) { return; }
+  var d = s.pos - C.center;
+  d.x -= C.world.x * round(d.x / C.world.x);
+  if (any(abs(d) > C.screen * 0.5 / C.zoom + 6.0)) { return; }
+  let n = atomicAdd(&args[13], 1u) % SCRAPS;
+  scraps[n] = Scrap(s.pos, s.radius, s.angle, color, C.time, s.seed, green, vec2f(0.0));
+}
+fn green_of(i: u32) -> f32 { return species[TABLE + i].want[2].y + species[TABLE + i].skin_light; }
+// The slot of the cell that swallowed this one, or -1. `swallow` in life.wgsl leaves it there.
+fn eater_of(i: u32) -> i32 { return select(-1, i32(cells[i].touched) - 1, cells[i].health > 0.0 && cells[i].touched >= 1.0); }
 
 @compute @workgroup_size(1)
 fn reset() {
@@ -17,6 +33,11 @@ fn reset() {
     atomicStore(&args[i * 4u + 3u], 0u);
   }
   atomicStore(&args[12], 0u);
+  // Bubbles of oxygen: five for each cell that makes any.
+  atomicStore(&args[16], 30u);
+  atomicStore(&args[17], 0u);
+  atomicStore(&args[18], 0u);
+  atomicStore(&args[19], 0u);
 }
 // Each cell is drawn with only as much detail as its size on the screen can show.
 @compute @workgroup_size(64)
@@ -27,10 +48,24 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
   if (cells[i].alive == 0u) {
     // The dead shrink away instead of vanishing.
     if (s.radius <= 0.0) { return; }
+    let eater = eater_of(i);
+    if (s.seed != 0u) {
+      if (eater >= 0) { bites[eater] = Bite(body_color(TABLE + i), green_of(i), cells[eater].seed, f32(max(cells[eater].gut_c, 1)), vec2f(0.0)); }
+      else { fall_apart(s, body_color(TABLE + i), green_of(i)); }
+      s.seed = 0u;
+    }
+    if (eater >= 0) {
+      // Pulled into its eater.
+      var go = shown[eater].pos - s.pos;
+      go.x -= C.world.x * round(go.x / C.world.x);
+      s.pos += go * C.ease;
+    }
     s.radius = s.radius * (1.0 - 0.5 * C.ease) - 0.002;
     s.health = mix(s.health, 0.0, C.ease);
     if (s.radius < 0.06) { s.radius = 0.0; }
   } else if (s.seed != cells[i].seed) {
+    // Another cell may have died here since the last picture. The mother of this one lives on in it.
+    if (s.seed != 0u && s.radius > 0.0 && s.health < 0.3 && cells[i].parent != s.seed) { fall_apart(s, vec3f(0.5, 0.42, 0.3), 0.0); }
     // New here. Daughters start as large as the half that they were.
     s.seed = cells[i].seed;
     s.pos = cells[i].pos; s.angle = cells[i].angle; s.thrust = cells[i].thrust;
@@ -73,6 +108,9 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
   d.x -= C.world.x * round(d.x / C.world.x);
   if (any(abs(d) > half)) { return; }
   let size = s.radius * C.zoom;
+  if (C.food == 1u && size > MID_AT && cells[i].alive == 1u && cells[i].light > 0.03) {
+    if (oxygen_of(i) > 0.004) { list[3u * C.capacity + atomicAdd(&args[17], 1u)] = i; }
+  }
   var which = select(1u, 0u, size < MID_AT);
   if (size >= NEAR_AT) {
     let n = atomicAdd(&args[12], 1u);
@@ -139,7 +177,9 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   put(Part(way(2.45) * min(er_out + store * 0.85, 0.84 - store), store, 0.0, K_STORE, f32(c.org[STORAGE_VACUOLE] > 0), stored, s));
   // Swallowed food shrinks as it is digested.
   let meal = sqrt(clamp(f32(c.gut_c) / (b * 2.6), 0.0, 0.06));
-  if (c.org[FOOD_VACUOLES] > 0) { let bag_size = 0.07 + meal * 0.58; put(Part(way(0.95) * min(er_out + bag_size * 0.85, 0.84 - bag_size), bag_size, f32(s & 7u), K_FOOD, 1.0, clamp(meal * 5.0, 0.0, 1.0), s)); }
+  let bite = bites[list[2u * C.capacity + id.x]];
+  let has_prey = c.gut_c > 0 && bite.eater == s;
+  if (c.org[FOOD_VACUOLES] > 0) { let bag_size = select(0.07 + meal * 0.58, bite_size(c.gut_c, b), has_prey); put(Part(way(0.95) * min(er_out + bag_size * 0.85, 0.84 - bag_size), bag_size, f32(s & 7u), K_FOOD, 1.0, select(clamp(meal * 5.0, 0.0, 1.0), clamp(f32(c.gut_c) / bite.full, 0.0, 1.0), has_prey), s)); }
   let gs = clamp(f32(c.org[GOLGI]) / b * 16.0, 0.0, 1.0);
   put(Part(way(-1.95) * min(er_out + 0.15, 0.62), 0.23 * sqrt(gs), -1.95 - 1.5708, K_GOLGI, smoothstep(0.0, 0.1, gs), clamp(f32(c.packed + c.folded) / b * 20.0, 0.0, 1.0), s));
   let whole = 1.0 - mitosis;

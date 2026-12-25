@@ -506,13 +506,14 @@ impl App {
             (tr("Water sounds"), VOLUMES.map(tr).to_vec(), self.hearing.volume[1]),
             (tr("Narrator"), vec![tr("Written"), tr("Written and spoken"), tr("Off")], self.menus.telling as usize),
             (tr("Colors of life"), vec![tr("Each species its own"), tr("For red-green weakness"), tr("For blue-yellow weakness")], palette() as usize),
+            (tr("Food in the water"), vec![tr("Easy to see"), tr("Clear sea")], usize::from(self.menus.clear)),
             (tr("Hints"), vec![tr("On"), tr("Off")], usize::from(self.menus.guide.step >= HINTS)),
         ];
         for (i, (label, values, now)) in rows.into_iter().enumerate() {
             let y = 217.0 + 72.0 * i as f32;
             k.words(pos2(100.0, y), LEFT, label, text(23.0), BONE);
             let r = Rect::from_min_max(pos2(350.0, y - 21.0), pos2(700.0, y + 21.0));
-            if let Some(n) = k.pick(["language", "alerts", "screen", "music", "water sounds", "narrator", "colors", "hints"][i], r, "", values[now], now, values.len()) {
+            if let Some(n) = k.pick(["language", "alerts", "screen", "music", "water sounds", "narrator", "colors", "food", "hints"][i], r, "", values[now], now, values.len()) {
                 match i {
                     0 => self.speak(n == 1),
                     1 => self.menus.alerts = [watch::Alerts::Important, watch::Alerts::All, watch::Alerts::Off][n],
@@ -523,6 +524,7 @@ impl App {
                     }
                     5 => self.menus.telling = [Telling::Written, Telling::Spoken, Telling::Off][n],
                     6 => set_palette(Palette::ALL[n]),
+                    7 => self.menus.clear = n == 1,
                     _ => self.next_hint(if n == 0 { 0 } else { HINTS }),
                 }
                 self.write_settings();
@@ -544,14 +546,15 @@ impl App {
     }
     pub(super) fn write_settings(&self) {
         let text = format!(
-            "alerts {}\nwindow {}\nnarrator {}\ncolors {}\nhint {}\nmusic {}\nwater {}\n",
+            "alerts {}\nwindow {}\nnarrator {}\ncolors {}\nhint {}\nmusic {}\nwater {}\nclear {}\n",
             self.menus.alerts as u32,
             u32::from(self.options.windowed),
             self.menus.telling as u32,
             palette() as u32,
             self.menus.guide.step,
             self.hearing.volume[0],
-            self.hearing.volume[1]
+            self.hearing.volume[1],
+            u32::from(self.menus.clear)
         );
         let _ = std::fs::create_dir_all(&self.home).and_then(|_| std::fs::write(self.home.join("settings.txt"), text));
     }
@@ -568,6 +571,7 @@ impl App {
                 ("narrator", "2") => self.menus.telling = Telling::Off,
                 ("colors", "1") => set_palette(Palette::RedGreen),
                 ("colors", "2") => set_palette(Palette::BlueYellow),
+                ("clear", v) => self.menus.clear = v == "1",
                 ("hint", n) => self.menus.guide.step = n.parse().unwrap_or(0),
                 _ => {}
             }

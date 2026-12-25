@@ -15,34 +15,6 @@ fn clip(p: vec2f) -> vec4f {
   let q = (p - C.center) * C.zoom * 2.0 / C.screen;
   return vec4f(q.x, -q.y, 0.0, 1.0);
 }
-fn hue(h: f32) -> vec3f {
-  let c = 0.5 + 0.5 * cos(6.2831853 * (vec3f(0.0, 0.33, 0.67) + h));
-  return c * c * 1.3 + 0.02;
-}
-// The colours of plants, grazers, hunters and simple cells, as in palette.rs but in linear light,
-// and a little stronger for the first palette, since the glow washes colours out.
-fn kind_color(kind: u32) -> vec3f {
-  if (C.palette == 1u) {
-    switch kind {
-      case 0u: { return vec3f(0.610, 0.913, 1.000); }
-      case 1u: { return vec3f(0.98, 0.62, 0.0); }
-      case 2u: { return vec3f(0.62, 0.02, 0.0); }
-      default: { return vec3f(0.01, 0.16, 1.0); }
-    }
-  }
-  switch kind {
-    case 0u: { return vec3f(0.050, 0.871, 0.527); }
-    case 1u: { return vec3f(1.000, 0.687, 0.078); }
-    case 2u: { return vec3f(1.000, 0.122, 0.527); }
-    default: { return vec3f(0.275, 0.238, 1.000); }
-  }
-}
-// The colour of a body. With a palette for colour-blind eyes it shows the kind, and species differ only a little in brightness.
-fn body_color(s: u32) -> vec3f {
-  if (C.palette == 0u) { return hue(species[s].hue); }
-  return kind_color(species[s].kind) * (0.86 + 0.24 * fract(species[s].hue * 7.0));
-}
-
 // ---- water ----
 // Soft clouds from 0 to 1.
 fn cloud(p: vec2f) -> f32 {
@@ -95,8 +67,10 @@ fn warm_at(x: i32, y: i32) -> f32 { return warmth_of(ground[patch_id(x, y)]); }
   let slant = uv.x * 6.2831853 * 5.0 + uv.y * 3.5;
   let rays = pow(0.5 + 0.5 * sin(slant + C.time * 0.12), 6.0) + 0.6 * pow(0.5 + 0.5 * sin(slant * 2.0 - C.time * 0.09), 8.0);
   c += vec3f(0.006, 0.02, 0.024) * rays * sun * sun / max(bright, 1.0);
-  c += vec3f(0.02, 0.015, 0.003) * w.y;
-  c += vec3f(0.0, 0.014, 0.012) * w.x;
+  if (C.food == 0u) {
+    c += vec3f(0.02, 0.015, 0.003) * w.y;
+    c += vec3f(0.0, 0.014, 0.012) * w.x;
+  }
   let e = mix(mix(ground_at(i.x, i.y), ground_at(i.x + 1, i.y), t.x), mix(ground_at(i.x, i.y + 1), ground_at(i.x + 1, i.y + 1), t.x), t.y);
   c *= 0.25 + 0.75 * e.y;
   // Hot vents shimmer, and brine lies like a second, heavier sea.
@@ -112,7 +86,8 @@ fn warm_at(x: i32, y: i32) -> f32 { return warmth_of(ground[patch_id(x, y)]); }
   }
   // Scraps of dead matter drift as faint specks when you look closely.
   let near = smoothstep(6.0, 16.0, C.zoom);
-  if (near > 0.0) {
+  if (C.food == 1u) { c += food_light(in.p, w); }
+  else if (near > 0.0) {
     let g = in.p * 1.6 + vec2f(sin(C.time * 0.1 + in.p.y * 0.2), cos(C.time * 0.08 + in.p.x * 0.2)) * 0.25;
     let id = vec2u(vec2i(floor(g)) + 4096);
     let h = pcg(id.x * 7919u + id.y);

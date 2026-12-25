@@ -53,6 +53,9 @@ pub struct Camera {
     /// Which heat map lies over the water, or 0.
     pub map: u32,
     pub season: f32,
+    /// The colours of life. Filled in by `View::draw`.
+    pub palette: u32,
+    pub pad_end: [u32; 3],
 }
 
 /// How the microscope shows the world.
@@ -321,6 +324,7 @@ impl View {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&self, queue: &wgpu::Queue, enc: &mut wgpu::CommandEncoder, p: &ViewPipelines, s: &Screen, w: &World, mut cam: Camera, lock: bool, out: &wgpu::TextureView) {
         cam.world = w.size;
+        cam.palette = crate::ui::palette::palette() as u32;
         cam.capacity = w.capacity();
         [cam.water_w, cam.water_h] = w.water_size();
         cam.water_offset = w.water_offset();

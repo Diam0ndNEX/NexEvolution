@@ -1131,6 +1131,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "wgpu",
+ "windows",
  "winit",
 ]
 

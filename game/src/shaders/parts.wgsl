@@ -23,6 +23,8 @@ struct Camera {
   day: f32,                        // how bright the daylight looks: 1 is the average
   map: u32,                        // which heat map lies over the water, or 0. In the order of MAPS in watch.rs
   season: f32,
+  palette: u32,                    // 0 shows species, 1 and 2 show kinds, see draw.wgsl
+  pad_d: u32, pad_e: u32, pad_f: u32,
 }
 // Where and how a cell is drawn. It glides after the real cell, so that shaking, sudden turns and the
 // leaps of fast-forward become smooth motion. The world itself knows nothing about it.

@@ -1,6 +1,7 @@
 //! Walks through every screen in both languages and saves a picture of each, to check the menus.
 use super::*;
 use crate::god::{Act, Cells};
+use crate::ui::palette::{set_palette, Palette};
 
 #[derive(Default)]
 pub struct Tour {
@@ -10,8 +11,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 47] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "film-start", "film-later", "film-saved", "poster", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 53] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "film-start", "film-later", "film-saved", "poster", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -118,6 +119,7 @@ impl App {
         self.recap = None;
         match name {
             "main-menu" => {
+                self.menus.guide.step = story::HINTS;
                 self.leave();
                 self.show(Page::Menu);
             }
@@ -125,9 +127,15 @@ impl App {
                 self.show(Page::New);
                 self.menus.seeds = vec![1];
             }
+            "type-code" => self.menus.typed = Some("7K2M-9".into()),
             "own-pick" => {
+                self.menus.typed = None;
                 self.plan = Start::Pick(0x0fff_f3ff);
                 self.menus.picking = true;
+            }
+            "challenges" => {
+                let _ = crate::challenge::record(&self.home, 0, 512.0);
+                self.show(Page::Challenges);
             }
             "division" => {
                 self.plan = Start::Full;
@@ -165,12 +173,29 @@ impl App {
                 self.follow = false;
                 self.mark_here();
             }
+            "narrator" => {
+                // It only speaks while time runs.
+                (self.paused, self.speed) = (false, 1);
+                (self.menus.narrator, self.menus.listen_at) = Default::default();
+            }
+            "hint" => {
+                (self.paused, self.speed) = (true, 16);
+                self.menus.guide.step = 4;
+            }
+            "red-green" => {
+                self.menus.map = 0;
+                self.menus.guide.step = story::HINTS;
+                set_palette(Palette::RedGreen);
+            }
             "brush" => {
                 self.menus.brush = Some(powers::Brush::new(powers::Hand::Heal));
                 self.cursor = PhysicalPosition::new(700.0, 420.0);
                 self.paint_life();
             }
-            "maps" => (self.menus.map, self.menus.maps) = (3, true),
+            "maps" => {
+                self.live.as_mut().unwrap().trial = None;
+                (self.menus.map, self.menus.maps) = (3, true);
+            }
             "map-food" => (self.menus.map, self.menus.maps) = (1, false),
             "camera-menu" => (self.menus.map, self.menus.camera) = (0, true),
             "stained" => {
@@ -186,6 +211,11 @@ impl App {
             }
             "cell-stained" => self.menus.lens = crate::view::Lens::Stained,
             "gene-bank" => self.show(Page::Bank),
+            "goal" => {
+                set_palette(Palette::Species);
+                self.menus.note = None;
+                self.live.as_mut().unwrap().trial = Some(goals::Trial::new(3, false));
+            }
             "filming" => {
                 self.stop_documentary();
                 self.record(None);

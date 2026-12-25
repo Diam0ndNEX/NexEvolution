@@ -71,7 +71,7 @@ fn sign() -> &'static str {
     if german() { "\u{a0}%" } else { "%" }
 }
 
-fn live_name(live: Option<&Live>) -> Option<String> {
+pub(super) fn live_name(live: Option<&Live>) -> Option<String> {
     live?.world.tale.pet.as_ref().map(|p| p.name.clone())
 }
 
@@ -139,20 +139,21 @@ impl App {
             tr("Drifting")
         };
         k.words(pos2(102.0, 147.0), LEFT, doing, text(19.0), SOFT);
-        let mut x = 102.0;
-            k.glow(pos2(290.0, 190.0), vec2(480.0, 84.0), faint(INK, 0.95), Color32::TRANSPARENT);
+        // Further left than the name, so that long words don't reach the ring.
+        let mut x = 60.0;
+        k.glow(pos2(290.0, 190.0), vec2(480.0, 84.0), faint(INK, 0.95), Color32::TRANSPARENT);
         for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry"), tr("Genes"), tr("Story")].into_iter().enumerate() {
             let on = self.menus.tab == n;
-            let w = k.wide(t, jost(19.5));
+            let w = k.wide(t, jost(18.5));
             let a = k.press(("tab", n), Rect::from_min_size(pos2(x - 8.0, 170.0), vec2(w + 16.0, 44.0)));
-            k.words(pos2(x, 190.0), LEFT, t, jost(19.5), if on || a.hovered() { BONE } else { SOFT });
+            k.words(pos2(x, 190.0), LEFT, t, jost(18.5), if on || a.hovered() { BONE } else { SOFT });
             if on {
                 k.line(vec![pos2(x, 209.0), pos2(x + w, 209.0)], 2.0, BONE);
             }
             if a.clicked() {
                 self.menus.tab = n;
             }
-            x += w + 15.0;
+            x += w + 14.0;
         }
         if self.menus.tab != 3 {
             self.deeds(k);
@@ -261,14 +262,16 @@ impl App {
             k.words(pos2(right - 222.0, y), LEFT, name, text(19.0), BONE);
             k.words(pos2(right, y), RIGHT, v, bold(19.0), BONE);
         }
-        self.brain(k, close);
+        self.brain(k, close, false);
     }
 
     /// The cell's own network: what it senses on the left, and what it does with that on the right.
-    fn brain(&self, k: &mut Kit, close: &Closeup) {
+    /// `large` is for the screen where there is more room for it.
+    pub(super) fn brain(&self, k: &mut Kit, close: &Closeup, large: bool) {
         let right = k.size.x;
-        let (x0, x1) = (right - 206.0, right - 132.0);
-        let top = middle(k.size.y) - 150.0;
+        let (x0, x1) = (right - if large { 300.0 } else { 206.0 }, right - 132.0);
+        let top = middle(k.size.y) - if large { 190.0 } else { 150.0 };
+        let (gap, far) = if large { (18.0, 31.0) } else { (15.6, 27.0) };
         // All senses stand in one row, the later ones below the first.
         const ROWS: usize = SENSES.len() + MORE_SENSES.len();
         let sense = |n: usize| if n < 16 { n } else { n - 16 };
@@ -280,7 +283,7 @@ impl App {
         let mut links: Vec<_> = close.links.iter().filter(|l| !(16..32).contains(&l.0) && l.1 >= 16).copied().collect();
         links.sort_by(|a, b| force(a).total_cmp(&force(b)));
         let strong = links.len().saturating_sub(9);
-        let dot = |n: usize| if (16..32).contains(&n) { pos2(x1, top + (n - 16) as f32 * 27.0) } else { pos2(x0, top + sense(n) as f32 * 15.6) };
+        let dot = |n: usize| if (16..32).contains(&n) { pos2(x1, top + (n - 16) as f32 * far) } else { pos2(x0, top + sense(n) as f32 * gap) };
         for (i, l) in links.iter().enumerate() {
             let (a, b) = (dot(l.0), dot(l.1));
             let f = force(l);

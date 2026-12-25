@@ -445,7 +445,9 @@ impl App {
         k.ui.set_opacity(left.min(1.0));
         // The field book has its tabs up there, and the history an explanation.
         let y = match self.page {
-            Page::Book | Page::Paper => k.size.y - 48.0,
+            Page::Book => k.size.y - 48.0,
+            // Below the small ads.
+            Page::Paper => k.size.y - 20.0,
             Page::Past => 122.0,
             _ => 48.0,
         };

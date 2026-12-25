@@ -93,6 +93,17 @@ impl Type {
         });
         if complex(g) && g.want[8] > 0.0 {
             all.push(tr("Its mitochondria come from a bacterium that once moved in."));
+            if g.guest[2] > 0.5 {
+                all.push(tr("Only tiny leftovers of them remain, the mitosomes, as in some parasites."));
+            } else if g.guest[0] > 0.5 {
+                all.push(tr("Most of them have turned into hydrogenosomes, which work without oxygen."));
+            }
+        }
+        if g.want[9] > 0.0 && g.guest[1] > 0.5 {
+            all.push(tr("Its chloroplasts are chromatophores, from a green bacterium that moved in much later. The amoeba Paulinella has them, too."));
+        }
+        if complex(g) && g.nitro > 0.05 {
+            all.push(tr("Its nitroplasts were once bacteria that live from the nitrogen of the air."));
         }
         all
     }

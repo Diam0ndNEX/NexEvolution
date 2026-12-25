@@ -81,6 +81,9 @@ struct Species {
   // or 0), and bits of DNA that copy themselves inside its own.
   ill: vec4f,
   bond: vec4f,                     // how often it mixes its genes with another of its kind. The rest is for what is to come
+  // Guests that changed: the share of its mitochondria that are hydrogenosomes, chloroplasts of the second kind
+  // (chromatophores), and mitochondria that shrank to mitosomes. The last number is free.
+  guest: vec4f,
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;

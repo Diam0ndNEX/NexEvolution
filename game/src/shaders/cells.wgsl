@@ -523,6 +523,47 @@ fn eyespot(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
   return Ink(c, cup * 0.97, around(r, vec3f(0.9, 0.08, 0.01) * 0.34, 3.0));
 }
 
+// Round, with two skins and no folds: the gas that it makes glows in the middle.
+fn hydrogenosome(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let z = sqrt(max(1.0 - r * r, 0.0));
+  let gas = cloud(q * 2.6 + f32(part.seed & 63u) + C.time * 0.15);
+  var c = vec3f(0.20, 0.05, 0.16) * (0.5 + 0.6 * z) + vec3f(0.95, 0.35, 0.62) * smoothstep(0.4, 0.8, gas) * smoothstep(0.8, 0.3, r) * (0.3 + 0.6 * part.lit);
+  c += vec3f(1.1, 0.45, 0.55) * (line(abs(r - 0.955), 0.03, p) + 0.6 * line(abs(r - 0.82), 0.022, p)) * 0.75;
+  c += vec3f(1.0, 0.8, 0.9) * shine_at(dot(q, lamp), z, 26.0) * 0.35;
+  return Ink(c, edge(r - 1.0, p) * 0.96, around(r, vec3f(0.8, 0.2, 0.45) * 0.22 * part.lit, 4.0));
+}
+// A blue-green sausage with plates along its skin, as in the bacterium that it was.
+fn chromatophore(q0: vec2f, r0: f32, p: f32, part: Part) -> Ink {
+  let bend = 0.45 * (f32(part.seed & 7u) / 7.0 + 0.4);
+  let q = vec2f(q0.x, q0.y + bend * (q0.x * q0.x - 0.35));
+  let half = 0.4;
+  let d = length(vec2f(max(abs(q.x) - (1.0 - half), 0.0), q.y)) - half;
+  let deep = clamp(-d / half, 0.0, 1.0);
+  let dome = sqrt(max(1.0 - (1.0 - deep) * (1.0 - deep), 0.0));
+  let rings = (0.5 + 0.5 * cos(deep * 22.0)) * smoothstep(0.75, 0.6, deep) * smoothstep(0.04, 0.12, deep);
+  var c = vec3f(0.01, 0.13, 0.13) * (0.6 + 0.6 * dome) + vec3f(0.05, 0.78, 0.62) * rings * (0.25 + 0.6 * part.lit) * mix(0.5, 1.0, seen(9.0, p));
+  c += vec3f(0.55, 0.95, 0.85) * smoothstep(0.88, 0.98, deep) * 0.35;
+  c += vec3f(0.1, 0.9, 0.75) * line(abs(d + 0.025), 0.022, p) * 0.7;
+  c += vec3f(0.6, 1.0, 0.95) * shine_at(dot(vec2f(q.x * 0.3, q.y / half), lamp), dome, 26.0) * 0.3;
+  return Ink(c, edge(d, p) * 0.96, vec3f(0.03, 0.45, 0.38) * exp(-max(d, 0.0) * 5.5) * (1.0 - smoothstep(1.0, 1.48, r0)) * 0.3 * (0.4 + part.lit));
+}
+// One golden body, tightly packed with the enzyme that opens the nitrogen of the air.
+fn nitroplast(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
+  let z = sqrt(max(1.0 - r * r, 0.0));
+  let w = walls(q * 3.2 + f32(part.seed & 31u));
+  var c = vec3f(0.22, 0.14, 0.02) * (0.6 + 0.6 * z) + vec3f(1.05, 0.72, 0.16) * smoothstep(0.05, 0.3, w.x) * smoothstep(0.9, 0.7, r) * 0.55;
+  c += vec3f(1.15, 0.85, 0.3) * (line(abs(r - 0.96), 0.025, p) + 0.5 * line(abs(r - 0.86), 0.016, p)) * 0.75;
+  c += vec3f(1.0, 0.95, 0.7) * shine_at(dot(q, lamp), z, 26.0) * 0.35;
+  return Ink(c, edge(r - 1.0, p) * 0.96, around(r, vec3f(0.6, 0.42, 0.06) * 0.24, 4.0));
+}
+// A shell with six sides, and the DNA in it.
+fn virus(q: vec2f, r: f32, p: f32) -> Ink {
+  let a = abs(q);
+  let d = max(a.x * 0.866 + a.y * 0.5, a.y) - 0.82;
+  let c = vec3f(0.18, 0.30, 0.42) + vec3f(0.75, 1.05, 1.2) * line(abs(d + 0.1), 0.12, p) + vec3f(1.1, 0.35, 0.5) * (1.0 - smoothstep(0.1, 0.42, r));
+  return Ink(c * 0.9, edge(d, p) * 0.96, around(r, vec3f(0.3, 0.6, 0.8) * 0.22, 3.4));
+}
+
 fn paint(part: Part, p0: vec2f, bite: Bite) -> Ink {
   let q = transpose(rot(part.angle)) * (p0 - part.at) / part.size;
   let r = length(q);
@@ -543,6 +584,11 @@ fn paint(part: Part, p0: vec2f, bite: Bite) -> Ink {
     case K_LOOSE_DNA: { if (r < 1.0) { ink = loose_dna(q, r, p, part); } }
     case K_CHLORO: { ink = chloroplast(q, r, p, part); }
     case K_MITO: { ink = mitochondrion(q, r, p, part); }
+    case K_HYDRO: { ink = hydrogenosome(q, r, p, part); }
+    case K_MITOSOME: { ink = Ink(bead(q, q, EMBER * 0.35, vec3f(0.9, 0.4, 0.15)), edge(r - 1.0, p) * 0.95, vec3f(0.0)); }
+    case K_CHROMA: { ink = chromatophore(q, r, p, part); }
+    case K_NITRO: { ink = nitroplast(q, r, p, part); }
+    case K_VIRUS: { ink = virus(q, r, p); }
     case K_PEROX: { ink = peroxisome(q, r, p, part); }
     case K_LYSO: { ink = lysosome(q, r, p, part); }
     case K_PUMP: { ink = water_pump(q, r, p, part); }

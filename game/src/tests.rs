@@ -6,9 +6,9 @@ use crate::{
     map::{generate, MapPlan, Wish, KIND_A, KIND_B, ROCK},
     shape::Shape,
     soak::Soak,
-    species::{Genes, Start, ESSENTIAL, GENES_3, LINKS, OLDER_GENES, TABLE},
+    species::{Genes, Start, ESSENTIAL, GENES_3, GENES_4, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{older_slots, CHANNELS, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_4, OLDER_SIGNALS, SIGNALS, YEAR},
+    world::{older_slots, CHANNELS, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -59,7 +59,7 @@ fn a_saved_world_goes_on_as_before() {
 }
 
 /// How long a cell was in version 3.
-const CELL_3: usize = size_of::<Cell>() - NEW_IN_4;
+const CELL_3: usize = size_of::<Cell>() - NEW_IN_5;
 
 /// A saved world as version 3 kept it: less in the water, no air above it, fewer genes, and not the ground.
 fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
@@ -95,7 +95,7 @@ fn shrunk(w: &World, raw: &[u8], less: usize) -> Vec<u8> {
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_3);
     // Shells of chalk came later, so their carbon dioxide goes back into the cell.
     let before = |c: &[u8]| {
-        let mut c: Cell = bytemuck::pod_read_unaligned(&[c, &[0; NEW_IN_4]].concat());
+        let mut c: Cell = bytemuck::pod_read_unaligned(&[c, &[0; NEW_IN_5]].concat());
         c.co2 += std::mem::take(&mut c.shell);
         bytemuck::bytes_of(&c)[..size - less].to_vec()
     };
@@ -693,4 +693,84 @@ fn small_cells_live_in_crumbly_rock() {
     println!("{} cells in crumbly rock", pores.len());
     assert!(!pores.is_empty() && pores.iter().filter(|c| c.radius > 0.55).count() * 10 <= pores.len(), "only small cells fit in");
     assert_eq!(inside(ROCK).len() + inside(ROCK | KIND_B).len(), 0, "nobody gets into the other kinds");
+}
+
+#[test]
+fn worlds_saved_before_viruses_open() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 300, 1);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    // As version 4 kept it: nobody ill, no viruses in the water, and fewer genes.
+    let (n, patches, size) = (w.capacity() as usize, w.water_cells(), CHANNELS as usize * 4);
+    let (cells, rest) = raw.split_at(n * size_of::<Cell>());
+    let (inner, rest) = rest.split_at(n * (SIGNALS * 4 + LINKS * 8));
+    let (water, rest) = rest.split_at(patches * size);
+    let (rest, end) = rest.split_at(rest.len() - 16 - patches * 4);
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
+    let mut old: Vec<u8> = cells.chunks(size_of::<Cell>()).flat_map(|c| &c[..CELL_3]).copied().collect();
+    old.extend_from_slice(inner);
+    old.extend(water.chunks(size).flat_map(|c| c[..size - 8].iter().chain(&c[size - 4..])));
+    old.extend_from_slice(same);
+    old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| &c[..GENES_4]));
+    old.extend_from_slice(end);
+    let a = s.count(&mut w);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((a.matter(), a.alive, a.kinds, a.species), (b.matter(), b.alive, b.kinds, b.species));
+    s.steps(&mut back, 300, 1);
+    let c = s.count(&mut back);
+    assert!(c.matter() == a.matter() && c.alive > a.alive / 2);
+}
+
+#[test]
+fn viruses_spread_and_burst_cells() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 3000, false, Start::Full, 5);
+    let plant = w.tree.lines.iter().find(|l| l.genes.kind == 0).unwrap().genes;
+    let genes = Genes { ill: [0.5, 0.0, 0.0, 0.0], hue: 0.1, ..plant };
+    let at = [w.size[0] * 0.5, w.size[1] * 0.2];
+    w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at, radius: 14.0, count: 120 });
+    s.steps(&mut w, 2, 1);
+    let start = s.count(&mut w);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let mut cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&copy.read().unwrap()[..w.capacity() as usize * size_of::<Cell>()]);
+    // Twenty of them are about to burst.
+    let near = |c: &Cell| c.alive == 1 && (c.pos[0] - at[0]).hypot(c.pos[1] - at[1]) < 15.0;
+    let sick: Vec<u32> = cells.iter_mut().filter(|c| near(c)).take(20).map(|c| { (c.virus, c.strain) = (0.95, 0.5); c.seed }).collect();
+    s.queue.write_buffer(&w.cells, 0, bytemuck::cast_slice(&cells));
+    s.steps(&mut w, 900, 1);
+    let now = s.cells(&mut w);
+    let caught = now.iter().filter(|c| c.alive == 1 && c.virus != 0.0 && !sick.contains(&c.seed)).count();
+    assert!(caught > 5, "{caught} cells caught it");
+    let end = s.count(&mut w);
+    assert_eq!(start.matter(), end.matter());
+    let burst: u32 = w.tale.folks.iter().map(|f| f.fates[crate::tale::LYSED]).sum();
+    assert!(burst >= 10, "{burst} burst");
+}
+
+/// Parts that were guests work without making or losing matter, and are never there without what they came from.
+#[test]
+fn changed_guests_keep_the_rules() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 3000, false, Start::Full, 5);
+    let line = |k: u32| w.tree.lines.iter().find(|l| l.genes.kind == k).unwrap().genes;
+    let (plant, grazer) = (line(0), line(1));
+    let all = [Genes { guest: [1.0, 0.0, 0.0, 0.0], hue: 0.1, ..grazer }, Genes { guest: [0.0, 0.0, 1.0, 0.0], hue: 0.3, ..grazer }, Genes { guest: [0.0, 1.0, 0.0, 0.0], nitro: 0.8, size: plant.size * 0.5, hue: 0.5, ..plant }];
+    for (k, genes) in all.into_iter().enumerate() {
+        w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at: [w.size[0] * (0.2 + 0.3 * k as f32), w.size[1] * 0.2], radius: 16.0, count: 60 });
+    }
+    s.steps(&mut w, 2, 1);
+    let start = s.count(&mut w);
+    s.steps(&mut w, 5400, 1);
+    let end = s.count(&mut w);
+    assert_eq!(start.matter(), end.matter());
+    for l in &w.tree.lines {
+        let [hydro, chroma, tiny, _] = l.genes.guest;
+        assert!((l.genes.want[8] > 0.0 || hydro + tiny == 0.0) && (l.genes.want[9] > 0.0 || chroma == 0.0), "{:?}", l.genes.guest);
+    }
+    assert!(w.tree.lines.iter().any(|l| l.now > 0 && l.genes.guest[1] > 0.5), "green cells with chromatophores live on");
 }

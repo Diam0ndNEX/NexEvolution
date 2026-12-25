@@ -4,7 +4,7 @@ use crate::sound::Tap;
 use crate::god::{Act, Cells, Who, MOST};
 use super::cell::{fine_percent, percent, signal_name};
 use crate::groups::Group;
-use crate::parts::{COPIES, VERSIONS};
+use crate::parts::{COPIES, GUESTS, VERSIONS};
 use crate::lang::{cells, thousands};
 use crate::shape::Shape;
 use crate::share::{self, read_bank, write_bank, Kept};
@@ -389,11 +389,11 @@ impl App {
         let (left, right) = (48.0, k.size.x - 48.0 - 362.0);
         let scale = |v: f32, a: f32, b: f32| (v / a).ln() / (b / a).ln();
         let back = |t: f32, a: f32, b: f32| a * (b / a).powf(t);
-        // The right side has seven pages: what the body is made of, how it is built, what it can do, how it eats, its skin
-        // and wall, and two rows below them the second versions of its parts.
+        // The right side has nine pages: what the body is made of, how it is built, what it can do, how it eats, its skin
+        // and wall, and two rows below them the second versions of its parts, its guests, and its health.
         let side = self.menus.side;
         let mut x = right + 4.0;
-        for (n, t) in [tr("Body"), tr("Shape"), tr("Abilities"), tr("Eating"), tr("Skin"), tr("Copies"), tr("Diet")].into_iter().enumerate() {
+        for (n, t) in [tr("Body"), tr("Shape"), tr("Abilities"), tr("Eating"), tr("Skin"), tr("Copies"), tr("Diet"), tr("Guests"), tr("Health")].into_iter().enumerate() {
             if n == 5 {
                 x = right + 4.0;
             }
@@ -471,7 +471,6 @@ impl App {
             if let Some(t) = row(k, right, y(2), tr("DNA repair"), percent(g.repair), g.repair, 108, false) {
                 g.repair = t;
             }
-            several(k, 602.0, 109, &mut [("Nitroplasts", "Turn nitrogen from the air into ammonium, which is food for building proteins. That costs much energy", &mut g.nitro)]);
             // What its gene switches do, in words.
             k.words(pos2(right + 146.0, 650.0 + low), RIGHT, tr("Gene switches"), jost(24.0), BONE);
             let on: Vec<_> = g.switches.iter().filter(|s| s.signal != 0.0 && s.change.abs() > 0.05).collect();
@@ -522,6 +521,23 @@ impl App {
             if g.want[1] <= 0.0 {
                 k.lines(pos2(right, 606.0 + low), 362.0, tr("It has no wall yet. Give it one with the slider on the left.").to_string(), text(17.0), SOFT, egui::Align::Min);
             }
+        } else if side == 7 {
+            k.words(pos2(right + 146.0, 120.0 + low), RIGHT, tr("Parts that were guests"), jost(24.0), BONE);
+            let of = |n: usize| (VERSIONS[n].name, VERSIONS[n].about);
+            let [hydro, chroma, tiny, _] = &mut g.guest;
+            several(k, 166.0, 220, &mut [(of(9).0, of(9).1, &mut g.nitro), (of(GUESTS).0, of(GUESTS).1, hydro), (of(GUESTS + 1).0, of(GUESTS + 1).1, chroma), (of(GUESTS + 2).0, of(GUESTS + 2).1, tiny)]);
+            k.lines(pos2(right, 326.0 + low), 362.0, tr("Mitochondria and chloroplasts have their sliders on the left. In the wild all of these only come from guests: cells that were swallowed or slipped in, and stayed.").to_string(), text(17.0), SOFT, egui::Align::Min);
+            let need = if g.want[8] <= 0.0 && g.guest[0].max(g.guest[2]) > 0.0 { tr("Hydrogenosomes and mitosomes need mitochondria, or they do nothing.") } else if g.want[9] <= 0.0 && g.guest[1] > 0.0 { tr("Chromatophores need chloroplasts, or they do nothing.") } else { "" };
+            if !need.is_empty() {
+                k.lines(pos2(right, 440.0 + low), 362.0, need.to_string(), text(17.0), BONE, egui::Align::Min);
+            }
+        } else if side == 8 {
+            k.words(pos2(right + 146.0, 120.0 + low), RIGHT, tr("Viruses and sex"), jost(24.0), BONE);
+            let of = |n: usize| (VERSIONS[n].name, VERSIONS[n].about);
+            let [mark, cutting, known, jumping] = &mut g.ill;
+            several(k, 166.0, 230, &mut [("Skin mark", "Viruses hold on to it. Each virus only fits marks that are like its own", mark), (of(GUESTS + 3).0, of(GUESTS + 3).1, cutting), (of(GUESTS + 4).0, of(GUESTS + 4).1, jumping), (of(GUESTS + 5).0, of(GUESTS + 5).1, &mut g.bond[0])]);
+            let t = if *known > 0.0 { tr("It has cut up a virus before and knows one like it at once.") } else { tr("It does not know any virus yet.") };
+            k.lines(pos2(right, 326.0 + low), 362.0, t.to_string(), text(17.0), SOFT, egui::Align::Min);
         } else if side >= 5 {
             // Copied genes: what they changed into, and how much of the new version there is.
             let mut copies = |k: &mut Kit, top: f32, title: &'static str, list: &[usize]| {

@@ -12,11 +12,13 @@ pub struct Version {
 pub const WHOLE: usize = usize::MAX;
 /// Where the ones begin that lie in `Genes::kinds`, in the same order.
 pub const COPIES: usize = 10;
+/// Where those begin that came from guests, and behind them what has to do with sickness and sex.
+pub const GUESTS: usize = 39;
 /// How much of each kind the wall holds, if there is one.
 fn wall(g: &Genes, kind: usize) -> f32 {
     if g.want[1] > 0.0 { g.wall_kinds()[kind] } else { 0.0 }
 }
-pub const VERSIONS: [Version; 39] = [
+pub const VERSIONS: [Version; 45] = [
     Version { part: 0, name: "Soft skin", about: "Stays supple in the cold, but melts sooner in the heat and lets more salt through", of: |g| g.skin[0] },
     Version { part: 0, name: "Stiff skin", about: "Holds together in the heat and is harder to grip, but takes up less", of: |g| g.skin[1] },
     Version { part: 0, name: "Double skin", about: "A second membrane keeps poison out. It costs energy, and less food gets through", of: |g| g.skin[2] },
@@ -56,4 +58,10 @@ pub const VERSIONS: [Version; 39] = [
     Version { part: WHOLE, name: "Glides on slime", about: "Slides over rock and other cells, even with a wall", of: |g| g.kinds[26] },
     Version { part: 18, name: "Inching", about: "Long cells crawl like an inchworm, which is faster", of: |g| g.kinds[27] },
     Version { part: WHOLE, name: "Lives on leftovers", about: "Feeds on the acids and alcohol that fermenting cells leave behind. It needs oxygen for that", of: |g| g.leftover },
+    Version { part: 8, name: "Hydrogenosomes", about: "Mitochondria that changed. They get energy out of food without oxygen, which even poisons them", of: |g| g.guest[0] },
+    Version { part: 9, name: "Chromatophores", about: "A second kind of chloroplast, from another guest. They make more of dim light and less of bright light", of: |g| g.guest[1] },
+    Version { part: 8, name: "Mitosomes", about: "Tiny leftovers of mitochondria. They give no energy, but take up almost no room", of: |g| g.guest[2] },
+    Version { part: WHOLE, name: "Cutting enzymes", about: "Cut the DNA of viruses to pieces before it does harm. Some cells keep a piece and remember that virus", of: |g| g.ill[1] },
+    Version { part: WHOLE, name: "Jumping genes", about: "Pieces of DNA that copy themselves. They cause more changes, and now and then one breaks free as a new virus", of: |g| g.ill[3] },
+    Version { part: WHOLE, name: "Mixing genes", about: "When life gets hard, it mixes its genes with those of a relative before it divides. That is how sex began", of: |g| g.bond[0] },
 ];

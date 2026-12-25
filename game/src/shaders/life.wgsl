@@ -35,7 +35,7 @@ const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES 
 // The seeds of the watched cells. After those of the player come the pet and its children, which the card enters itself.
 const S_WATCHED = 15376u; const PET = 8u; const WATCHED = 16u;
 // How easily viruses find a cell: large ones more easily, and all of them more easily where many live close together.
-const SPREAD = 0.012;
+const SPREAD = 0.04;
 // Behind the genes of new species: how many cells of each species rest in cysts.
 const S_CYSTS = 16896u;
 const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u; const ACID = 11u; const WEATHER = 8u; const BROKEN = 9u; const VENOMOUS = 10u;
@@ -883,8 +883,12 @@ fn move_in(guest: u32, host: u32, pos: vec2f) -> bool {
   // A green guest in a cell that already lives from light is of more use for its breathing. The ancestors of
   // mitochondria may well have been bacteria that could do both.
   let breather = g.want[0].z == 0.0 && species[e].skin_light > 0.1 && species[e].want[2].x == 0.0;
-  if (!breather && (g.want[2].y > 0.02 || g.skin_light > 0.1) && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.08; }
-  else if ((g.want[2].x > 0.02 || g.want[0].z == 0.0) && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.08; }
+  if (!breather && (g.want[2].y > 0.02 || g.skin_light > 0.1) && species[e].want[2].y == 0.0) {
+    // One in three of the green bacteria keeps more of its own ways and becomes a chromatophore, as in Paulinella.
+    species[e].want[2].y = 0.08;
+    species[e].guest.y = select(g.guest.y, f32(pcg(cells[guest].seed ^ 0x5bd1u) % 3u == 0u), g.want[2].y <= 0.02);
+  }
+  else if ((g.want[2].x > 0.02 || g.want[0].z == 0.0) && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.08; species[e].guest.x = g.guest.x; species[e].guest.z = 0.0; }
   else if (g.nitro > 0.1 && species[e].nitro == 0.0) { species[e].nitro = 0.3; }
   else { return false; }
   atomicAdd(&stats[S_JOINED], 1u);
@@ -1104,7 +1108,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Chloroplasts need a little iron. The other way to live is from the sulfide that comes out of vents.
   let sulfide = look(at, SULFIDE);
   let by_vent = sp.skin_vent * outside * sulfide / (sulfide + 60.0);
-  let work = green * light * (0.4 + 0.6 * min(f32(c.iron) / (0.006 * bf), 1.0)) + by_vent;
+  // Chromatophores make more of dim light, but bright light is wasted on them.
+  let caught_light = green * light + f32(c.org[CHLOROPLASTS]) * sp.guest.y * (1.1 * light / (0.35 + light) - light);
+  let work = caught_light * (0.4 + 0.6 * min(f32(c.iron) / (0.006 * bf), 1.0)) + by_vent;
   let co2 = f32(c.co2) / vol;
   let full = clamp(f32(c.sugar + c.starch) / (bf * 0.9 + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
   // The enzyme that catches carbon dioxide is quick and sloppy, or slow and exact.
@@ -1113,7 +1119,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.co2 -= made;
   c.sugar += made; c.o2 += made;
   if (by_vent > 0.0) { let eaten = take(at, SULFIDE, whole(f32(made) * 0.3 * by_vent / work)); }
-  ate_a.x = f32(made) * green * light / max(work, 1e-6);
+  ate_a.x = f32(made) * caught_light / max(work, 1e-6);
   ate_a.y = f32(made) - ate_a.x;
   if (green + sp.skin_vent > 0.0) { let out_sugar = some(c.sugar, whole(dt * 0.4 * (f32(c.sugar) - 0.45 * bf))); c.sugar -= out_sugar; c.starch += out_sugar; }
   if (f32(c.sugar) < 0.2 * bf) { let out_starch = some(c.starch, whole(dt * 0.25 * bf)); c.starch -= out_starch; c.sugar += out_starch; }
@@ -1181,12 +1187,21 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Mitochondria burn pyruvate with oxygen. Cells without them breathe slowly through the membrane.
   let oxy = f32(c.o2) / vol;
   // Sulfide chokes mitochondria. Life at the vents has learned to live with it.
-  let breath = (1.0 - 0.6 * (1.0 - min(sp.skin_vent, 1.0)) * sulfide / (sulfide + 400.0)) * (f32(c.org[MITOCHONDRIA]) + 0.2 * outside * (1.0 - min(f32(c.org[MITOCHONDRIA]) / (0.1 * bf), 1.0)));
+  // Hydrogenosomes and mitosomes were mitochondria once, but no longer breathe.
+  let changed = min(sp.guest.x + sp.guest.z, 1.0);
+  let stoves = f32(c.org[MITOCHONDRIA]) * (1.0 - changed);
+  let breath = (1.0 - 0.6 * (1.0 - min(sp.skin_vent, 1.0)) * sulfide / (sulfide + 400.0)) * (stoves + 0.2 * outside * (1.0 - min(stoves / (0.1 * bf), 1.0)));
   // They are fast and wasteful, or slow and thrifty.
-  let thrift = sp.kinds[2].x * f32(c.org[MITOCHONDRIA] > 0);
+  let thrift = sp.kinds[2].x * f32(stoves > 0.0);
   let burn = min(whole(dt * 1.1 * (1.0 - 0.4 * thrift) * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
   c.pyruvate -= burn; c.o2 -= burn; c.co2 += burn;
   c.atp += f32(burn) * (4.2 + 1.3 * thrift);
+  // Hydrogenosomes get energy out of food without any oxygen, which even poisons them. What is left goes into the water.
+  if (sp.guest.x > 0.02 && sp.guest.z < 0.5) {
+    let split_up = some(c.pyruvate, whole(dt * 0.9 * f32(c.org[MITOCHONDRIA]) * sp.guest.x * need / (1.0 + 12.0 * oxy)));
+    c.pyruvate -= split_up; give(at, BROTH, split_up);
+    c.atp += f32(split_up) * 2.0;
+  }
   // Where oxygen is missing, some breathe nitrate, which goes into the air as nitrogen, or sulfate, which leaves sulfide.
   let odd = sp.kinds[3];
   let choking = 1.0 - min(oxy / 0.12, 1.0);
@@ -1268,7 +1283,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Second versions of parts have their price, too. Every link of the brain costs a little.
   let k0 = sp.kinds[0]; let k1 = sp.kinds[1]; let k5 = sp.kinds[5]; let k6 = sp.kinds[6];
   spent += dt * pace * bf * (0.0015 * (k1.x + k1.y + sp.kinds[4].z + sp.kinds[4].w + k5.x) + 0.001 * (k5.y + k6.x + k6.y + odd.x + odd.y + sp.leftover) + 0.002 * k6.z);
-  spent += dt * pace * bf * (0.003 * sp.ill.y + 0.0005 * sp.bond.x);
+  spent += dt * pace * bf * (0.003 * sp.ill.y + 0.0005 * sp.bond.x + 0.0015 * sp.guest.y * f32(c.org[CHLOROPLASTS] > 0));
   spent += dt * pace * 0.002 * (128.0 - 16.0 * floor(6.8 * k5.w));
 
   // Much carbon dioxide makes water sour. Pumps fight the acid, chalk dissolves in it, and too much of it kills.
@@ -1723,14 +1738,22 @@ fn cross_over(g: ptr<function, Species>, other: u32) {
     else if (k == 60u) { (*g).walls = o.walls; (*g).skin = o.skin; }
     else if (k == 61u) { (*g).switches = o.switches; }
     else if (k == 62u) { (*g).ill = o.ill; }
-    else { (*g).odor = o.odor; (*g).leftover = o.leftover; (*g).outside = o.outside; }
+    else { (*g).guest = o.guest; (*g).odor = o.odor; (*g).leftover = o.leftover; (*g).outside = o.outside; }
   }
   settle(g);
 }
 // How new things begin: the gene of a part is copied by mistake. The cell now owns two versions of it, and the copy
 // can change. Copies that are of no use get lost again.
 fn vary(g: ptr<function, Species>) {
-  let k = u32(roll() * 36.0) % 36u;
+  let k = u32(roll() * 38.0) % 38u;
+  if (k >= 36u) {
+    // Only what was a mitochondrion can become a hydrogenosome, and from both only a mitosome can be left. There is no way back
+    // from that: the genes for breathing are gone.
+    if ((*g).want[2].x <= 0.0 || (*g).guest.z > 0.0) { return; }
+    if (k == 36u) { (*g).guest.x = clamp((*g).guest.x + (roll() - 0.45) * 0.6, 0.0, 1.0); }
+    else if (roll() < 0.3) { (*g).guest.z = 1.0; (*g).guest.x = 0.0; (*g).want[2].x = min((*g).want[2].x, 0.01); }
+    return;
+  }
   if (k >= 34u) { stretch_of(g); return; }
   if (k >= 30u) {
     let n = k - 30u;
@@ -1840,6 +1863,9 @@ fn settle(g: ptr<function, Species>) {
   // The nucleolus lies in the nucleus, and the rough ER grows out of its skin. Spindles need tracks.
   if ((*g).want[0].z == 0.0) { (*g).want[0].w = 0.0; (*g).want[1].y = 0.0; }
   if ((*g).want[4].y == 0.0) { (*g).want[4].x = 0.0; }
+  // What a guest turned into goes with it.
+  if ((*g).want[2].x == 0.0) { (*g).guest.x = 0.0; (*g).guest.z = 0.0; }
+  if ((*g).want[2].y == 0.0) { (*g).guest.y = 0.0; }
   // No cell lives without a membrane and ribosomes. All shares together make one body.
   (*g).want[0].x = max((*g).want[0].x, 0.05);
   (*g).want[1].x = max((*g).want[1].x, 0.04);
@@ -1860,7 +1886,7 @@ fn far(a: ptr<function, Species>, t: u32) -> f32 {
   d += 0.06 * (dot(abs((*a).form - species[t].form), vec4f(1.0)) + dot(abs((*a).coat - species[t].coat), vec4f(1.0)) + abs((*a).rear - species[t].rear) + abs((*a).spikes - species[t].spikes));
   d += 0.06 * (dot(abs((*a).arms - species[t].arms), vec4f(1.0)) + abs((*a).glow - species[t].glow));
   d += 0.05 * (dot(abs((*a).eat - species[t].eat) + abs((*a).walls - species[t].walls) + abs((*a).cut - species[t].cut) + abs((*a).skin - species[t].skin), vec4f(1.0))
-    + 2.0 * abs((*a).ether - species[t].ether) + abs((*a).outside - species[t].outside) + abs((*a).leftover - species[t].leftover) + abs((*a).odor - species[t].odor) + abs((*a).ill.y - species[t].ill.y) + abs((*a).bond.x - species[t].bond.x));
+    + 2.0 * abs((*a).ether - species[t].ether) + abs((*a).outside - species[t].outside) + abs((*a).leftover - species[t].leftover) + abs((*a).odor - species[t].odor) + abs((*a).ill.y - species[t].ill.y) + abs((*a).bond.x - species[t].bond.x) + dot(abs((*a).guest - species[t].guest), vec4f(1.0)));
   for (var n = 0u; n < 7u; n++) { d += 0.04 * dot(abs((*a).kinds[n] - species[t].kinds[n]), vec4f(1.0)); }
   d += 0.3 * abs((*a).taste - species[t].taste) + 0.15 * abs((*a).cannibal - species[t].cannibal);
   return d + 0.5 * (abs((*a).skin_light - species[t].skin_light) + abs((*a).skin_vent - species[t].skin_vent));
@@ -1886,7 +1912,7 @@ fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
     // Nobody like it yet: tell the tree of life.
     let n = atomicAdd(&stats[S_STRAYS], 1u);
     if (n < STRAYS) {
-      let at = S_STRAY_GENES + n * 124u;
+      let at = S_STRAY_GENES + n * 128u;
       atomicStore(&stats[at], mother);
       for (var k = 0u; k < PARTS; k++) { atomicStore(&stats[at + 4u + k], bitcast<u32>((*g).want[k / 4u][k % 4u])); }
       atomicStore(&stats[at + 28u], bitcast<u32>((*g).size)); atomicStore(&stats[at + 29u], bitcast<u32>((*g).hue));
@@ -1907,7 +1933,7 @@ fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
       let more = vec4f((*g).ether, (*g).outside, (*g).leftover, (*g).odor);
       for (var k = 0u; k < 4u; k++) { atomicStore(&stats[at + 84u + k], bitcast<u32>(more[k])); }
       for (var k = 0u; k < 28u; k++) { atomicStore(&stats[at + 88u + k], bitcast<u32>((*g).kinds[k / 4u][k % 4u])); }
-      for (var k = 0u; k < 4u; k++) { atomicStore(&stats[at + 116u + k], bitcast<u32>((*g).ill[k])); atomicStore(&stats[at + 120u + k], bitcast<u32>((*g).bond[k])); }
+      for (var k = 0u; k < 4u; k++) { atomicStore(&stats[at + 116u + k], bitcast<u32>((*g).ill[k])); atomicStore(&stats[at + 120u + k], bitcast<u32>((*g).bond[k])); atomicStore(&stats[at + 124u + k], bitcast<u32>((*g).guest[k])); }
     }
   }
   return best;
@@ -2076,10 +2102,10 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
 // ---- what the player does, see god.rs ----
 // The tray lies where the links of the first cells were: what to do and to whom, a place, genes, then links.
 const HEAL = 1u; const BREED = 2u; const REMOVE = 3u; const EDIT = 4u; const COPY = 5u;
-const TRAY_HEAD = 64u;
+const TRAY_HEAD = 66u;
 fn tray_genes() -> Species {
-  var v: array<f32, 120>;
-  for (var n = 0u; n < 60u; n++) { let q = founder_links[4u + n]; v[n * 2u] = bitcast<f32>(q.x); v[n * 2u + 1u] = bitcast<f32>(q.y); }
+  var v: array<f32, 124>;
+  for (var n = 0u; n < 62u; n++) { let q = founder_links[4u + n]; v[n * 2u] = bitcast<f32>(q.x); v[n * 2u + 1u] = bitcast<f32>(q.y); }
   var g: Species;
   for (var n = 0u; n < 6u; n++) { g.want[n] = vec4f(v[n * 4u], v[n * 4u + 1u], v[n * 4u + 2u], v[n * 4u + 3u]); }
   g.size = v[24]; g.hue = v[25]; g.life = v[26]; g.kind = bitcast<u32>(v[27]);
@@ -2094,6 +2120,7 @@ fn tray_genes() -> Species {
   g.ether = v[80]; g.outside = v[81]; g.leftover = v[82]; g.odor = v[83];
   for (var n = 0u; n < 7u; n++) { g.kinds[n] = vec4f(v[84u + n * 4u], v[85u + n * 4u], v[86u + n * 4u], v[87u + n * 4u]); }
   g.ill = vec4f(v[112], v[113], v[114], v[115]); g.bond = vec4f(v[116], v[117], v[118], v[119]);
+  g.guest = vec4f(v[120], v[121], v[122], v[123]);
   return g;
 }
 @compute @workgroup_size(64)

@@ -172,11 +172,16 @@ pub struct Genes {
     pub ill: [f32; 4],
     /// How often it mixes its genes with another of its kind. The rest is for what is to come.
     pub bond: [f32; 4],
+    /// Guests that changed: the share of its mitochondria that are hydrogenosomes, whether its chloroplasts are of the second
+    /// kind (chromatophores), and whether its mitochondria shrank to mitosomes. The last number is free.
+    pub guest: [f32; 4],
 }
 /// How many bytes of the genes came before the switches, as in saves of version 2.
 pub const OLDER_GENES: usize = 128;
 /// The same for saves of version 3.
 pub const GENES_3: usize = 256;
+/// The same for saves of version 4.
+pub const GENES_4: usize = size_of::<Genes>() - 48;
 
 /// Makes a cell build more or less of one organelle while a signal is strong or weak enough.
 #[repr(C)]
@@ -203,7 +208,7 @@ impl Switch {
     }
 }
 /// How cells react that were saved before they could.
-pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, spikes: 0.0, nitro: 0.0, cannibal: 0.0, eat: [0.0; 4], walls: [0.0; 4], cut: [0.0; 4], skin: [0.0; 4], ether: 0.0, outside: 0.0, leftover: 0.0, odor: 0.0, kinds: [0.0; 28], ill: [0.0; 4], bond: [0.0; 4] };
+pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, spikes: 0.0, nitro: 0.0, cannibal: 0.0, eat: [0.0; 4], walls: [0.0; 4], cut: [0.0; 4], skin: [0.0; 4], ether: 0.0, outside: 0.0, leftover: 0.0, odor: 0.0, kinds: [0.0; 28], ill: [0.0; 4], bond: [0.0; 4], guest: [0.0; 4] };
 /// The end of `Genes`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -235,6 +240,9 @@ pub struct Reactions {
     pub ill: [f32; 4],
     /// How often it mixes its genes with another of its kind. The rest is for what is to come.
     pub bond: [f32; 4],
+    /// Guests that changed: the share of its mitochondria that are hydrogenosomes, whether its chloroplasts are of the second
+    /// kind (chromatophores), and whether its mitochondria shrank to mitosomes. The last number is free.
+    pub guest: [f32; 4],
 }
 /// Enzymes that common eaters have: most against cellulose, some against the mesh of bacteria.
 const ENZYMES: [f32; 4] = [0.6, 0.35, 0.0, 0.0];
@@ -253,6 +261,10 @@ impl Genes {
         if (1..=2).contains(&self.kind) && self.cut == [0.0; 4] {
             self.cut = ENZYMES;
         }
+        self.with_mark()
+    }
+    /// The same for the mark on the skin, which came with the viruses.
+    pub fn with_mark(mut self) -> Self {
         // Every kind has another mark on its skin, or one virus would fit them all.
         if self.ill == [0.0; 4] {
             self.ill[0] = (self.hue * 13.0 + self.life * 0.37).fract();
@@ -301,6 +313,7 @@ impl Genes {
         g.kinds = std::array::from_fn(|n| mix(self.kinds[n], to.kinds[n]));
         g.ill = std::array::from_fn(|n| mix(self.ill[n], to.ill[n]));
         g.bond = std::array::from_fn(|n| mix(self.bond[n], to.bond[n]));
+        g.guest = std::array::from_fn(|n| mix(self.guest[n], to.guest[n]));
         g
     }
     /// Makes genes livable, whatever was asked for: every cell needs a membrane and ribosomes, all shares
@@ -338,7 +351,7 @@ impl Genes {
         self.nitro = number(self.nitro).clamp(0.0, 1.0);
         self.spikes = number(self.spikes).clamp(0.0, 1.0);
         self.cannibal = number(self.cannibal).clamp(0.0, 1.0);
-        for v in [&mut self.eat, &mut self.walls, &mut self.cut, &mut self.skin].into_iter().flatten().chain([&mut self.ether, &mut self.outside, &mut self.leftover, &mut self.odor]).chain(&mut self.kinds).chain(&mut self.ill).chain(&mut self.bond) {
+        for v in [&mut self.eat, &mut self.walls, &mut self.cut, &mut self.skin].into_iter().flatten().chain([&mut self.ether, &mut self.outside, &mut self.leftover, &mut self.odor]).chain(&mut self.kinds).chain(&mut self.ill).chain(&mut self.bond).chain(&mut self.guest) {
             *v = number(*v).clamp(0.0, 1.0);
         }
         self.home = -1.0;
@@ -394,7 +407,7 @@ pub fn distance(a: &Genes, b: &Genes) -> f32 {
     let react = a.switches.iter().zip(&b.switches).map(|(a, b)| 0.04 * (a.change - b.change).abs()).sum::<f32>() + 0.15 * (a.warm - b.warm).abs() + 0.06 * ((a.helper - b.helper).abs() + (a.repair - b.repair).abs())
         + 0.06 * (a.arms.iter().zip(&b.arms).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.glow - b.glow).abs())
         + 0.06 * (a.form.iter().chain(&a.coat).zip(b.form.iter().chain(&b.coat)).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.rear - b.rear).abs() + (a.spikes - b.spikes).abs())
-        + 0.05 * ([(a.eat, b.eat), (a.walls, b.walls), (a.cut, b.cut), (a.skin, b.skin)].iter().flat_map(|(a, b)| a.iter().zip(b)).map(|(a, b)| (a - b).abs()).sum::<f32>() + 2.0 * (a.ether - b.ether).abs() + (a.outside - b.outside).abs() + (a.leftover - b.leftover).abs() + (a.odor - b.odor).abs() + (a.ill[1] - b.ill[1]).abs() + (a.bond[0] - b.bond[0]).abs())
+        + 0.05 * ([(a.eat, b.eat), (a.walls, b.walls), (a.cut, b.cut), (a.skin, b.skin)].iter().flat_map(|(a, b)| a.iter().zip(b)).map(|(a, b)| (a - b).abs()).sum::<f32>() + 2.0 * (a.ether - b.ether).abs() + (a.outside - b.outside).abs() + (a.leftover - b.leftover).abs() + (a.odor - b.odor).abs() + (a.ill[1] - b.ill[1]).abs() + (a.bond[0] - b.bond[0]).abs() + a.guest.iter().zip(&b.guest).map(|(a, b)| (a - b).abs()).sum::<f32>())
         + 0.04 * a.kinds.iter().zip(&b.kinds).map(|(a, b)| (a - b).abs()).sum::<f32>();
     let food = 0.3 * (a.taste - b.taste).abs() + 0.15 * (a.cannibal - b.cannibal).abs();
     parts + react + food + 0.5 * (a.size.max(1.0) / b.size.max(1.0)).ln().abs() + 0.5 * ((a.skin_light - b.skin_light).abs() + (a.skin_vent - b.skin_vent).abs()) + life
@@ -621,7 +634,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.35 + 0.3 * i as f32 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) }, ill: [d.roll(), if kind == Kind::Simple { 0.3 } else { 0.05 }, 0.0, if kind == Kind::Simple { 0.0 } else { 0.1 + 0.2 * d.roll() }], bond: [if kind == Kind::Simple { 0.0 } else { 0.3 }, 0.0, 0.0, 0.0] },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.35 + 0.3 * i as f32 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) }, ill: [d.roll(), if kind == Kind::Simple { 0.3 } else { 0.05 }, 0.0, if kind == Kind::Simple { 0.0 } else { 0.1 + 0.2 * d.roll() }], bond: [if kind == Kind::Simple { 0.0 } else { 0.3 }, 0.0, 0.0, 0.0], guest: [0.0; 4] },
                 links,
             });
         }

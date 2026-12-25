@@ -175,6 +175,7 @@ impl App {
         let x = 254.0;
         let r = Rect::from_min_size(pos2(x - 8.0, 30.0), vec2(250.0, 186.0));
         let open = k.ui.interact(r, egui::Id::unique("counts"), egui::Sense::hover()).hovered();
+        let cysts = s.cysts_by_kind(&live.world.tree);
         k.words(pos2(x, 56.0), LEFT, cells(s.alive), jost(30.0), BONE);
         let species = |n: usize| live.world.tree.lines.iter().filter(|l| l.now > 0 && l.genes.kind == n as u32).count();
         let names: f32 = (0..4).map(|n| k.wide(kind_name(n), text(19.0))).fold(0.0, f32::max);
@@ -187,8 +188,12 @@ impl App {
             let right = x + 23.0 + names + 14.0 + numbers;
             k.words(pos2(right, y), RIGHT, thousands(count), bold(19.0), color);
             if open && count > 0 {
-                let n = species(n);
-                k.words(pos2(right + 14.0, y), LEFT, if n == 1 { tr("1 species").to_string() } else { fill("{} species", &[&n]) }, text(17.0), SOFT);
+                let many = species(n);
+                let mut t = if many == 1 { tr("1 species").to_string() } else { fill("{} species", &[&many]) };
+                if cysts[n] > 0 {
+                    t += &format!(", {}", fill("{} in cysts", &[&thousands(cysts[n])]));
+                }
+                k.words(pos2(right + 14.0, y), LEFT, t, text(17.0), SOFT);
             }
         }
         let mut y = 206.0;
@@ -567,6 +572,10 @@ impl App {
                             ui.label(fill("Died out at {}", &[&clock(l.ended)]));
                         }
                         ui.label(fill("At most {} cells at once", &[&thousands(l.peak)]));
+                        let cysts = live.now.as_ref().map_or(0, |s| s.cysts_of(l));
+                        if cysts > 0 {
+                            ui.label(fill("{} in cysts", &[&thousands(cysts)]));
+                        }
                         if let Some(e) = live.world.tale.folks.get(*n).and_then(|f| f.end.as_ref()) {
                             ui.set_max_width(380.0);
                             ui.label(super::book::why(tree, *n, e));

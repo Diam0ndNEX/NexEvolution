@@ -47,6 +47,8 @@ A narrator tells what happens in short lines, written or also spoken with the vo
 
 Each world has a newspaper, "The Daily Cell". A new issue comes out every season (9 minutes of world time) and tells the biggest events as a funny front page: who died out, who moved in, who ate whom. The arrows lead to older issues, a click on a story opens the species in the field book, and an issue can be saved as a picture.
 
+The moon beside the speeds starts an overnight run: the world runs at full speed while you sleep, behind a dark, silent screen, until you wake up or for 4 to 10 hours. The PC stays awake as long as it is plugged in, and a laptop has to stay open. In the morning, a film of about half a minute shows the sea through the night, how the largest families changed, who is new and who died out. It can be saved as a video, and seen again from the same page until the next night.
+
 Every new world has a code of 12 letters and numbers at the top right (17 if you picked the organelles yourself). Someone who types it gets the same map and the same first cells. The gene bank saves a cell as a small `.nexcell` file in `Documents\NexEvolution`. To use a cell from someone else, put its file there or drop it onto the window.
 
 The main menu has six challenges: seas with a goal, such as bringing the family of a single cell to 1,000. You may heal, remove and change genes there, but not add or divide cells. Once the goal is met, the world is free. The best times are in `challenges.txt` beside the saves.
@@ -151,6 +153,12 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - `paper.rs` writes an issue from what the game remembers anyway: the family tree, the counts, records, discoveries, meals and watched cells. Nothing extra is saved, so older worlds have old issues too, and going back in time also turns the paper back.
 - Each story has a weight. The heaviest is the headline, and `app/press.rs` fills the columns with the others as long as there is room.
 - The numbers and names are always true, only the comments are invented. A new kind of story needs an entry in `write`, and its German text in `lang.rs`.
+
+## How the overnight run works
+
+- `night.rs` remembers a night in `night.json` beside the saves, with up to 48 pictures of the whole sea (`night-N.png`). When there are more, every second one goes, so a night of any length fits.
+- `app/night.rs` runs it: turbo, one picture of the screen a second, a save every ten minutes. When the time is up or all life has died, the world is saved and waits.
+- The film is drawn from the pictures and the family tree each time, so it always fits the language and the window.
 
 ## How the menus are made
 

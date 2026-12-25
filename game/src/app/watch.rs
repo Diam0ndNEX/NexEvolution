@@ -314,6 +314,7 @@ impl App {
             }
             x += wide + 2.0;
         }
+        self.night_button(k, pos2(x + 28.0, y));
         // Anchored at its right end, so nothing else moves when it changes.
         let right = k.size.x - 158.0;
         let age = self.live.as_ref().map_or(0.0, |l| l.world.age());
@@ -420,7 +421,8 @@ impl App {
 
     /// Short notes at the top, over every screen.
     pub(super) fn notes(&mut self, k: &mut Kit) {
-        if self.menus.clean {
+        // Nothing lights up a dark screen, and the film has no room for them.
+        if self.menus.clean || self.page.hides() && self.menus.vigil.is_some() {
             return;
         }
         let Some((at, t, color)) = &self.menus.note else { return };

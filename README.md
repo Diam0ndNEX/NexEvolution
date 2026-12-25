@@ -46,7 +46,7 @@ Food is easy to see: sugar as soft green clouds, dead matter as golden crumbs th
 
 The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the smell of plants, grazers or hunters.
 
-A narrator tells what happens in short lines, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
+A narrator tells what happens in short lines, such as a new way of life appearing for the first time, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
 
 Each world has a newspaper, "The Daily Cell". A new issue comes out every season (9 minutes of world time) and tells the biggest events as a funny front page: who died out, who moved in, who ate whom. The arrows lead to older issues, a click on a story opens the species in the field book, and an issue can be saved as a picture.
 

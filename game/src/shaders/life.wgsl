@@ -279,10 +279,6 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
 
 // ---- 2. contacts, and who swallows whom ----
 const PLACE = vec2u(0xfffffff0u);
-// What each kind of wall holds out against someone without its enzyme.
-const TOUGH = vec4f(6.5, 4.0, 5.0, 9.0);
-// The shares of each kind in a wall. Without a gene for it, a wall is of cellulose.
-fn wall_kinds(genes: vec4f) -> vec4f { let all = dot(genes, vec4f(1.0)); return select(genes / max(all, 0.01), vec4f(1.0, 0.0, 0.0, 0.0), all < 0.01); }
 // How well such a wall resists these enzymes.
 fn holds_out(wall: u32, cut: u32) -> f32 { return 3.0 * dot(unpack4x8unorm(wall), 1.0 - 0.85 * unpack4x8unorm(cut)); }
 // Bite for plants, bite for animals and defence of a cell in `sorted`.

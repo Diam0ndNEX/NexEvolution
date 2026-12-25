@@ -25,6 +25,7 @@ use crate::census::{self, Census, CensusPipelines};
 use crate::drops::{Drops, Sea, Shot, Strip};
 use crate::lang::{fill, set_german, tr};
 use crate::map::MapPlan;
+use crate::types::complex;
 use crate::save::{self, Count, Moment, Saved, Story};
 use crate::species::{Kind, Start};
 use crate::tree::{self, Tree};
@@ -279,7 +280,7 @@ struct Menus {
     seeds: Vec<u32>,
     /// The list of organelles to pick from is open.
     picking: bool,
-    /// Which side of the gene page is open: body, shape or abilities.
+    /// Which side of the gene page is open: body, shape, abilities, eating or skin.
     side: usize,
     /// Pictures of saved moments.
     seas: HashMap<PathBuf, Arc<Sea>>,
@@ -463,6 +464,9 @@ fn tell(tree: &Tree, e: &tree::Event) -> String {
         (tree::SPECIES_GONE, Some(l)) => fill("At {}: {} died out ({})", &[&at, &l.name(), &tr(crate::groups::Group::likely(&l.genes).name())]),
         (tree::SPECIES_NEW, Some(l)) => {
             let from = tree.real_parent(e.species as usize).map_or("?", |p| tree.lines[p].name());
+            if tree.real_parent(e.species as usize).is_some_and(|p| complex(&l.genes) && !complex(&tree.lines[p].genes)) {
+                return fill("At {}: {} evolved from {} and is the first of its family with a nucleus", &[&at, &l.name(), &from]);
+            }
             fill("At {}: {} evolved from {}", &[&at, &l.name(), &from])
         }
         (tree::JOINED, _) => fill("At {}: a swallowed cell lived on inside its eater", &[&at]),

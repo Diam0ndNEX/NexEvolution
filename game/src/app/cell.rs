@@ -1,6 +1,7 @@
 //! Looking into one cell: how it is, what it is made of, and its chemistry.
 use super::*;
 use crate::groups::{self, Group};
+use crate::types::Type;
 use crate::lang::{german, tenths, thousands};
 use crate::species::{JOBS, LESSONS, ORGANELLES};
 use crate::ui::{bold, faint, icons, italic, jost, text, way, BONE, KINDS, LEFT, RIGHT, SOFT, TROUBLE};
@@ -138,7 +139,10 @@ impl App {
         } else {
             tr("Drifting")
         };
-        k.words(pos2(102.0, 147.0), LEFT, doing, text(19.0), SOFT);
+        let r = k.words(pos2(102.0, 147.0), LEFT, format!("{doing}  \u{b7}  "), text(19.0), SOFT);
+        // What type of cell it is. The reasons show when the mouse rests on it.
+        let r = k.words(pos2(r.right(), 147.0), LEFT, tr(Type::of(&close.genes).name()), text(19.0), BONE);
+        k.ui.interact(r.expand(4.0), egui::Id::unique("type of cell"), egui::Sense::hover()).on_hover_text(Type::why(&close.genes).join("\n"));
         let mut x = 102.0;
             k.glow(pos2(290.0, 190.0), vec2(480.0, 84.0), faint(INK, 0.95), Color32::TRANSPARENT);
         for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry"), tr("Genes"), tr("Story")].into_iter().enumerate() {

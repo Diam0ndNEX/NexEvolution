@@ -57,9 +57,11 @@ impl App {
     /// Collects what happened since the last look.
     fn gather_news(&mut self) {
         let Some(live) = &self.live else { return };
-        let events = &live.world.tree.events;
+        let tree = &live.world.tree;
+        let first = |n: u32| tree.lines.len() > n as usize && crate::types::became_complex(tree, n as usize) == Some(n as usize);
+        let events = &tree.events;
         for e in events.iter().skip(self.menus.told) {
-            if self.menus.alerts == Alerts::Off || self.menus.alerts == Alerts::Important && e.what == tree::SPECIES_NEW {
+            if self.menus.alerts == Alerts::Off || self.menus.alerts == Alerts::Important && e.what == tree::SPECIES_NEW && !first(e.species) {
                 continue;
             }
             let line = live.world.tree.lines.get(e.species as usize);
@@ -67,6 +69,8 @@ impl App {
             let name = line.map_or(String::new(), |l| l.name().to_string());
             let (species, text, color) = match e.what {
                 tree::SPECIES_GONE => (name, tr("died out"), color),
+                // A nucleus is rare news, so it is told even when new species are not.
+                tree::SPECIES_NEW if first(e.species) => (name, tr("is the first of its family with a nucleus"), color),
                 tree::SPECIES_NEW => (name, tr("is a new species"), color),
                 tree::JOINED => (String::new(), tr("A swallowed cell lived on inside its eater"), BONE),
                 _ => (String::new(), tr("The last living cell died"), TROUBLE),

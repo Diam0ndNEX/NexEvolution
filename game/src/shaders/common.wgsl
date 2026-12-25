@@ -110,6 +110,11 @@ fn genome_of(want: array<vec4f, 6>) -> i32 {
   return 4 + 2 * i32(n);
 }
 
+// What each kind of wall holds out against someone without its enzyme.
+const TOUGH = vec4f(6.5, 4.0, 5.0, 9.0);
+// The shares of each kind in a wall. Without a gene for it, a wall is of cellulose.
+fn wall_kinds(genes: vec4f) -> vec4f { let all = dot(genes, vec4f(1.0)); return select(genes / max(all, 0.01), vec4f(1.0, 0.0, 0.0, 0.0), all < 0.01); }
+
 fn pcg(v: u32) -> u32 {
   let s = v * 747796405u + 2891336453u;
   let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;

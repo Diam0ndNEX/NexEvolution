@@ -607,6 +607,21 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let rod = line(abs(x), 0.009, px) * smoothstep(fly - 0.16, fly - 0.02, d) * (1.0 - smoothstep(fly, fly + 0.015, d));
     rgb += mix(vec3f(1.1, 0.9, 0.55), vec3f(0.5, 1.3, 0.2), clamp(arms.y * 2.0, 0.0, 1.0)) * rod * step(rnd(h + 1u), 0.3 + arms.x) * min(fires * 4.0, 1.0) * (1.0 - fly * 1.8);
   }
+  // Slime: a soft, cloudy coat around the skin.
+  let kinds = species[TABLE + id].skin;
+  if (kinds.w > 0.03 && d > 0.0 && d < 0.3) {
+    let thick = 0.08 + 0.18 * kinds.w;
+    let swirl = 0.55 + 0.45 * cloud(vec2f(turn * 6.0 + sf, d * 14.0 - C.time * 0.1));
+    rgb += (base * 0.6 + vec3f(0.10, 0.16, 0.14)) * smoothstep(thick, thick * 0.4, d) * swirl * kinds.w * 0.32 * g * (1.0 - inside) * calm;
+    rgb += (base + 0.1) * line(abs(d - thick * 0.85), 0.005, px) * kinds.w * 0.16 * (1.0 - inside) * calm;
+  }
+  // A lance at the front, for piercing others and sucking them out.
+  let lance = species[TABLE + id].eat.x * (1.0 - cells[id].rest) * (1.0 - t);
+  if (lance > 0.05 && in.p.x > 0.0) {
+    let tip = 1.12 + 0.26 * lance;
+    let body_ = line(abs(in.p.y), 0.022 * clamp((tip - in.p.x) * 4.0, 0.1, 1.0), px) * smoothstep(0.9, 1.0, in.p.x) * (1.0 - smoothstep(tip - 0.02, tip, in.p.x));
+    rgb += mix(warm, vec3f(0.9), 0.5) * body_ * (1.0 - inside) * g;
+  }
   if (inside <= 0.0) { return tint(in, near_blend(in, vec4f(rgb, 0.0))); }
 
   // Cell fluid: dark and clear, a little brighter where it is thin, with fine grain.
@@ -692,6 +707,8 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   let skin = clamp(f32(cells[id].org[MEMBRANE]) / b * 9.0, 0.4, 1.2);
   o += base * (exp(-below * 26.0) * 0.5 + 0.07 * exp(-below * 8.0)) * step(skin_at - 0.01, deep) * g * lit_side;
   o += warm * (bilayer * 0.85 + tails_of_fat * 0.18) * g * skin * lit_side;
+  // A second membrane inside the first.
+  if (kinds.z > 0.05) { o += warm * (line(abs(deep - skin_at - 0.075), 0.0055, px) + 0.7 * line(abs(deep - skin_at - 0.096), 0.005, px)) * g * kinds.z * lit_side * 0.7; }
   // Ion pumps: each push sends a spark through the skin.
   let pumps = f32(cells[id].org[PUMPS]) / b;
   if (pumps > 0.0 && abs(deep - skin_at - 0.013) < 0.09) {
@@ -748,8 +765,17 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let y = deep / skin_at;
     let weave = 0.66 + 0.15 * sin(turn * 60.0 + y * 7.0 + 3.0 * fog) * sin(turn * 47.0 - y * 9.0) * seen(28.0, px) + 0.25 * (cloud(vec2f(turn * 60.0 + 200.0, y * 3.0)) - 0.5) * seen(20.0, px);
     let layers = 0.72 + 0.28 * sin(y * 25.0) * seen(4.0 / skin_at, px);
-    let c = (base * 0.55 + vec3f(0.10, 0.13, 0.07)) * weave * layers * (0.30 + 0.5 * pow(abs(y * 2.0 - 1.0), 3.0)) * g * lit_side;
-    o = mix(o, c, stiff * 0.95);
+    // Cellulose is greenish, the mesh of bacteria bluish, chitin amber, and glass clear, with rows of fine pores.
+    let made = wall_kinds(species[TABLE + id].walls);
+    let tone = mat4x3f(vec3f(0.10, 0.13, 0.07), vec3f(0.05, 0.12, 0.24), vec3f(0.42, 0.22, 0.05), vec3f(0.30, 0.42, 0.46)) * made;
+    let c = (base * 0.55 * (1.0 - 0.6 * made.z - 0.5 * made.w) + tone) * weave * layers * (0.30 + 0.5 * pow(abs(y * 2.0 - 1.0), 3.0)) * g * lit_side;
+    o = mix(o, c, stiff * (0.95 - 0.35 * made.w - 0.2 * made.y));
+    if (made.w > 0.05) {
+      let k = turn * 36.0 / 6.2831853;
+      let rows = vec2f((fract(k) - 0.5) / 36.0 * 6.2831853, (fract(y * 2.0) - 0.5) * 0.5 * skin_at);
+      let glint = pow(max(dot(normalize(in.p + 1e-5), lamp), 0.0), 6.0);
+      o += (vec3f(0.45, 0.75, 0.85) * (edge(abs(length(rows) - 0.016) - 0.004, px) * seen(16.0, px) * 0.5 + 0.10) + vec3f(1.0) * glint * 0.45) * made.w * stiff * g * calm;
+    }
   }
   // A shell of chalk: overlapping plates with a rib in the middle of each.
   let chalk = clamp(5.0 * f32(cells[id].shell) / b, 0.0, 1.0);

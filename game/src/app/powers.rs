@@ -4,6 +4,7 @@ use crate::sound::Tap;
 use crate::god::{Act, Cells, Who, MOST};
 use super::cell::{fine_percent, percent, signal_name};
 use crate::groups::Group;
+use crate::parts::VERSIONS;
 use crate::lang::{cells, thousands};
 use crate::shape::Shape;
 use crate::share::{self, read_bank, write_bank, Kept};
@@ -386,21 +387,21 @@ impl App {
         let (left, right) = (48.0, k.size.x - 48.0 - 362.0);
         let scale = |v: f32, a: f32, b: f32| (v / a).ln() / (b / a).ln();
         let back = |t: f32, a: f32, b: f32| a * (b / a).powf(t);
-        // The right side has three pages: what the body is made of, how it is built, and what it can do.
+        // The right side has five pages: what the body is made of, how it is built, what it can do, how it eats, and its skin and wall.
         let side = self.menus.side;
         let mut x = right + 4.0;
-        for (n, t) in [tr("Body"), tr("Shape"), tr("Abilities")].into_iter().enumerate() {
+        for (n, t) in [tr("Body"), tr("Shape"), tr("Abilities"), tr("Eating"), tr("Skin")].into_iter().enumerate() {
             let on = side == n;
-            let w = k.wide(t, jost(22.5));
+            let w = k.wide(t, jost(19.0));
             let a = k.press(("genes of", n), Rect::from_min_size(pos2(x - 8.0, 22.0 + low), vec2(w + 16.0, 44.0)));
-            k.words(pos2(x, 42.0 + low), LEFT, t, jost(22.5), if on || a.hovered() { BONE } else { SOFT });
+            k.words(pos2(x, 42.0 + low), LEFT, t, jost(19.0), if on || a.hovered() { BONE } else { SOFT });
             if on {
                 k.line(vec![pos2(x, 61.0 + low), pos2(x + w, 61.0 + low)], 2.0, BONE);
             }
             if a.clicked() {
                 self.menus.side = n;
             }
-            x += w + 22.0;
+            x += w + 14.0;
         }
         for (n, name) in ORGANELLES.iter().enumerate().filter(|(n, _)| *n < 14 || side == 0) {
             let (x, y) = if n < 14 { (left, 256.0 + 39.0 * n as f32) } else { (right, 138.0 + 38.0 * (n - 14) as f32) };
@@ -479,6 +480,40 @@ impl App {
                     (false, false) => fill("{} low: less {}", &[&signal, &part]),
                 };
                 k.words(pos2(k.size.x - 48.0, 688.0 + low + 27.0 * n as f32), RIGHT, &line, text(17.0), SOFT);
+            }
+        } else if side == 3 {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Ways to eat"), jost(24.0), BONE);
+            let [pierce, burst, nibble, pack] = &mut g.eat;
+            several(k, 172.0, 140, &mut [
+                ("Pierces", "Drills a hole into others and sucks them out, even larger ones", pierce),
+                ("Bursts others", "Its poison makes holes in others nearby, and it drinks what leaks out", burst),
+                ("Bites off pieces", "Takes bites out of others that are too large to swallow", nibble),
+                ("Hunts in groups", "Together, several of them bring down much larger prey", pack),
+                ("Digests outside", "Sends its enzymes out to dissolve scraps, as fungi do", &mut g.outside),
+            ]);
+            k.words(pos2(right + 146.0, 402.0 + low), RIGHT, tr("Cuts through"), jost(24.0), BONE);
+            let [cellulose, mesh, chitin, glass] = &mut g.cut;
+            let about = "Enzymes that open such walls. Without them, a wall keeps most eaters out";
+            several(k, 448.0, 150, &mut [("Cellulose", about, cellulose), ("Bacterial mesh", about, mesh), ("Chitin", about, chitin), ("Glass", about, glass)]);
+        } else if side == 4 {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Skin"), jost(24.0), BONE);
+            let about = |n: usize| (VERSIONS[n].name, VERSIONS[n].about);
+            let with = |n: usize, v| (about(n).0, about(n).1, v);
+            let had = g.wall_kinds();
+            let [soft, stiff, double, slime] = &mut g.skin;
+            several(k, 172.0, 160, &mut [with(0, soft), with(1, stiff), with(2, double), with(3, slime), with(4, &mut g.ether)]);
+            k.words(pos2(right + 146.0, 402.0 + low), RIGHT, tr("What its wall is made of"), jost(24.0), BONE);
+            // More of one kind means less of the others.
+            let mut kinds = had;
+            let [cellulose, mesh, chitin, glass] = &mut kinds;
+            several(k, 448.0, 170, &mut [with(5, cellulose), with(6, mesh), with(7, chitin), with(8, glass)]);
+            if let Some(n) = (0..4).find(|n| kinds[*n] != had[*n]) {
+                let rest: f32 = (0..4).filter(|o| *o != n).map(|o| had[o]).sum();
+                let room = 1.0 - kinds[n];
+                g.walls = std::array::from_fn(|o| if o == n { kinds[n] } else if rest > 0.001 { had[o] / rest * room } else { room / 3.0 });
+            }
+            if g.want[1] <= 0.0 {
+                k.lines(pos2(right, 606.0 + low), 362.0, tr("It has no wall yet. Give it one with the slider on the left.").to_string(), text(17.0), SOFT, egui::Align::Min);
             }
         } else {
             k.words(pos2(right + 146.0, 94.0 + low), RIGHT, tr("Share of the body"), jost(24.0), BONE);

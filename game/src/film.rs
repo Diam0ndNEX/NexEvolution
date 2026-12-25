@@ -1,5 +1,5 @@
 //! Video files: H.264 pictures in an MP4, written while they come in.
-use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, RateControlMode, UsageType, VuiConfig};
+use openh264::encoder::{BitRate, Complexity, Encoder, EncoderConfig, FrameRate, IntraFramePeriod, RateControlMode, UsageType, VuiConfig};
 use openh264::formats::YUVSource;
 use openh264::OpenH264API;
 use std::fs::File;
@@ -21,22 +21,36 @@ impl Frame {
     fn read(&mut self, raw: &[u8], row: usize, blue_first: bool) {
         let [w, h] = self.size;
         let (r, b) = if blue_first { (2, 0) } else { (0, 2) };
-        for y in 0..h {
-            let line = &raw[y * row..][..w * 4];
-            for (p, out) in line.chunks_exact(4).zip(&mut self.y[y * w..][..w]) {
-                // 16 to 235, in 1/65536.
-                *out = ((p[r] as u32 * 11966 + p[1] as u32 * 40254 + p[b] as u32 * 4064 + (16 << 16) + 32768) >> 16) as u8;
+        // Four threads share the rows, in even numbers because two rows have their color in common.
+        let part = h.div_ceil(8) * 2;
+        let luma = move |raw: &[u8], out: &mut [u8]| {
+            for (line, out) in raw.chunks(row).zip(out.chunks_exact_mut(w)) {
+                for (p, out) in line[..w * 4].chunks_exact(4).zip(out) {
+                    // 16 to 235, in 1/65536.
+                    *out = ((p[r] as u32 * 11966 + p[1] as u32 * 40254 + p[b] as u32 * 4064 + (16 << 16) + 32768) >> 16) as u8;
+                }
             }
-        }
-        for y in 0..h / 2 {
-            let (a, c) = (&raw[y * 2 * row..][..w * 4], &raw[(y * 2 + 1) * row..][..w * 4]);
-            for x in 0..w / 2 {
-                let sum = |k: usize| (a[x * 8 + k] as i32 + a[x * 8 + 4 + k] as i32 + c[x * 8 + k] as i32 + c[x * 8 + 4 + k] as i32) / 4;
-                let (r, g, b) = (sum(r), sum(1), sum(b));
-                self.u[y * w / 2 + x] = ((r * -6596 + g * -22189 + b * 28784 + (128 << 16) + 32768) >> 16).clamp(16, 240) as u8;
-                self.v[y * w / 2 + x] = ((r * 28784 + g * -26145 + b * -2639 + (128 << 16) + 32768) >> 16).clamp(16, 240) as u8;
+        };
+        let color = move |raw: &[u8], u: &mut [u8], v: &mut [u8]| {
+            for ((two, u), v) in raw.chunks(row * 2).zip(u.chunks_exact_mut(w / 2)).zip(v.chunks_exact_mut(w / 2)) {
+                let (a, c) = (&two[..w * 4], &two[row..][..w * 4]);
+                for x in 0..w / 2 {
+                    let sum = |k: usize| (a[x * 8 + k] as i32 + a[x * 8 + 4 + k] as i32 + c[x * 8 + k] as i32 + c[x * 8 + 4 + k] as i32) / 4;
+                    let (r, g, b) = (sum(r), sum(1), sum(b));
+                    u[x] = ((r * -6596 + g * -22189 + b * 28784 + (128 << 16) + 32768) >> 16).clamp(16, 240) as u8;
+                    v[x] = ((r * 28784 + g * -26145 + b * -2639 + (128 << 16) + 32768) >> 16).clamp(16, 240) as u8;
+                }
             }
-        }
+        };
+        std::thread::scope(|s| {
+            let planes = self.y.chunks_mut(part * w).zip(self.u.chunks_mut(part * w / 4)).zip(self.v.chunks_mut(part * w / 4));
+            for (raw, ((y, u), v)) in raw.chunks(part * row).zip(planes) {
+                s.spawn(move || {
+                    luma(raw, y);
+                    color(raw, u, v);
+                });
+            }
+        });
     }
 }
 impl YUVSource for Frame {
@@ -87,7 +101,10 @@ impl Film {
             .usage_type(UsageType::CameraVideoRealTime)
             .skip_frames(false)
             .intra_frame_period(IntraFramePeriod::from_num_frames(RATE * 2))
+            // Threads only help with pictures that are cut into slices, here of at most this many bytes.
             .num_threads(4)
+            .max_slice_len(20_000)
+            .complexity(Complexity::Low)
             .vui(VuiConfig::bt709());
         let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(wrong)?;
         let mut out = BufWriter::new(File::create(path)?);

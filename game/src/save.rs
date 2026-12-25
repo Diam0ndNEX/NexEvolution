@@ -338,7 +338,9 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
         let upto = std::mem::offset_of!(Line, genes) + had;
         let plain = bytemuck::bytes_of(&PLAIN);
         let new: Vec<u8> = old.chunks_exact(size).flat_map(|l| [&l[..upto], &plain[plain.len() - missing..], &l[upto..]].concat()).collect();
-        bytemuck::pod_collect_to_vec(&new)
+        let mut lines: Vec<Line> = bytemuck::pod_collect_to_vec(&new);
+        lines.iter_mut().for_each(|l| l.genes = l.genes.with_enzymes());
+        lines
     };
     let mut bytes = Vec::new();
     let mut raw = Vec::new();

@@ -65,7 +65,13 @@ struct Species {
   spikes: f32,                     // hard to swallow, from 0 to 1
   nitro: f32,                      // nitroplasts, which make ammonium from the nitrogen of the air
   cannibal: f32,                   // above a half it also swallows its own species
-  later: array<vec4f, 8>,          // for genes that are still to come. Zero means nothing special
+  eat: vec4f,                      // other ways to eat: piercing, bursting, biting off pieces, hunting in groups
+  walls: vec4f,                    // what its cell wall is made of: cellulose, bacterial mesh, chitin, glass
+  cut: vec4f,                      // enzymes against each of these walls
+  skin: vec4f,                     // its membrane: soft, stiff, double, slimy
+  ether: f32,                      // the tough lipids of archaea
+  outside: f32,                    // digests scraps outside its body, as fungi do
+  later_a: vec2f, later: array<vec4f, 7>,   // for genes that are still to come. Zero means nothing special
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;

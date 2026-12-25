@@ -480,7 +480,7 @@ impl World {
         let push = buf("contacts", n * 32, st);
         let counts = buf("grid counts", squares * 4, st);
         let starts = buf("grid starts", (squares + 1 + l1 + l2) * 4, st);
-        let sorted = buf("sorted", n * 16, st);
+        let sorted = buf("sorted", n * 32, st);
         let signals = buf("signals", n * SIGNALS as u64 * 4, st);
         // The links, then a short copy of each, see `short` in life.wgsl.
         let links = buf("links", n * LINKS as u64 * 12, st);
@@ -882,8 +882,10 @@ impl World {
             // No sulfide yet, some iron, and average warmth. The rest settles within seconds.
             let more: [i32; 4] = [0, 8, 1000, 0xcc00_0000u32 as i32];
             let (same, all) = rest.split_at(rest.len() - genes);
+            let mut all: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(all, GENES_3, &vec![0; more_genes]));
+            all.iter_mut().for_each(|g| *g = g.with_enzymes());
             let air = [112, 100, 100, 0].map(|n| n * patches as i32);
-            older = [cells, &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, &widen(all, GENES_3, &vec![0; more_genes]), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
+            older = [cells, &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, bytemuck::cast_slice(&all), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
         }
         let raw = if older.is_empty() { raw } else { &older };
         if raw.len() != whole4 {

@@ -1039,6 +1039,11 @@ fn switched(w: vec4f, own: u32) -> vec2f {
   return vec2f(f32(min(u32(w.z), PARTS - 1u)), exp2(w.w));
 }
 
+// Fixes a number of atoms that leaves a pool and turns up somewhere else. Where such a number is only needed behind a
+// condition, a graphics driver may work it out once for each place it goes to, and with a rounding error in between,
+// one atom is lost. It can't do that with what comes out of an atomic. The cell's own plate is empty by then.
+fn sure(slot: u32, n: i32) -> i32 { atomicStore(&meals[slot * 4u], n); return atomicExchange(&meals[slot * 4u], 0); }
+
 @compute @workgroup_size(64)
 fn live(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
@@ -1361,7 +1366,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let holes = holes_of(id.x) * (1.0 - 0.7 * sp.skin.z) * (1.0 - 0.6 * clamp(f32(c.org[WALL]) * 8.0 / bf, 0.0, 1.0)) * (1.0 - 0.8 * c.rest);
   if (holes > 0.02) {
     let part = P.dt * 0.35 * holes;
-    let out_s = some(c.sugar, whole(f32(c.sugar) * part)); let out_a = some(c.amino, whole(f32(c.amino) * part)); let out_l = some(c.lipid, whole(f32(c.lipid) * part));
+    let leak_s = some(c.sugar, whole(f32(c.sugar) * part)); let leak_a = some(c.amino, whole(f32(c.amino) * part)); let leak_l = some(c.lipid, whole(f32(c.lipid) * part));
+    let out_s = sure(id.x, leak_s); let out_a = sure(id.x, leak_a); let out_l = sure(id.x, leak_l);
     c.sugar -= out_s; c.amino -= out_a; c.lipid -= out_l;
     give(at, SUGAR, out_s); give(at, DEBRIS_C, out_a + out_l); give(at, DEBRIS_N, out_a);
     c.health -= P.dt * 0.1 * holes;   // cause of death: poison

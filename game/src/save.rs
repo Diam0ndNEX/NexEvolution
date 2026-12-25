@@ -313,6 +313,7 @@ fn read_rest(f: &mut impl Read, h: &Head, lines: u32, packed: bool) -> io::Resul
 /// before it takes the place of the old one. Runs beside the game. Returns how many bytes that saved.
 pub fn repack(home: &Path) -> u64 {
     let mut saved = 0;
+    sweep(home);
     for world in worlds(home) {
         for m in &world.moments {
             // A file that can't be packed stays as it is.
@@ -322,6 +323,19 @@ pub fn repack(home: &Path) -> u64 {
         }
     }
     saved
+}
+/// Deletes what was half packed when the game was closed. Such a file lives for seconds, so one that is older
+/// than a minute doesn't belong to another game that is packing now.
+fn sweep(home: &Path) {
+    for p in fs::read_dir(home.join("worlds")).into_iter().flatten().flatten().flat_map(|w| fs::read_dir(w.path()).into_iter().flatten().flatten()).map(|e| e.path()) {
+        // Such as 000012.4711.tmp, see `swap`.
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let ours = matches!(name.split('.').collect::<Vec<_>>()[..], [n, id, "tmp"] if n.parse::<u32>().is_ok() && id.parse::<u32>().is_ok());
+        let old = || fs::metadata(&p).ok()?.modified().ok()?.elapsed().ok().map(|t| t.as_secs() > 60);
+        if ours && old() == Some(true) {
+            let _ = fs::remove_file(&p);
+        }
+    }
 }
 /// Puts `new` in the place of a file, unless that is gone or was changed meanwhile.
 fn swap(old: &Path, was: &[u8], new: &[u8], same: impl Fn(&[u8]) -> bool) -> io::Result<u64> {
@@ -603,7 +617,13 @@ mod tests {
         fs::write(&paths[1], cut).unwrap();
         let was = fs::metadata(&paths[0]).unwrap();
         assert!(read(&paths[0]).unwrap() == (story.clone(), raw.clone()));
+        // Left behind by a game that was closed while it packed. The second one may still be in use.
+        let left = [folder.join("000001.4711.tmp"), folder.join("000002.4711.tmp")];
+        left.iter().for_each(|p| fs::write(p, "half").unwrap());
+        fs::File::options().write(true).open(&left[0]).unwrap().set_modified(SystemTime::now() - std::time::Duration::from_secs(99)).unwrap();
         assert!(repack(&home) > 0);
+        assert!(!left[0].exists() && left[1].exists());
+        fs::remove_file(&left[1]).unwrap();
         assert!(read(&paths[0]).unwrap() == (story, raw));
         let is = fs::metadata(&paths[0]).unwrap();
         assert!(is.len() < was.len() && is.modified().unwrap() == was.modified().unwrap());

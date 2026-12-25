@@ -49,7 +49,9 @@ struct Params {
     hop: u32,
     leak: f32,
     mutation: f32,
-    pad3: [f32; 3],
+    day: f32,
+    season: f32,
+    sink: f32,
 }
 
 /// The few numbers that decide whether plants, grazers and hunters can live side by side:
@@ -57,7 +59,50 @@ struct Params {
 pub type Balance = [f32; 8];
 /// The chance that a newborn cell carries a changed gene.
 pub const MUTATION: f32 = 0.3;
-pub const BALANCE: Balance = [1.3, 1.3, 0.03, 0.03, 80.0, 40.0, 60.0, 150.0];
+pub const BALANCE: Balance = [1.3, 1.1, 0.03, 0.07, 80.0, 40.0, 60.0, 150.0];
+
+/// Seconds from one midnight to the next, and days in a year.
+pub const DAY: f64 = 180.0;
+pub const YEAR: f64 = 12.0;
+/// How much more dead matter spreads down than up in a normal step.
+const SINK: f32 = 0.28;
+
+/// Light and warmth at one moment. Both are 1 on average, so the sea gets as much energy as without them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sky {
+    /// Brightness of the daylight. A little moonlight is left at night.
+    pub day: f32,
+    /// How warm the season is.
+    pub season: f32,
+    /// Spring, summer, autumn and winter.
+    pub quarter: usize,
+    /// Counted from 1.
+    pub date: u32,
+    pub night: bool,
+}
+impl Sky {
+    pub fn at(age: f64) -> Self {
+        // A world begins on a spring morning.
+        let days = age / DAY + 0.25;
+        let height = -(days.fract() * std::f64::consts::TAU).cos();
+        let shine = |h: f64| {
+            let t = ((h + 0.5) / 1.15).clamp(0.0, 1.0);
+            0.06 + t * t * (3.0 - 2.0 * t)
+        };
+        let year = (age / DAY / YEAR).fract();
+        let wave = (year * std::f64::consts::TAU).sin();
+        // The average of `shine` over a whole day.
+        const MEAN: f64 = 0.5352;
+        Self {
+            day: (shine(height) / MEAN * (1.0 + 0.22 * wave)) as f32,
+            // Water warms up and cools down later than the light changes.
+            season: (1.0 + 0.14 * ((year - 0.06) * std::f64::consts::TAU).sin()) as f32,
+            quarter: (year * 4.0) as usize % 4,
+            date: days as u32 + 1,
+            night: height < -0.15,
+        }
+    }
+}
 
 /// All that is needed to make the same world again.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -415,6 +460,7 @@ impl World {
         let rest = [&cells, &push, &counts, &starts, &sorted, &signals, &links, &water, &meals, &free, &stats, &species, &founder_links, &ground];
         entries.extend(rest.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32 + 1, resource: b.as_entire_binding() }));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("life"), layout: &p.layout, entries: &entries });
+        let sky = Sky::at(0.0);
         let params = Params {
             capacity,
             grid_w: grid[0],
@@ -435,7 +481,9 @@ impl World {
             hop: 1,
             leak: 0.125,
             mutation,
-            pad3: [0.0; 3],
+            day: sky.day,
+            season: sky.season,
+            sink: SINK,
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
         let mut enc = device.create_command_encoder(&Default::default());
@@ -518,6 +566,11 @@ impl World {
         self.age
     }
 
+    /// Finds out how bright and warm it is now.
+    fn look_up(&mut self) {
+        let sky = Sky::at(self.age);
+        (self.params.day, self.params.season) = (sky.day, sky.season);
+    }
     fn put(&self, queue: &wgpu::Queue, slot: u32) {
         queue.write_buffer(&self.params_buf, slot as u64 * SLOT, bytemuck::bytes_of(&self.params));
     }
@@ -596,9 +649,11 @@ impl World {
     fn spread<'a>(&mut self, queue: &wgpu::Queue, p: &'a LifePipelines, slot: u32, stride: f32) -> Option<Work<'a>> {
         let mut first = None;
         if stride <= 1.0 {
-            (self.params.hop, self.params.leak) = (1, 0.125);
+            (self.params.hop, self.params.leak, self.params.sink) = (1, 0.125, SINK);
         } else {
             // A jump twice as far counts four times, so both turns together do the work of `stride` steps.
+            // For sinking it counts only twice, so scraps lean down more to get as deep.
+            self.params.sink = SINK / 0.6;
             (self.params.hop, self.params.leak) = (2, stride / 40.0);
             self.params.stride = stride / 2.0;
             let tick = self.params.tick;
@@ -630,6 +685,7 @@ impl World {
             self.age += self.params.stride as f64 / STEPS_PER_SECOND;
             // Kept small so that motion stays smooth in worlds that run for days.
             self.params.time = (self.age % 100_000.0) as f32;
+            self.look_up();
         } else {
             self.params.water_side ^= 1;
         }
@@ -745,6 +801,7 @@ impl World {
         w.age = age;
         w.params.tick = tick;
         w.params.time = (age % 100_000.0) as f32;
+        w.look_up();
         w.put(queue, 0);
         let mut enc = device.create_command_encoder(&Default::default());
         {

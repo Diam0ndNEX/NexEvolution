@@ -10,8 +10,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 45] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "film-start", "film-later", "film-saved", "poster", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 47] = [
+    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "film-start", "film-later", "film-saved", "poster", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -170,7 +170,9 @@ impl App {
                 self.cursor = PhysicalPosition::new(700.0, 420.0);
                 self.paint_life();
             }
-            "camera-menu" => self.menus.camera = true,
+            "maps" => (self.menus.map, self.menus.maps) = (3, true),
+            "map-food" => (self.menus.map, self.menus.maps) = (1, false),
+            "camera-menu" => (self.menus.map, self.menus.camera) = (0, true),
             "stained" => {
                 self.menus.camera = false;
                 self.menus.lens = crate::view::Lens::Stained;

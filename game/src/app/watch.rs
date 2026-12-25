@@ -4,6 +4,7 @@ use super::powers::{Brush, Hand};
 use crate::drops::{paint, place, place_under, Look};
 use crate::lang::{cells, thousands};
 use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, jost_medium, text, way, Fill, BONE, KINDS, LEFT, MID, RIGHT, SOFT, TROUBLE};
+use crate::world::Sky;
 use egui::{pos2, vec2, Align, Mesh, Pos2, Rect, Stroke};
 use std::f32::consts::TAU;
 
@@ -30,6 +31,11 @@ const NEWS: f32 = 14.0;
 pub fn kind_name(k: usize) -> &'static str {
     [tr("Plants"), tr("Grazers"), tr("Hunters"), tr("Simple cells")][k % 4]
 }
+
+/// Heat maps, in the order that sea.wgsl and draw.wgsl know them.
+pub const MAPS: [&str; 9] = ["No map", "Food", "Oxygen", "Light", "Warmth", "Nitrogen", "Plants", "Grazers", "Hunters"];
+/// From little to much, as they look on the screen. See `heat_color` in draw.wgsl.
+const HEAT: [Color32; 5] = [Color32::from_rgb(12, 14, 38), Color32::from_rgb(58, 28, 92), Color32::from_rgb(142, 46, 88), Color32::from_rgb(206, 112, 38), Color32::from_rgb(222, 202, 106)];
 
 /// What the wheel around the mouse can do.
 #[derive(Clone, Copy, PartialEq)]
@@ -109,6 +115,7 @@ impl App {
         }
         self.camera_menu(k);
         self.marks(k);
+        self.maps(k);
         self.speeds(k);
         if k.act("menu", pos2(wide - 104.0, high - 168.0), icons::MENU, tr("Menu"), false).clicked() {
             self.open_menu();
@@ -227,6 +234,49 @@ impl App {
         }
     }
 
+    /// The button for heat maps, their list, and what the colours mean.
+    fn maps(&mut self, k: &mut Kit) {
+        let high = k.size.y;
+        let on = self.menus.map > 0;
+        if k.act("maps", pos2(312.0, high - 168.0), icons::MAPS, tr("Heat maps"), on).clicked() {
+            self.menus.maps = !self.menus.maps;
+        }
+        let mut y = high - 240.0;
+        if on {
+            let bar = Rect::from_min_size(pos2(68.0, y - 6.0), vec2(280.0, 12.0));
+            let mut m = Mesh::default();
+            for (i, c) in HEAT.into_iter().enumerate() {
+                let x = bar.left() + bar.width() * i as f32 / (HEAT.len() - 1) as f32;
+                m.colored_vertex(pos2(x, bar.top()), c);
+                m.colored_vertex(pos2(x, bar.bottom()), c);
+                if i > 0 {
+                    let b = i as u32 * 2;
+                    m.add_triangle(b - 2, b - 1, b);
+                    m.add_triangle(b - 1, b + 1, b);
+                }
+            }
+            k.add(m);
+            k.words(pos2(68.0, y - 24.0), LEFT, tr("Little"), text(17.0), SOFT);
+            k.words(pos2(208.0, y - 24.0), MID, tr(MAPS[self.menus.map]), bold(18.0), BONE);
+            k.words(pos2(348.0, y - 24.0), RIGHT, tr("Much"), text(17.0), SOFT);
+            y -= 52.0;
+        }
+        if self.menus.maps {
+            // Two columns, so that it also fits on low screens.
+            let top = y - 34.0 * 5.0;
+            let back = Rect::from_min_max(pos2(56.0, top - 10.0), pos2(368.0, y + 4.0));
+            k.solid.push(back);
+            k.ui.painter().rect_filled(back, 18.0, faint(INK, 0.86));
+            for (n, name) in MAPS.into_iter().enumerate() {
+                let at = pos2(68.0 + 150.0 * (n / 5) as f32, top + 34.0 * (n % 5) as f32);
+                if k.pill(("map", n), at, tr(name), 18.0, self.menus.map == n).clicked() {
+                    self.menus.map = n;
+                    self.menus.maps = false;
+                }
+            }
+        }
+    }
+
     pub(super) fn speeds(&mut self, k: &mut Kit) {
         let y = k.size.y - 152.0;
         let names: Vec<(u32, String)> = SPEEDS.iter().map(|s| (s.0, format!("{}×", s.0))).chain([(TURBO, tr("Turbo").to_string())]).collect();
@@ -264,6 +314,10 @@ impl App {
         let right = k.size.x - 158.0;
         let age = self.live.as_ref().map_or(0.0, |l| l.world.age());
         k.words(pos2(right, y - 30.0), RIGHT, clock(age), jost(27.0), BONE);
+        let sky = Sky::at(age);
+        let season = [tr("spring"), tr("summer"), tr("autumn"), tr("winter")][sky.quarter];
+        let date = fill(if sky.night { "Night {}, {}" } else { "Day {}, {}" }, &[&sky.date, &season]);
+        k.words(pos2(right, y - 60.0), RIGHT, date, text(18.0), SOFT);
         let slow = !self.paused && self.speed > 1 && self.speed != TURBO && self.real_speed < self.speed as f64 * 0.9;
         let t = if self.speed == TURBO || slow { fill("running at {}×", &[&self.real_speed.round()]) } else { format!("{:.0} fps", self.fps) };
         k.words(pos2(right, y), RIGHT, t, text(19.0), SOFT);

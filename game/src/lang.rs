@@ -125,7 +125,20 @@ const WORDS: &[(&str, &str)] = &[
     ("Grazer", "Weidegänger"),
     ("Hunter", "Jäger"),
     ("Simple cell", "Einfache Zellen"),
+    // Heat maps
+    ("Heat maps", "Heatmaps"),
+    ("No map", "Keine Karte"),
+    ("Warmth", "Wärme"),
+    ("Nitrogen", "Stickstoff"),
+    ("Little", "Wenig"),
+    ("Much", "Viel"),
     // Time bar
+    ("Day {}, {}", "Tag {}, {}"),
+    ("Night {}, {}", "Nacht {}, {}"),
+    ("spring", "Frühling"),
+    ("summer", "Sommer"),
+    ("autumn", "Herbst"),
+    ("winter", "Winter"),
     ("Play", "Weiter"),
     ("Pause", "Pause"),
     ("Turbo", "Turbo"),
@@ -564,6 +577,9 @@ const WORDS: &[(&str, &str)] = &[
     ("It has not changed into anything new yet. Come back when its line has grown.", "Sie hat sich noch nicht verändert. Komm wieder, wenn ihre Linie gewachsen ist."),
     ("{}: from {} to {}", "{}: erst {}, jetzt {}"),
     ("New: {}", "Neu: {}"),
+    ("Sunburn", "Sonnenbrand"),
+    ("The harsh light near the surface burned its cells.", "Das grelle Licht nahe der Oberfläche hat ihre Zellen verbrannt."),
+    ("Burned by the harsh light at the surface", "Vom grellen Licht an der Oberfläche verbrannt"),
     ("Its family", "Ihre Familie"),
     ("From the world {}, at {}", "Aus der Welt {}, bei {}"),
     ("Save as picture", "Als Bild sichern"),
@@ -664,13 +680,14 @@ mod tests {
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&LESSONS).chain(&AREAS).chain(&ABOUT));
         wanted.extend(Kind::ALL.map(Kind::name));
         wanted.extend(SENSES);
+        wanted.extend(crate::app::watch::MAPS);
         for t in wanted {
             assert!(known.contains_key(t), "no German for: {t}");
         }
         // And nothing in the table is left over from older versions.
         for (en, _) in WORDS {
             let shown = en.replace('\u{2082}', "\\u{2082}");
-            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || Kind::ALL.iter().any(|k| k.name() == *en);
+            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || Kind::ALL.iter().any(|k| k.name() == *en) || crate::app::watch::MAPS.contains(en);
             assert!(there, "no longer used: {en}");
         }
     }

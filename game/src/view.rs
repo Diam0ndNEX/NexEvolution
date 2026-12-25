@@ -1,6 +1,6 @@
 //! Drawing the world, and the glow around everything bright.
 use crate::motion::Meter;
-use crate::world::{bind, storage, uniform, Readback, World, COMMON};
+use crate::world::{bind, storage, uniform, Readback, Sky, World, COMMON};
 use bytemuck::{Pod, Zeroable};
 use std::cell::Cell;
 use std::time::Instant;
@@ -12,6 +12,7 @@ const PARTS: &str = include_str!("shaders/parts.wgsl");
 const MAX_NEAR: u64 = 2048;
 const PART_BYTES: u64 = 96 * 32;
 pub const SHOWN_BYTES: u64 = 80;
+pub const SEA_BYTES: u64 = 24;
 const TILE_BYTES: u64 = 12 * 12 * 16;
 
 /// One part of a cell as it was last drawn, as laid out in parts.wgsl.
@@ -47,7 +48,11 @@ pub struct Camera {
     pub passed: f32,
     /// The cell whose parts the menus want to know, or `u32::MAX`.
     pub focus: u32,
-    pub pad: [u32; 3],
+    /// How bright the day looks. If 0, `View::draw` finds out.
+    pub day: f32,
+    /// Which heat map lies over the water, or 0.
+    pub map: u32,
+    pub season: f32,
 }
 
 /// How the microscope shows the world.
@@ -270,7 +275,7 @@ impl View {
         let tiles = buf(MAX_NEAR * TILE_BYTES, wgpu::BufferUsages::STORAGE);
         let shown = buf(w.capacity() as u64 * SHOWN_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let [sea_w, sea_h] = w.water_size();
-        let sea = buf(sea_w as u64 * sea_h as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let sea = buf(sea_w as u64 * sea_h as u64 * SEA_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let args = buf(64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
             focus: Readback::new(device, PART_BYTES),
@@ -335,6 +340,13 @@ impl View {
         let glide = 0.07 * pace.rate.clamp(1.0, 16.0).powf(0.45);
         (cam.time, cam.passed, cam.ease) = (pace.calm as f32, passed as f32, (1.0 - (-dt / glide).exp()) as f32);
         (pace.drawn, pace.age) = (now, age);
+        let sky = Sky::at(age);
+        cam.season = sky.season;
+        if cam.day == 0.0 {
+            // Days that fly past would flicker, so in fast-forward the light settles at its average.
+            let seen = 1.0 / (1.0 + (pace.rate / 9.0).powi(3)) as f32;
+            cam.day = 1.0 + (sky.day - 1.0) * seen;
+        }
         self.pace.set(Some(pace));
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&cam));
         {

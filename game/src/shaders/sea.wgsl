@@ -13,9 +13,14 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   // How clear it looks is what glides, not the amount: a heap of matter would light up at once.
   let now = 60.0 / (60.0 + max(vec2f(f32(water[a + SUGAR]), f32(water[a + DEBRIS_C])), vec2f(0.0)));
   var s = sea[i];
-  if (s.shown.x == 0.0) { s = Sea(now, now); }
+  if (s.shown.x == 0.0) { s = Sea(now, now, 0.0, 0.0); }
   // Two steps, so that a change neither starts nor ends suddenly.
   s.half = mix(s.half, now, C.ease);
   s.shown = mix(s.shown, s.half, C.ease);
+  let have = array<f32, 9>(0.0, f32(water[a + SUGAR] + water[a + DEBRIS_C]) / 90.0, 0.0, 0.0, 0.0, f32(water[a + NITROGEN]) / 90.0,
+    f32(water[a + SCENT_PLANT]) / 90.0, f32(water[a + SCENT_GRAZER]) / 50.0, f32(water[a + SCENT_HUNTER]) / 50.0)[min(C.map, 8u)];
+  var heat = max(have, 0.0) / (1.0 + max(have, 0.0));
+  if (C.map == 2u) { heat = clamp((f32(water[a + OXYGEN]) - 100.0) / 700.0, 0.0, 1.0); }
+  s.heat = mix(s.heat, heat, C.ease);
   sea[i] = s;
 }

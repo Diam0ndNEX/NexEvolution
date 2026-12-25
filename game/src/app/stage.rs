@@ -90,6 +90,7 @@ impl Stage {
             time: time + 3.0,
             selected: u32::MAX,
             focus: 0,
+            day: 1.0,
             ..bytemuck::Zeroable::zeroed()
         };
         self.view.draw(&g.queue, enc, &g.view, &g.screen, &self.world, cam, false, out);

@@ -27,7 +27,7 @@ const SPLIT = 0.35;
 // meals of anyone, and everything that happens to watched cells.
 const S_MEALS = 1024u; const S_OWN = 1025u; const S_WATCHED = 1032u; const S_FATES = 1040u;
 const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES = 13328u; const OWN_NOTES = 64u;
-const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u;
+const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u;
 const BORN = 12u; const FED = 13u; const JOINED = 14u;
 
 var<private> dice: u32;
@@ -60,6 +60,10 @@ fn solid(p: vec2f) -> bool {
   let i = vec2i(floor(f));
   let t = fract(f);
   return mix(mix(rock_at(i.x, i.y), rock_at(i.x + 1, i.y), t.x), mix(rock_at(i.x, i.y + 1), rock_at(i.x + 1, i.y + 1), t.x), t.y) > 0.5;
+}
+// How strongly the light burns a cell there. A wall keeps most of it out, and so does the shell of a cyst.
+fn burns(p: vec2f, wall: f32, rest: f32) -> f32 {
+  return ultraviolet(p.y / P.world.y, P.day) * shade_of(ground[patch_of(p)]) * (1.0 - 0.8 * clamp(wall * 12.0 + rest, 0.0, 1.0));
 }
 fn sun(p: vec2f) -> f32 { return light_at(p, P.world, P.time) * shade_of(ground[patch_of(p)]) + 0.0001; }
 fn look(at: u32, what: u32) -> f32 { return f32(max(atomicLoad(&water[at + what]), 0)); }
@@ -340,11 +344,21 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
 fn sent(from_patch: u32, base: u32, what: u32, side: u32) -> i32 {
   let have = atomicLoad(&water[(base + from_patch) * CHANNELS + what]);
   if (have <= 0) { return 0; }
-  return share(f32(have) * P.leak, luck_of(from_patch, what), side);
+  return share(have, what, luck_of(from_patch, what), side);
 }
 // One throw of the dice for each patch, moved on by the golden ratio for each substance.
-fn luck_of(patch_id: u32, what: u32) -> f32 { return fract(rnd(patch_id * 16u + P.tick * 7919u) + f32(what) * 0.618034); }
-fn share(v: f32, luck: f32, side: u32) -> i32 { return i32(floor(v)) + select(0, 1, fract(v) > fract(luck + f32(side) * 0.25)); }
+fn luck_of(patch_id: u32, what: u32) -> u32 { return ((pcg(patch_id * 16u + P.tick * 7919u) >> 8u) + what * 40503u) & 0xffffu; }
+// What goes to one side: left, right, up or down. The shares are laid end to end and cut at whole atoms,
+// so that together they are never more than a patch has. This uses whole numbers only, because the sender
+// and the receiver must get the very same result. Scraps are heavy, so more of them goes down than up.
+fn share(have: i32, what: u32, luck: u32, side: u32) -> i32 {
+  let n = u32(min(have, 60000));
+  let each = u32(P.leak * 65536.0);
+  let up = select(each, u32(f32(each) * (1.0 - P.sink)), what == DEBRIS_C);
+  let from_ = select(each * side, each * 2u + up, side == 3u);
+  let to = select(select(each * (side + 1u), each * 2u + up, side == 2u), each * 4u, side == 3u);
+  return i32(((luck + n * to) >> 16u) - ((luck + n * from_) >> 16u));
+}
 // Rock stops everything. Brine is heavy, so its salt stays in its pool.
 fn joined(a: u32, b: u32, what: u32) -> bool {
   if (rock_of(a) + rock_of(b) > 0.0) { return false; }
@@ -377,13 +391,13 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   var v: array<i32, 12>;
   for (var k = 0u; k < CHANNELS; k++) {
     var a = max(atomicLoad(&water[(base + id.x) * CHANNELS + k]), 0);
-    let out = f32(a) * P.leak;
     let luck = luck_of(id.x, k);
     let open = select(open_all, open_salt, k == SALT);
-    if (open.x) { a += sent(left, base, k, 1u) - share(out, luck, 0u); }
-    if (open.y) { a += sent(right, base, k, 0u) - share(out, luck, 1u); }
-    if (open.z) { a += sent(above, base, k, 3u) - share(out, luck, 2u); }
-    if (open.w) { a += sent(below, base, k, 2u) - share(out, luck, 3u); }
+    let had = a;
+    if (open.x) { a += sent(left, base, k, 1u) - share(had, k, luck, 0u); }
+    if (open.y) { a += sent(right, base, k, 0u) - share(had, k, luck, 1u); }
+    if (open.z) { a += sent(above, base, k, 3u) - share(had, k, luck, 2u); }
+    if (open.w) { a += sent(below, base, k, 2u) - share(had, k, luck, 3u); }
     v[k] = a;
   }
   // Decay: dead matter dissolves, and part of it burns with oxygen.
@@ -452,7 +466,8 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   let gh = look(here, prey); let gl = look(l, prey); let gr = look(r, prey);
   let hh = look(here, foe); let hl = look(l, foe); let hr = look(r, foe);
   s[0] = 1.0;
-  s[1] = light * 2.0 - 1.0;
+  // Night falls on everyone, so cells can feel the time of day here too.
+  s[1] = light * 2.0 - 1.0 + 0.3 * (P.day - 1.0);
   s[2] = clamp((ll - lr) * steep, -1.0, 1.0) * eye;
   s[3] = clamp((ll + lr) * steep * 0.5, -1.0, 1.0) * eye;
   s[4] = clamp((fl - fr) / (fl + fr + 12.0) * 3.0, -1.0, 1.0);
@@ -611,7 +626,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let sp = species[TABLE + id.x];
   // Chemistry runs faster in warm water and slower in the cold.
   let here = ground[patch_of(c.pos)];
-  let dt = P.dt * warmth_of(here);
+  let dt = P.dt * warmth_of(here) * P.season;
   let animal = sp.kind == 1u || sp.kind == 2u;
   let hunts = u32(sp.kind == 2u);
   let bf = f32(max(body(&c), 1));
@@ -675,7 +690,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   // Chloroplasts: light + carbon dioxide make sugar and oxygen. A surplus is packed as starch.
   // Crowded plants shade each other.
-  let light = sun(c.pos) / (1.0 + max(look(at, SCENT_PLANT) - select(0.0, 0.25 * bf, sp.kind == 0u), 0.0) / P.shade);
+  let depth = c.pos.y / P.world.y;
+  let shining = P.day * shade_of(here) * rays_at(c.pos / P.world, P.time);
+  let light = shining * caught(depth, rosy(sp.hue)) / (1.0 + max(look(at, SCENT_PLANT) - select(0.0, 0.25 * bf, sp.kind == 0u), 0.0) / P.shade);
   c.light = light;
   // A plain membrane catches only what falls on the outside, which is little for a large cell.
   // The stacked membranes in chloroplasts fill the whole body.
@@ -735,6 +752,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.peroxide -= dt * c.peroxide * (0.05 + 40.0 * f32(c.org[PEROXISOMES]) / bf);
   let poison = c.peroxide / bf;
   if (poison > 0.03) { c.health -= dt * min(poison - 0.03, 0.1) * 0.4; }
+  // The harsh light at the surface burns.
+  c.health -= dt * 0.02 * burns(c.pos, f32(c.org[WALL]) / bf, c.rest);   // cause of death: sunburn
 
   if (awake > 0.0 && c.atp > 0.12 * atp_max && c.divide <= 0.0) {
     // Smooth ER turns sugar into lipids for membranes and stores.
@@ -824,7 +843,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
   var prey = false;
   if (sp.kind == 1u) { prey = look(at, SCENT_PLANT) > P.prey_smell; }
-  if (sp.kind == 2u) { prey = look(at, SCENT_GRAZER) > P.prey_smell; }
+  // Hunters are large, so a chase only pays off where grazers are many.
+  if (sp.kind == 2u) { prey = look(at, SCENT_GRAZER) > 1.6 * P.prey_smell; }
   if (c.rest <= 0.0) {
     if (!prey && c.divide <= 0.0 && c.gut_c < 8 && f32(c.sugar) < bf * 0.05 && c.atp < atp_max * 0.2) { c.rest = 1.0; }
   } else if (c.atp > 0.35 * atp_max || prey) { c.rest = 0.0; }
@@ -990,7 +1010,8 @@ fn mutate(g: ptr<function, Species>) {
     if ((*g).skin_vent > 0.0) { (*g).skin_vent = min((*g).skin_vent * exp((roll() - 0.5) * 0.5), 1.0); }
     else if (roll() < 0.1) { (*g).skin_vent = 0.1; }
   }
-  (*g).hue = fract((*g).hue + (roll() - 0.5) * 0.02);
+  // The colour drifts. In plants it is that of the chloroplasts, and now and then it changes more.
+  (*g).hue = fract((*g).hue + (roll() - 0.5) * select(0.02, 0.12, (*g).want[2].y > 0.01 && roll() < 0.3) + 1.0);
   // No cell lives without a membrane and ribosomes. All shares together make one body.
   (*g).want[0].x = max((*g).want[0].x, 0.05);
   (*g).want[1].x = max((*g).want[1].x, 0.04);
@@ -1098,7 +1119,9 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   for (var k = 0u; k < 4u; k++) { c.soft[k] = 0u; d.soft[k] = 0u; }
   // One daughter keeps the genes as they were, the other may carry a mistake.
   var g = species[TABLE + id.x];
-  if (roll() < P.mutation) { mutate(&g); mutate(&g); }
+  // Sunburn breaks DNA, so cells that divide in harsh light make more mistakes.
+  let sunburn = 1.0 + 1.5 * ultraviolet(c.pos.y / P.world.y, P.day);
+  if (roll() < P.mutation * sunburn) { mutate(&g); mutate(&g); }
   species[TABLE + slot] = g;
   d.species = sort_out(&g, c.species);
   cells[id.x] = c;
@@ -1146,6 +1169,7 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   else if (c.atp <= 0.0) { cause = STARVED; }
   else if (c.volume / b > 1.45 && c.rest == 0.0) { cause = BURST; }
   else if (c.peroxide / b > 0.03) { cause = POISONED; }
+  else if (burns(c.pos, f32(c.org[WALL]) / b, c.rest) > 0.3) { cause = SUNBURN; }
   log_it(cause, id.x, c.seed, c.species, 0xffffffffu, 0u, 0u, c.pos);
   release_slot(id.x);
 }

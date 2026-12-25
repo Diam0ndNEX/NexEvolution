@@ -52,6 +52,7 @@ pub fn cause(k: usize) -> &'static str {
         tale::BURST => tr("Burst"),
         tale::REMOVED => tr("Removed by you"),
         tale::CROWDED => tr("Worn down in the crowd"),
+        tale::SUNBURN => tr("Sunburn"),
         _ => tr("Other causes"),
     }
 }
@@ -79,6 +80,7 @@ pub fn why(tree: &Tree, n: usize, e: &End) -> String {
         tale::BURST => tr("Its cells burst because too much water seeped in.").to_string(),
         tale::REMOVED => tr("You removed its last cells.").to_string(),
         tale::CROWDED => tr("The sea was too full, and waste and touch wore it down.").to_string(),
+        tale::SUNBURN => tr("The harsh light near the surface burned its cells.").to_string(),
         _ => tr("Many things came together.").to_string(),
     };
     if let Some(h) = e.heir {
@@ -111,6 +113,7 @@ fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
         tale::BURST => tr("Burst because too much water seeped in").into(),
         tale::REMOVED => tr("You removed it").into(),
         tale::CROWDED => tr("Worn down in the crowd").into(),
+        tale::SUNBURN => tr("Burned by the harsh light at the surface").into(),
         _ => tr("Died").into(),
     }
 }

@@ -264,6 +264,7 @@ impl Strip {
             time: (w.age() % 100_000.0) as f32,
             selected: u32::MAX,
             focus: u32::MAX,
+            day: 1.0,
             ..Zeroable::zeroed()
         };
         self.view.draw(queue, enc, p, &self.screen, w, cam, false, &self.sea.levels[0]);

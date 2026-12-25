@@ -20,7 +20,9 @@ const _: () = assert!(S_WATCHED + SEATS <= S_STRAY_GENES);
 /// Cysts of each species.
 pub const S_CYSTS: usize = 16896;
 const _: () = assert!(S_STRAY_GENES + 7 * size_of::<crate::species::Genes>() / 4 <= S_CYSTS);
-pub const S_END: usize = S_CYSTS + crate::species::TABLE;
+/// What the sea and the air hold, see `Sea` in world.rs.
+pub const S_SEA: usize = S_CYSTS + crate::species::TABLE;
+pub const S_END: usize = S_SEA + 16;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 /// Behind them sits the pet, and then its children, which the card enters by itself.

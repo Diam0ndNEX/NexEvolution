@@ -80,7 +80,9 @@ pub struct Camera {
     pub meteor: f32,
     pub meteor_at: f32,
     pub climate: f32,
-    pub pad_end: u32,
+    pub wind: f32,
+    pub wind_at: f32,
+    pub pad_end: [u32; 3],
     /// One bit for each place in the table of species.
     pub spot: [u32; 16],
 }
@@ -424,6 +426,7 @@ impl View {
         // The same goes for the weather, but not for what lasts long.
         (cam.storm, cam.rain, cam.tide, cam.eclipse) = (weather.storm * seen, weather.rain * seen, weather.tide * seen, weather.eclipse * seen);
         (cam.moon, cam.dust, cam.meteor, cam.meteor_at, cam.climate) = (weather.moon, weather.dust, weather.meteor, weather.meteor_at, weather.climate);
+        (cam.wind, cam.wind_at) = (weather.wind, weather.wind_at);
         if weather.quake > 0.0 && cam.day == 0.0 {
             // The ground shakes by a few pixels.
             let much = weather.quake * seen * cam.screen[1] * 0.006 / cam.zoom;

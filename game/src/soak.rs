@@ -260,6 +260,7 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usi
         return Ok(false);
     }
     let new: Vec<_> = w.tree.lines.iter().filter(|l| l.parent != crate::tree::NONE && l.notable()).collect();
+    say(last.sea.words(w.water_size().iter().product::<u32>() as f32, last.air));
     say(format!("{} new species, {} of them alive. {} found in all.", new.len(), new.iter().filter(|l| l.alive()).count(), w.tree.lines.len()));
     let cells = s.cells(&mut w);
     let genes = s.genes(&mut w);

@@ -12,6 +12,8 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 struct Studio {
     soak: Soak,
     pipes: ViewPipelines,
+    /// Which heat map lies over the pictures.
+    map: std::cell::Cell<u32>,
 }
 impl Studio {
     fn draw(&self, world: &World, view: &View, center: [f32; 2], zoom: f32, time: f32, size: [u32; 2]) -> wgpu::Texture {
@@ -31,7 +33,7 @@ impl Studio {
             view_formats: &[],
         });
         let screen = Screen::new(d, &self.pipes, size[0], size[1]);
-        let cam = Camera { center, zoom, alpha, screen: size.map(|s| s as f32), time, selected: u32::MAX, focus: u32::MAX, food: 1, ..bytemuck::Zeroable::zeroed() };
+        let cam = Camera { center, zoom, alpha, screen: size.map(|s| s as f32), time, selected: u32::MAX, focus: u32::MAX, food: 1, map: self.map.get(), ..bytemuck::Zeroable::zeroed() };
         let mut enc = d.create_command_encoder(&Default::default());
         view.draw(&self.soak.queue, &mut enc, &self.pipes, &screen, world, cam, false, &target.create_view(&Default::default()));
         self.soak.queue.submit([enc.finish()]);
@@ -109,6 +111,18 @@ fn sky(s: &Studio, cells: u32, seed: u32, size: [u32; 2], dir: &Path) -> Result<
     Ok(())
 }
 
+/// The whole sea with each heat map, once it has settled.
+fn maps(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path) -> Result<(), String> {
+    s.soak.steps(&mut w, warm, 8);
+    let zoom = size[0] as f32 / w.size[0];
+    for (n, name) in crate::app::watch::MAPS.iter().enumerate() {
+        s.map.set(n as u32);
+        let t = s.draw(&w, &View::new(&s.soak.device, &s.pipes, &w), [w.size[0] / 2.0, w.size[1] * 0.42], zoom, w.age() as f32, size);
+        s.save(&t, &dir.join(format!("map-{n}-{}.png", name.replace(' ', "-"))))?;
+    }
+    Ok(())
+}
+
 /// What the sea does by itself: each kind of weather and upheaval at the moment when most of it can be seen.
 fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> Result<(), String> {
     use crate::nature::{sky, Weather, FALL};
@@ -157,7 +171,7 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let soak = Soak::new()?;
     let pipes = ViewPipelines::new(&soak.device, FORMAT);
-    let s = Studio { soak, pipes };
+    let s = Studio { soak, pipes, map: Default::default() };
     let new = |cells, start| {
         let recipe = Recipe { scale: cells, one_cell: false, start, map: MapPlan::default(), seed, balance: BALANCE, mutation: MUTATION };
         World::new(&s.soak.device, &s.soak.queue, &s.soak.pipes, recipe)
@@ -181,6 +195,9 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
     }
     if only == "sky" {
         return sky(&s, cells, seed, size, dir);
+    }
+    if only == "maps" {
+        return maps(&s, new(cells, Start::Full), warm, size, dir);
     }
     if let Some(only) = only.strip_prefix("nature") {
         return nature(&s, new(cells, Start::Full), only, size, dir);

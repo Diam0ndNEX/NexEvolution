@@ -17,8 +17,10 @@ use std::{
 const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Goes up whenever a change to the game would make older saves behave wrongly.
 /// Version 1, without genes and family tree, and version 2, with fewer senses and no gene switches, can still be read.
-/// Seas that change by themselves and have landmarks need version 6. The others are still written as version 5.
-const VERSION: u32 = 6;
+/// Seas that change by themselves and have landmarks came with version 6, and nitrate, methane, rust and chalk with version 7.
+const VERSION: u32 = 7;
+/// Marks a sea without landmarks since version 7, where only the kind of file no longer tells.
+const CLASSIC: u32 = 1 << 31;
 /// How many moments a world keeps.
 const KEEP: usize = 12;
 /// The file with the name that the player gave a world.
@@ -249,15 +251,13 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
         Start::Pick(bits) => (2, bits),
     };
     let mut areas = r.map.areas.map(|w| w as u32);
-    if !r.map.classic {
-        areas[5] |= r.map.pack() << 8;
-    }
+    areas[5] |= if r.map.classic { CLASSIC } else { r.map.pack() << 8 };
     let h = Head {
         magic: MAGIC,
         age: story.age,
         when: now(),
         raw: raw.len() as u64,
-        version: if r.map.classic { 5 } else { VERSION },
+        version: VERSION,
         tick: story.tick,
         scale: r.scale,
         one_cell: r.one_cell as u32,
@@ -315,7 +315,7 @@ fn list<T: Pod>(f: &mut impl Read, n: u32) -> io::Result<Vec<T>> {
 fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe)> {
     let h = head(f)?;
     let areas = h.areas.map(|n| Wish::ALL[(n & 255) as usize % 3]);
-    let map = if h.version > 5 { MapPlan::unpack(areas, h.areas[5] >> 8) } else { MapPlan::classic(areas) };
+    let map = if h.version > 5 && h.areas[5] & CLASSIC == 0 { MapPlan::unpack(areas, h.areas[5] >> 8) } else { MapPlan::classic(areas) };
     // Worlds from before evolution start to evolve now.
     let mut more = More { lines: 0, mutation: MUTATION };
     if h.version > 1 {

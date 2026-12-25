@@ -135,6 +135,10 @@ pub struct Weather {
     /// Seconds since a meteor came into sight, or below 0, and where it comes down, from 0 to 1.
     pub meteor: f32,
     pub meteor_at: f32,
+    /// How strongly the wind blows over the sea, about 1 most of the time, and how far its pattern has moved around the world.
+    /// In lazy years it hardly blows, and less food comes up from the deep.
+    pub wind: f32,
+    pub wind_at: f32,
     /// How strongly the ground shakes.
     pub quake: f32,
     /// How strongly a volcano erupts right now.
@@ -165,6 +169,7 @@ const K_QUAKE: u32 = 400;
 const K_CLIMATE: u32 = 500;
 const K_METEOR: u32 = 501;
 const K_ECLIPSE: u32 = 502;
+const K_WIND: u32 = 503;
 const K_BERG: u32 = 600;
 
 impl Nature {
@@ -220,6 +225,10 @@ impl Nature {
             let t = (age - at) / 16.0;
             w.eclipse = (1.0 - smooth(t.abs())) as f32;
         }
+        if !self.classic {
+            w.wind = self.wind(age) as f32 * (1.0 + 0.3 * w.climate) + 0.6 * w.storm;
+            w.wind_at = (age / (5.0 * DAY)).fract() as f32;
+        }
         w.climate = self.climate(age) as f32;
         if self.wild.calm() || self.classic {
             return w;
@@ -252,6 +261,18 @@ impl Nature {
         let often = MONTH / self.every(ECLIPSES);
         let noon = (((k as f64 - 0.2) * MONTH / DAY - 0.25).round() + 0.25) * DAY;
         (noon > 0.0 && self.roll(K_ECLIPSE, k, 0) < often).then_some(noon)
+    }
+    /// The wind without storms. It blows harder in winter, and every few years it goes to sleep.
+    fn wind(&self, age: f64) -> f64 {
+        let year = age / DAY / YEAR;
+        let of = |n: i64| if self.lazy(n) { 0.15 } else { 0.75 + 0.35 * self.roll(K_WIND, n, 1) };
+        let n = year.floor() as i64;
+        let much = of(n) + (of(n + 1) - of(n)) * smooth((year.fract() - 0.8) / 0.2);
+        much * (1.0 - 0.2 * (year * std::f64::consts::TAU).sin())
+    }
+    /// Whether the wind sleeps in this year.
+    fn lazy(&self, year: i64) -> bool {
+        !self.wild.calm() && year > 0 && self.roll(K_WIND, year, 0) < 0.24
     }
     fn meteor(&self, age: f64) -> Option<(i64, f64)> {
         self.last(K_METEOR, self.every(METEORS), age)

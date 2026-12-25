@@ -18,7 +18,7 @@ pub const GUESTS: usize = 39;
 fn wall(g: &Genes, kind: usize) -> f32 {
     if g.want[1] > 0.0 { g.wall_kinds()[kind] } else { 0.0 }
 }
-pub const VERSIONS: [Version; 45] = [
+pub const VERSIONS: [Version; 49] = [
     Version { part: 0, name: "Soft skin", about: "Stays supple in the cold, but melts sooner in the heat and lets more salt through", of: |g| g.skin[0] },
     Version { part: 0, name: "Stiff skin", about: "Holds together in the heat and is harder to grip, but takes up less", of: |g| g.skin[1] },
     Version { part: 0, name: "Double skin", about: "A second membrane keeps poison out. It costs energy, and less food gets through", of: |g| g.skin[2] },
@@ -64,4 +64,8 @@ pub const VERSIONS: [Version; 45] = [
     Version { part: WHOLE, name: "Cutting enzymes", about: "Cut the DNA of viruses to pieces before it does harm. Some cells keep a piece and remember that virus", of: |g| g.ill[1] },
     Version { part: WHOLE, name: "Jumping genes", about: "Pieces of DNA that copy themselves. They cause more changes, and now and then one breaks free as a new virus", of: |g| g.ill[3] },
     Version { part: WHOLE, name: "Mixing genes", about: "When life gets hard, it mixes its genes with those of a relative before it divides. That is how sex began", of: |g| g.bond[0] },
+    Version { part: WHOLE, name: "Eats methane", about: "Lives from the gas that rises out of foul water and the seabed. It needs oxygen for that", of: |g| g.bond[1] },
+    Version { part: WHOLE, name: "Lives from ammonium", about: "Turns ammonium into nitrate and makes sugar with the energy, even in the dark. It needs oxygen for that", of: |g| g.bond[2] },
+    Version { part: WHOLE, name: "Lives from iron", about: "Turns dissolved iron into rust and makes sugar with the energy, even in the dark. It needs oxygen for that", of: |g| g.bond[3] },
+    Version { part: WHOLE, name: "Makes methane", about: "Turns acids into methane where there is no oxygen, which poisons it. The gas keeps the world warm", of: |g| g.guest[3] },
 ];

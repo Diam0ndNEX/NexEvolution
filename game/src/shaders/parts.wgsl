@@ -39,7 +39,8 @@ struct Camera {
   meteor: f32,                     // seconds since one came into sight, or below 0. It hits after `FALL`
   meteor_at: f32,                  // where it comes down, from 0 to 1
   climate: f32,                    // 1 in an ice age, -1 in a warm one
-  pad_e: u32,
+  wind: f32, wind_at: f32,         // see `wind_over` in common.wgsl
+  pad_e: u32, pad_f: u32, pad_g: u32,
   spot: array<vec4u, 4>,           // one bit for each place in the table of species
 }
 // A dead cell that is falling to pieces, see food.wgsl.
@@ -61,9 +62,10 @@ struct Shown {
 fn energy_of(c_atp: f32, rest: f32) -> f32 { return (0.35 + 0.65 * clamp(c_atp / 300.0, 0.0, 1.0)) * (1.0 - 0.45 * rest); }
 // One patch of the drawn water: how clear of sugar and of dead matter it looks, from 1 down to 0.
 // Exactly 0 means that it is not filled yet. See sea.wgsl.
-// `heat` is the value of the chosen heat map, from 0 to 1.
+// `heat` is the value of the chosen heat map, from 0 to 1. In the map of currents `heat` and `pad` say which way the water runs.
 // After the patches comes one entry for each column, with how thick the ice or rock at the surface is (`heat`) and
-// whether it is ice (`pad`, or below 0 how high an island of rock rises there), and then one for the air, with its oxygen (`shown.x`): 1 is as much as in a green world.
+// whether it is ice (`pad`, or below 0 how high an island of rock rises there), and then one for the air, with its oxygen
+// (`shown.x`), carbon dioxide (`shown.y`) and methane (`heat`): 1 is as much as in a green world.
 struct Sea { half: vec2f, shown: vec2f, heat: f32, pad: f32 }
 fn wave(soft: vec2u) -> vec4f { return vec4f(unpack2x16snorm(soft.x), unpack2x16snorm(soft.y)); }
 // Turns a place in a soft body into the same place in a round one.

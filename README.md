@@ -50,7 +50,7 @@ The powers are on the left, around the mouse and around each cell: heal, divide,
 
 Food is easy to see: sugar as soft green clouds, dead matter as golden crumbs that sink, oxygen as bubbles rising from plants, dead cells falling to pieces, and prey inside its eater until it is digested. E keeps the sea clear.
 
-The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the smell of plants, grazers or hunters.
+The 25 heat maps come in four groups: life (plants, grazers, hunters, viruses, food, scraps), sea and air (currents, wind, warmth, light, harsh light, salt, sourness), gases (oxygen, carbon dioxide, methane, sulfide), and salts and metals (ammonium, nitrate, phosphate, potassium, iron, rust, chalk, acids and alcohol). A line under each says what it means for cells. Currents and wind also show arrows, and gases show in the sky too.
 
 A narrator tells what happens in short lines, such as a new way of life appearing for the first time, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
 
@@ -111,7 +111,7 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - `nature.rs` has everything that happens by itself: storms, rain, the moon and tides, eclipses, ice that moves, eruptions, hot vents that go out and open elsewhere, earthquakes that close and open ways between basins, ice ages and meteors. All of it follows from the seed and the age, so nothing about it is saved, and a world that goes back in time meets the same weather again.
 - `World::base` is the ground as it was made and as the player shaped it. `nature::lay` puts vents, ice, lava and light on top of it, on a thread of its own, whenever something has moved.
 - Events of the sea are in `Tree::events` like all others, but hold a place instead of a species: use `Event::line` and `Event::at`, never `species` directly. `app/nature.rs` has their words.
-- `--pictures DIR --only nature` shows each kind of weather at its strongest. `--only naturestorm` shows only that one.
+- `--pictures DIR --only maps` draws every heat map, and `--only nature` shows each kind of weather at its strongest. `--only naturestorm` shows only that one.
 
 ## Check it
 
@@ -158,6 +158,19 @@ cargo run --release -p nexevolution -- --tour screens --size 1600x1000 --cells 2
 ```
 
 With `--only book,camera` it only saves the screens whose names contain one of these words. `--warm 5000` gives the world more time first.
+
+## How the chemistry of the sea works
+
+- Every patch of water holds 24 numbers (`CHANNELS` in common.wgsl). `flow` in life.wgsl moves them and lets them react. Atoms only change places, and a test counts them.
+- Nitrogen goes around: rot leaves ammonium, microbes too small to show turn it into nitrate where there is oxygen and little light, and others breathe the nitrate where oxygen is gone, which sends its nitrogen into the air. Lightning brings some back as nitrate.
+- Methane comes from acids in foul water and from white vents. It rises, burns where it meets oxygen, and warms the sea from the air, as carbon dioxide does.
+- Iron stays dissolved only where oxygen is rare. Elsewhere it rusts and sinks. Foul water and black vents dissolve the rust again.
+- Empty shells become chalk on the seabed, which sour water dissolves. Much carbon dioxide makes water sour, and shells grow less there.
+- Oxygen in the air holds back harsh light. Cold water takes up more gas. Salt is heavy and stays in its pools, and no oxygen gets into them.
+- Four genes live from this: eating methane, living from ammonium, living from iron, and making methane. Plants and simple cells take up nitrate as well as ammonium. Too much ammonium poisons, and rust clogs the filters of cells that filter their food.
+- Both sides of a border between two patches must work out the same shares (`ends`), or matter appears from nothing or stripes grow. All shares of a patch together must stay below 65536.
+- Salts and flakes move only in every second step, half of them in each, to save time (`SLOW`).
+- The wind (`wind` in nature.rs) pushes the top of the sea and brings up food from the deep. In some years it is lazy, and the sea goes hungry.
 
 ## How cells are drawn
 

@@ -5,14 +5,21 @@
 @group(0) @binding(2) var<storage, read_write> sea: array<Sea>;
 @group(0) @binding(3) var<storage, read> ground: array<u32>;
 
+// Oxygen, carbon dioxide and methane in the air. 1 is as much as in a green world, and for methane very much.
+fn air_now() -> vec3f {
+  let n = C.water_w * C.water_h;
+  let at = 2u * n * CHANNELS;
+  return vec3f(vec3i(max(water[at + OXYGEN], 0), max(water[at + CO2], 0), max(water[at + 3u], 0))) / (vec3f(100.0, 112.0, 20.0) * f32(n));
+}
 // The last row, see `Sea`: what the sky needs to know.
 fn above(x: u32) {
   let n = C.water_w * C.water_h;
   if (x == C.water_w) {
-    let now = f32(max(water[2u * n * CHANNELS + OXYGEN], 0)) / (100.0 * f32(n));
+    let now = air_now();
     let old = sea[n + x];
     // `half` says whether it was filled yet.
-    sea[n + x] = Sea(vec2f(1.0), vec2f(select(now, mix(old.shown.x, now, C.ease), old.half.x > 0.0), 0.0), 0.0, 0.0);
+    let next = select(now, mix(vec3f(old.shown, old.heat), now, C.ease), old.half.x > 0.0);
+    sea[n + x] = Sea(vec2f(1.0), next.xy, next.z, 0.0);
   }
   if (x >= C.water_w) { return; }
   var deep = 0u;
@@ -43,7 +50,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   // How clear it looks is what glides, not the amount: a heap of matter would light up at once.
   let now = 60.0 / (60.0 + max(vec2f(f32(water[a + SUGAR]), f32(water[a + DEBRIS_C])), vec2f(0.0)));
   var s = sea[i];
-  if (s.shown.x == 0.0) { s = Sea(now, now, 0.0, 0.0); }
+  let first = s.shown.x == 0.0;
+  if (first) { s = Sea(now, now, 0.0, 0.0); }
+  let glide = select(C.ease, 1.0, first);
   // Two steps, so that a change neither starts nor ends suddenly.
   s.half = mix(s.half, now, C.ease);
   s.shown = mix(s.shown, s.half, C.ease);
@@ -61,8 +70,29 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     case 10u: { heat = part(water[a + IRON], 8.0); }
     case 11u: { heat = part(water[a + SULFIDE], 100.0); }
     case 12u: { heat = part(bitcast<i32>(bitcast<u32>(water[a + VIRUS]) & 0xffffu), 60.0); }
+    case 13u: {
+      let w = bitcast<u32>(water[a + WAYS]);
+      let out = vec4f(vec4u(w, w >> 6u, w >> 12u, w >> 18u) & vec4u(63u)) / 63.0;
+      heat = out.y - out.x;
+      s.pad = mix(s.pad, out.w - out.z, glide);
+    }
+    case 15u: { heat = clamp((f32(water[a + SALT]) - 200.0) / 600.0, 0.0, 1.0); }
+    case 16u: { heat = clamp((f32(water[a + CO2]) - 0.5 * f32(min(water[a + CHALK], 400))) / 1000.0, 0.0, 1.0); }
+    case 17u: { heat = part(water[a + PHOSPHATE], 20.0); }
+    case 18u: { heat = part(water[a + NITRATE], 20.0); }
+    case 19u: { heat = part(water[a + METHANE], 12.0); }
+    case 20u: { heat = part(water[a + RUST], 12.0); }
+    case 21u: { heat = part(water[a + CHALK], 40.0); }
+    case 22u: { heat = part(water[a + BROTH], 60.0); }
+    case 23u: {
+      // The same as `burns` in life.wgsl.
+      let ozone = clamp(2.4 - 1.4 * sqrt(air_now().x), 0.8, 2.2);
+      heat = clamp(ultraviolet(f32(id.y) / f32(C.water_h), C.day) * ozone * shade_of(ground[i]) / (1.0 + f32(max(water[a + RUST], 0)) / 12.0), 0.0, 1.0);
+    }
+    case 24u: { heat = part(water[a + DEBRIS_C] + water[a + FIBER], 60.0); }
+    case 25u: { heat = part(water[a + POTASSIUM], 30.0); }
     default: {}
   }
-  s.heat = mix(s.heat, heat, C.ease);
+  s.heat = mix(s.heat, heat, glide);
   sea[i] = s;
 }

@@ -80,9 +80,12 @@ struct Species {
   // The mark on its skin that viruses hold on to, enzymes that cut foreign DNA, the last virus that it cut up (its strain,
   // or 0), and bits of DNA that copy themselves inside its own.
   ill: vec4f,
-  bond: vec4f,                     // how often it mixes its genes with another of its kind. The rest is for what is to come
+  // How often it mixes its genes with another of its kind, then how well it lives from methane, from ammonium that it turns
+  // into nitrate, and from iron that it turns into rust.
+  bond: vec4f,
   // Guests that changed: the share of its mitochondria that are hydrogenosomes, chloroplasts of the second kind
-  // (chromatophores), and mitochondria that shrank to mitosomes. The last number is free.
+  // (chromatophores), and mitochondria that shrank to mitosomes. The last number is no guest: how well it lives from
+  // turning acids into methane, as some archaea do.
   guest: vec4f,
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
@@ -106,10 +109,19 @@ struct Params {
   sink: f32,                       // how much more dead matter spreads down than up, from 0 to 1
   storm: f32,                      // how rough the surface is, from 0 to 1
   tide: f32,                       // which way the tide runs, and how strongly: from -1 to 1
-  pad: vec2f,
+  uv: f32, green: f32,             // how much harsh light the air lets through, and how warm its gases keep the sea: 1 is the air of today
+  wind: f32, wind_at: f32,         // how strongly the wind blows over the sea, and how far its pattern has moved, from 0 to 1
 }
-// Water channels. Each patch of water holds 20 numbers. After both copies of the water comes the air, which
-// holds carbon dioxide, oxygen and nitrogen in the same order.
+// The wind right over the water: which way it blows, and how strongly. It meets in some places and parts in others.
+// Where it parts, water comes up from below.
+fn wind_over(x: f32, world: vec2f, wind: f32, at: f32) -> f32 {
+  let around = 6.2831853 * x / world.x;
+  return wind * (0.8 * sin(2.0 * around - 6.2831853 * at) + 0.35 * sin(3.0 * around + 6.2831853 * at));
+}
+// How deep it drags the water along.
+fn wind_deep(world: vec2f) -> f32 { return 0.1 * world.y; }
+// Water channels. Each patch of water holds 24 numbers. After both copies of the water comes the air, which
+// holds carbon dioxide, oxygen and nitrogen in the same order, and methane as the fourth.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;
 const DEBRIS_C = 4u; const DEBRIS_N = 5u; const PHOSPHATE = 6u; const SALT = 7u;
 const POTASSIUM = 8u; const SCENT_PLANT = 9u; const SCENT_GRAZER = 10u; const SCENT_HUNTER = 11u;
@@ -118,9 +130,12 @@ const HEAT = 14u;                 // 1000 is the average sea
 const BROTH = 15u;                // what fermenting leaves behind: acids and alcohol
 const FIBER = 16u;                // tough fibers of dead walls
 const ODOR = 17u;                 // all scents here, each times the `odor` of its owner
-const VIRUS = 18u;                // free viruses: how many (lower 16 bits), and the sum of their strains (upper 16 bits)
-const WAYS = 19u;                 // how the water moves here, see `ways_at` in life.wgsl
-const CHANNELS = 20u;
+// Ammonium that microbes turned into nitrate: 1 N + 1 O2. Methane: 1 C. Rust: 1 iron, whose little oxygen isn't counted.
+// Chalk of dead shells: 1 C + 1 O2.
+const NITRATE = 18u; const METHANE = 19u; const RUST = 20u; const CHALK = 21u;
+const VIRUS = 22u;                // free viruses: how many (lower 16 bits), and the sum of their strains (upper 16 bits)
+const WAYS = 23u;                 // how the water moves here, see `ways_at` in life.wgsl
+const CHANNELS = 24u;
 const PATCH_VOLUME = 600.0;       // turns amounts in a patch into concentrations
 
 // Which number of `kinds` stands for what, in the order of `VERSIONS` in parts.rs.

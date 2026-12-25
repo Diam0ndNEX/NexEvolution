@@ -13,8 +13,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 97] = [
-    "main-menu", "new-world", "new-landmarks", "new-shape", "type-code", "own-pick", "challenges", "division", "world", "chosen", "powers", "species", "one-species", "ways", "counters", "events", "until", "sky", "menu", "keys", "find", "moment", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-body", "cell-flow", "cell-parts", "cell-brain", "cell-ideas", "cell-shape", "cell-skin", "cell-moving", "cell-eating", "cell-defence", "cell-sight", "cell-inside", "cell-hardy", "cell-children", "genes-changed", "cell-stained", "cell-senses", "cell-peek", "book-species", "library", "library-typed", "library-shelf", "library-parts", "library-album", "library-light", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 101] = [
+    "main-menu", "new-world", "new-landmarks", "new-shape", "type-code", "own-pick", "challenges", "division", "world", "chosen", "powers", "species", "one-species", "ways", "counters", "events", "until", "sky", "menu", "keys", "find", "moment", "narrator", "hint", "red-green", "goal", "maps", "map-food", "map-currents", "map-wind", "map-salt", "map-methane", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-body", "cell-flow", "cell-parts", "cell-brain", "cell-ideas", "cell-shape", "cell-skin", "cell-moving", "cell-eating", "cell-defence", "cell-sight", "cell-inside", "cell-hardy", "cell-children", "genes-changed", "cell-stained", "cell-senses", "cell-peek", "book-species", "library", "library-typed", "library-shelf", "library-parts", "library-album", "library-light", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -246,6 +246,10 @@ impl App {
                 self.live.as_mut().unwrap().trial = None;
                 (self.menus.map, self.menus.hud.drawer) = (3, Some(sea::Drawer::View));
             }
+            "map-currents" => (self.menus.map, self.menus.hud.drawer) = (13, None),
+            "map-wind" => (self.menus.map, self.menus.hud.drawer) = (14, None),
+            "map-salt" => (self.menus.map, self.menus.hud.drawer) = (15, None),
+            "map-methane" => (self.menus.map, self.menus.hud.drawer) = (19, None),
             "map-food" => (self.menus.map, self.menus.hud.drawer) = (1, None),
             "camera-menu" => (self.menus.map, self.menus.hud.drawer) = (0, Some(sea::Drawer::Camera)),
             "stained" => {

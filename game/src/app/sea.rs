@@ -1,7 +1,7 @@
 //! The sea and everything around it: the bar at the top, the places on the left, the chosen cell with its ring of
 //! buttons, the small map, and time with its history at the bottom.
 use super::powers::{Brush, Hand};
-use super::watch::{kind_name, HEAT, MAPS};
+use super::watch::{kind_name, HEAT, MAPS, MAP_GROUPS, MAP_NOTES};
 use super::*;
 use crate::drops::{paint, place, place_under, Look};
 use crate::god::{Act, Cells, Who};
@@ -630,12 +630,18 @@ impl App {
         k.scroll("view", area, |k, r| {
             let mut y = r.top() + 8.0;
             k.head(pos2(r.left() + 2.0, y), tr("Heat maps"));
-            let names: Vec<&str> = MAPS.iter().map(|m| tr(m)).collect();
-            let (new, low) = k.choices("map", pos2(r.left(), y + 14.0), r.width(), &names, Some(map));
-            if let Some(n) = new {
-                act = Some((0, n));
+            let mut low = y + 14.0;
+            for (g, (name, maps)) in MAP_GROUPS.iter().enumerate() {
+                k.plain(pos2(r.left() + 2.0, low + 12.0), LEFT, tr(name), text(15.0), BONE);
+                let names: Vec<&str> = maps.iter().map(|m| tr(MAPS[*m])).collect();
+                let (new, end) = k.choices(["map a", "map b", "map c", "map d"][g], pos2(r.left(), low + 26.0), r.width(), &names, maps.iter().position(|m| *m == map));
+                if let Some(n) = new {
+                    // A second click takes it away again.
+                    act = Some((0, if maps[n] == map { 0 } else { maps[n] }));
+                }
+                low = end + 8.0;
             }
-            y = low + 24.0;
+            y = low + 22.0;
             k.head(pos2(r.left() + 2.0, y), tr("Microscope"));
             let names: Vec<&str> = camera::LENSES.iter().map(|l| camera::lens_name(*l)).collect();
             let (new, low) = k.choices("lens", pos2(r.left(), y + 14.0), r.width(), &names, camera::LENSES.iter().position(|l| *l == lens));
@@ -1428,8 +1434,10 @@ impl App {
         if self.menus.map == 0 || self.menus.hud.moment_open(self.menus.moment) {
             return;
         }
-        let r = Rect::from_center_size(pos2(k.size.x / 2.0, k.size.y - EDGE - DOCK - 14.0 - 23.0), vec2(520.0, 46.0));
+        let r = Rect::from_center_size(pos2(k.size.x / 2.0, k.size.y - EDGE - DOCK - 14.0 - 23.0), vec2(560.0, 74.0)).translate(vec2(0.0, -14.0));
         k.panel(r, 23.0);
+        k.fitted(pos2(r.center().x, r.bottom() - 21.0), MID, tr(MAP_NOTES[self.menus.map]), 16.0, r.width() - 40.0, SOFT);
+        let r = Rect::from_min_max(r.min, pos2(r.right(), r.top() + 46.0));
         let e = k.fitted(pos2(r.left() + 22.0, r.center().y), LEFT, tr(MAPS[self.menus.map]), 18.0, 130.0, BONE).right().max(r.left() + 90.0);
         let e = k.plain(pos2(e + 18.0, r.center().y), LEFT, tr("Little"), text(16.0), SOFT).right();
         let much = k.plain(pos2(r.right() - 54.0, r.center().y), RIGHT, tr("Much"), text(16.0), SOFT).left();

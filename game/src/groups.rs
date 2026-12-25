@@ -3,7 +3,7 @@
 use crate::species::Genes;
 
 /// Where carbon can come from, in the order of `ate` in life.wgsl.
-pub const SOURCES: [&str; 8] = ["Light", "Chemicals from hot vents", "Dissolved sugar", "Scraps of dead cells", "Plants and simple cells", "Plant eaters", "Hunters", "Its own species"];
+pub const SOURCES: [&str; 8] = ["Light", "Chemicals in the water", "Dissolved sugar", "Scraps of dead cells", "Plants and simple cells", "Plant eaters", "Hunters", "Its own species"];
 /// The share of each of the `SOURCES`. All zero means that nobody knows yet.
 pub type Diet = [f32; 8];
 
@@ -103,7 +103,7 @@ impl Group {
             1 | 2 if (0.4..=0.6).contains(&g.taste) => Group::Omnivore,
             1 => Group::Grazer,
             2 => Group::Hunter,
-            _ if g.skin_vent > 0.2 => Group::ChemicalEater,
+            _ if g.skin_vent > 0.2 || g.bond[1..].iter().chain(&g.guest[3..]).any(|v| *v > 0.2) => Group::ChemicalEater,
             _ if g.skin_light > 0.03 => Group::LightCatcher,
             _ if g.outside > 0.1 => Group::Scavenger,
             _ => Group::SugarDrinker,

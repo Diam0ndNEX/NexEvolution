@@ -183,7 +183,8 @@ pub fn calm(ground: &[u32], w: usize) -> Vec<u32> {
     let h = ground.len() / w;
     // Patches from the corner to the nearest rock, counted in two sweeps.
     const FAR: f32 = 24.0;
-    let rock = |x: usize, y: usize| ground[y * w + x % w] >> 28 & 1 == 1;
+    // Heavy brine lies still, too.
+    let rock = |x: usize, y: usize| ground[y * w + x % w] >> 28 & 1 == 1 || ground[y * w + x % w] >> 24 & 7 == BRINE as u32;
     let mut d: Vec<f32> = (0..h * w).map(|i| {
         let (x, y) = (i % w, i / w);
         let above = y.saturating_sub(1);

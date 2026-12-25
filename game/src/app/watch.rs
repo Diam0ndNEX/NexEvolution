@@ -32,7 +32,41 @@ pub fn kind_name(k: usize) -> &'static str {
 }
 
 /// Heat maps, in the order that sea.wgsl and draw.wgsl know them.
-pub const MAPS: [&str; 13] = ["No map", "Food", "Oxygen", "Light", "Warmth", "Nitrogen", "Plants", "Grazers", "Hunters", "Carbon dioxide", "Iron", "Sulfide", "Viruses"];
+pub const MAPS: [&str; 26] = [
+    "No map", "Food", "Oxygen", "Light", "Warmth", "Ammonium", "Plants", "Grazers", "Hunters", "Carbon dioxide", "Iron", "Sulfide", "Viruses", "Currents", "Wind", "Salt", "Sourness", "Phosphate", "Nitrate", "Methane", "Rust", "Chalk",
+    "Acids and alcohol", "Harsh light", "Scraps", "Potassium",
+];
+/// The same maps in the groups of the menu.
+pub(crate) const MAP_GROUPS: [(&str, &[usize]); 4] = [("Life", &[6, 7, 8, 12, 1, 24]), ("Sea and air", &[13, 14, 4, 3, 23, 15, 16]), ("Gases", &[2, 9, 19, 11]), ("Salts and metals", &[5, 18, 17, 25, 10, 20, 21, 22])];
+/// What each of them means for cells.
+pub(crate) const MAP_NOTES: [&str; 26] = [
+    "",
+    "Sugar and scraps, which many cells live on",
+    "Needed for breathing. It poisons a few old kinds of cells",
+    "Feeds plants. Red is lost first, blue reaches deepest",
+    "Every kind of cell is made for some warmth",
+    "Makes plants grow and feeds a few microbes. Very much of it is poison",
+    "The smell of plants",
+    "The smell of grazers",
+    "The smell of hunters",
+    "Plants build sugar from it. Very much of it makes the water sour",
+    "Plants need a little, and a few microbes live on it. With oxygen it rusts",
+    "Food for cells at vents, bad for the breath of others",
+    "They make cells ill and burst them",
+    "They carry food, gases and cells along",
+    "It blows above the sea and drags the upper water along. Where it parts, food comes up",
+    "Draws water out of cells that aren't made for it",
+    "Eats chalk shells, costs energy and can kill. Chalk weakens it",
+    "Every cell needs it for its DNA",
+    "Feeds plants like ammonium, but they need energy to use it. Some breathe it",
+    "Food for a few microbes. In the air it keeps the world warm",
+    "Shields from harsh light, but clogs the filters of those who filter food",
+    "What dead shells leave. It weakens sour water",
+    "Left over by those who live without oxygen. Food for others, harmful in masses",
+    "Breaks DNA and burns the skin. Oxygen in the air, rust and walls keep it out",
+    "What the dead leave behind. It sinks and feeds the deep",
+    "Cells swap it for salt to stay under tension",
+];
 /// From little to much, as they look on the screen. See `heat_color` in draw.wgsl.
 pub(super) const HEAT: [Color32; 5] = [Color32::from_rgb(12, 14, 38), Color32::from_rgb(58, 28, 92), Color32::from_rgb(142, 46, 88), Color32::from_rgb(206, 112, 38), Color32::from_rgb(222, 202, 106)];
 

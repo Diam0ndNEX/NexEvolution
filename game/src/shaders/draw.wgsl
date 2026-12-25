@@ -57,6 +57,68 @@ fn heat_color(v: f32) -> vec3f {
   return mix(c, vec3f(0.62, 0.52, 0.14), clamp(k - 3.0, 0.0, 1.0));
 }
 fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
+// What the chosen map shows in the air, where that says anything: how much, and whether it blows.
+fn air_map(p: vec2f) -> vec2f {
+  let gases = sea[C.water_w * C.water_h + C.water_w];
+  let high = -p.y / (0.3 * C.world.y);
+  let thin = exp(-1.4 * high);
+  switch (C.map) {
+    case 2u: { return vec2f(0.75 * min(gases.shown.x, 1.3) * thin, 0.0); }
+    // It gets colder the higher one goes.
+    case 4u: {
+      // The air takes its warmth from a wide stretch of water. Over ice and rock it is cold.
+      let f = p.x * 0.5 / 6.0;
+      var sum = vec2f(0.0001, 0.0);
+      for (var k = -5; k <= 5; k++) {
+        let at = floor(f) + f32(k);
+        let warm = max(heat_at(i32(at) * 6, 0), 0.14);
+        let near = max(1.0 - abs(at - f) / 5.0, 0.0);
+        sum += vec2f(near, near * warm);
+      }
+      return vec2f(clamp(sum.y / sum.x - 0.75 * high, 0.0, 1.0), 0.0);
+    }
+    case 9u: { return vec2f(0.6 * min(gases.shown.y, 1.6) * thin, 0.0); }
+    case 14u: { return vec2f(0.0, 1.0); }
+    case 19u: { return vec2f(gases.heat / (gases.heat + 0.5) * thin, 0.0); }
+    case 23u: { return vec2f(clamp((C.day - 0.6) * clamp(2.4 - 1.4 * sqrt(gases.shown.x), 0.8, 2.2) + 0.5 * high * C.day, 0.0, 1.0), 0.0); }
+    default: { return vec2f(-1.0, 0.0); }
+  }
+}
+// Which way the water or the wind runs, for the maps that show it.
+fn stream(p: vec2f) -> vec2f {
+  if (p.y < 0.0) {
+    let high = -p.y / (0.3 * C.world.y);
+    let x = p.x + 60.0 * high;
+    return vec2f(wind_over(x, C.world, C.wind, C.wind_at) * (1.0 + 0.7 * high), 0.18 * sin(p.x / C.world.x * 6.2831853 * 5.0 + high * 7.0 + C.time * 0.2) * C.wind) * 0.75;
+  }
+  let f = p * 0.5 - 0.5;
+  let i = vec2i(floor(f)); let t = fract(f);
+  let a = sea[patch_id(i.x, i.y)]; let b = sea[patch_id(i.x + 1, i.y)]; let c = sea[patch_id(i.x, i.y + 1)]; let d = sea[patch_id(i.x + 1, i.y + 1)];
+  return mix(mix(vec2f(a.heat, a.pad), vec2f(b.heat, b.pad), t.x), mix(vec2f(c.heat, c.pad), vec2f(d.heat, d.pad), t.x), t.y) * 1.6;
+}
+// Small arrows that glide along with it: how bright this pixel is.
+fn arrows(p: vec2f) -> f32 {
+  // They stay about as large on the screen, whatever the zoom.
+  let size = 30.0 * exp2(ceil(log2(max(1.3 / C.zoom, 0.0001))));
+  let n = max(round(C.world.x / size), 4.0);
+  let step_ = vec2f(C.world.x / n, size);
+  let row = floor(p.y / size);
+  let q = vec2f(p.x / step_.x + 0.5 * (row - 2.0 * floor(row * 0.5)), p.y / size);
+  let mid = (floor(q) + 0.5 - vec2f(0.5 * (row - 2.0 * floor(row * 0.5)), 0.0)) * step_;
+  if (p.y >= 0.0 && C.map == 14u) { return 0.0; }
+  let way = stream(mid);
+  let fast = length(way);
+  if (fast < 0.02) { return 0.0; }
+  let u = way / fast;
+  let go = fract(C.time * (0.15 + 0.35 * min(fast, 1.5)) + rnd(pcg(u32(i32(floor(q.x)) + 9000) * 31u + u32(i32(row) + 9000))));
+  var v = (p - mid) / size;
+  v = vec2f(dot(v, u), dot(v, vec2f(-u.y, u.x))) - vec2f((go - 0.5) * 0.5, 0.0);
+  let long = 0.12 + 0.2 * min(fast, 1.0);
+  let wide = 1.2 / (size * C.zoom);
+  let shaft = smoothstep(0.022 + wide, 0.022, abs(v.y)) * smoothstep(-long - wide, -long, v.x) * smoothstep(long, long - wide, v.x) * smoothstep(-long, long, v.x);
+  let head = smoothstep(wide, 0.0, abs(v.y) - 0.45 * (long + 0.1 - v.x)) * smoothstep(long - 0.07 - wide, long - 0.07, v.x) * smoothstep(long + 0.1, long + 0.1 - wide, v.x);
+  return max(shaft, head) * sin(3.1415927 * go) * (0.35 + 0.65 * min(fast, 1.0));
+}
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
   var uv = in.p / C.world;
   // Above the surface: sky, and in front of it waves and whatever floats on the water.
@@ -65,7 +127,14 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
     land = column(in.p.x);
     under = shore(in.p.x, land) + in.p.y;
     open = 1.0 - smoothstep(-0.7, 0.7, under * C.zoom);
-    if (open > 0.0) { air = sky(in.p) * select(1.0, 0.3, C.map > 0u); }
+    if (open > 0.0) {
+      air = sky(in.p) * select(1.0, 0.3, C.map > 0u);
+      if (C.map > 0u) {
+        let v = air_map(in.p);
+        if (v.y > 0.0) { air = air * 0.6 + heat_color(0.85 * length(stream(in.p))) * 0.42 + vec3f(0.5, 0.75, 0.8) * arrows(in.p); }
+        else if (v.x >= 0.0) { air = air * 0.6 + heat_color(v.x) * 0.42; }
+      }
+    }
     if (open >= 1.0) { return vec4f(air, 1.0); }
     uv.y = 0.0;
   }
@@ -113,7 +182,11 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
   if (C.map > 0u) {
     var v = mix(mix(heat_at(i.x, i.y), heat_at(i.x + 1, i.y), t.x), mix(heat_at(i.x, i.y + 1), heat_at(i.x + 1, i.y + 1), t.x), t.y);
     if (C.map == 3u) { v = C.day * e.y * caught(uv.y, 0.0) / 1.5; }
+    if (C.map == 13u) { v = 0.7 * length(stream(in.p)); }
+    // Where the wind reaches down, it stirs the water.
+    if (C.map == 14u) { v = 0.8 * abs(wind_over(in.p.x, C.world, C.wind, C.wind_at)) * exp(-in.p.y / wind_deep(C.world)); }
     c = c * 0.25 + heat_color(v) * 0.42;
+    if (C.map == 13u) { c += vec3f(0.5, 0.75, 0.8) * arrows(in.p); }
   }
   // Scraps of dead matter drift as faint specks when you look closely.
   let near = smoothstep(6.0, 16.0, C.zoom);

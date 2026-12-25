@@ -3,7 +3,7 @@ use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::nature::{Fresh, Nature, Sites, State, Weather, Wild};
 use crate::species::{Genes, Start, GENES_3, GENES_4, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
-use crate::tale::{Life, Tale, PET, SEATS, S_CYSTS, S_MEALS, S_WATCHED};
+use crate::tale::{Life, Tale, PET, SEATS, S_CYSTS, S_MEALS, S_SEA, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::{mpsc, Arc}, thread::JoinHandle, time::Instant};
@@ -49,10 +49,12 @@ pub fn sea_size(scale: u32, plan: &MapPlan) -> [u32; 2] {
 }
 /// Uniform data must start at multiples of this.
 const SLOT: u64 = 256;
-/// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and one spare number.
+/// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and methane.
 const AIR: u64 = 16;
 /// Numbers in each patch of water.
-pub const CHANNELS: u64 = 20;
+pub const CHANNELS: u64 = 24;
+/// The same in saves before version 7, which had no nitrate, methane, rust and chalk in front of the last two numbers.
+pub const CHANNELS_6: usize = 20;
 /// The same in saves before version 4.
 const OLDER_CHANNELS: usize = 12;
 
@@ -84,7 +86,10 @@ struct Params {
     sink: f32,
     storm: f32,
     tide: f32,
-    pad: [f32; 2],
+    uv: f32,
+    green: f32,
+    wind: f32,
+    wind_at: f32,
 }
 
 /// The few numbers that decide whether plants, grazers and hunters can live side by side:
@@ -284,6 +289,46 @@ pub struct Stats {
     /// How often a dividing cell took over genes of another of its kind.
     pub mated: u32,
     pub nearest: Option<u32>,
+    pub sea: Sea,
+}
+/// What the sea and the air are like, in the order in which life.wgsl counts it behind `S_SEA`. Sums over all open patches.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default, Debug)]
+pub struct Sea {
+    pub co2: u32,
+    pub nitrate: u32,
+    pub methane: u32,
+    pub rust: u32,
+    pub chalk: u32,
+    pub sulfide: u32,
+    /// Dissolved iron, without rust and what cells hold.
+    pub iron: u32,
+    /// What fermenting leaves behind.
+    pub broth: u32,
+    /// 100 in each patch of the average sea.
+    pub heat: u32,
+    pub patches: u32,
+    /// Patches so sour that it harms, and patches with hardly any oxygen.
+    pub sour: u32,
+    pub airless: u32,
+    /// Warmth and number of the patches at the surface.
+    pub top_heat: u32,
+    pub top: u32,
+    /// Nitrogen and methane in the air.
+    pub air_nitrogen: u32,
+    pub air_methane: u32,
+}
+impl Sea {
+    /// How much a patch holds on average, for the reports of `--soak`.
+    pub fn words(&self, patches: f32, air: [u32; 2]) -> String {
+        let n = self.patches.max(1) as f32;
+        let each = |v: u32| v as f32 / n;
+        format!(
+            "In a patch of the sea: carbon dioxide {:.0}, nitrate {:.1}, methane {:.2}, rust {:.2}, chalk {:.1}, sulfide {:.1}, iron {:.1}, acids {:.1}, warmth {:.2}, at the top {:.2}. Sour: {:.1}%, without oxygen: {:.1}%. Air: carbon dioxide {:.1}, oxygen {:.1}, nitrogen {:.1}, methane {:.2}",
+            each(self.co2), each(self.nitrate), each(self.methane), each(self.rust), each(self.chalk), each(self.sulfide), each(self.iron), each(self.broth), each(self.heat) / 100.0,
+            self.top_heat as f32 / self.top.max(1) as f32 / 100.0, each(self.sour) * 100.0, each(self.airless) * 100.0, air[0] as f32 / patches, air[1] as f32 / patches, self.air_nitrogen as f32 / patches, self.air_methane as f32 / patches,
+        )
+    }
 }
 
 pub fn storage(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -618,7 +663,8 @@ impl World {
         queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::map::calm(&map.ground, water_w as usize)));
         // The air holds a quarter as much as the sea. Before there are plants, it has hardly any oxygen.
         let (co2, o2) = if start == Start::Early { (120, 20) } else { (112, 100) };
-        queue.write_buffer(&water, w * CHANNELS * 8, bytemuck::cast_slice(&[co2, o2, 100, 0].map(|n| n * w as i32)));
+        let air = [co2, o2, 100, 0].map(|n| n * w as i32);
+        queue.write_buffer(&water, w * CHANNELS * 8, bytemuck::cast_slice(&air));
         let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
         // The table of species, then the genes of each cell.
         let species = buf("species", (TABLE as u64 + n) * size_of::<Genes>() as u64, st);
@@ -665,7 +711,10 @@ impl World {
             sink: SINK,
             storm: 0.0,
             tide: 0.0,
-            pad: [0.0; 2],
+            uv: 1.0,
+            green: 1.0,
+            wind: 0.0,
+            wind_at: 0.0,
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
         let mut enc = device.create_command_encoder(&Default::default());
@@ -680,7 +729,7 @@ impl World {
             pass.dispatch_workgroups(capacity.div_ceil(64), 1, 1);
         }
         queue.submit([enc.finish()]);
-        Self {
+        let mut world = Self {
             stats_back: Readback::new(device, STATS * 4),
             cell_back: Readback::new(device, size_of::<Cell>() as u64 + SIGNALS as u64 * 4 + size_of::<Genes>() as u64 + LINKS as u64 * 8 + CHANNELS * 4),
             params,
@@ -719,7 +768,9 @@ impl World {
             age: 0.0,
             tree: Tree::new(lines, Vec::new()),
             tale: Tale::default(),
-        }
+        };
+        world.breathe([co2, o2, 0].map(|n| n as u32 * w as u32));
+        world
     }
 
     /// The slot of the species that fits these genes. A new one goes into the tree of life and to the card.
@@ -779,7 +830,15 @@ impl World {
         self.weather = self.nature.weather(&self.sites, self.age);
         let sky = crate::nature::sky(self.age, &self.weather);
         (self.params.day, self.params.season) = (sky.day, sky.season);
-        (self.params.storm, self.params.tide) = (self.weather.storm, self.weather.tide);
+        (self.params.storm, self.params.tide, self.params.wind, self.params.wind_at) = (self.weather.storm, self.weather.tide, self.weather.wind, self.weather.wind_at);
+    }
+
+    /// What the air does to the sea: with oxygen comes ozone, which keeps harsh light out, and carbon dioxide and methane keep
+    /// the warmth in. Twice as much of them adds about a degree and a half.
+    fn breathe(&mut self, [co2, oxygen, methane]: [u32; 3]) {
+        let n = (self.params.water_w * self.params.water_h) as f32;
+        self.params.uv = (2.4 - 1.4 * (oxygen as f32 / (100.0 * n)).sqrt()).clamp(0.8, 2.2);
+        self.params.green = (1.0 + 0.03 * ((co2 as f32 + 6.0 * methane as f32) / (112.0 * n)).max(0.05).log2()).clamp(0.9, 1.1);
     }
 
     /// Lets the sea change by itself, as far as it has not yet at this age. With `wait`, all of it is done at once.
@@ -1065,12 +1124,14 @@ impl World {
             w.base = Arc::new(bytemuck::pod_collect_to_vec(base));
         }
         let parts = w.parts();
-        let whole5 = parts.iter().map(|p| p.2).sum::<u64>() as usize;
+        let whole7 = parts.iter().map(|p| p.2).sum::<u64>() as usize;
+        let before_water = parts[..3].iter().map(|p| p.2).sum::<u64>() as usize;
         // Before version 4 the water held fewer substances, and there was no air above it.
         let patches = (w.params.water_w * w.params.water_h) as usize;
         let now = w.params.capacity as usize;
+        let whole5 = whole7 - patches * (CHANNELS as usize - CHANNELS_6) * 4;
         let more_genes = size_of::<Genes>() - GENES_3;
-        let all = whole5 - AIR as usize - patches * 4 - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4 - (TABLE + now) * more_genes - now * NEW_IN_5;
+        let all = whole5 - AIR as usize - patches * 4 - patches * (CHANNELS_6 - OLDER_CHANNELS) * 4 - (TABLE + now) * more_genes - now * NEW_IN_5;
         // Bytes that each slot took in version 3: its cell, signals and links, a place in the stack of empty slots, and genes.
         let slot = size_of::<Cell>() - NEW_IN_5 + SIGNALS * 4 + LINKS * 8 + 4 + GENES_3;
         let fits = |count: usize| {
@@ -1081,10 +1142,10 @@ impl World {
         };
         // Version 4 had no viruses in the water nor in the cells, and fewer genes.
         let new_genes = size_of::<Genes>() - GENES_4;
-        let (cell4, water4) = (size_of::<Cell>() - NEW_IN_5, (CHANNELS as usize - 1) * 4);
+        let (cell4, water4) = (size_of::<Cell>() - NEW_IN_5, (CHANNELS_6 - 1) * 4);
         let from_4 = raw.len() + now * NEW_IN_5 + (TABLE + now) * new_genes + patches * 4 == whole5;
         // How many slots it had when it was saved.
-        let count = if raw.len() == whole5 || from_4 { now } else { [now, older_slots(recipe.scale) as usize].into_iter().find(|n| fits(*n))? };
+        let count = if [whole5, whole7].contains(&raw.len()) || from_4 { now } else { [now, older_slots(recipe.scale) as usize].into_iter().find(|n| fits(*n))? };
         let whole = all - now * slot + count * slot;
         let mut older = Vec::new();
         if from_4 {
@@ -1169,7 +1230,18 @@ impl World {
             older = [&cells[..], &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, bytemuck::cast_slice(&all), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
         }
         let raw = if older.is_empty() { raw } else { &older };
-        if raw.len() != whole5 {
+        let grown;
+        let raw = if raw.len() == whole5 {
+            // Before version 7 the water knew neither nitrate nor methane, rust or chalk.
+            let (water, rest) = raw[before_water..].split_at(patches * CHANNELS_6 * 4);
+            let last = CHANNELS_6 * 4 - 8;
+            let water: Vec<u8> = water.chunks_exact(CHANNELS_6 * 4).flat_map(|c| [&c[..last], &[0; 16], &c[last..]].concat()).collect();
+            grown = [&raw[..before_water], &water, rest].concat();
+            &grown
+        } else {
+            raw
+        };
+        if raw.len() != whole7 {
             return None;
         }
         let parts = w.parts();
@@ -1183,6 +1255,9 @@ impl World {
         w.land = bytemuck::pod_collect_to_vec(&raw[at - patches * 4..]);
         w.lay_ground(queue, true);
         (w.age, w.told, w.laid.0) = (age, age, f64::NEG_INFINITY);
+        let air = &raw[raw.len() - patches * 4 - AIR as usize..];
+        let air: [u32; 4] = bytemuck::pod_read_unaligned(&air[..AIR as usize]);
+        w.breathe([air[0], air[1], air[3]]);
         w.params.tick = tick;
         w.params.time = (age % 100_000.0) as f32;
         w.look_up();
@@ -1236,6 +1311,8 @@ impl World {
             queue.write_buffer(&self.species, slot as u64 * size_of::<Genes>() as u64, bytemuck::bytes_of(&genes));
         }
         self.tale.follow(&mut self.tree);
+        let sea: Sea = bytemuck::pod_read_unaligned(bytemuck::cast_slice(&v[S_SEA..S_SEA + size_of::<Sea>() / 4]));
+        self.breathe([v[S_BORN + 6], v[S_BORN + 7], sea.air_methane]);
         Some(Stats {
             tick: self.stats_back.tag,
             alive: v[0],
@@ -1259,6 +1336,7 @@ impl World {
             old: v[S_BORN + 3],
             joined: v[S_BORN + 4],
             mated: v[S_BORN + 5],
+            sea,
             nearest: (v[4] != u32::MAX).then_some(v[4] & 0x7ffff),
         })
     }

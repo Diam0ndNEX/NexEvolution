@@ -594,6 +594,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Whoever types this code gets the same sea with the same first cells", "Wer diesen Code eingibt, bekommt dasselbe Meer mit denselben ersten Zellen"),
     ("from a file", "aus einer Datei"),
     ("Save this cell as a small file, to share it", "Speichert diese Zelle als kleine Datei zum Weitergeben"),
+    ("1 more world was made by a newer version of the game. It is safe, and will show up here after an update.", "1 weitere Welt stammt aus einer neueren Version des Spiels. Sie ist sicher und erscheint hier nach einem Update."),
+    ("{} more worlds were made by a newer version of the game. They are safe, and will show up here after an update.", "{} weitere Welten stammen aus einer neueren Version des Spiels. Sie sind sicher und erscheinen hier nach einem Update."),
     ("Saved as {}", "Gespeichert als {}"),
     ("Open the folder of shared cells", "Ordner für geteilte Zellen öffnen"),
     ("Put cell files from others in there, or drop them on the game. They appear in this list", "Leg Zelldateien von anderen dort hinein oder zieh sie auf das Spiel. Sie erscheinen in dieser Liste"),

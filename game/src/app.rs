@@ -259,6 +259,8 @@ struct App {
     /// Writes a world to disk beside the game.
     writer: Option<JoinHandle<std::io::Result<()>>>,
     worlds: Vec<Saved>,
+    /// How many saved worlds only a newer version of the game can open.
+    newer: usize,
     moments: Vec<Moment>,
     mutation: f32,
     mark: Option<Mark>,
@@ -538,7 +540,10 @@ impl App {
             self.goal = self.before;
         }
         match page {
-            Page::Menu | Page::Worlds => self.worlds = save::worlds(&self.home),
+            Page::Menu | Page::Worlds => {
+                self.worlds = save::worlds(&self.home);
+                self.newer = save::from_newer(&self.home);
+            }
             Page::New => self.draft(None),
             Page::Challenges => {
                 self.menus.draft = None;
@@ -1569,6 +1574,7 @@ pub fn run(options: Options) {
         home,
         writer: None,
         worlds: Vec::new(),
+        newer: 0,
         moments: Vec::new(),
         mark: None,
         recap: None,

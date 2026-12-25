@@ -324,6 +324,9 @@ pub struct Tale {
     /// When each `Group` was first seen in this world.
     pub firsts: Vec<Option<f64>>,
     whole_every: f64,
+    /// How they are now.
+    #[serde(skip)]
+    pub mean: Option<[f32; TRAITS]>,
     pub records: Vec<Option<crate::hall::Record>>,
     pub finds: Vec<crate::hall::Find>,
     /// The player's collections of species. The first one holds the favorites.
@@ -336,6 +339,10 @@ pub struct Tale {
     pub bet: Option<Bet>,
     /// The bets that are over: the newest last.
     pub bets: Vec<Bet>,
+    /// The `FATES` of all species together, also of those that are forgotten.
+    pub fates: [u64; FATES],
+    /// The numbers of the statistics page over time.
+    pub ledger: crate::ledger::Ledger,
     heard: f64,
     /// Which line each slot of the table had last.
     #[serde(skip)]
@@ -389,6 +396,7 @@ impl Tale {
             let more = now.wrapping_sub(self.before[n]);
             if more > 0 {
                 self.before[n] = *now;
+                self.fates[n % FATES] += more as u64;
                 if let Some(f) = self.folks.get_mut(line((n / FATES) as u32) as usize) {
                     f.fates[n % FATES] += more;
                 }
@@ -585,8 +593,9 @@ impl Tale {
         }
         self.whole.retain(|s| s.age <= age);
         let count: u32 = all.iter().flatten().map(|m| m.count).sum();
+        let mean = |t: usize| (all.iter().flatten().map(|m| m.traits[t] as f64 * m.count as f64).sum::<f64>() / count as f64) as f32;
+        self.mean = (count > 0).then(|| std::array::from_fn(mean));
         if count > 0 && self.whole.last().is_none_or(|s| age - s.age >= self.whole_every) {
-            let mean = |t: usize| (all.iter().flatten().map(|m| m.traits[t] as f64 * m.count as f64).sum::<f64>() / count as f64) as f32;
             self.whole.push(Sample { age, count, traits: std::array::from_fn(mean), fates: [0; FATES] });
             thin(&mut self.whole, &mut self.whole_every);
         }

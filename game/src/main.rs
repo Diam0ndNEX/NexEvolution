@@ -9,6 +9,7 @@ mod hall;
 mod god;
 mod groups;
 mod lang;
+mod ledger;
 mod library;
 mod map;
 mod motion;

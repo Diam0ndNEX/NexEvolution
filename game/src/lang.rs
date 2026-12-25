@@ -424,6 +424,11 @@ const WORDS: &[(&str, &str)] = &[
     ("Full screen", "Vollbild"),
     ("Window", "Fenster"),
     ("Rename", "Umbenennen"),
+    // Sound
+    ("Music", "Musik"),
+    ("Water sounds", "Wassergeräusche"),
+    ("Sound on", "Ton an"),
+    ("Sound off", "Ton aus"),
     // Narrator
     ("A new sea. Nobody planned what will become of it.", "Ein neues Meer. Niemand hat geplant, was daraus wird."),
     ("One cell, alone in a whole sea. Everything begins with it.", "Eine Zelle, allein in einem ganzen Meer. Mit ihr beginnt alles."),
@@ -792,6 +797,7 @@ mod tests {
             include_str!("app/cinema.rs"),
             include_str!("app/camera.rs"),
             include_str!("app/cell.rs"),
+            include_str!("app/hear.rs"),
             include_str!("app/desk.rs"),
             include_str!("app/goals.rs"),
             include_str!("app/marks.rs"),

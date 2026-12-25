@@ -7,7 +7,6 @@ use std::sync::{
 
 static SPEAKING: AtomicBool = AtomicBool::new(false);
 /// Whether the narrator is talking right now, so that the music can step back.
-#[allow(dead_code)]
 pub fn speaking() -> bool {
     SPEAKING.load(Ordering::Relaxed)
 }

@@ -26,6 +26,7 @@ cargo run --release -p nexevolution
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |
+| M | Sound on or off |
 | B | Mark the chosen cell, or this place |
 | C | Documentary: the camera finds something worth filming |
 | R | Film what you see (up to a minute), and stop filming |
@@ -103,6 +104,12 @@ cargo run --release -p nexevolution -- --pictures shots --only grazer --size 192
 
 `--only cost --cells 160000` measures how long the card takes to draw a full world at each zoom instead.
 
+To save short examples of the music and the water as sound files:
+
+```
+cargo run --release -p nexevolution -- --sounds folder
+```
+
 To walk through every menu in both languages and save a picture of each screen (this needs a screen, and keeps its worlds in that folder, away from yours):
 
 ```
@@ -116,6 +123,16 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - Smaller than 3 pixels: a glowing dot. Up to 15 pixels: a lit body with a soft light for each large part. Above that: every part.
 - `cull.wgsl` sorts cells into these three lists. For near cells it also arranges the parts so that they don't overlap, and notes which parts reach which tile of the cell, so each pixel only draws what is there.
 - `cells.wgsl` holds the look. Parts have the same colours in every species, and the body has the colour of its species.
+
+## How the sound is made
+
+- There are no recordings: `game/src/sound/` makes everything while it plays.
+- `music.rs`: each kind of life has its own part. Plants play the harp, grazers the wood, hunters the cello and simple cells the glass. More cells and species make the music fuller, and a loss thins it out for a while. Each world has a tune of its own, from its seed.
+- `water.rs`: swallowing, dividing, vents, bubbles and storms, louder the closer the camera is.
+- `ears.rs` and `ears.wgsl` look at the cells in view 15 times a second, beside the steps of the world, and find those that swallowed something or divided.
+- `mood.rs` turns the counts of a world into how the music feels.
+- The game has no storms yet. Their sound is ready: set `storm` from 0 to 1 in `hear()` in `game/src/app/hear.rs`.
+- Sound only comes out on Windows. Builds for other systems are silent, so they need no sound library.
 
 ## How the watching tools work
 

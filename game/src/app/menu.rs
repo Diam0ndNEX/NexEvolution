@@ -10,6 +10,7 @@ use crate::ui::palette::{palette, set_palette, Palette};
 use crate::ui::{bold, faint, icons, jost, text, Fill, BONE, LEFT, MID, RIGHT, SOFT, TROUBLE};
 use egui::{pos2, vec2, Align, Align2, Pos2, Rect};
 
+const VOLUMES: [&str; 11] = ["Off", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"];
 /// Seconds until a new sea has grown over the old one.
 const GROW: f32 = 1.3;
 
@@ -501,6 +502,8 @@ impl App {
             (tr("Language"), vec!["English", "Deutsch"], usize::from(german())),
             (tr("Alerts"), vec![tr("Important ones"), tr("All"), tr("Off")], alerts),
             (tr("Screen"), vec![tr("Full screen"), tr("Window")], usize::from(!full)),
+            (tr("Music"), VOLUMES.map(tr).to_vec(), self.hearing.volume[0]),
+            (tr("Water sounds"), VOLUMES.map(tr).to_vec(), self.hearing.volume[1]),
             (tr("Narrator"), vec![tr("Written"), tr("Written and spoken"), tr("Off")], self.menus.telling as usize),
             (tr("Colors of life"), vec![tr("Each species its own"), tr("For red-green weakness"), tr("For blue-yellow weakness")], palette() as usize),
             (tr("Hints"), vec![tr("On"), tr("Off")], usize::from(self.menus.guide.step >= HINTS)),
@@ -509,13 +512,17 @@ impl App {
             let y = 217.0 + 72.0 * i as f32;
             k.words(pos2(100.0, y), LEFT, label, text(23.0), BONE);
             let r = Rect::from_min_max(pos2(350.0, y - 21.0), pos2(700.0, y + 21.0));
-            if let Some(n) = k.pick(["language", "alerts", "screen", "narrator", "colors", "hints"][i], r, "", values[now], now, values.len()) {
+            if let Some(n) = k.pick(["language", "alerts", "screen", "music", "water sounds", "narrator", "colors", "hints"][i], r, "", values[now], now, values.len()) {
                 match i {
                     0 => self.speak(n == 1),
                     1 => self.menus.alerts = [watch::Alerts::Important, watch::Alerts::All, watch::Alerts::Off][n],
                     2 => self.full_screen(Some(n == 0)),
-                    3 => self.menus.telling = [Telling::Written, Telling::Spoken, Telling::Off][n],
-                    4 => set_palette(Palette::ALL[n]),
+                    3 | 4 => {
+                        self.hearing.volume[i - 3] = n;
+                        self.hearing.mute = false;
+                    }
+                    5 => self.menus.telling = [Telling::Written, Telling::Spoken, Telling::Off][n],
+                    6 => set_palette(Palette::ALL[n]),
                     _ => self.next_hint(if n == 0 { 0 } else { HINTS }),
                 }
                 self.write_settings();
@@ -537,12 +544,14 @@ impl App {
     }
     pub(super) fn write_settings(&self) {
         let text = format!(
-            "alerts {}\nwindow {}\nnarrator {}\ncolors {}\nhint {}\n",
+            "alerts {}\nwindow {}\nnarrator {}\ncolors {}\nhint {}\nmusic {}\nwater {}\n",
             self.menus.alerts as u32,
             u32::from(self.options.windowed),
             self.menus.telling as u32,
             palette() as u32,
-            self.menus.guide.step
+            self.menus.guide.step,
+            self.hearing.volume[0],
+            self.hearing.volume[1]
         );
         let _ = std::fs::create_dir_all(&self.home).and_then(|_| std::fs::write(self.home.join("settings.txt"), text));
     }
@@ -553,6 +562,8 @@ impl App {
                 ("alerts", "1") => self.menus.alerts = watch::Alerts::All,
                 ("alerts", "2") => self.menus.alerts = watch::Alerts::Off,
                 ("window", "1") => self.options.windowed = true,
+                ("music", v) => self.hearing.volume[0] = v.parse().unwrap_or(7).min(10),
+                ("water", v) => self.hearing.volume[1] = v.parse().unwrap_or(7).min(10),
                 ("narrator", "1") => self.menus.telling = Telling::Spoken,
                 ("narrator", "2") => self.menus.telling = Telling::Off,
                 ("colors", "1") => set_palette(Palette::RedGreen),

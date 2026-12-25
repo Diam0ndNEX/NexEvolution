@@ -19,6 +19,9 @@ pub fn eating(live: &Live, close: &Closeup) -> Option<String> {
             None => tr("Eating scraps of dead cells").into(),
         });
     }
+    if c.virus > 0.0 {
+        return Some(fill("Full of viruses: {}", &[&super::cell::percent(c.virus.min(1.0))]));
+    }
     let green = c.org[9] as f32 / b + 0.3 * g.skin_light;
     let words = if green * c.light > 0.02 {
         tr("Living on light")

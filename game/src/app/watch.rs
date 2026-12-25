@@ -34,7 +34,7 @@ pub fn kind_name(k: usize) -> &'static str {
 }
 
 /// Heat maps, in the order that sea.wgsl and draw.wgsl know them.
-pub const MAPS: [&str; 12] = ["No map", "Food", "Oxygen", "Light", "Warmth", "Nitrogen", "Plants", "Grazers", "Hunters", "Carbon dioxide", "Iron", "Sulfide"];
+pub const MAPS: [&str; 13] = ["No map", "Food", "Oxygen", "Light", "Warmth", "Nitrogen", "Plants", "Grazers", "Hunters", "Carbon dioxide", "Iron", "Sulfide", "Viruses"];
 /// From little to much, as they look on the screen. See `heat_color` in draw.wgsl.
 const HEAT: [Color32; 5] = [Color32::from_rgb(12, 14, 38), Color32::from_rgb(58, 28, 92), Color32::from_rgb(142, 46, 88), Color32::from_rgb(206, 112, 38), Color32::from_rgb(222, 202, 106)];
 

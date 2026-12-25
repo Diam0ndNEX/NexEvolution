@@ -380,7 +380,7 @@ fn the_card_notes_what_happens() {
     let b = s.count(&mut w);
     let sum = |k: usize| w.tale.folks.iter().map(|f| f.fates[k]).sum::<u32>();
     assert_eq!((sum(EATEN), sum(BORN), sum(OLD_AGE)), (b.eaten, b.born, b.old));
-    assert_eq!((1..DEATHS).filter(|k| *k != OLD_AGE).map(sum).sum::<u32>(), b.starved);
+    assert_eq!((1..FATES).filter(|k| tale::deadly(*k)).filter(|k| *k != OLD_AGE).map(sum).sum::<u32>(), b.starved);
     assert_eq!(sum(FED), b.eaten);
     let web: f32 = w.tale.web.values().map(|v| v[0]).sum();
     assert!((web - b.eaten as f32).abs() < 1.0 + b.eaten as f32 * 0.01, "{web} meals in the web, {} eaten", b.eaten);

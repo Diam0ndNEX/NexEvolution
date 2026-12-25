@@ -22,7 +22,7 @@ const GRIP = 25u; const GROW = 26u; const REST = 27u; const SPLIT_NOW = 31u;
 const LINKS = 128u;
 // Counts: 0 to 10 matter, 11 to 14 kinds, then every species, then what lasts for the whole life of a world.
 const S_KINDS = 11u; const S_SPECIES = 16u;
-const S_BORN = 528u; const S_STARVED = 529u; const S_EATEN = 530u; const S_OLD = 531u; const S_JOINED = 532u;
+const S_BORN = 528u; const S_STARVED = 529u; const S_EATEN = 530u; const S_OLD = 531u; const S_JOINED = 532u; const S_MATED = 533u;
 // Cells that no longer fit their species: how many, then the slot of the old species and the genes.
 const S_STRAYS = 536u; const STRAYS = 7u; const S_STRAY_GENES = 15400u;
 const SPLIT = 0.35;
@@ -35,7 +35,7 @@ const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES 
 // The seeds of the watched cells. After those of the player come the pet and its children, which the card enters itself.
 const S_WATCHED = 15376u; const PET = 8u; const WATCHED = 16u;
 const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u; const ACID = 11u; const WEATHER = 8u; const BROKEN = 9u; const VENOMOUS = 10u;
-const BORN = 12u; const FED = 13u; const JOINED = 14u; const CHILD = 15u;
+const BORN = 12u; const FED = 13u; const JOINED = 14u; const LYSED = 15u; const CHILD = 16u;
 
 // What the network wants, kept in the cell itself: living and swimming need it in every step, and fetching it from
 // the signals takes much longer. Two numbers of four bytes each: how to stretch, smell, dive, and flash or fire | grip,
@@ -100,6 +100,8 @@ fn familiar(at: u32, odor: f32) -> f32 {
   let all = look(at, SCENT_PLANT) + look(at, SCENT_GRAZER) + look(at, SCENT_HUNTER);
   return clamp(1.0 - 4.0 * abs(look(at, ODOR) / max(all, 1.0) - odor), -1.0, 1.0) * all / (all + 20.0);
 }
+// Viruses are too small to count as matter.
+fn viruses_at(at: u32) -> vec2f { let v = bitcast<u32>(atomicLoad(&water[at + VIRUS])); let n = f32(v & 0xffffu); return vec2f(n, f32(v >> 16u) / max(n, 1.0)); }
 fn give(at: u32, what: u32, n: i32) { if (n > 0) { atomicAdd(&water[at + what], n); } }
 // Takes up to n atoms. Safe when many cells drink from one patch: nothing is lost or made.
 fn take(at: u32, what: u32, n: i32) -> i32 {
@@ -117,7 +119,7 @@ fn build(to: ptr<function, Cell>, sp: Species) {
   let b = sp.size * (0.5 + 0.35 * roll());
   for (var k = 0u; k < PARTS; k++) { c.org[k] = i32(b * sp.want[k / 4u][k % 4u] + 0.5); }
   c.sugar = i32(b * 0.4); c.lipid = i32(b * 0.3); c.amino = i32(b * 0.12); c.ammonium = i32(b * 0.05);
-  c.phosphate = i32(b * 0.06); c.nucleo = i32(b * 0.05); c.mrna = i32(b * 0.04); c.dna = genome_of(sp.want, sp.kinds);
+  c.phosphate = i32(b * 0.06); c.nucleo = i32(b * 0.05); c.mrna = i32(b * 0.04); c.dna = genome_of(sp.want, sp.kinds, sp.ill.w);
   c.k = i32(b * 0.4); c.na = i32(b * 0.05); c.o2 = i32(b * 0.3); c.co2 = i32(b * 0.3);
   c.atp = b * 0.6; c.volume = b; c.voltage = -50.0;
   *to = c;
@@ -554,7 +556,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   // Iron sinks only a little, or none would be left in the light.
   let metal = trade(own_way, their.x, their.y, their.z, their.w, 65536u - 65536u / P.water_h);
   var v: array<i32, CHANNELS>;
-  for (var k = 0u; k < WAYS; k++) {
+  for (var k = 0u; k < VIRUS; k++) {
     let had = max(atomicLoad(&water[here + k]), 0);
     var a = had;
     let luck = luck_of(id.x, k);
@@ -566,6 +568,21 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     if (open.z) { a += share(atomicLoad(&water[sides.z + k]), luck_of(above, k), t.above.x, t.above.y) - share(had, luck, t.own.y, t.own.z); }
     if (open.w) { a += share(atomicLoad(&water[sides.w + k]), luck_of(below, k), t.below.x, t.below.y) - share(had, luck, t.own.z, t.own.w); }
     v[k] = a;
+  }
+  // Two numbers share this one, so each half is shared out by itself.
+  let brood = array<u32, 5>(bitcast<u32>(atomicLoad(&water[here + VIRUS])), bitcast<u32>(atomicLoad(&water[sides.x + VIRUS])), bitcast<u32>(atomicLoad(&water[sides.y + VIRUS])), bitcast<u32>(atomicLoad(&water[sides.z + VIRUS])), bitcast<u32>(atomicLoad(&water[sides.w + VIRUS])));
+  var both = vec2i(0);
+  if ((brood[0] | brood[1] | brood[2] | brood[3] | brood[4]) != 0u) {
+    for (var h = 0u; h < 2u; h++) {
+      let had = i32((brood[0] >> (16u * h)) & 0xffffu);
+      let luck = luck_of(id.x, VIRUS);
+      var a = had;
+      if (open_all.x) { a += share(i32((brood[1] >> (16u * h)) & 0xffffu), luck_of(left, VIRUS), plain.left.x, plain.left.y) - share(had, luck, 0u, plain.own.x); }
+      if (open_all.y) { a += share(i32((brood[2] >> (16u * h)) & 0xffffu), luck_of(right, VIRUS), plain.right.x, plain.right.y) - share(had, luck, plain.own.x, plain.own.y); }
+      if (open_all.z) { a += share(i32((brood[3] >> (16u * h)) & 0xffffu), luck_of(above, VIRUS), plain.above.x, plain.above.y) - share(had, luck, plain.own.y, plain.own.z); }
+      if (open_all.w) { a += share(i32((brood[4] >> (16u * h)) & 0xffffu), luck_of(below, VIRUS), plain.below.x, plain.below.y) - share(had, luck, plain.own.z, plain.own.w); }
+      both[h] = a;
+    }
   }
   v[WAYS] = i32(own_way);
   if (hop == 1u && (P.tick & 7u) == 0u) {
@@ -589,6 +606,12 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   v[4] -= burn; v[1] -= burn; v[0] += burn;
   let burn2 = min(min(whole(f32(v[3]) * 0.0008 * P.stride), v[3]), v[1]);
   v[3] -= burn2; v[1] -= burn2; v[0] += burn2;
+  // Viruses fall apart, faster in harsh light. Those that are left keep their mean strain.
+  if (both.x > 0) {
+    let spoilt = min(whole(f32(both.x) * (0.03 + 0.05 * ultraviolet(f32(y) / f32(P.water_h), P.day) * shade_of(g)) * P.stride), both.x);
+    let last = min(both.x - spoilt, 30000);
+    v[VIRUS] = last | (clamp(i32(f32(both.y) * f32(last) / f32(both.x) + roll()), 0, last) << 16u);
+  } else { v[VIRUS] = 0; }
   // Scents fade. They are signals, not matter.
   v[ODOR] -= min(whole(f32(v[ODOR]) * 0.05 * P.stride), v[ODOR]);
   for (var k = SCENT_PLANT; k <= SCENT_HUNTER; k++) { v[k] -= min(whole(f32(v[k]) * 0.05 * P.stride), v[k]); }
@@ -789,7 +812,7 @@ fn log_it(what: u32, slot: u32, seed: u32, kind: u32, other: u32, other_seed: u3
     if (n < NOTES) { write_note(S_NOTES + n * 8u, what, slot, seed, kind, other, other_seed, other_kind, pos); }
   }
   if (watched(seed, other_seed)) {
-    if (what < BORN) {
+    if (what < BORN || what == LYSED) {
       // A dead child of the pet makes room for the next one.
       for (var k = PET + 1u; k < WATCHED; k++) { if (atomicLoad(&stats[S_WATCHED + k]) == seed) { atomicStore(&stats[S_WATCHED + k], 0u); } }
     }
@@ -1186,7 +1209,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.health -= dt * (1.0 - 0.85 * tough) * (0.25 * max(heat - 0.1, 0.0) + 0.1 * max(cold - 0.15, 0.0));   // cause of death: heat or cold
   // Harsh light and peroxide break DNA. Mending it costs energy, and what stays broken is copied wrongly.
   // More genes mean more that can break. A nucleus keeps most harm away, so only cells with one can carry many.
-  let genome = genome_of(sp.want, sp.kinds);
+  let genome = genome_of(sp.want, sp.kinds, sp.ill.w);
   // Many nuclei hold spare copies of every gene.
   let at_risk = f32(genome) / 24.0 * (1.0 - 0.5 * sp.kinds[1].w) * (1.0 - 0.7 * min(f32(c.org[NUCLEUS]) / (0.06 * bf), 1.0));
   c.harm += dt * at_risk * (0.025 * burnt + 0.4 * max(poison - 0.025, 0.0));
@@ -1231,6 +1254,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Second versions of parts have their price, too. Every link of the brain costs a little.
   let k0 = sp.kinds[0]; let k1 = sp.kinds[1]; let k5 = sp.kinds[5]; let k6 = sp.kinds[6];
   spent += dt * pace * bf * (0.0015 * (k1.x + k1.y + sp.kinds[4].z + sp.kinds[4].w + k5.x) + 0.001 * (k5.y + k6.x + k6.y + odd.x + odd.y + sp.leftover) + 0.002 * k6.z);
+  spent += dt * pace * bf * (0.003 * sp.ill.y + 0.0005 * sp.bond.x);
   spent += dt * pace * 0.002 * (128.0 - 16.0 * floor(6.8 * k5.w));
 
   // Much carbon dioxide makes water sour. Pumps fight the acid, chalk dissolves in it, and too much of it kills.
@@ -1365,6 +1389,32 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.health = min(c.health + dt * 0.02, 1.0);
   }
   c.atp = min(c.atp, atp_max);
+  // Viruses. They hold on to a mark on the skin, and only fit those whose mark is like their own.
+  let catching = viruses_at(at);
+  if (c.virus <= 0.0 && catching.x > 0.0) {
+    let fits = 1.0 - 9.0 * abs(catching.y - sp.ill.x);
+    let held = c.virus < 0.0 && abs(c.strain - catching.y) < 0.15;       // a sleeping virus keeps out others like it
+    let reached = 1.0 - exp(-P.dt * 0.0022 * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w));
+    if (fits > 0.0 && !held && roll() < reached * fits) {
+      let known = sp.ill.y > 0.05 && sp.ill.z > 0.0 && abs(sp.ill.z - catching.y) < 0.07;
+      if (known || roll() < 0.75 * sp.ill.y) {
+        // Its enzymes cut the foreign DNA to pieces. Now and then the cell keeps one of them, and knows that virus from then on.
+        if (roll() < 0.2) { species[TABLE + id.x].ill.z = max(catching.y, 0.001); }
+      } else { c.strain = clamp(catching.y, 0.0, 1.0); c.virus = select(0.01, -1.0, roll() < 0.12); }
+    }
+  }
+  // Jumping genes can break free when the DNA is damaged. That is how new viruses begin.
+  if (c.virus == 0.0 && sp.ill.w > 0.2 && roll() < P.dt * 0.0004 * sp.ill.w * (0.1 + min(c.harm, 1.5))) { c.virus = 0.01; c.strain = sp.ill.x; }
+  if (c.virus < 0.0) {
+    // It wakes up when its host is in trouble, or gets stuck in the DNA and only jumps around there.
+    if (roll() < P.dt * (0.0006 + 0.02 * max(c.harm - 0.5, 0.0) + 0.01 * f32(c.health < 0.4))) { c.virus = 0.01; }
+    else if (roll() < P.dt * 0.0003) { c.virus = 0.0; species[TABLE + id.x].ill.w = min(sp.ill.w + 0.15, 1.0); }
+  } else if (c.virus > 0.0) {
+    // The cell builds new viruses instead of itself.
+    c.virus += P.dt / 25.0 * (0.4 + 0.6 * power) * pace;
+    spent += P.dt * bf * 0.02;
+    if (c.virus >= 1.0) { c.health = -0.2; }
+  }
   c.age += dt * pace;
   if (c.age > sp.life) { c.health -= dt * 0.05; }
   // In a sea that is nearly full, waste and touch wear everyone down, and the hungriest first.
@@ -1608,10 +1658,61 @@ fn retool(g: ptr<function, Species>) {
   else if (k < 17u) { (*g).ether = clamp((*g).ether + by, 0.0, 1.0); }
   else { (*g).outside = clamp((*g).outside + by, 0.0, 1.0); }
 }
+// Genes lie in a row on the DNA: first those of the 24 parts, then those of their second versions, then the others. What lies
+// close together is copied, lost and handed on together.
+fn stretch_of(g: ptr<function, Species>) {
+  let from_ = u32(roll() * 52.0) % 52u;
+  let to = min(from_ + 2u + u32(roll() * 4.0), 52u);
+  let lost = roll() < 0.5;
+  for (var k = from_; k < to; k++) {
+    if (k < 24u) {
+      let had = (*g).want[k / 4u][k % 4u];
+      if (!lost) { (*g).want[k / 4u][k % 4u] = min(had * 1.35, 1.0); }
+      else if (had < 0.04 && k != MEMBRANE && k != RIBOSOMES) { (*g).want[k / 4u][k % 4u] = 0.0; }
+    } else {
+      let n = k - 24u;
+      (*g).kinds[n / 4u][n % 4u] = select(min((*g).kinds[n / 4u][n % 4u] * 1.35, 1.0), 0.0, lost);
+    }
+  }
+  settle(g);
+}
+// Two sets of genes swap one stretch, as chromosomes do.
+fn cross_over(g: ptr<function, Species>, other: u32) {
+  let o = species[other];
+  let from_ = u32(roll() * 64.0) % 64u;
+  let to = from_ + 6u + u32(roll() * 26.0);
+  for (var i = from_; i < to; i++) {
+    let k = i % 64u;
+    if (k < 24u) { (*g).want[k / 4u][k % 4u] = o.want[k / 4u][k % 4u]; }
+    else if (k < 52u) { let n = k - 24u; (*g).kinds[n / 4u][n % 4u] = o.kinds[n / 4u][n % 4u]; }
+    else if (k == 52u) { (*g).size = o.size; (*g).life = o.life; }
+    else if (k == 53u) { (*g).skin_light = o.skin_light; (*g).skin_vent = o.skin_vent; }
+    else if (k == 54u) { (*g).taste = o.taste; (*g).cannibal = o.cannibal; }
+    else if (k == 55u) { (*g).warm = o.warm; (*g).helper = o.helper; (*g).repair = o.repair; }
+    else if (k == 56u) { (*g).arms = o.arms; (*g).glow = o.glow; }
+    else if (k == 57u) { (*g).form = o.form; (*g).rear = o.rear; (*g).spikes = o.spikes; }
+    else if (k == 58u) { (*g).coat = o.coat; }
+    else if (k == 59u) { (*g).eat = o.eat; (*g).cut = o.cut; }
+    else if (k == 60u) { (*g).walls = o.walls; (*g).skin = o.skin; }
+    else if (k == 61u) { (*g).switches = o.switches; }
+    else if (k == 62u) { (*g).ill = o.ill; }
+    else { (*g).odor = o.odor; (*g).leftover = o.leftover; (*g).outside = o.outside; }
+  }
+  settle(g);
+}
 // How new things begin: the gene of a part is copied by mistake. The cell now owns two versions of it, and the copy
 // can change. Copies that are of no use get lost again.
 fn vary(g: ptr<function, Species>) {
-  let k = u32(roll() * 30.0) % 30u;
+  let k = u32(roll() * 36.0) % 36u;
+  if (k >= 34u) { stretch_of(g); return; }
+  if (k >= 30u) {
+    let n = k - 30u;
+    if (n == 0u) { (*g).ill.x = fract((*g).ill.x + (roll() - 0.5) * 0.5 + 1.0); }
+    else if (n == 1u) { (*g).ill.y = clamp((*g).ill.y + (roll() - 0.45) * 0.5, 0.0, 1.0); }
+    else if (n == 2u) { (*g).ill.w = clamp((*g).ill.w + (roll() - 0.6) * 0.4, 0.0, 1.0); }
+    else { (*g).bond.x = clamp((*g).bond.x + (roll() - 0.45) * 0.5, 0.0, 1.0); }
+    return;
+  }
   if (k == 29u) { (*g).odor = clamp((*g).odor + (roll() - 0.5) * 0.3, 0.0, 1.0); return; }
   if (k == 28u) { (*g).leftover = clamp((*g).leftover + (roll() - 0.45) * 0.5, 0.0, 1.0); return; }
   // The part whose gene is copied.
@@ -1730,7 +1831,7 @@ fn far(a: ptr<function, Species>, t: u32) -> f32 {
   d += 0.06 * (dot(abs((*a).form - species[t].form), vec4f(1.0)) + dot(abs((*a).coat - species[t].coat), vec4f(1.0)) + abs((*a).rear - species[t].rear) + abs((*a).spikes - species[t].spikes));
   d += 0.06 * (dot(abs((*a).arms - species[t].arms), vec4f(1.0)) + abs((*a).glow - species[t].glow));
   d += 0.05 * (dot(abs((*a).eat - species[t].eat) + abs((*a).walls - species[t].walls) + abs((*a).cut - species[t].cut) + abs((*a).skin - species[t].skin), vec4f(1.0))
-    + 2.0 * abs((*a).ether - species[t].ether) + abs((*a).outside - species[t].outside) + abs((*a).leftover - species[t].leftover) + abs((*a).odor - species[t].odor));
+    + 2.0 * abs((*a).ether - species[t].ether) + abs((*a).outside - species[t].outside) + abs((*a).leftover - species[t].leftover) + abs((*a).odor - species[t].odor) + abs((*a).ill.y - species[t].ill.y) + abs((*a).bond.x - species[t].bond.x));
   for (var n = 0u; n < 7u; n++) { d += 0.04 * dot(abs((*a).kinds[n] - species[t].kinds[n]), vec4f(1.0)); }
   d += 0.3 * abs((*a).taste - species[t].taste) + 0.15 * abs((*a).cannibal - species[t].cannibal);
   return d + 0.5 * (abs((*a).skin_light - species[t].skin_light) + abs((*a).skin_vent - species[t].skin_vent));
@@ -1756,7 +1857,7 @@ fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
     // Nobody like it yet: tell the tree of life.
     let n = atomicAdd(&stats[S_STRAYS], 1u);
     if (n < STRAYS) {
-      let at = S_STRAY_GENES + n * 116u;
+      let at = S_STRAY_GENES + n * 124u;
       atomicStore(&stats[at], mother);
       for (var k = 0u; k < PARTS; k++) { atomicStore(&stats[at + 4u + k], bitcast<u32>((*g).want[k / 4u][k % 4u])); }
       atomicStore(&stats[at + 28u], bitcast<u32>((*g).size)); atomicStore(&stats[at + 29u], bitcast<u32>((*g).hue));
@@ -1777,6 +1878,7 @@ fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
       let more = vec4f((*g).ether, (*g).outside, (*g).leftover, (*g).odor);
       for (var k = 0u; k < 4u; k++) { atomicStore(&stats[at + 84u + k], bitcast<u32>(more[k])); }
       for (var k = 0u; k < 28u; k++) { atomicStore(&stats[at + 88u + k], bitcast<u32>((*g).kinds[k / 4u][k % 4u])); }
+      for (var k = 0u; k < 4u; k++) { atomicStore(&stats[at + 116u + k], bitcast<u32>((*g).ill[k])); atomicStore(&stats[at + 120u + k], bitcast<u32>((*g).bond[k])); }
     }
   }
   return best;
@@ -1843,9 +1945,17 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   for (var k = 0u; k < 4u; k++) { c.soft[k] = 0u; d.soft[k] = 0u; }
   // One daughter keeps the genes as they were, the other may carry a mistake.
   var g = species[TABLE + id.x];
+  // In hard times it takes over a stretch of the DNA of another cell of its kind, so good ideas can meet.
+  let hard = clamp(d.harm + 2.0 * abs(d.stress) + 0.3 * abs(d.virus), 0.0, 1.0);
+  if (g.bond.x > 0.0 && roll() < g.bond.x * (0.1 + 0.6 * hard)) {
+    let mate = neighbour(id.x, mid);
+    if (mate != id.x && cells[mate].species == c.species) { cross_over(&g, TABLE + mate); atomicAdd(&stats[S_MATED], 1u); }
+  }
+  // Jumping genes copy themselves, unless the cell keeps its DNA in good order. Each jump can break something.
+  if (g.ill.w > 0.0) { g.ill.w = clamp(g.ill.w + 0.02 * roll() - 0.025 * g.repair * roll(), 0.0, 1.0); }
   // Broken DNA is copied wrongly, so cells that divide before they have mended it make more mistakes.
-  if (roll() < P.mutation * (1.0 + 3.0 * d.harm) * (1.0 + 1.5 * g.kinds[5].z - 0.7 * g.kinds[5].y)) { mutate(&g); mutate(&g); }
-  if (g.want[0].z == 0.0 && roll() < P.mutation) { let who = neighbour(id.x, mid); if (who != id.x) { pick_up(&g, who); } }
+  if (roll() < P.mutation * (1.0 + 3.0 * d.harm) * (1.0 + 1.5 * g.kinds[5].z - 0.7 * g.kinds[5].y) * (1.0 + g.ill.w)) { mutate(&g); mutate(&g); }
+  if (g.want[0].z == 0.0 && roll() < P.mutation * (1.0 - 0.8 * g.ill.y)) { let who = neighbour(id.x, mid); if (who != id.x) { pick_up(&g, who); } }
   species[TABLE + slot] = g;
   d.species = sort_out(&g, c.species);
   cells[id.x] = c;
@@ -1902,11 +2012,19 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   spill(&c, at);
   let b = f32(max(body(&c), 1));
   let old = c.age > species[TABLE + id.x].life;
+  if (c.virus >= 1.0) {
+    // Its viruses are out. Copies are never perfect, so they slowly come to fit other skins.
+    dice = pcg(c.seed ^ (P.tick * 961748941u));
+    let n = clamp(b * 0.3, 15.0, 250.0);
+    let strain = clamp(c.strain + (roll() + roll() - 1.0) * 0.07, 0.0, 1.0);
+    atomicAdd(&water[at + VIRUS], i32(n) | (i32(n * strain) << 16u));
+  }
   let killer = select(0u, eater_of(id.x), is_torn(id.x) && tears(max(eater_of(id.x), 1u) - 1u));
   atomicAdd(&stats[select(select(S_STARVED, S_OLD, old), S_EATEN, killer != 0u)], 1u);
   // The likeliest cause, from the state it was in.
   var cause = CROWDED;
   if (c.health < -0.5) { cause = REMOVED; }
+  else if (c.virus >= 1.0) { cause = LYSED; }
   else if (killer != 0u) { cause = EATEN; }
   else if (old) { cause = OLD_AGE; }
   else if (c.venom > 0.2) { cause = VENOMOUS; }
@@ -1946,6 +2064,7 @@ fn tray_genes() -> Species {
   g.cut = vec4f(v[72], v[73], v[74], v[75]); g.skin = vec4f(v[76], v[77], v[78], v[79]);
   g.ether = v[80]; g.outside = v[81]; g.leftover = v[82]; g.odor = v[83];
   for (var n = 0u; n < 7u; n++) { g.kinds[n] = vec4f(v[84u + n * 4u], v[85u + n * 4u], v[86u + n * 4u], v[87u + n * 4u]); }
+  g.ill = vec4f(v[112], v[113], v[114], v[115]); g.bond = vec4f(v[116], v[117], v[118], v[119]);
   return g;
 }
 @compute @workgroup_size(64)

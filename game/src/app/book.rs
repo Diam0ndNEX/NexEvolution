@@ -60,6 +60,7 @@ pub fn cause(k: usize) -> &'static str {
         tale::BROKEN => tr("Broken DNA"),
         tale::VENOM => tr("Venom"),
         tale::ACID => tr("Sour water"),
+        tale::LYSED => tr("Viruses"),
         _ => tr("Other causes"),
     }
 }
@@ -92,6 +93,7 @@ pub fn why(tree: &Tree, n: usize, e: &End) -> String {
         tale::BROKEN => tr("Its DNA broke faster than its cells could mend it.").to_string(),
         tale::ACID => tr("Carbon dioxide made the water too sour for it.").to_string(),
         tale::VENOM => tr("The venom of its enemies killed its cells.").to_string(),
+        tale::LYSED => tr("Viruses burst its cells faster than they could divide.").to_string(),
         _ => tr("Many things came together.").to_string(),
     };
     if let Some(h) = e.heir {
@@ -129,6 +131,7 @@ pub fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
         tale::BROKEN => tr("Died of broken DNA").into(),
         tale::ACID => tr("Died of sour water").into(),
         tale::VENOM => tr("Killed by venom").into(),
+        tale::LYSED => tr("Burst by the viruses inside it").into(),
         _ => tr("Died").into(),
     }
 }
@@ -410,7 +413,7 @@ impl App {
         if deaths > 0 {
             k.words(pos2(right, y), LEFT, tr("How its cells die"), jost(24.0), BONE);
             y += 30.0;
-            let mut all: Vec<(usize, u32)> = folk.fates[..tale::DEATHS].iter().copied().enumerate().filter(|f| f.1 > 0).collect();
+            let mut all: Vec<(usize, u32)> = folk.fates.iter().copied().enumerate().filter(|f| tale::deadly(f.0) && f.1 > 0).collect();
             all.sort_by_key(|f| std::cmp::Reverse(f.1));
             for (c, count) in all.into_iter().take(4) {
                 let share = count as f32 / deaths as f32;
@@ -678,7 +681,7 @@ pub fn tell_story(k: &Kit, tree: &Tree, l: &Life, at: Pos2, low: f32) -> f32 {
         .rev()
         .map(|m| {
             let other = m.who.and_then(|w| tree.lines.get(w as usize)).map(|w| KINDS[w.genes.kind as usize % 4]);
-            let end = m.what < tale::DEATHS;
+            let end = tale::deadly(m.what);
             (m.age, tell_moment(tree, m), other.unwrap_or(if end { TROUBLE } else { BONE }), end || matches!(m.what, tale::SPLIT | tale::JOINED))
         })
         .collect();

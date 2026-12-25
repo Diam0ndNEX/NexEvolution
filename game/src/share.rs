@@ -128,7 +128,7 @@ impl Kept {
     /// One line: the name, all numbers of the genes, and the brain.
     fn line(&self) -> String {
         let g = &self.genes;
-        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.glow]).chain(g.arms).chain(g.form).chain(g.coat).chain([g.rear]).chain([g.spikes, g.nitro, g.cannibal]).chain(g.eat).chain(g.walls).chain(g.cut).chain(g.skin).chain([g.ether, g.outside, g.leftover, g.odor]).chain(g.kinds);
+        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.glow]).chain(g.arms).chain(g.form).chain(g.coat).chain([g.rear]).chain([g.spikes, g.nitro, g.cannibal]).chain(g.eat).chain(g.walls).chain(g.cut).chain(g.skin).chain([g.ether, g.outside, g.leftover, g.odor]).chain(g.kinds).chain(g.ill).chain(g.bond);
         let numbers = numbers.map(|v| v.to_string());
         let brain = (!self.brain.is_empty()).then(|| self.brain.iter().fold("b".to_string(), |t, l| t + &format!("{l:08x}")));
         std::iter::once(self.name.clone()).chain(numbers).chain(brain).collect::<Vec<_>>().join("\t")
@@ -147,8 +147,8 @@ impl Kept {
         let all = bytemuck::bytes_of_mut(&mut more);
         let n = given.len().min(all.len());
         all[..n].copy_from_slice(&given[..n]);
-        let Reactions { switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds } = more;
-        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds };
+        let Reactions { switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond } = more;
+        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond };
         let brain = parts.find_map(|b| b.trim().strip_prefix('b')).filter(|b| b.len() == LINKS * 8 && b.is_ascii());
         let link = |n: usize| u32::from_str_radix(&brain?[n * 8..][..8], 16).ok();
         // Each link starts at one of 48 signals and ends at one of the 16 that a cell decides.

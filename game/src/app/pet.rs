@@ -89,7 +89,7 @@ impl App {
         let quiet = self.speed == TURBO || self.menus.pet_told.is_some_and(|t| t.elapsed().as_secs_f32() < REST);
         // The most important thing that happened.
         let rank = |n: &tale::PetNews| match (n.child, n.what) {
-            (None, w) if w < tale::DEATHS => 4,
+            (None, w) if tale::deadly(w) => 4,
             (None, tale::JOINED) => 3,
             (None, tale::SPLIT) => 2,
             (Some(_), _) => 1,
@@ -160,7 +160,7 @@ impl App {
                 let y = y + 38.0 + 46.0 * n as f32;
                 k.dot(pos2(right + 7.0, y), 5.0, KINDS[species(tree, &p.life).1]);
                 k.words(pos2(right + 24.0, y), LEFT, &p.name, jost(20.0), BONE);
-                let end = p.life.moments.last().filter(|m| m.what < tale::DEATHS && p.life.over).map_or(tr("free again"), |m| book::cause(m.what));
+                let end = p.life.moments.last().filter(|m| tale::deadly(m.what) && p.life.over).map_or(tr("free again"), |m| book::cause(m.what));
                 k.words(pos2(right + 24.0, y + 21.0), LEFT, format!("{} – {}, {end}", clock(p.since), clock(p.until.unwrap_or(p.since))), text(16.0), SOFT);
             }
         };

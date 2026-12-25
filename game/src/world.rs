@@ -28,7 +28,7 @@ const SLOT: u64 = 256;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and one spare number.
 const AIR: u64 = 16;
 /// Numbers in each patch of water.
-pub const CHANNELS: u64 = 19;
+pub const CHANNELS: u64 = 20;
 /// The same in saves before version 4.
 const OLDER_CHANNELS: usize = 12;
 
@@ -201,11 +201,17 @@ pub struct Cell {
     pub acts: [u32; 2],
     /// What it lived from lately, see `groups::remembered`.
     pub food: [u32; 2],
+    /// Below 0 a virus sleeps in its DNA. Above 0 is how far new viruses are: at 1 they burst the cell.
+    pub virus: f32,
+    /// Which skin that virus fits, from 0 to 1.
+    pub strain: f32,
 }
 /// The network of a cell: 16 senses, 16 signals of its own and 16 more senses.
 pub const SIGNALS: usize = 48;
 /// Bytes at the end of a cell that saves of version 2 don't have, and how many signals those kept.
 pub const NEW_IN_3: usize = 64;
+/// The same for saves of version 3.
+pub const NEW_IN_4: usize = 8;
 pub const OLDER_SIGNALS: usize = 32;
 /// Bytes at the end of a cell that the first saved worlds don't have.
 pub const NEWER_CELL: usize = 24;
@@ -243,6 +249,8 @@ pub struct Stats {
     pub old: u32,
     /// Guests that moved in for good.
     pub joined: u32,
+    /// How often a dividing cell took over genes of another of its kind.
+    pub mated: u32,
     pub nearest: Option<u32>,
 }
 
@@ -856,11 +864,11 @@ impl World {
         let patches = (w.params.water_w * w.params.water_h) as usize;
         let count = w.params.capacity as usize;
         let more_genes = size_of::<Genes>() - GENES_3;
-        let whole = whole4 - AIR as usize - patches * 4 - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4 - (TABLE + count) * more_genes;
+        let whole = whole4 - AIR as usize - patches * 4 - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4 - (TABLE + count) * more_genes - count * NEW_IN_4;
         let mut older = Vec::new();
         // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
-        let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_3, OLDER_SIGNALS * 4);
-        let (cell3, inner3) = (size_of::<Cell>(), SIGNALS * 4);
+        let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_4 - NEW_IN_3, OLDER_SIGNALS * 4);
+        let (cell3, inner3) = (size_of::<Cell>() - NEW_IN_4, SIGNALS * 4);
         let genes = (TABLE + count) * GENES_3;
         let between = whole - count * (cell3 + inner3) - genes;
         let whole2 = count * (cell2 + inner2) + between + (TABLE + count) * OLDER_GENES;
@@ -907,14 +915,17 @@ impl World {
             let raw = if older.is_empty() { raw } else { &older };
             let before = count * (cell3 + inner3 + LINKS * 8);
             let (cells, rest) = raw.split_at(before);
+            // Nobody was ill yet.
+            let (cells, inner) = cells.split_at(count * cell3);
+            let cells = [&widen(cells, cell3, &[0; NEW_IN_4])[..], inner].concat();
             let (water, rest) = rest.split_at(patches * OLDER_CHANNELS * 4);
             // No sulfide yet, some iron, average warmth, and nothing fermented or fibrous. The rest settles within seconds.
-            let more: [i32; 7] = [0, 8, 1000, 0, 0, 0, 0xcc00_0000u32 as i32];
+            let more: [i32; 8] = [0, 8, 1000, 0, 0, 0, 0, 0xcc00_0000u32 as i32];
             let (same, all) = rest.split_at(rest.len() - genes);
             let mut all: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(all, GENES_3, &vec![0; more_genes]));
             all.iter_mut().for_each(|g| *g = g.with_enzymes());
             let air = [112, 100, 100, 0].map(|n| n * patches as i32);
-            older = [cells, &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, bytemuck::cast_slice(&all), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
+            older = [&cells[..], &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, bytemuck::cast_slice(&all), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
         }
         let raw = if older.is_empty() { raw } else { &older };
         if raw.len() != whole4 {
@@ -1003,6 +1014,7 @@ impl World {
             eaten: v[S_BORN + 2],
             old: v[S_BORN + 3],
             joined: v[S_BORN + 4],
+            mated: v[S_BORN + 5],
             nearest: (v[4] != u32::MAX).then_some(v[4] & 0x3ffff),
         })
     }

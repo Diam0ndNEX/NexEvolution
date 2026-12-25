@@ -817,8 +817,8 @@ fn move_in(guest: u32, host: u32, pos: vec2f) -> bool {
   // A green guest in a cell that already lives from light is of more use for its breathing. The ancestors of
   // mitochondria may well have been bacteria that could do both.
   let breather = g.kind == 3u && g.want[0].z == 0.0 && species[e].skin_light > 0.1 && species[e].want[2].x == 0.0;
-  if (!breather && (g.want[2].y > 0.02 || g.skin_light > 0.1) && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; }
-  else if ((g.want[2].x > 0.02 || (g.kind == 3u && g.want[0].z == 0.0)) && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.04; }
+  if (!breather && (g.want[2].y > 0.02 || g.skin_light > 0.1) && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.08; }
+  else if ((g.want[2].x > 0.02 || (g.kind == 3u && g.want[0].z == 0.0)) && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.08; }
   else if (g.nitro > 0.1 && species[e].nitro == 0.0) { species[e].nitro = 0.3; }
   else { return false; }
   atomicAdd(&stats[S_JOINED], 1u);
@@ -1081,7 +1081,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Mitochondria burn pyruvate with oxygen. Cells without them breathe slowly through the membrane.
   let oxy = f32(c.o2) / vol;
   // Sulfide chokes mitochondria. Life at the vents has learned to live with it.
-  let breath = (1.0 - 0.6 * (1.0 - min(sp.skin_vent, 1.0)) * sulfide / (sulfide + 400.0)) * (f32(c.org[MITOCHONDRIA]) + select(0.0, 0.2 * outside, c.org[MITOCHONDRIA] == 0));
+  let breath = (1.0 - 0.6 * (1.0 - min(sp.skin_vent, 1.0)) * sulfide / (sulfide + 400.0)) * (f32(c.org[MITOCHONDRIA]) + 0.2 * outside * (1.0 - min(f32(c.org[MITOCHONDRIA]) / (0.1 * bf), 1.0)));
   let burn = min(whole(dt * 1.1 * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
   c.pyruvate -= burn; c.o2 -= burn; c.co2 += burn;
   c.atp += f32(burn) * 4.2;
@@ -1511,6 +1511,9 @@ fn invent(g: ptr<function, Species>, part: u32) {
   if ((k == NUCLEOLUS || k == ROUGH_ER) && (*g).want[0].z == 0.0) { k = NUCLEUS; }
   if (k == CENTROSOME && (*g).want[4].y == 0.0) { k = MICROTUBULES; }
   if ((*g).want[k / 4u][k % 4u] == 0.0) { (*g).want[k / 4u][k % 4u] = 0.012; }
+  // Swallowing only pays with both a food vacuole and enzymes in it, so they come together: the enzymes were there
+  // before, to recycle the cell's own parts.
+  if (k == FOOD_VACUOLES || k == LYSOSOMES) { (*g).want[2].z = max((*g).want[2].z, 0.045); (*g).want[3].x = max((*g).want[3].x, 0.045); }
 }
 // Cells without a nucleus take up genes from others around them, alive or not related at all, as bacteria do.
 fn pick_up(g: ptr<function, Species>, who: u32) {

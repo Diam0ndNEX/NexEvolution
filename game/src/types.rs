@@ -147,7 +147,11 @@ mod tests {
         let old = founders(3, Start::Early)[0].genes;
         let mut new = old;
         new.want[2] = 0.05;
-        let line = |g, parent| Line { peak: 1000, ..Line::new("Vela", g, parent, 0, 0.0) };
+        let line = |g, parent| {
+            let mut l = Line::new("Vela", g, parent, 0, 0.0);
+            l.peak = 1000;
+            l
+        };
         let tree = Tree::new(vec![line(old, NONE), line(new, 0), line(new, 1), line(new, NONE)], vec![]);
         assert_eq!([0, 1, 2, 3].map(|n| became_complex(&tree, n)), [None, Some(1), Some(1), None]);
     }

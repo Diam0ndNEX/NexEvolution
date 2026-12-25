@@ -806,7 +806,7 @@ fn hand_over(c: ptr<function, Cell>, eater: u32, sorts: u32) {
 // Whether this cell can take pieces of others at all.
 fn tears(who: u32) -> bool { let way = species[TABLE + who].eat; return max(max(way.x, way.z), way.w) > 0.05; }
 // How often a bacterium slips into a cell that it touches, per 1/30 s, and how often it then stays.
-const SLIPS = 0.00003; const STAYS = 0.0003;
+const SLIPS = 0.00003; const STAYS = 0.02;
 // A living guest becomes a part of its host, as mitochondria and chloroplasts once did. There is no other way to
 // get them. Those who breathe turn into mitochondria, light catchers into chloroplasts, and those who
 // live from the nitrogen of the air into nitroplasts.
@@ -814,7 +814,10 @@ fn move_in(guest: u32, host: u32, pos: vec2f) -> bool {
   let e = TABLE + host;
   let g = species[TABLE + guest];
   if (cells[host].alive == 0u) { return false; }
-  if ((g.want[2].y > 0.02 || g.skin_light > 0.1) && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; }
+  // A green guest in a cell that already lives from light is of more use for its breathing. The ancestors of
+  // mitochondria may well have been bacteria that could do both.
+  let breather = g.kind == 3u && g.want[0].z == 0.0 && species[e].skin_light > 0.1 && species[e].want[2].x == 0.0;
+  if (!breather && (g.want[2].y > 0.02 || g.skin_light > 0.1) && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; }
   else if ((g.want[2].x > 0.02 || (g.kind == 3u && g.want[0].z == 0.0)) && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.04; }
   else if (g.nitro > 0.1 && species[e].nitro == 0.0) { species[e].nitro = 0.3; }
   else { return false; }

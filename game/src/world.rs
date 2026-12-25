@@ -181,7 +181,11 @@ pub struct Cell {
     pub spark: f32,
     /// Poison of others in its body.
     pub venom: f32,
-    pub more: [f32; 8],
+    /// Chalk, made of carbon dioxide.
+    pub shell: i32,
+    /// Where its stalk holds on, or 0.
+    pub anchor: [f32; 2],
+    pub more: [f32; 5],
 }
 /// The network of a cell: 16 senses, 16 signals of its own and 16 more senses.
 pub const SIGNALS: usize = 48;

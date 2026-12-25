@@ -122,8 +122,14 @@ pub struct Genes {
     pub glow: f32,
     /// Darts, venom, antidote and snap muscles, each from 0 to 1.
     pub arms: [f32; 4],
+    /// The shape at rest: how long, how large its arms, how many of them, how bent. Each from 0 to 1.
+    pub form: [f32; 4],
+    /// Chalk shell, floats, sunscreen and stalk.
+    pub coat: [f32; 4],
+    /// Where the tail sits: 0 behind, 1 in front.
+    pub rear: f32,
     /// For later genes.
-    pub room: [f32; 12],
+    pub room: [f32; 3],
 }
 /// How many bytes of the genes came before the switches, as in saves of version 2.
 pub const OLDER_GENES: usize = 128;
@@ -153,7 +159,7 @@ impl Switch {
     }
 }
 /// How cells react that were saved before they could.
-pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], room: [0.0; 12] };
+pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, room: [0.0; 3] };
 /// The end of `Genes`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -164,7 +170,10 @@ pub struct Reactions {
     pub repair: f32,
     pub glow: f32,
     pub arms: [f32; 4],
-    pub room: [f32; 12],
+    pub form: [f32; 4],
+    pub coat: [f32; 4],
+    pub rear: f32,
+    pub room: [f32; 3],
 }
 impl Genes {
     /// Makes genes livable, whatever was asked for: every cell needs a membrane and ribosomes, all shares
@@ -196,6 +205,9 @@ impl Genes {
         self.repair = number(self.repair).clamp(0.0, 1.0);
         self.glow = number(self.glow).clamp(0.0, 1.0);
         self.arms = self.arms.map(|v| number(v).clamp(0.0, 1.0));
+        self.form = self.form.map(|v| number(v).clamp(0.0, 1.0));
+        self.coat = self.coat.map(|v| number(v).clamp(0.0, 1.0));
+        self.rear = number(self.rear).clamp(0.0, 1.0);
         self.room = self.room.map(number);
         self.home = -1.0;
         self
@@ -248,7 +260,8 @@ pub fn distance(a: &Genes, b: &Genes) -> f32 {
     let parts: f32 = a.want.iter().zip(&b.want).map(|(a, b)| (a - b).abs()).sum();
     let life = if a.kind == b.kind { 0.0 } else { 0.15 };
     let react = a.switches.iter().zip(&b.switches).map(|(a, b)| 0.04 * (a.change - b.change).abs()).sum::<f32>() + 0.15 * (a.warm - b.warm).abs() + 0.06 * ((a.helper - b.helper).abs() + (a.repair - b.repair).abs())
-        + 0.06 * (a.arms.iter().zip(&b.arms).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.glow - b.glow).abs());
+        + 0.06 * (a.arms.iter().zip(&b.arms).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.glow - b.glow).abs())
+        + 0.06 * (a.form.iter().chain(&a.coat).zip(b.form.iter().chain(&b.coat)).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.rear - b.rear).abs());
     parts + react + 0.5 * (a.size.max(1.0) / b.size.max(1.0)).ln().abs() + 0.5 * ((a.skin_light - b.skin_light).abs() + (a.skin_vent - b.skin_vent).abs()) + life
 }
 
@@ -314,6 +327,25 @@ fn arms(kind: Kind, n: usize) -> ([f32; 4], f32) {
     }
 }
 
+/// Shape, coat and the place of the tail for the n-th species of a kind.
+fn build(kind: Kind, n: usize) -> ([f32; 4], [f32; 4], f32) {
+    match (kind, n) {
+        (Kind::Plant, 0) => ([0.8, 0.0, 0.0, 0.0], [0.0, 0.3, 0.0, 0.0], 0.0),
+        (Kind::Plant, 1) => ([0.0, 0.7, 0.9, 0.0], [0.0, 0.0, 0.3, 0.0], 0.0),
+        (Kind::Plant, 2) => ([0.0; 4], [0.6, 0.4, 0.0, 0.0], 0.0),
+        (Kind::Plant, 3) => ([0.7, 0.0, 0.0, 0.8], [0.0; 4], 1.0),
+        (Kind::Plant, 4) => ([0.0, 0.5, 0.0, 0.0], [0.0, 0.2, 0.0, 0.0], 0.0),
+        (Kind::Grazer, 0) => ([0.5, 0.0, 0.0, 0.0], [0.0; 4], 0.0),
+        (Kind::Grazer, 1) => ([0.0; 4], [0.0, 0.0, 0.0, 0.7], 0.0),
+        (Kind::Grazer, 2) => ([0.3, 0.0, 0.0, 0.5], [0.0; 4], 0.8),
+        (Kind::Hunter, 0) => ([0.6, 0.0, 0.0, 0.0], [0.0; 4], 0.0),
+        (Kind::Hunter, 1) => ([0.2, 0.3, 0.4, 0.0], [0.0; 4], 0.0),
+        (Kind::Simple, 1) => ([0.9, 0.0, 0.0, 0.0], [0.0; 4], 0.0),
+        (Kind::Simple, 3) => ([0.8, 0.0, 0.0, 1.0], [0.0; 4], 0.0),
+        _ => ([0.0; 4], [0.0; 4], 0.0),
+    }
+}
+
 pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
     let mut d = Dice(seed.wrapping_mul(2654435761).wrapping_add(7));
     let allowed = match start {
@@ -342,13 +374,14 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread - if vents { 0.06 } else { 0.0 };
             // Every sort starts with a few weapons or defences, except in worlds of simple cells, where they must evolve.
             let (arms, glow) = if start == Start::Early { ([0.0; 4], 0.0) } else { arms(kind, i) };
+            let (form, coat, rear) = if start == Start::Early { (PLAIN.form, PLAIN.coat, 0.0) } else { build(kind, i) };
             let mut n = name(&mut d);
             while out.iter().any(|f: &Founder| f.name == n) {
                 n = name(&mut d);
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste: if kind == Kind::Hunter { 0.85 } else { 0.15 }, home: -1.0, switches: [reflex(kind), Switch::NONE, Switch::NONE], warm: if vents { 1.35 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, room: PLAIN.room },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste: if kind == Kind::Hunter { 0.85 } else { 0.15 }, home: -1.0, switches: [reflex(kind), Switch::NONE, Switch::NONE], warm: if vents { 1.35 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, room: PLAIN.room },
                 links,
             });
         }

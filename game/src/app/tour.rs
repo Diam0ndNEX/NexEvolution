@@ -9,8 +9,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 24] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "maps", "map-food", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-abilities", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 25] = [
+    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "maps", "map-food", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-shape", "cell-abilities", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -162,9 +162,10 @@ impl App {
                 self.menus.tab = 3;
                 self.keep_genes();
             }
-            "cell-abilities" => self.menus.special = true,
+            "cell-shape" => self.menus.side = 1,
+            "cell-abilities" => self.menus.side = 2,
             "genes-changed" => {
-                self.menus.special = false;
+                self.menus.side = 0;
                 if let Some(l) = &self.live.as_ref().unwrap().looked_at {
                     let mut g = l.genes.tidy();
                     g.taste = 0.9;

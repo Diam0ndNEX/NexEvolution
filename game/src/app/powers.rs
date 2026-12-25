@@ -64,7 +64,7 @@ const BANK: &str = "genes.txt";
 fn write_bank(home: &Path, all: &[Kept]) -> std::io::Result<()> {
     let line = |k: &Kept| {
         let g = &k.genes;
-        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.glow]).chain(g.arms).chain(g.room);
+        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.glow]).chain(g.arms).chain(g.form).chain(g.coat).chain([g.rear]).chain(g.room);
         std::iter::once(k.name.clone()).chain(numbers.map(|v| v.to_string())).collect::<Vec<_>>().join("\t")
     };
     std::fs::create_dir_all(home)?;
@@ -79,12 +79,12 @@ fn read_bank(home: &Path) -> Vec<Kept> {
         let name = parts.next()?.to_string();
         let v: Vec<f32> = parts.map_while(|p| p.trim().parse().ok()).collect();
         let [size, hue, life, skin_light, skin_vent, taste] = *v.get(PARTS..)?.first_chunk()?;
-        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches: PLAIN.switches, warm: PLAIN.warm, helper: PLAIN.helper, repair: PLAIN.repair, glow: PLAIN.glow, arms: PLAIN.arms, room: PLAIN.room };
+        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches: PLAIN.switches, warm: PLAIN.warm, helper: PLAIN.helper, repair: PLAIN.repair, glow: PLAIN.glow, arms: PLAIN.arms, form: PLAIN.form, coat: PLAIN.coat, rear: PLAIN.rear, room: PLAIN.room };
         // Genes that were kept before cells had switches end here.
         let genes = match v.get(PARTS + 6..).and_then(|v| v.first_chunk::<32>()) {
             Some(more) => {
                 let r: Reactions = bytemuck::cast(*more);
-                Genes { switches: r.switches, warm: r.warm, helper: r.helper, repair: r.repair, glow: r.glow, arms: r.arms, room: r.room, ..genes }
+                Genes { switches: r.switches, warm: r.warm, helper: r.helper, repair: r.repair, glow: r.glow, arms: r.arms, form: r.form, coat: r.coat, rear: r.rear, room: r.room, ..genes }
             }
             None => genes,
         };
@@ -302,11 +302,11 @@ impl App {
         let (left, right) = (48.0, k.size.x - 48.0 - 362.0);
         let scale = |v: f32, a: f32, b: f32| (v / a).ln() / (b / a).ln();
         let back = |t: f32, a: f32, b: f32| a * (b / a).powf(t);
-        // The right side has two pages: what the body is made of, and what it can do.
-        let special = self.menus.special;
-        let mut x = right + 20.0;
-        for (n, t) in [tr("Body"), tr("Abilities")].into_iter().enumerate() {
-            let on = special == (n == 1);
+        // The right side has three pages: what the body is made of, how it is built, and what it can do.
+        let side = self.menus.side;
+        let mut x = right + 4.0;
+        for (n, t) in [tr("Body"), tr("Shape"), tr("Abilities")].into_iter().enumerate() {
+            let on = side == n;
             let w = k.wide(t, jost(22.5));
             let a = k.press(("genes of", n), Rect::from_min_size(pos2(x - 8.0, 22.0 + low), vec2(w + 16.0, 44.0)));
             k.words(pos2(x, 42.0 + low), LEFT, t, jost(22.5), if on || a.hovered() { BONE } else { SOFT });
@@ -314,11 +314,11 @@ impl App {
                 k.line(vec![pos2(x, 61.0 + low), pos2(x + w, 61.0 + low)], 2.0, BONE);
             }
             if a.clicked() {
-                self.menus.special = n == 1;
+                self.menus.side = n;
             }
             x += w + 22.0;
         }
-        for (n, name) in ORGANELLES.iter().enumerate().filter(|(n, _)| *n < 14 || !special) {
+        for (n, name) in ORGANELLES.iter().enumerate().filter(|(n, _)| *n < 14 || side == 0) {
             let (x, y) = if n < 14 { (left, 256.0 + 39.0 * n as f32) } else { (right, 138.0 + 38.0 * (n - 14) as f32) };
             let v = g.want[n];
             let value = if v < 0.0995 { fine_percent(v) } else { percent(v) };
@@ -326,23 +326,45 @@ impl App {
                 share(&mut g, n, t * t * LARGEST);
             }
         }
-        if special {
-            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Weapons and defences"), jost(24.0), BONE);
-            let y = |n: usize| 172.0 + low + 38.0 * n as f32;
-            let about = [
-                tr("Shot at strangers that touch it, and at attackers"),
-                tr("Leaks out and hurts strangers nearby. Darts carry more of it"),
-                tr("Takes the venom of others apart"),
-                tr("Shorten the body in a blink, to jerk away from an attacker"),
-                tr("Flashes when attacked, which startles the attacker"),
-            ];
-            for (n, (name, v)) in [tr("Darts"), tr("Venom"), tr("Antidote"), tr("Snap muscles"), tr("Alarm light")].into_iter().zip(g.arms.iter_mut().chain([&mut g.glow])).enumerate() {
-                if let Some(t) = row(k, right, y(n), name, percent(*v), *v, 110 + n, false) {
-                    *v = t;
+        // Rows for genes that go from 0 to 1, each with a word about what it does.
+        let several = |k: &mut Kit, top: f32, id: usize, list: &mut [(&'static str, &'static str, &mut f32)]| {
+            for (n, (name, about, v)) in list.iter_mut().enumerate() {
+                let y = top + low + 38.0 * n as f32;
+                if let Some(t) = row(k, right, y, tr(name), percent(**v), **v, id + n, false) {
+                    **v = t;
                 }
-                let r = Rect::from_min_max(pos2(right, y(n) - 17.0), pos2(right + 146.0, y(n) + 17.0));
-                k.ui.interact(r, egui::Id::unique(("about gene", n)), egui::Sense::hover()).on_hover_text(about[n]);
+                let r = Rect::from_min_max(pos2(right, y - 17.0), pos2(right + 146.0, y + 17.0));
+                k.ui.interact(r, egui::Id::unique(("about gene", id + n)), egui::Sense::hover()).on_hover_text(tr(about));
             }
+        };
+        if side == 1 {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Shape"), jost(24.0), BONE);
+            let [long, arms, many, bent] = &mut g.form;
+            several(k, 172.0, 120, &mut [
+                ("Long", "Long cells glide faster but turn worse, and are harder to swallow", long),
+                ("Arms", "Arms catch more food and protect, but slow the cell down", arms),
+                ("Number of arms", "From three to five", many),
+                ("Bent", "Curved like a banana", bent),
+                ("Tail in front", "Pulls instead of pushing: slower, but it steers better", &mut g.rear),
+            ]);
+            k.words(pos2(right + 146.0, 402.0 + low), RIGHT, tr("Outside and floats"), jost(24.0), BONE);
+            let [shell, floats, screen, stalk] = &mut g.coat;
+            several(k, 448.0, 130, &mut [
+                ("Chalk shell", "Strong armour made of carbon dioxide. It is heavy, so the cell sinks", shell),
+                ("Floats", "Gas and oil lift the cell without swimming", floats),
+                ("Sunscreen", "Dark pigment against harsh light. It also catches some useful light", screen),
+                ("Stalk", "Holds on to rock or the seabed and filters food from the water", stalk),
+            ]);
+        } else if side == 2 {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Weapons and defences"), jost(24.0), BONE);
+            let [darts, venom, antidote, snap] = &mut g.arms;
+            several(k, 172.0, 110, &mut [
+                ("Darts", "Shot at strangers that touch it, and at attackers", darts),
+                ("Venom", "Leaks out and hurts strangers nearby. Darts carry more of it", venom),
+                ("Antidote", "Takes the venom of others apart", antidote),
+                ("Snap muscles", "Shorten the body in a blink, to jerk away from an attacker", snap),
+                ("Alarm light", "Flashes when attacked, which startles the attacker", &mut g.glow),
+            ]);
             k.words(pos2(right + 146.0, 442.0 + low), RIGHT, tr("Hardiness"), jost(24.0), BONE);
             let y = |n: usize| 488.0 + low + 38.0 * n as f32;
             // The sea is about 20 degrees warm on average.

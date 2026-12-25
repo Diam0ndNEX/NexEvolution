@@ -54,6 +54,7 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Genes can be switched: a cell builds more or less of one organelle while a signal is high or low. Every cell has room for three such switches, and they evolve.
 - Every kind of life is made for some warmth. Too much heat unfolds its proteins, too much cold stiffens its membrane, and helper proteins widen the range.
 - Cells can evolve darts, venom, antidote, snap muscles and an alarm light. Darts cost protein, venom numbs whoever bites, and a jolt of calcium sets all of them off.
+- Genes also set the body: long, bent or with three to five arms, a chalk shell, floats, sunscreen, a stalk to hold on and filter food with, and where the tail sits. Shape changes how a cell swims, turns, feeds and protects itself.
 - Anyone can become prey, except to its own species: size, bite, skin and taste decide who eats whom.
 - Harsh light and peroxide break DNA. Repair costs energy, and a cell that divides before it is done makes more copying mistakes.
 - Hungry cells rest in a cyst until food returns.

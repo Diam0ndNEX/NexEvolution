@@ -61,7 +61,13 @@ fn shrunk(w: &World, raw: &[u8], less: usize) -> Vec<u8> {
     let (cells, rest) = raw.split_at(n * size);
     let (signals, rest) = rest.split_at(n * SIGNALS * 4);
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
-    let mut old: Vec<u8> = cells.chunks(size).flat_map(|c| c[..size - less].to_vec()).collect();
+    // Shells of chalk came later, so their carbon dioxide goes back into the cell.
+    let before = |c: &[u8]| {
+        let mut c: Cell = bytemuck::pod_read_unaligned(c);
+        c.co2 += std::mem::take(&mut c.shell);
+        bytemuck::bytes_of(&c)[..size - less].to_vec()
+    };
+    let mut old: Vec<u8> = cells.chunks(size).flat_map(before).collect();
     old.extend(signals.chunks(SIGNALS * 4).flat_map(|c| c[..OLDER_SIGNALS * 4].to_vec()));
     old.extend_from_slice(same);
     old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| c[..OLDER_GENES].to_vec()));
@@ -112,10 +118,13 @@ fn bodies_bend_where_they_are_pressed() {
     s.wait();
     let raw = copy.read().unwrap();
     let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()]);
+    let genes: Vec<Genes> = bytemuck::pod_collect_to_vec(&raw[raw.len() - w.capacity() as usize * size_of::<Genes>()..]);
+    // Only cells that are round by nature show what bends them.
+    let cells: Vec<Cell> = cells.into_iter().zip(genes).filter(|(_, g)| g.form[..2].iter().all(|v| *v < 0.05)).map(|c| c.0).collect();
     let bent = |c: &Cell| c.soft.iter().flat_map(|w| [*w as i16, (*w >> 16) as i16]).map(|v| (v as f32 / 32767.0).powi(2)).sum::<f32>().sqrt();
     let mean = |pressed: bool| {
         let v: Vec<f32> = cells.iter().filter(|c| c.alive == 1 && (c.touched > 0.3) == pressed && c.thrust < 0.5).map(bent).collect();
-        assert!(v.len() > 20, "{} cells", v.len());
+        assert!(v.len() > 10, "{} cells", v.len());
         v.iter().sum::<f32>() / v.len() as f32
     };
     let (pressed, alone) = (mean(true), mean(false));

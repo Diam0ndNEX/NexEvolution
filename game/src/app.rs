@@ -238,8 +238,8 @@ struct Menus {
     seeds: Vec<u32>,
     /// The list of organelles to pick from is open.
     picking: bool,
-    /// The gene page shows abilities instead of the body.
-    special: bool,
+    /// Which side of the gene page is open: body, shape or abilities.
+    side: usize,
     /// Pictures of saved moments.
     seas: HashMap<PathBuf, Arc<Sea>>,
     /// Which of the saved worlds is in the middle.

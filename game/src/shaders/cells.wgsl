@@ -57,7 +57,24 @@ fn tail(v: u32, id: u32) -> Tail {
   // It is rooted just inside the skin, also while the cell stretches.
   let give = dot(shown[id].soft_a, vec4f(1.0, 0.0, -1.0, 0.0)) + dot(shown[id].soft_b, vec4f(1.0, 0.0, -1.0, 0.0));
   let root = r * (0.9 * (1.0 + give) + 0.75 * pinch(cells[id].divide));
-  let local = vec2f(-root - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
+  var local = vec2f(-root - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
+  // The tail may sit anywhere from behind to in front, and then follows the edge of the body there.
+  let at = species[TABLE + id].rear * 3.1415927;
+  if (at > 0.05 && cells[id].divide <= 0.0) {
+    let u = vec2f(-cos(at), -sin(at));
+    let edge_at = r * 0.9 * (1.0 + dot(shown[id].soft_a.xy, vec2f(cos(2.0 * at), sin(2.0 * at))));
+    local = rot(at) * vec2f(-edge_at - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
+  }
+  // A stalk holds on to the ground, and the cell has no use for its tail then.
+  if (cells[id].anchor_y > 0.0) {
+    var to = vec2f(cells[id].anchor_x, cells[id].anchor_y) - shown[id].pos;
+    to.x -= C.world.x * round(to.x / C.world.x);
+    let far = max(length(to), 0.01);
+    let u = to / far;
+    let from_ = min(r * 0.85, far * 0.9);
+    let along = place_at(shown[id].pos) + u * mix(from_, far, q.x * 0.5 + 0.5) + vec2f(-u.y, u.x) * q.y * r * TAIL_WIDE;
+    return Tail(clip(along), vec2f(q.x * 0.5 + 0.5, q.y), sickly(hue(species[TABLE + id].hue), shown[id].health) * shown[id].energy, vec4f(shown[id].beat, r, max(far - from_, 0.01), 0.0));
+  }
   let p = place_at(shown[id].pos) + rot(shown[id].angle) * local;
   return Tail(clip(p), vec2f(q.x * 0.5 + 0.5, q.y), sickly(hue(species[TABLE + id].hue), shown[id].health) * shown[id].energy,
     vec4f(shown[id].beat, r, len, select(1.0, 2.0, units > 45)));
@@ -68,6 +85,15 @@ fn tail(v: u32, id: u32) -> Tail {
   let half = in.wave.y * TAIL_WIDE;
   let p = 1.0 / (C.zoom * half);
   var light = 0.0; var solid = 0.0; var core = 0.0;
+  if (in.wave.w == 0.0) {
+    // The stalk: a clear tube with a thread inside, wider at its foot.
+    let d = abs(in.uv.y - 0.06 * sin(in.uv.x * 6.0 + C.time * 0.6) * in.uv.x * (1.0 - in.uv.x) * 4.0);
+    let w = 0.10 + 0.16 * smoothstep(0.8, 1.0, in.uv.x);
+    let tube = line(d, w, p);
+    let rim = line(abs(d - w), 0.018, p);
+    let thread = line(abs(in.uv.y - 0.05 * sin(in.uv.x * 22.0)), 0.02, p);
+    return vec4f(in.color * (0.12 * tube + 0.55 * rim + 0.6 * thread), 0.5 * tube);
+  }
   for (var i = 0.0; i < in.wave.w; i += 1.0) {
     let phase = in.uv.x * 9.0 - in.wave.x + i * 2.4;
     let grow = smoothstep(0.0, 0.45, in.uv.x) * 0.55;
@@ -157,6 +183,8 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
   } else {
     o += VIOLET * exp(-dot(u, u) * 14.0) * 0.4;
   }
+  let chalk = clamp(5.0 * f32(cells[in.id.x].shell) / in.a.w, 0.0, 1.0);
+  o = mix(o, vec3f(0.62, 0.6, 0.52) * g, chalk * (1.0 - smoothstep(0.08, 0.16, deep)) * 0.8);
   let far = 1.0 - smoothstep(MID_AT, MID_AT * 2.2, in.c.x);
   o = mix(o, in.base * 0.66 * g + 0.05 * g, far);
   return vec4f(o * inside + in.base * halo * 0.085 * g, inside * mix(0.8, 0.7, far));
@@ -684,6 +712,23 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   let spark = clamp(cells[id].spark, 0.0, 1.0);
   o += vec3f(0.35, 0.75, 1.1) * spark * exp(-abs(length(in.p) - fract(C.time * 1.4)) * 9.0) * 0.22;
   o = mix(o, dot(o, vec3f(0.4)) * vec3f(0.55, 1.05, 0.25), clamp(cells[id].venom, 0.0, 1.0) * 0.6);
+  // Floats: clear bubbles of gas near the top of the cell, whichever way it lies.
+  let coat = species[TABLE + id].coat;
+  if (coat.y > 0.05) {
+    let above = transpose(rot(shown[id].angle)) * vec2f(0.0, -1.0);
+    let cross_ = vec2f(-above.y, above.x);
+    for (var i = 0; i < 3; i++) {
+      let size = (0.07 + 0.09 * coat.y) * (1.0 - 0.2 * abs(f32(i) - 1.0));
+      let q = (in.p - above * (0.66 - 0.05 * abs(f32(i) - 1.0)) - cross_ * (f32(i) - 1.0) * 0.28) / size;
+      let r = length(q);
+      if (r < 1.3) { o = mix(o, vec3f(0.35, 0.6, 0.7) * (0.10 + 0.9 * pow(min(r, 1.0), 6.0)) + 0.5 * exp(-dot(q - lamp * 0.45, q - lamp * 0.45) * 14.0), edge(r - 1.0, px / size) * 0.75); }
+    }
+  }
+  // Sunscreen: brown grains below the skin.
+  if (coat.z > 0.05 && deep < 0.4) {
+    let grain_ = smoothstep(0.45, 0.6, cloud(in.p * 26.0 + sf));
+    o = mix(o, vec3f(0.20, 0.09, 0.03) * (0.6 + 0.6 * dome), grain_ * coat.z * smoothstep(0.4, 0.1, deep) * smoothstep(0.03, 0.08, deep) * 0.85);
+  }
   // Wall: layers of stiff fibres outside the skin.
   if (stiff > 0.0 && deep < skin_at) {
     let y = deep / skin_at;
@@ -691,6 +736,16 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let layers = 0.72 + 0.28 * sin(y * 25.0) * seen(4.0 / skin_at, px);
     let c = (base * 0.55 + vec3f(0.10, 0.13, 0.07)) * weave * layers * (0.30 + 0.5 * pow(abs(y * 2.0 - 1.0), 3.0)) * g * lit_side;
     o = mix(o, c, stiff * 0.95);
+  }
+  // A shell of chalk: overlapping plates with a rib in the middle of each.
+  let chalk = clamp(5.0 * f32(cells[id].shell) / b, 0.0, 1.0);
+  if (chalk > 0.03 && deep < 0.16) {
+    let k = (turn / 6.2831853 + 0.5) * 18.0;
+    let x = abs(fract(k) - 0.5) * 2.0;
+    let y = deep / (0.06 + 0.08 * chalk);
+    let plate = 1.0 - smoothstep(0.85, 1.0, y + 0.35 * x * x);
+    let ribs = 0.62 + 0.38 * cos(x * 9.0) * seen(20.0, px) + 0.35 * exp(-x * x * 60.0);
+    o = mix(o, vec3f(0.86, 0.84, 0.74) * ribs * (0.35 + 0.65 * smoothstep(1.0, 0.75, x)) * lit_side * shade * 0.8, plate * calm * min(chalk * 3.0, 1.0) * 0.95);
   }
   // Something touched it: light runs through the skin, as in glowing plankton.
   let touch = clamp(cells[id].touched, 0.0, 1.0);

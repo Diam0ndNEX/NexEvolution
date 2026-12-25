@@ -28,6 +28,7 @@ cargo run --release -p nexevolution
 | Tab | Hide or show the menus |
 | P | Take a picture |
 | N | Open the newspaper, and close it again |
+| S | Search the library of species |
 | M | Sound on or off |
 | B | Mark the chosen cell, or this place |
 | C | Documentary: the camera finds something worth filming |
@@ -49,6 +50,8 @@ The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the s
 A narrator tells what happens in short lines, such as a new way of life appearing for the first time, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
 
 Each world has a newspaper, "The Daily Cell". A new issue comes out every season (9 minutes of world time) and tells the biggest events as a funny front page: who died out, who moved in, who ate whom. The arrows lead to older issues, a click on a story opens the species in the field book, and an issue can be saved as a picture.
+
+The field book has a library of all species, living and extinct. Click what a species should have (a click with the right button picks what it should not have), or type it, as in "green hunters with spikes" or "fast grazers without a nucleus". Favorites and your own collections are saved with the world. "Show in the world" lets the matching cells shine in the sea while all others fade, and leads you to them. Each species also shows its close family, and doubles that found the same solution without being related. "Parts" tells who came up with each organelle or weapon and how it spread, and the album has a place for every way of life and type of cell, dark until it first evolves.
 
 The moon beside the speeds starts an overnight run: the world runs at full speed while you sleep, behind a dark, silent screen, until you wake up or for 4 to 10 hours. The PC stays awake as long as it is plugged in, and a laptop has to stay open. In the morning, a film of about half a minute shows the sea through the night, how the largest families changed, what your pet did, who is new and who died out. It can be saved as a video, and seen again from the same page until the next night.
 
@@ -86,12 +89,15 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Every cell has its own genes: how much of each organelle it builds, its size, diet, colour and control network. Copying mistakes change them at division, and there is no goal or score.
 - A cell whose genes drift too far from its species starts a new one. The family tree shows them all.
 - Mitochondria and chloroplasts only come from a living guest that was swallowed or crept in (`move_in` in life.wgsl), never from a mutation. All other parts can evolve step by step.
+- Four more parts began as guests (`guest` and `nitro` in the genes). Nitroplasts come from a guest that lives from the nitrogen of the air, chromatophores from one in three green guests. Hydrogenosomes and mitosomes are mitochondria that changed: the first work without oxygen, the second are tiny leftovers, and there is no way back from them.
 - More parts need more DNA, which costs matter and time to copy. Cells without a nucleus stay small and fast, and pick up genes from their neighbors. A nucleus protects the DNA and makes room for more parts.
 - Besides swallowing, cells can pierce others, burst them with poison, bite off pieces, hunt in groups or digest scraps outside their body. Walls are made of cellulose, bacterial mesh, chitin or glass, and each needs its own enzymes. Membranes can be soft, stiff, double or slimy.
 - New things begin with a gene that is copied by mistake (`vary` in life.wgsl): the cell then owns two versions of a part, and the copy changes. `parts.rs` lists all versions, such as whip and wave tails, a cup eye, armor, several nuclei, thrifty mitochondria, or breathing nitrate.
 - Cells that ferment leave acids and alcohol behind, which harm them in large amounts and feed others. Dead walls leave tough fibers that only some can digest.
 - Black vents are hot and full of sulfide. White ones are mild, and the rock under them makes simple food for microbes. Water and the smallest cells get into crumbly rock, where nobody big can follow. Rock full of minerals breaks down dead matter faster.
 - Each species has its own smell (`odor`). Relatives can find each other by it, and prey that smells like its hunter often gets away.
+- Viruses drift in the water (channel 18) and only fit cells whose skin mark (`ill.x`) is like their own. They multiply inside a cell until it bursts, or sleep in its DNA. Cutting enzymes destroy them, and a cell can remember the last one. New viruses begin as jumping genes that break free, so crowded species get ill most often.
+- Under stress, cells with the gene for it mix their genes with those of a relative before they divide (`cross_over`).
 
 ## Check it
 
@@ -121,6 +127,8 @@ To take pictures without a window (single cells, a division, and a living world 
 cargo run --release -p nexevolution -- --pictures shots --only grazer --size 1920x1200
 ```
 
+`--only sky` shows the sky through a day, over ice and open water, with and without oxygen.
+
 `--only cost --cells 160000` measures how long the card takes to draw a full world at each zoom instead.
 
 To save short examples of the music and the water as sound files:
@@ -141,6 +149,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 
 - Smaller than 3 pixels: a glowing dot. Up to 15 pixels: a lit body with a soft light for each large part. Above that: every part.
 - `cull.wgsl` sorts cells into these three lists. For near cells it also arranges the parts so that they don't overlap, and notes which parts reach which tile of the cell, so each pixel only draws what is there.
+- `sky.wgsl` draws the air above the sea, as high as 0.3 times its depth. It is only a picture: cells can't leave the water. The ice is as thick as the map says, and a part of it rises above the surface. The sky turns from an orange haze to blue with the oxygen in the air, and `storm` in `Camera` darkens it.
 - `cells.wgsl` holds the look. Parts have the same colours in every species, and the body has the colour of its species.
 
 ## How the sound is made
@@ -162,6 +171,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - `app/book.rs` is the field book, `app/portrait.rs` draws the living portraits, and `app/marks.rs` keeps the marks and follows the chosen cell.
 - `app/camera.rs` has the documentary, films and time-lapse. `film.rs` writes the videos (H.264 with the `openh264` crate, which compiles its own C++ code). The looks of the microscopes are versions of `finish` in `post.wgsl`.
 - `hall.rs` keeps records and discoveries, of each world in its `.tale` and of all worlds in `book.json` beside the saves. A new discovery needs a number at the end of `check`, and its words in `discovery` in `app/annals.rs`.
+- `library.rs` has everything that species can be searched by, as one list of traits (`traits()`). The search, the categories, the tags, the parts and the album all follow it, so a new trait needs only an entry there and its German text in `lang.rs`; ways of life, foods, areas and organelles come from their own tables. `app/library.rs` has the pages. The light in the sea is `spot` and `lit` in the camera (`parts.wgsl`), one bit for each species.
 - `app/cinema.rs` has the evolution film and the poster of a species. Both are drawn a second time without buttons when they are saved (`print_pages` in `app/camera.rs`). While a film is saved, its clock follows the pictures, so a slow computer only takes longer.
 - `app/pet.rs` is the pet: a cell that the player has adopted. The card itself enters its children behind the watched cells (`CHILD` in `life.wgsl`), so that none is missed at high speed.
 - `app/sense.rs` shows the world as one cell senses it (V on a cell's page). The picture is the pass `senses` in `post.wgsl`, and it only gets what reaches the brain.

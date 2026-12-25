@@ -13,8 +13,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 76] = [
-    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-shape", "cell-abilities", "cell-eating", "cell-skin", "cell-copies", "cell-diet", "cell-guests", "cell-health", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "cell-senses", "cell-peek", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 82] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-shape", "cell-abilities", "cell-eating", "cell-skin", "cell-copies", "cell-diet", "cell-guests", "cell-health", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "cell-senses", "cell-peek", "book-species", "library", "library-typed", "library-shelf", "library-parts", "library-album", "library-light", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -322,7 +322,31 @@ impl App {
                 self.menus.book.tab = book::Tab::Species;
                 self.show(Page::Book);
             }
-            "book-web" => self.menus.book.tab = book::Tab::Web,
+            "library" => {
+                self.menus.library.forget();
+                self.menus.library.search = Default::default();
+                self.open_library();
+                self.show(Page::Book);
+            }
+            "library-typed" => self.menus.library.search.text = if crate::lang::german() { "Pflanzen oder Weidegänger mit Stacheln" } else { "plants or grazers with spikes" }.into(),
+            "library-shelf" => {
+                let live = self.live.as_mut().unwrap();
+                let alive: Vec<u32> = (0..live.world.tree.lines.len() as u32).filter(|n| live.world.tree.lines[*n as usize].now > 0).collect();
+                live.world.tale.shelves = vec![crate::library::Shelf { name: String::new(), lines: alive.iter().copied().step_by(3).collect() }, crate::library::Shelf { name: tr("Took in a lodger").into(), lines: alive.iter().copied().take(4).collect() }];
+                self.menus.library.search = crate::library::Search { shelf: Some(0), gone: true, ..Default::default() };
+            }
+            "library-parts" => self.menus.library.room = library::Room::Parts,
+            "library-album" => self.menus.library.room = library::Room::Album,
+            "library-light" => {
+                let spikes = crate::library::traits().iter().position(|t| t.name == "Spikes").unwrap();
+                self.show_in_world(crate::library::Search { picked: vec![(spikes, true)], ..Default::default() });
+                self.show(Page::World);
+            }
+            "book-web" => {
+                self.menus.library.spot = None;
+                self.menus.book.tab = book::Tab::Web;
+                self.show(Page::Book);
+            }
             "book-compare" => self.menus.book.tab = book::Tab::Compare,
             "book-traits" => self.menus.book.tab = book::Tab::Traits,
             "book-records" => self.menus.book.tab = book::Tab::Records,

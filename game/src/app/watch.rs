@@ -132,6 +132,7 @@ impl App {
         if let Some(p) = to {
             self.go(p);
         }
+        self.spotlight(k);
         self.brush(k);
         if self.recap.is_some() {
             self.away(k);

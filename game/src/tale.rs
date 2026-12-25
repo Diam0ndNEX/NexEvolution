@@ -326,6 +326,13 @@ pub struct Tale {
     whole_every: f64,
     pub records: Vec<Option<crate::hall::Record>>,
     pub finds: Vec<crate::hall::Find>,
+    /// The player's collections of species. The first one holds the favorites.
+    pub shelves: Vec<crate::library::Shelf>,
+    /// The places of the album that this world has filled.
+    pub album: Vec<crate::library::Found>,
+    /// How often the lines of the tree got new places, and where each of them went the last time.
+    #[serde(skip)]
+    pub moves: (u32, Vec<u32>),
     pub bet: Option<Bet>,
     /// The bets that are over: the newest last.
     pub bets: Vec<Bet>,
@@ -506,6 +513,10 @@ impl Tale {
             l.moments.iter_mut().for_each(|m| m.who = m.who.map(new).filter(|l| *l != NONE));
         }
         self.owner.iter_mut().for_each(|o| *o = new(*o));
+        for s in &mut self.shelves {
+            s.lines = s.lines.iter().map(|l| new(*l)).filter(|l| *l != NONE).collect();
+        }
+        self.moves = (self.moves.0 + 1, place.to_vec());
         // All who took part were notable, so they are never forgotten.
         for b in self.bet.iter_mut().chain(&mut self.bets) {
             b.line = new(b.line);

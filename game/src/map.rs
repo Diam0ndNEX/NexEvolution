@@ -71,6 +71,18 @@ impl Map {
     }
 }
 
+/// Which of the six areas cover a good part of each of the 16 by 6 fields that the census counts in, one bit each.
+/// `ground` is `w` patches wide.
+pub fn fields(ground: &[u32], w: u32) -> [u8; 96] {
+    let w = w as usize;
+    let h = ground.len() / w;
+    let mut sums = [[0u32; 7]; 96];
+    for (i, g) in ground.iter().enumerate().filter(|(_, g)| *g & ROCK == 0) {
+        sums[i / w * 6 / h * 16 + i % w * 16 / w][(g >> 24 & 7) as usize % 7] += 1;
+    }
+    sums.map(|s| (0..6).filter(|a| s[a + 1] * 4 >= s.iter().sum::<u32>().max(1)).fold(0, |bits, a| bits | 1 << a))
+}
+
 /// Smooth noise from 0 to 1 that repeats after `wrap` in x.
 fn noise(seed: u32, x: f32, y: f32, wrap: i32) -> f32 {
     let at = |x: i32, y: i32| {

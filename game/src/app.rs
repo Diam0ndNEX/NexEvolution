@@ -8,6 +8,7 @@ mod cinema;
 mod desk;
 mod goals;
 mod hear;
+mod library;
 mod marks;
 mod meals;
 mod menu;
@@ -60,6 +61,8 @@ const SPEEDS: [(u32, f32); 5] = [(1, 1.0), (4, 1.0), (16, 4.0), (50, 8.0), (100,
 /// As fast as the card can go, with only a few pictures a second.
 /// Slow motion, for hunts and divisions.
 const SLOW: [f64; 2] = [0.1, 0.5];
+/// How much sky can be seen above the sea, compared to its depth. It matches `air_high` in sky.wgsl.
+const SKY: f32 = 0.3;
 const TURBO: u32 = u32::MAX;
 const HISTORY: usize = 600;
 /// Seconds between two saves of a world.
@@ -325,6 +328,7 @@ struct Menus {
     /// Take a picture of the world with the next frame.
     photo: bool,
     book: book::Book,
+    library: library::Library,
     /// The menu of the camera is open.
     camera: bool,
     lens: crate::view::Lens,
@@ -646,6 +650,7 @@ impl App {
         self.follow = alone;
         self.hold = None;
         self.menus.news.clear();
+        self.menus.library.forget();
         self.menus.narrator = Default::default();
         self.menus.told = self.live.as_ref().map_or(0, |l| l.world.tree.events.len());
         self.owed = 0.0;
@@ -953,6 +958,9 @@ impl App {
             }
             crate::hall::look(&mut live.world.tale, &live.world.tree, &look);
             live.look = Some(look);
+            self.menus.library.refresh(&mut live.world, true);
+        } else {
+            self.menus.library.refresh(&mut live.world, false);
         }
         if let Some((slot, seed)) = live.selected.filter(|s| s.0 != u32::MAX) {
             live.world.ask_cell(&g.device, &g.queue, slot, live.looked_at.as_ref().map_or([0.0; 2], |l| l.cell.pos));
@@ -1042,6 +1050,7 @@ impl App {
         let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
         self.direct();
         self.play(dt as f32);
+        self.menus.library.breathe(dt as f32, self.page == Page::World);
         // The walk through all screens doesn't wait for the camera to glide.
         self.move_camera(if self.options.tour.is_some() { 0.3 } else { dt as f32 });
         self.hear(dt as f32);
@@ -1110,8 +1119,10 @@ impl App {
             self.hold = None;
             // The world stays in view: it can be moved a little past its surface and seabed, not away from them.
             let view = g.config.height as f32 / self.zoom;
+            // Above the surface there is as much sky to see as `air_high` in sky.wgsl says.
             let room = (size[1] / 2.0 - view * 0.25).max(0.0);
-            self.center[1] = self.center[1].clamp(size[1] / 2.0 - room, size[1] / 2.0 + room);
+            let top = (view / 2.0 - size[1] * SKY).min(size[1] / 2.0 - room);
+            self.center[1] = self.center[1].clamp(top, size[1] / 2.0 + room);
         }
         // Never show the same place twice.
         self.goal = self.goal.max(g.config.width as f32 / size[0]);
@@ -1132,6 +1143,8 @@ impl App {
                 selected: live.selected.filter(|_| ring).map_or(u32::MAX, |s| s.0),
                 focus: held.unwrap_or(u32::MAX),
                 map: self.menus.map as u32,
+                lit: self.menus.library.lit,
+                spot: self.menus.library.mask,
                 food: u32::from(!self.menus.clear),
                 ..bytemuck::Zeroable::zeroed()
             },
@@ -1183,6 +1196,9 @@ impl App {
         }
         for p in self.menus.portraits.iter_mut().flatten() {
             p.draw(g, &mut enc, time);
+        }
+        if self.page == Page::Book {
+            self.menus.library.gallery.draw(g, time);
         }
         let mut staged = false;
         if let (Some(s), true) = (&mut self.menus.stage, scene == Scene::Stage) {
@@ -1314,7 +1330,7 @@ impl App {
 
     /// One step back, as the Escape key does.
     fn back(&mut self) {
-        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.book.name.take().is_some() || self.menus.naming.take().is_some() || self.menus.typed.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
+        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.book.name.take().is_some() || self.menus.library.naming.take().is_some() || self.menus.naming.take().is_some() || self.menus.typed.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
             return;
         }
         if self.menus.documentary.is_some() {
@@ -1324,6 +1340,7 @@ impl App {
             return;
         }
         match self.page {
+            Page::World if self.menus.library.spot.take().is_some() => {}
             Page::World => self.open_menu(),
             // Only the button ends a night, not a cat on the keyboard.
             Page::Night if self.menus.vigil.is_some() => {}
@@ -1448,6 +1465,7 @@ impl ApplicationHandler for App {
                     self.write_settings();
                 }
                 PhysicalKey::Code(KeyCode::KeyN) if matches!(self.page, Page::World | Page::Paper) => self.open_paper(),
+                PhysicalKey::Code(KeyCode::KeyS) if self.page == Page::World || self.page == Page::Book => self.open_library(),
                 PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
                 _ => {}

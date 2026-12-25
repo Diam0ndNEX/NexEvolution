@@ -3,13 +3,34 @@
 @group(0) @binding(0) var<uniform> C: Camera;
 @group(0) @binding(1) var<storage, read> water: array<i32>;
 @group(0) @binding(2) var<storage, read_write> sea: array<Sea>;
+@group(0) @binding(3) var<storage, read> ground: array<u32>;
+
+// The last row, see `Sea`: what the sky needs to know.
+fn above(x: u32) {
+  let n = C.water_w * C.water_h;
+  if (x == C.water_w) {
+    let now = f32(max(water[2u * n * CHANNELS + OXYGEN], 0)) / (100.0 * f32(n));
+    let old = sea[n + x];
+    // `half` says whether it was filled yet.
+    sea[n + x] = Sea(vec2f(1.0), vec2f(select(now, mix(old.shown.x, now, C.ease), old.half.x > 0.0), 0.0), 0.0, 0.0);
+  }
+  if (x >= C.water_w) { return; }
+  var deep = 0u;
+  while (deep < C.water_h && rock_of(ground[deep * C.water_w + x]) > 0.0) { deep++; }
+  let old = sea[n + x];
+  let icy = select(0.0, 1.0, area_of(ground[x]) == AREA_ICE);
+  let now = vec2f(f32(deep) * 2.0, select(old.pad, icy, deep > 0u));
+  let next = select(now, mix(vec2f(old.heat, old.pad), now, C.ease), old.half.x > 0.0);
+  sea[n + x] = Sea(vec2f(1.0), vec2f(1.0), next.x, next.y);
+}
 
 fn part(have: i32, half: f32) -> f32 { let h = f32(max(have, 0)); return h / (h + half); }
 
 @compute @workgroup_size(64)
 fn flow(@builtin(global_invocation_id) id: vec3u) {
   // A row at a time, because one direction alone can't count all patches of a big world.
-  if (id.x >= C.water_w || id.y >= C.water_h) { return; }
+  if (id.y == C.water_h) { above(id.x); return; }
+  if (id.x >= C.water_w || id.y > C.water_h) { return; }
   let i = id.y * C.water_w + id.x;
   let a = (C.water_offset + i) * CHANNELS;
   // How clear it looks is what glides, not the amount: a heap of matter would light up at once.

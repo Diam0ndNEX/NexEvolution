@@ -9,6 +9,7 @@ mod hall;
 mod god;
 mod groups;
 mod lang;
+mod library;
 mod map;
 mod motion;
 mod narrator;

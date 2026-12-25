@@ -86,6 +86,29 @@ pub fn grown(f: &Line, species: u32, seed: u32, pos: [f32; 2], angle: f32, size:
     c
 }
 
+/// The sky through a day, over the ice and over open water, and that of a young world without oxygen.
+fn sky(s: &Studio, cells: u32, seed: u32, size: [u32; 2], dir: &Path) -> Result<(), String> {
+    let mut map = MapPlan::default();
+    map.areas[crate::map::ICE - 1] = crate::map::Wish::Always;
+    for (start, name) in [(Start::Full, "sky"), (Start::Early, "sky-early")] {
+        let recipe = Recipe { scale: cells, one_cell: false, start, map, seed, balance: BALANCE, mutation: MUTATION };
+        let mut w = World::new(&s.soak.device, &s.soak.queue, &s.soak.pipes, recipe);
+        let ice = w.spots[crate::map::ICE - 1].map_or(0.5, |p| p[0]) * w.size[0];
+        let fit = size[0] as f32 / w.size[0];
+        // A world begins in the morning, a quarter of a day after midnight.
+        for hour in ["noon", "evening", "midnight"] {
+            s.soak.steps(&mut w, (crate::world::DAY * 30.0) as u32 / 4 - if hour == "evening" { 200 } else { 0 }, 8);
+            for (place, x, zoom) in [("whole", w.size[0] / 2.0, fit), ("ice", ice, fit * 3.0), ("shore", ice + w.size[0] * 0.1, fit * 9.0), ("sea", ice + w.size[0] * 0.5, fit * 3.0)] {
+                let view = size[1] as f32 / zoom;
+                let y = if place == "whole" { w.size[1] / 2.0 } else { view * 0.5 - (w.size[1] * 0.3).min(view * 0.65) };
+                let t = s.draw(&w, &View::new(&s.soak.device, &s.pipes, &w), [x, y], zoom, w.age() as f32, size);
+                s.save(&t, &dir.join(format!("{name}-{hour}-{place}.png")))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Pictures of single cells, of a division, and of a living world from far to near.
 /// `only` limits it to pictures whose name contains that text.
 pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32; 2]) -> Result<(), String> {
@@ -113,6 +136,9 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
     }
     if only.starts_with("film") {
         return film(&s, new(cells, Start::Full), warm, size, dir, only.trim_start_matches("film").parse().unwrap_or(1));
+    }
+    if only == "sky" {
+        return sky(&s, cells, seed, size, dir);
     }
     let full = new(2000, Start::Full);
     let early = new(2000, Start::Early);
@@ -302,9 +328,10 @@ fn film(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path, speed: 
         let raw_water = s.read(w.water.size(), |enc, buf| enc.copy_buffer_to_buffer(&w.water, 0, buf, 0, w.water.size()));
         const SEA: usize = crate::view::SEA_BYTES as usize;
         let water: Vec<i32> = bytemuck::pod_collect_to_vec(&raw_water);
-        let channels = water.len() / 2 / (raw_sea.len() / SEA);
+        let patches = w.water_size().iter().product::<u32>() as usize;
+        let channels = water.len() / 2 / patches;
         let first = w.water_offset() as usize;
-        let drawn: Vec<f32> = raw_sea.chunks(SEA).map(|c| 1.0 - bytemuck::pod_read_unaligned::<f32>(&c[12..])).collect();
+        let drawn: Vec<f32> = raw_sea.chunks(SEA).take(patches).map(|c| 1.0 - bytemuck::pod_read_unaligned::<f32>(&c[12..])).collect();
         seas.push([(0..drawn.len()).map(|i| water[(first + i) * channels + 4].max(0) as f32).map(|n| n / (n + 60.0)).collect(), drawn]);
         paths.push(raw.chunks(80).map(|c| bytemuck::pod_read_unaligned(&c[..8])).collect());
     }
@@ -353,11 +380,12 @@ fn cost(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path) -> Resu
         c.seed = (dice.roll() * 1e9) as u32;
     }
     s.soak.queue.write_buffer(&w.cells, 0, bytemuck::cast_slice(&all));
-    let v = View::new(&s.soak.device, &s.pipes, &w);
+    let mut v = View::new(&s.soak.device, &s.pipes, &w);
     let mut text = format!("{}, {} x {}, {} cells\n", s.soak.card, size[0], size[1], all.len());
     let fit = (size[0] as f32 / w.size[0]).max(size[1] as f32 / w.size[1]);
     let middle = [w.size[0] / 2.0, w.size[1] * 0.35];
     let big = all.iter().filter(|c| c.org[2] > 0 && c.pos[1] > 20.0).max_by(|a, b| a.radius.total_cmp(&b.radius)).unwrap_or(&all[0]);
+    let ice = w.spots[crate::map::ICE - 1].map_or(0.5, |p| p[0]) * w.size[0];
     // Zooms around the points where the level of detail changes are the hardest ones.
     for (name, center, zoom) in [
         ("whole world", [w.size[0] / 2.0, w.size[1] / 2.0], fit),
@@ -367,7 +395,17 @@ fn cost(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path) -> Resu
         ("only near cells", middle, 35.0),
         ("close", middle, 90.0),
         ("one cell fills the screen", big.pos, size[1] as f32 * 0.6 / big.radius),
+        ("whole world with its sky", [w.size[0] / 2.0, w.size[1] / 2.0], size[0] as f32 / w.size[0]),
+        ("only sky", [ice, -0.17 * w.size[1]], size[1] as f32 / (0.3 * w.size[1])),
+        ("only sky, at midnight", [ice, -0.17 * w.size[1]], size[1] as f32 / (0.3 * w.size[1])),
     ] {
+        if name.ends_with("midnight") {
+            // The northern lights and stars cost the most. A world begins a quarter of a day after midnight.
+            let left = (0.75 * crate::world::DAY - w.age()).max(0.0) * 30.0;
+            s.soak.steps(&mut w, left as u32, 8);
+            // A new view, or it would take the leap for fast-forward and leave them out.
+            v = View::new(&s.soak.device, &s.pipes, &w);
+        }
         drop(s.draw(&w, &v, center, zoom, 1.0, size));
         s.soak.wait();
         let (mut frames, clock) = (0, std::time::Instant::now());

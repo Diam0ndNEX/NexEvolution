@@ -14,7 +14,37 @@ const PICKS: usize = 12;
 const FOUND: usize = TABLE * EACH + PICKS;
 const MAP: usize = FOUND + PICKS * 8;
 pub const MAP_SIZE: [usize; 2] = [96, 36];
-const WORDS: usize = MAP + MAP_SIZE[0] * MAP_SIZE[1];
+const HERE: usize = MAP + MAP_SIZE[0] * MAP_SIZE[1];
+/// Into how many parts the sea is divided for the atlas, across and down.
+pub const PARTS_OF_SEA: [usize; 2] = [64, 16];
+const HERE_N: usize = 9;
+const WORDS: usize = HERE + PARTS_OF_SEA[0] * PARTS_OF_SEA[1] * HERE_N;
+
+/// Who lives in a part of the sea, and how its water is. These are sums, so that parts can be put together.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Here {
+    pub kinds: [u32; 4],
+    /// Thousandths of a full store.
+    pub energy: u32,
+    pub size: u32,
+    /// How many patches of water were tasted, and the sums of their warmth and oxygen.
+    pub patches: u32,
+    pub heat: u32,
+    pub oxygen: u32,
+}
+impl Here {
+    pub fn add(&mut self, o: &Here) {
+        (0..4).for_each(|k| self.kinds[k] += o.kinds[k]);
+        self.energy += o.energy;
+        self.size += o.size;
+        self.patches += o.patches;
+        self.heat += o.heat;
+        self.oxygen += o.oxygen;
+    }
+    pub fn cells(&self) -> u32 {
+        self.kinds.iter().sum()
+    }
+}
 
 /// Cells that stand out, in the order of census.wgsl.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,7 +73,9 @@ struct Ask {
     rare: u32,
     world: [f32; 2],
     luck: u32,
-    pad: u32,
+    offset: u32,
+    water: [u32; 2],
+    pad: [u32; 2],
 }
 
 /// One of the picked cells.
@@ -66,6 +98,8 @@ pub struct Look {
     /// Which species the map shows, and how many of its cells are in each field.
     pub wish: u32,
     pub map: Vec<u32>,
+    /// Row by row, see `PARTS_OF_SEA`.
+    pub parts: Vec<Here>,
 }
 impl Look {
     pub fn pick(&self, p: Pick) -> Option<&Found> {
@@ -78,16 +112,17 @@ pub struct CensusPipelines {
     clear: wgpu::ComputePipeline,
     look: wgpu::ComputePipeline,
     find: wgpu::ComputePipeline,
+    taste: wgpu::ComputePipeline,
 }
 impl CensusPipelines {
     pub fn new(device: &wgpu::Device) -> Self {
         let cs = wgpu::ShaderStages::COMPUTE;
-        let entries = [uniform(cs), storage(1, true, cs), storage(2, true, cs), storage(3, true, cs), storage(4, false, cs)];
+        let entries = [uniform(cs), storage(1, true, cs), storage(2, true, cs), storage(3, true, cs), storage(4, false, cs), storage(5, true, cs), storage(6, true, cs)];
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("census"), entries: &entries });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("census"), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{}", include_str!("shaders/census.wgsl")).into()) });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipe = |entry| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&pl), module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: None });
-        Self { clear: pipe("clear"), look: pipe("look"), find: pipe("find"), layout }
+        Self { clear: pipe("clear"), look: pipe("look"), find: pipe("find"), taste: pipe("taste"), layout }
     }
 }
 
@@ -109,7 +144,7 @@ impl Census {
         let buf = |size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some("census"), size, usage, mapped_at_creation: false });
         let ask = [0; PHASES as usize].map(|_| buf(size_of::<Ask>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST));
         let out = buf(WORDS as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
-        let groups = std::array::from_fn(|n| crate::world::bind(device, &p.layout, &[&ask[n], &w.cells, &w.species, &w.signals, &out]));
+        let groups = std::array::from_fn(|n| crate::world::bind(device, &p.layout, &[&ask[n], &w.cells, &w.species, &w.signals, &out, &w.water, &w.ground]));
         Self { ask, groups, back: Readback::new(device, WORDS as u64 * 4), out, phase: 0, age: 0.0, wish: u32::MAX, rare: u32::MAX, asked: u32::MAX, looks: 0 }
     }
     pub fn busy(&self) -> bool {
@@ -126,7 +161,7 @@ impl Census {
             self.asked = self.wish;
             self.looks += 1;
         }
-        let ask = Ask { capacity: w.capacity(), phase: self.phase, wish: self.asked, rare: self.rare, world: w.size, luck: self.looks.wrapping_mul(2654435761), pad: 0 };
+        let ask = Ask { capacity: w.capacity(), phase: self.phase, wish: self.asked, rare: self.rare, world: w.size, luck: self.looks.wrapping_mul(2654435761), offset: w.water_offset(), water: w.water_size(), pad: [0; 2] };
         queue.write_buffer(&self.ask[n], 0, bytemuck::bytes_of(&ask));
         let mut enc = device.create_command_encoder(&Default::default());
         {
@@ -141,6 +176,8 @@ impl Census {
             if self.phase == PHASES - 1 {
                 pass.set_pipeline(&p.find);
                 pass.dispatch_workgroups(1, 1, 1);
+                pass.set_pipeline(&p.taste);
+                pass.dispatch_workgroups(w.water_size()[0].div_ceil(64), w.water_size()[1].div_ceil(64), 1);
             }
         }
         let last = self.phase == PHASES - 1;
@@ -168,6 +205,7 @@ impl Census {
             let c = &v[FOUND + n * 8..][..8];
             (c[7] == 1).then(|| Found { slot: c[0], seed: c[1], species: c[2], pos: [f32::from_bits(c[3]), f32::from_bits(c[4])], radius: f32::from_bits(c[5]), score: c[6] })
         });
-        Some(Look { age: self.age, all, picks, wish: self.asked, map: v[MAP..].to_vec() })
+        let parts = v[HERE..].chunks_exact(HERE_N).map(|c| Here { kinds: [c[0], c[1], c[2], c[3]], energy: c[4], size: c[5], patches: c[6], heat: c[7], oxygen: c[8] }).collect();
+        Some(Look { age: self.age, all, picks, wish: self.asked, map: v[MAP..HERE].to_vec(), parts })
     }
 }

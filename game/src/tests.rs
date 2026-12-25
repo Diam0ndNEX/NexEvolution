@@ -444,6 +444,10 @@ fn the_card_notes_what_happens() {
     let look = look.unwrap();
     assert_eq!(look.all.iter().flatten().map(|m| m.count).sum::<u32>(), b.alive);
     assert_eq!(look.map.iter().sum::<u32>(), look.all[0].as_ref().map_or(0, |m| m.count));
+    let mut whole = crate::census::Here::default();
+    look.parts.iter().for_each(|p| whole.add(p));
+    assert_eq!(whole.kinds, b.kinds);
+    assert!(whole.patches > 100 && (500..2000).contains(&(whole.heat / whole.patches)), "{whole:?}");
     let big = look.pick(Pick::Largest).unwrap();
     w.ask_cell(&s.device, &s.queue, big.slot, [0.0; 2]);
     s.wait();

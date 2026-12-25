@@ -13,8 +13,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 111] = [
-    "main-menu", "new-world", "new-landmarks", "new-shape", "type-code", "own-pick", "challenges", "division", "world", "chosen", "powers", "species", "one-species", "ways", "counters", "events", "until", "sky", "menu", "keys", "find", "moment", "narrator", "hint", "red-green", "goal", "maps", "map-food", "map-currents", "map-wind", "map-salt", "map-methane", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-body", "cell-flow", "cell-parts", "cell-brain", "cell-ideas", "cell-shape", "cell-skin", "cell-moving", "cell-eating", "cell-defence", "cell-sight", "cell-inside", "cell-hardy", "cell-children", "genes-changed", "cell-stained", "cell-senses", "cell-peek", "book-species", "library", "library-typed", "library-shelf", "library-parts", "library-album", "library-light", "book-web", "book-stories", "book-compare", "book-traits", "stats-large", "stats-births", "stats-causes", "stats-ways", "stats-size", "stats-air", "stats-weather", "stats-world", "stats-old", "stats-late", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 113] = [
+    "main-menu", "new-world", "new-landmarks", "new-shape", "type-code", "own-pick", "challenges", "division", "world", "chosen", "powers", "species", "one-species", "ways", "counters", "events", "until", "sky", "menu", "keys", "find", "moment", "narrator", "hint", "red-green", "goal", "maps", "map-food", "map-currents", "map-wind", "map-salt", "map-methane", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-body", "cell-flow", "cell-parts", "cell-brain", "cell-ideas", "cell-shape", "cell-skin", "cell-moving", "cell-eating", "cell-defence", "cell-sight", "cell-inside", "cell-hardy", "cell-children", "genes-changed", "cell-stained", "cell-senses", "cell-peek", "book-species", "library", "library-typed", "library-shelf", "library-parts", "library-album", "library-light", "book-web", "atlas", "atlas-two", "book-stories", "book-compare", "book-traits", "stats-large", "stats-births", "stats-causes", "stats-ways", "stats-size", "stats-air", "stats-weather", "stats-world", "stats-old", "stats-late", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -396,6 +396,12 @@ impl App {
                 self.menus.book.tab = book::Tab::Web;
                 self.show(Page::Book);
             }
+            "atlas" => {
+                self.menus.library.spot = None;
+                self.menus.book.tab = book::Tab::Atlas;
+                self.show(Page::Book);
+            }
+            "atlas-two" => self.menus.atlas.with = Some(1),
             "book-compare" => self.menus.book.tab = book::Tab::Compare,
             "book-traits" => {
                 self.menus.library.spot = None;

@@ -1981,6 +1981,7 @@ mod tests {
             include_str!("app/sea.rs"),
             include_str!("app/nature.rs"),
             include_str!("app/find.rs"),
+            include_str!("app/atlas.rs"),
             include_str!("app/change.rs"),
             include_str!("app/stats.rs"),
             include_str!("ledger.rs"),

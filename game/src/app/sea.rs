@@ -240,7 +240,7 @@ impl App {
         // The panel is as high as what stands in it, up to the bar at the bottom.
         let most = k.size.y - DOCK - EDGE - 16.0 - top;
         let high = match d {
-            Drawer::Powers => 620.0,
+            Drawer::Powers => 800.0,
             Drawer::Life | Drawer::Story => most,
             Drawer::View => 690.0,
             Drawer::Camera => 660.0,
@@ -293,6 +293,16 @@ impl App {
             let placing = matches!(hand, Some(Hand::Place(_) | Hand::Copy(_)));
             bank = k.tile("power bank", spot(3, y), icons::GENES, tr("Gene bank"), placing, None).on_hover_text(tr("Choose genes, then click in the water to put new cells there.")).clicked();
             y += 74.0;
+            y += 22.0;
+            k.head(pos2(r.left() + 2.0, y), tr("Events"));
+            y += 18.0;
+            for (n, c) in nature::CALLS.into_iter().enumerate() {
+                let (name, about) = nature::call_words(c);
+                if k.tile(("call", n), spot(n, y), nature::call_icon(c), name, hand == Some(Hand::Call(c)), Some(nature::deed_color(c))).on_hover_text(about).clicked() {
+                    call = Some(c);
+                }
+            }
+            y += 81.0 * nature::CALLS.len().div_ceil(5) as f32 - 7.0;
             for (name, shapes) in SHAPES {
                 y += 22.0;
                 k.head(pos2(r.left() + 2.0, y), tr(name));
@@ -305,16 +315,7 @@ impl App {
                 }
                 y += 81.0 * shapes.len().div_ceil(5) as f32 - 7.0;
             }
-            y += 22.0;
-            k.head(pos2(r.left() + 2.0, y), tr("Events"));
-            y += 18.0;
-            for (n, c) in nature::CALLS.into_iter().enumerate() {
-                let (name, about) = nature::call_words(c);
-                if k.tile(("call", n), spot(n, y), nature::call_icon(c), name, hand == Some(Hand::Call(c)), Some(nature::deed_color(c))).on_hover_text(about).clicked() {
-                    call = Some(c);
-                }
-            }
-            y + 81.0 * nature::CALLS.len().div_ceil(5) as f32 - 7.0
+            y
         });
         if let Some(c) = call {
             self.pick_call(c);
@@ -629,7 +630,7 @@ impl App {
                 let (a, _) = k.row(("event", n), r, false);
                 if e.what == tree::SPECIES_GONE { k.ring(pos2(r.left() + 14.0, y + 17.0), 5.0, 2.0, color) } else { k.dot(pos2(r.left() + 14.0, y + 17.0), 5.5, color) }
                 k.ui.painter().galley(pos2(r.left() + 30.0, y + 7.0), g, BONE);
-                if a.clicked() && super::nature::has_place(e.what) {
+                if a.clicked() && e.local() {
                     spot = e.at();
                 }
                 if a.clicked() && line.is_some() && e.what != tree::JOINED && e.what != tree::LIFE_GONE {

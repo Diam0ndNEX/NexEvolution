@@ -50,11 +50,6 @@ pub(super) fn deed_weight(what: u32) -> u32 {
         _ => 100,
     }
 }
-/// Events that concern one place, and not the whole sea.
-pub(super) fn has_place(what: u32) -> bool {
-    !matches!(what, tree::ICE_AGE | tree::WARM_AGE | tree::AGE_OVER | tree::FLIP) && !for_all(what)
-}
-
 /// What the player can call up, in the order of the powers.
 pub const CALLS: [u32; 7] = [tree::CALL_STORM, tree::CALL_METEOR, tree::CALL_ERUPTION, tree::CALL_QUAKE, tree::CALL_SLIDE, tree::CALL_ICE, tree::CALL_WARM];
 /// Calls that change the whole sea, so that there is no place to choose.
@@ -337,7 +332,8 @@ mod tests {
     use super::*;
     #[test]
     fn whole_seas_have_no_single_place() {
-        assert!(has_place(tree::ERUPTION) && !has_place(tree::ICE_AGE));
+        let local = |what| tree::Event { age: 0.0, what, species: 0 }.local();
+        assert!(local(tree::ERUPTION) && local(tree::CALL_METEOR) && !local(tree::ICE_AGE) && !local(tree::CALL_STORM));
         assert!(deed_weight(tree::METEOR) > deed_weight(tree::ICE_AGE));
     }
 }

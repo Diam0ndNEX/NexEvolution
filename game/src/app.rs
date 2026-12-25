@@ -1,5 +1,6 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
 mod annals;
+mod atlas;
 mod bets;
 pub mod book;
 mod camera;
@@ -284,6 +285,7 @@ struct App {
 /// What the screens remember.
 #[derive(Default)]
 struct Menus {
+    atlas: atlas::Atlas,
     stage: Option<stage::Stage>,
     draft: Option<menu::Draft>,
     /// Seas that were made before this one.

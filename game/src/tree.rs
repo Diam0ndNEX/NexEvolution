@@ -21,6 +21,10 @@ impl Event {
     pub fn nature(&self) -> bool {
         self.what >= ERUPTION
     }
+    /// It concerns one place, and not the whole sea.
+    pub fn local(&self) -> bool {
+        self.nature() && !matches!(self.what, ICE_AGE | WARM_AGE | AGE_OVER | FLIP | CALL_STORM | CALL_ICE | CALL_WARM)
+    }
     /// The player called for it.
     pub fn called(&self) -> bool {
         self.what >= CALLED

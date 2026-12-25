@@ -2,7 +2,7 @@
 use super::*;
 use crate::drops::{paint, Look};
 use crate::lang::cells;
-use crate::ui::{bold, faint, jost, text, BONE, KINDS, LEFT, RIGHT, SOFT, TROUBLE};
+use crate::ui::{bold, faint, jost, text, BONE, GOLD, KINDS, LEFT, RIGHT, SOFT, TROUBLE};
 use egui::{pos2, vec2, Align, Rect};
 
 impl App {
@@ -35,6 +35,16 @@ impl App {
         if at < wide - 10.0 {
             k.ui.painter().rect_filled(Rect::from_min_max(pos2(at, high - 194.0), whole.max), 0.0, faint(INK, 0.68));
         }
+        // The ages lie at the bottom of the layers, each with its name.
+        let age_now = live.ages.iter().rev().find(|a| a.from <= age).copied();
+        for a in &live.ages {
+            let r = Rect::from_min_max(pos2((a.from / end) as f32 * wide, high - 44.0), pos2((a.to.max(if Some(a) == live.ages.last() { now } else { 0.0 }) / end) as f32 * wide, high));
+            let on = Some(*a) == age_now;
+            k.ui.painter().rect_filled(r.shrink2(vec2(1.0, 0.0)), 0.0, faint(INK, if on { 0.86 } else { 0.62 }));
+            if r.width() > 60.0 {
+                k.fitted(r.center(), egui::Align2::CENTER_CENTER, tr(a.name()), 18.0, r.width() - 14.0, if on { GOLD } else { SOFT });
+            }
+        }
         let mid = at.clamp(320.0, wide - 320.0);
         let y = 392.0 + (high - LEAST.y) * 0.4;
         k.line(vec![pos2(at, high), pos2(at, high - 258.0), pos2(mid, y + 248.0)], 2.5, BONE);
@@ -61,6 +71,10 @@ impl App {
         }
         let left = mid > wide * 0.56;
         let (tx, align) = if left { (mid - 310.0, RIGHT) } else { (mid + 310.0, LEFT) };
+        if let Some(a) = age_now {
+            k.words(pos2(tx, y - 206.0), align, tr(a.name()), jost(28.0), GOLD);
+            k.words(pos2(tx, y - 174.0), align, tr(a.why()), text(18.0), SOFT);
+        }
         k.words(pos2(tx, y - 118.0), align, if present { tr("Now").to_string() } else { clock(age) }, jost(48.0), BONE);
         let when = chosen.as_ref().map_or_else(|| clock(now), |m| ago(m.when));
         k.words(pos2(tx, y - 80.0), align, when, text(19.0), SOFT);

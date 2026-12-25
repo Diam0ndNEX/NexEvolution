@@ -495,7 +495,14 @@ impl App {
                 self.menus.evolution.as_mut().unwrap().play_from_start();
                 self.record_evolution();
             }
-            "history" => self.show(Page::Past),
+            "history" => {
+                self.show(Page::Past);
+                // This world is too young to have had any ages.
+                if let Some(l) = &mut self.live {
+                    let end = l.world.age();
+                    l.ages = [(17, 0.0, 0.1), (13, 0.1, 0.34), (4, 0.34, 0.5), (2, 0.5, 0.8), (15, 0.8, 1.0)].map(|(kind, from, to)| crate::ages::Age { from: from * end, to: to * end, kind, nth: 0 }).to_vec();
+                }
+            }
             "history-earlier" => self.menus.moment = Some(self.moments.len() / 3),
             "family-tree" => self.show(Page::Tree),
             "story-over" => {

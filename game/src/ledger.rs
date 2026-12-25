@@ -271,14 +271,16 @@ impl Ledger {
     }
 }
 
-/// Takes in how the world is now, if it is time for it.
-pub fn look(world: &mut World, s: &Stats) {
+/// Takes in how the world is now, if it is time for it. Tells whether it was.
+pub fn look(world: &mut World, s: &Stats) -> bool {
     let age = s.tick as f64 / crate::world::STEPS_PER_SECOND;
     let last = world.tale.ledger.late.ages.last();
-    if last.is_none_or(|a| age - a >= OFTEN || age < *a) {
+    let due = last.is_none_or(|a| age - a >= OFTEN || age < *a);
+    if due {
         let new = measured(world, s);
         world.tale.ledger.note(age, &new);
     }
+    due
 }
 
 /// How much a sum grew in each minute. Many points become few, or the line would only be noise.

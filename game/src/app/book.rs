@@ -204,14 +204,14 @@ impl App {
         if !gone {
             let mut x = 90.0;
             for (is, t) in [(false, tr("Most cells")), (true, tr("Most cysts"))] {
-                let a = k.pill(("order", is), pos2(x, 158.0), t, 16.0, by_cysts == is);
+                let a = k.pill(("order", is), pos2(x, 160.0), t, 16.0, by_cysts == is);
                 x = a.rect.right() + 4.0;
                 if a.clicked() {
                     order = is;
                 }
             }
         }
-        let area = Rect::from_min_max(pos2(90.0, if gone { 166.0 } else { 186.0 }), pos2(410.0, k.size.y - 30.0));
+        let area = Rect::from_min_max(pos2(90.0, if gone { 166.0 } else { 194.0 }), pos2(410.0, k.size.y - 30.0));
         const ROW: f32 = 40.0;
         k.ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             egui::ScrollArea::vertical().id_salt(("species", gone)).auto_shrink([false, false]).show(ui, |ui| {

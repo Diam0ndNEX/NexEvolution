@@ -739,7 +739,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (c_diff > 0.0) { c.co2 += take(at, CO2, whole(seep * c_diff)); } else { let out_co2 = some(c.co2, whole(-seep * c_diff)); c.co2 -= out_co2; give(at, CO2, out_co2); }
 
   // Carrier proteins bring in sugar, ammonium and phosphate. The voltage drives them.
-  // The shell of a cyst keeps food out as well.
+  // The shell of a cyst keeps food out, and shades what catches light. So a cyst lives on what it has, and not for ever.
   let open = 1.0 - 0.9 * c.rest;
   let sug = look(at, SUGAR); let nit = look(at, NITROGEN); let pho = look(at, PHOSPHATE);
   c.sugar += take(at, SUGAR, whole(dt * 14.0 * skin * drive * open * sug / (40.0 + sug) * clamp(1.0 - f32(c.sugar) / (0.7 * bf), 0.0, 1.0)));
@@ -759,7 +759,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let work = green * light + sp.skin_vent * outside * vent_of(here);
   let co2 = f32(c.co2) / vol;
   let full = clamp(f32(c.sugar + c.starch) / (bf * 0.9 + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
-  let made = some(c.co2, whole(dt * 1.7 * work * co2 / (0.12 + co2) * (1.0 - full * full)));
+  let made = some(c.co2, whole(dt * 1.7 * work * open * co2 / (0.12 + co2) * (1.0 - full * full)));
   c.co2 -= made;
   c.sugar += made; c.o2 += made;
   if (green + sp.skin_vent > 0.0) { let out_sugar = some(c.sugar, whole(dt * 0.4 * (f32(c.sugar) - 0.45 * bf))); c.sugar -= out_sugar; c.starch += out_sugar; }
@@ -948,7 +948,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (c.atp <= 0.0) {
     c.atp = 0.0;
     // The cysts of animals outlast long times without prey, as those of real amoebas and ciliates do.
-    c.health -= dt * select(0.12, select(0.012, 0.003, animal), c.rest > 0.0);
+    c.health -= dt * select(0.12, select(0.006, 0.003, animal), c.rest > 0.0);
     digest_self(&c, whole(dt * bf * 0.006 * pace * pace));
   } else if (c.atp > 0.25 * atp_max) {
     c.health = min(c.health + dt * 0.02, 1.0);

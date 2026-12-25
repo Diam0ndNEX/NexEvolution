@@ -297,8 +297,10 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     // The rock has layers and lumps of different kinds.
     for (i, g) in ground.iter_mut().enumerate().filter(|(_, g)| **g & ROCK != 0) {
         let (x, y) = (i % w as usize, i / w as usize);
-        let lump = noise(seed + 31, x as f32 / wf * 32.0, y as f32 / hf * 9.0, 32);
-        let kind = if *g >> 24 & 7 == ICE as u32 { 0 } else if lump > 0.6 { KIND_A } else if lump < 0.34 { KIND_B } else { 0 };
+        // Bent, so that the lumps are round and not boxes.
+        let bend = |k: u32| (noise(seed + k, x as f32 / wf * 64.0, y as f32 / hf * 20.0, 64) - 0.5) * 1.3;
+        let lump = noise(seed + 31, x as f32 / wf * 32.0 + bend(32), y as f32 / hf * 10.0 + bend(33), 32);
+        let kind = if *g >> 24 & 7 == ICE as u32 { 0 } else if lump > 0.64 { KIND_A } else if lump < 0.32 { KIND_B } else { 0 };
         *g = *g & !(KIND_A | KIND_B) | kind;
     }
     light_up(&mut ground, w as usize);

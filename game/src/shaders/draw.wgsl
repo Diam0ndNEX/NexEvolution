@@ -37,6 +37,11 @@ fn ground_at(x: i32, y: i32) -> vec4f {
   let g = ground[patch_id(x, y)];
   return vec4f(rock_of(g), max(shade_of(g), rock_of(g) * 0.35), vent_of(g), f32(area_of(g) == AREA_BRINE));
 }
+// How crumbly the ground of a patch is, and how rich in minerals.
+fn kind_at(x: i32, y: i32) -> vec2f {
+  let g = ground[patch_id(x, y)];
+  return vec2f(f32(crumbly(g)), f32(mineral(g)));
+}
 // How much sugar and dead matter show in a patch, from 0 to 1.
 fn patch_at(x: i32, y: i32) -> vec2f {
   return 1.0 - sea[patch_id(x, y)].shown;
@@ -105,12 +110,16 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
     var stone = vec3f(0.0075, 0.0085, 0.012) * (0.55 + 0.25 * grain + 0.7 * lumps + 0.15 * speck) * (0.6 + 1.0 * sun);
     // Bright sand covers the shallows.
     stone = mix(stone, vec3f(0.05, 0.038, 0.02) * (0.6 + 0.5 * lumps + 0.3 * speck), 0.55 * sun * (1.0 - smoothstep(0.4, 0.62, uv.y + 0.08 * lumps)));
-    // Crumbly rock is lighter and full of holes, and minerals glint in green and gold.
-    if (crumbly(here)) { stone = mix(stone * 1.7 + vec3f(0.004, 0.003, 0.001), vec3f(0.0015, 0.004, 0.007), smoothstep(0.52, 0.62, cloud(in.p * 1.3 + 40.0))); }
-    if (mineral(here)) {
-      let vein = smoothstep(0.06, 0.0, abs(cloud(in.p * vec2f(0.16, 0.3) + 7.0) - 0.5));
-      stone += (vec3f(0.03, 0.022, 0.004) + vec3f(-0.022, 0.016, 0.012) * cloud(in.p * 0.07)) * (vein + step(0.93, speck) * 1.5) * (0.5 + sun);
-    }
+    // Crumbly rock is lighter and full of holes, and minerals glint in green and gold. The kinds run into each other.
+    let kinds = mix(mix(kind_at(i.x, i.y), kind_at(i.x + 1, i.y), t.x), mix(kind_at(i.x, i.y + 1), kind_at(i.x + 1, i.y + 1), t.x), t.y);
+    let soft = smoothstep(0.35, 0.65, kinds.x + 0.3 * (lumps - 0.5));
+    // From afar the holes melt into one shade.
+    let hole = mix(0.35, smoothstep(0.5, 0.6, cloud(in.p * 0.8 + 40.0)), smoothstep(3.0, 9.0, C.zoom));
+    stone = mix(stone, mix(stone * 1.7 + vec3f(0.005, 0.0035, 0.001), vec3f(0.0015, 0.004, 0.007), hole), soft);
+    let rich = smoothstep(0.35, 0.65, kinds.y + 0.3 * (lumps - 0.5));
+    let vein = smoothstep(0.07, 0.0, abs(cloud(in.p * vec2f(0.16, 0.3) + 7.0) - 0.5));
+    let glint = smoothstep(0.93, 1.0, speck) * smoothstep(0.5, 0.1, length(fract(in.p * 1.5) - 0.5)) * smoothstep(5.0, 12.0, C.zoom);
+    stone += (vec3f(0.03, 0.022, 0.004) + vec3f(-0.022, 0.016, 0.012) * cloud(in.p * 0.07)) * (vein + 3.0 * glint) * (0.5 + sun) * rich;
     if (icy) { stone = vec3f(0.07, 0.16, 0.2) * (0.8 + 0.3 * grain); }
     let edge = 1.0 - smoothstep(0.5, 0.78, e.x);
     stone += select(vec3f(0.006, 0.03, 0.03), vec3f(0.08, 0.16, 0.18), icy) * edge * (0.25 + sun);

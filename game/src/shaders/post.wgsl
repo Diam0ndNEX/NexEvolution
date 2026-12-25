@@ -96,9 +96,16 @@ struct Senses {
 @group(1) @binding(0) var<uniform> S: Senses;
 
 fn dice(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.547); }
-fn mist(p: vec2f) -> f32 {
-  let i = floor(p); let t = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
+fn cloud(p: vec2f) -> f32 {
+  let i = floor(p); let f = fract(p);
+  let t = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
   return mix(mix(dice(i), dice(i + vec2f(1.0, 0.0)), t.x), mix(dice(i + vec2f(0.0, 1.0)), dice(i + 1.0), t.x), t.y);
+}
+// Two layers, turned against each other, so that no straight edges of the squares show.
+fn mist(p: vec2f) -> f32 {
+  let a = vec2f(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y);
+  let b = vec2f(0.35 * p.x + 0.94 * p.y, 0.35 * p.y - 0.94 * p.x);
+  return 0.6 * cloud(a) + 0.4 * cloud(b * 1.7 + 19.3);
 }
 fn toward(right: f32, ahead: f32) -> vec2f { return S.fwd * ahead + vec2f(-S.fwd.y, S.fwd.x) * right; }
 // A smell that comes from one side. `p` is the place around the cell, in radii.
@@ -127,8 +134,9 @@ fn plume(p: vec2f, v: vec2f) -> f32 {
   let prey = plume(p, toward(S.prey.x, S.prey.y));
   let b = p * 1.5 + toward(S.prey.x, S.prey.y) * S.time * 0.35;
   let bi = floor(b);
-  let away = length(fract(b) - 0.5 - (vec2f(dice(bi + 1.7), dice(bi + 5.3)) - 0.5) * 0.25);
-  let size = 0.18 + 0.17 * dice(bi + 9.0);
+  let away = length(fract(b) - 0.5 - (vec2f(dice(bi + 1.7), dice(bi + 5.3)) - 0.5) * 0.2);
+  // Small enough to stay within its square.
+  let size = 0.16 + 0.15 * dice(bi + 9.0);
   c += S.paint[1].rgb * prey * (0.28 + 0.8 * (1.0 - smoothstep(0.0, 0.07, abs(away - size))) + 0.25 * (1.0 - smoothstep(size - 0.05, size, away)));
   // Enemies: sharp rays that beat.
   let foe = plume(p, toward(S.foe.x, S.foe.y));

@@ -2,7 +2,7 @@
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::species::{Genes, Start, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
-use crate::tale::{Life, Tale, PET, SEATS, S_MEALS, S_WATCHED};
+use crate::tale::{Life, Tale, PET, SEATS, S_CYSTS, S_MEALS, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::mpsc};
@@ -210,6 +210,8 @@ pub struct Stats {
     pub free_nitrogen: u32,
     /// Hungry cells waiting in cysts.
     pub resting: u32,
+    /// The same for each species, by its slot in the table on the card.
+    pub cysts: Vec<u32>,
     /// Plants, grazers, hunters and simple cells.
     pub kinds: [u32; 4],
     /// Species with at least one living cell.
@@ -423,6 +425,18 @@ pub struct World {
 }
 
 impl Stats {
+    /// How many cells of this species rest in cysts.
+    pub fn cysts_of(&self, l: &Line) -> u32 {
+        self.cysts.get(l.slot as usize).copied().unwrap_or(0).min(l.now)
+    }
+    /// The same for plants, grazers, hunters and simple cells, going by what their species is.
+    pub fn cysts_by_kind(&self, tree: &Tree) -> [u32; 4] {
+        let mut sums = [0; 4];
+        for l in tree.lines.iter().filter(|l| l.now > 0) {
+            sums[l.genes.kind as usize % 4] += self.cysts_of(l);
+        }
+        sums
+    }
     /// Everything that can never change: carbon, nitrogen, phosphorus, sodium, potassium, and the two gases together.
     pub fn matter(&self) -> [u32; 6] {
         [self.carbon, self.nitrogen, self.phosphorus, self.sodium, self.potassium, self.gases]
@@ -608,7 +622,7 @@ impl World {
                 "sum1" | "scan0" => l1.div_ceil(64),
                 "sum2" | "scan1" => l2.div_ceil(64),
                 "scan2" | "add_cells" => 1,
-                "stats_clear" => 3,
+                "stats_clear" => 5,
                 "flow" | "stats_water" => water,
                 "grid_count" | "scatter" | "contacts" => self.params.capacity.div_ceil(256),
                 _ => self.params.capacity.div_ceil(64),
@@ -903,6 +917,7 @@ impl World {
             oxygen: v[5],
             free_nitrogen: v[6],
             resting: v[7],
+            cysts: v[S_CYSTS..S_CYSTS + TABLE].to_vec(),
             kinds: [v[11], v[12], v[13], v[14]],
             species: counts.iter().filter(|n| **n > 0).count() as u32,
             born: v[S_BORN],

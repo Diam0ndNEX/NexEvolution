@@ -13,7 +13,9 @@ const NOTES: usize = 512;
 const S_OWN_NOTES: usize = 13328;
 const OWN_NOTES: usize = 256;
 pub const S_WATCHED: usize = S_OWN_NOTES + OWN_NOTES * 8;
-pub const S_END: usize = S_WATCHED + SEATS;
+/// Cysts of each species.
+pub const S_CYSTS: usize = S_WATCHED + SEATS;
+pub const S_END: usize = S_CYSTS + crate::species::TABLE;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 /// Behind them sits the pet, and then its children, which the card enters by itself.

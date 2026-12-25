@@ -33,6 +33,8 @@ const S_MEALS = 1024u; const S_OWN = 1025u; const S_FATES = 1040u;
 const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES = 13328u; const OWN_NOTES = 256u;
 // The seeds of the watched cells. After those of the player come the pet and its children, which the card enters itself.
 const S_WATCHED = 15376u; const PET = 8u; const WATCHED = 16u;
+// Behind the seeds: how many cells of each species rest in cysts.
+const S_CYSTS = 15392u;
 const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u; const WEATHER = 8u; const BROKEN = 9u;
 const BORN = 12u; const FED = 13u; const JOINED = 14u; const CHILD = 15u;
 
@@ -1397,8 +1399,10 @@ fn add_cells() {
 
 @compute @workgroup_size(256)
 fn stats_clear(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= S_BORN) { return; }
-  atomicStore(&stats[id.x], select(0u, 0xffffffffu, id.x == 4u));
+  if (id.x >= S_BORN + TABLE) { return; }
+  // What lies between the counts and the cysts lasts for the whole life of a world.
+  let at = select(id.x, S_CYSTS + id.x - S_BORN, id.x >= S_BORN);
+  atomicStore(&stats[at], select(0u, 0xffffffffu, at == 4u));
 }
 @compute @workgroup_size(64)
 fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
@@ -1415,7 +1419,7 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
   atomicAdd(&stats[10], u32(c.k));
   atomicAdd(&stats[S_SPECIES + c.species], 1u);
   atomicAdd(&stats[S_KINDS + species[TABLE + id.x].kind], 1u);
-  if (c.rest > 0.0) { atomicAdd(&stats[7], 1u); }
+  if (c.rest > 0.0) { atomicAdd(&stats[7], 1u); atomicAdd(&stats[S_CYSTS + c.species], 1u); }
   // The cell nearest to where the player clicked.
   let d = distance(c.pos, P.pick) - c.radius;
   if (d < 6.0) { atomicMin(&stats[4], (u32((d + 2.0) * 1000.0) << 18u) | id.x); }

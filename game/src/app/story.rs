@@ -97,7 +97,8 @@ impl App {
         let Some(l) = self.menus.narrator.line(now).filter(|_| self.menus.telling != Telling::Off) else { return };
         let seen = ((now - l.at) / 0.6).min((l.at + l.lasts - now) / 0.8).clamp(0.0, 1.0) as f32;
         // Beside a cell there is only room below it.
-        let y = k.size.y - if self.page == Page::Cell { 232.0 } else { LOW };
+        // The camera menu lies where the words usually are.
+        let y = if self.menus.camera && self.page == Page::World { 120.0 } else { k.size.y - if self.page == Page::Cell { 232.0 } else { LOW } };
         k.glow(pos2(k.size.x / 2.0, y + 8.0), vec2(560.0, 78.0), faint(INK, 0.72 * seen), Color32::TRANSPARENT);
         k.lines(pos2(k.size.x / 2.0, y - 14.0), 900.0, &l.text, jost(26.0), faint(BONE, seen), Align::Center);
     }

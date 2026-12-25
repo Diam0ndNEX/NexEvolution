@@ -1,5 +1,6 @@
 //! What the player can do to life: brushes for many cells, the genes of one cell, and the gene bank.
 use super::*;
+use crate::sound::Tap;
 use crate::god::{Act, Cells, Who, MOST};
 use super::cell::{fine_percent, percent, signal_name};
 use crate::groups::Group;
@@ -89,6 +90,14 @@ impl App {
         if matches!(act, Act::Copy { .. } | Act::Place { .. }) {
             live.recount = 2;
         }
+        self.hearing.tap(match &act {
+            Act::Heal(_) => Tap::Heal,
+            Act::Breed(_) => Tap::Breed,
+            Act::Remove(_) => Tap::Remove,
+            Act::Copy { .. } => Tap::Copy,
+            Act::Place { .. } => Tap::Place,
+            Act::Edit(..) => Tap::Edit,
+        });
         // The story of the cell knows who meddled with it.
         let deed = match &act {
             Act::Heal(Cells::One(w)) => Some((w.seed, crate::tale::HEALED)),
@@ -188,9 +197,11 @@ impl App {
     pub(super) fn deeds(&mut self, k: &mut Kit) {
         let y = k.size.y - 118.0;
         let marked = self.is_marked();
-        let list: [(&str, Icon, &str, &str); 7] = [
+        let pet = self.is_pet();
+        let list: [(&str, Icon, &str, &str); 8] = [
             ("follow", icons::FOLLOW, tr("Follow"), tr("Back in the world, the camera stays with this cell")),
             ("mark", icons::MARK, tr("Mark"), tr("Keep it at hand: marked cells wait at the right side of the world")),
+            ("adopt", icons::PET, if pet { tr("Your pet") } else { tr("Adopt") }, tr("Give it a name, get told what happens to it, and follow its children")),
             ("heal", icons::CARE, tr("Heal"), tr("Full health and energy, without poison. Old cells become young again")),
             ("breed", icons::BREED, tr("Divide"), tr("It divides right away, whether it is ready or not")),
             ("copy", icons::COPY, tr("Copy"), tr("Put copies of it anywhere in the water, with all it has learned")),
@@ -198,13 +209,15 @@ impl App {
             ("remove", icons::REMOVE, tr("Remove"), tr("It dies, and its matter goes back into the water")),
         ];
         let gap = 118.0;
-        let mut x = k.size.x / 2.0 - gap * 3.0;
+        let mut x = k.size.x / 2.0 - gap * 3.5;
         for (id, icon, name, about) in list {
-            let pressed = k.act(id, pos2(x, y), icon, name, id == "mark" && marked).on_hover_text(about).clicked();
+            let pressed = k.act(id, pos2(x, y), icon, name, id == "mark" && marked || id == "adopt" && pet).on_hover_text(about).clicked();
             x += gap;
             let (true, Some(who)) = (pressed, self.who()) else { continue };
             match id {
                 "mark" => self.mark_here(),
+                "adopt" if pet => self.open_pet(),
+                "adopt" => self.adopt_here(),
                 "heal" => {
                     self.act(Act::Heal(Cells::One(who)));
                     self.tell(tr("Healed"), BONE);
@@ -234,6 +247,7 @@ impl App {
         if !all.iter().any(|k| k.same(&kept)) {
             all.insert(0, kept);
         }
+        self.hearing.tap(Tap::Keep);
         match write_bank(&self.home, &all) {
             Ok(()) => self.tell(fill("The genes of {} are in the gene bank", &[&name]), BONE),
             Err(e) => self.tell(fill("Could not save the genes: {}", &[&e]), crate::ui::TROUBLE),

@@ -243,6 +243,8 @@ pub struct View {
     pub beat: Cell<Option<f64>>,
     /// For scenes whose world stands still while its cell lives on, like the menu.
     pub alive: Cell<bool>,
+    /// Slow motion: the speed of the world if it is below 1.
+    pub slow: Cell<f64>,
     /// Where each cell is drawn, see parts.wgsl.
     pub shown: wgpu::Buffer,
     /// The water as it is drawn, see sea.wgsl.
@@ -277,6 +279,7 @@ impl View {
             pace: Cell::new(None),
             beat: Cell::new(None),
             alive: Cell::new(false),
+            slow: Cell::new(1.0),
             shown,
             meter: Meter::new(device, w.size[0], w.capacity()),
         }
@@ -316,8 +319,11 @@ impl View {
         if dt > 0.0 {
             pace.rate += ((age - pace.age) / dt - pace.rate) * (1.0 - (-3.0 * dt).exp());
         }
+        // In slow motion the steps of the world come too seldom to measure its speed.
         if self.alive.get() {
             pace.rate = 1.0;
+        } else if self.slow.get() < 1.0 {
+            pace.rate = self.slow.get();
         }
         let passed = dt.min(0.1) * pace.rate.clamp(0.0, 1.5);
         // Starts over once an hour, since small numbers keep motion exact.

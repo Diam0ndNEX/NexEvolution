@@ -274,18 +274,19 @@ impl App {
 
     pub(super) fn speeds(&mut self, k: &mut Kit) {
         let y = k.size.y - 152.0;
-        let names: Vec<(u32, String)> = SPEEDS.iter().map(|s| (s.0, format!("{}×", s.0))).chain([(TURBO, tr("Turbo").to_string())]).collect();
-        let widths: Vec<f32> = names.iter().map(|n| (k.wide(&n.1, bold(20.0)) + 26.0).max(50.0)).collect();
+        let slow = SLOW.iter().map(|s| (1, *s, format!("{}×", crate::lang::tenths(*s as f32))));
+        let names: Vec<(u32, f64, String)> = slow.chain(SPEEDS.iter().map(|s| (s.0, 1.0, format!("{}×", s.0)))).chain([(TURBO, 1.0, tr("Turbo").to_string())]).collect();
+        let widths: Vec<f32> = names.iter().map(|n| (k.wide(&n.2, bold(20.0)) + 26.0).max(50.0)).collect();
         let mut x = k.size.x / 2.0 - (widths.iter().sum::<f32>() + 72.0) / 2.0;
         let icon = if self.paused { icons::PLAY } else { icons::PAUSE };
         if k.knob("pause", pos2(x + 30.0, y), 30.0, icon, Fill::Solid, if self.paused { tr("Play") } else { tr("Pause") }).clicked() {
             self.paused = !self.paused;
         }
         x += 74.0;
-        for ((s, t), wide) in names.into_iter().zip(widths) {
+        for ((s, slow, t), wide) in names.into_iter().zip(widths) {
             let r = Rect::from_min_size(pos2(x, y - 22.0), vec2(wide, 44.0));
-            let on = self.speed == s && !self.paused;
-            let mut a = k.press(("speed", s), r);
+            let on = self.speed == s && self.slow == slow && !self.paused;
+            let mut a = k.press(("speed", s, slow == 1.0, slow < 0.3), r);
             if on {
                 k.ui.painter().rect_filled(r, 22.0, BONE);
                 k.plain(r.center(), MID, t, bold(20.0), INK);
@@ -300,6 +301,7 @@ impl App {
             }
             if a.clicked() {
                 self.speed = s;
+                self.slow = slow;
                 self.paused = false;
                 self.owed = 0.0;
             }

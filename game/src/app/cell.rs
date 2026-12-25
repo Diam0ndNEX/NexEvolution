@@ -46,14 +46,14 @@ pub const SENSES: [&str; 16] = [
 ];
 /// The senses in signals 32 to 42.
 pub const MORE_SENSES: [&str; 11] = ["Warmth", "Salt", "Sourness", "Oxygen", "Movement nearby", "Up to one side", "Up ahead", "Own kind", "Flashes", "Broken DNA", "Stress"];
-/// What signals 21 to 31 make a cell do.
-pub const DEEDS: [&str; 11] = ["Stretch", "Smell", "Flash", "Sink", "Grip", "Grow", "Rest", "Swim", "Turn", "Eat", "Divide"];
+/// What signals 20 to 31 make a cell do.
+pub const DEEDS: [&str; 12] = ["Alarm", "Stretch", "Smell", "Flash", "Sink", "Grip", "Grow", "Rest", "Swim", "Turn", "Eat", "Divide"];
 
 /// The name of a signal: a sense, something the cell does, or a thought of its own.
 pub(super) fn signal_name(n: usize) -> &'static str {
     match n {
         0..16 => tr(SENSES[n]),
-        21..32 => tr(DEEDS[n - 21]),
+        20..32 => tr(DEEDS[n - 20]),
         32..43 => tr(MORE_SENSES[n - 32]),
         _ => tr("Own signal"),
     }
@@ -162,7 +162,7 @@ impl App {
             (tr("Energy (ATP)"), c.atp / b, 1.03, 1.46, vec2(-424.0, -196.0), RIGHT),
             (tr("Health"), c.health, 1.97, 1.54, vec2(424.0, -196.0), LEFT),
             (tr("Growth"), b / close.genes.size.max(1.0), 0.97, 0.64, vec2(-414.0, 206.0), RIGHT),
-            (tr("DNA copied"), (c.dna - 24).max(0) as f32 / 24.0, 0.03, 0.36, vec2(414.0, 206.0), LEFT),
+            (tr("DNA copied"), (c.dna - 24).max(0) as f32 / 24.0, 0.03, 0.36, vec2(396.0, 206.0), LEFT),
         ];
         for (name, v, from, to, place, align) in values {
             let v = v.clamp(0.0, 1.0);
@@ -175,8 +175,8 @@ impl App {
         }
         let right = k.size.x - 48.0;
         let voltage = format!("{:.0} mV", c.voltage).replace('-', "\u{2212}");
-        for (n, (name, v)) in [(tr("Water inside"), percent(c.volume / b)), (tr("Voltage"), voltage), (tr("Peroxide"), fine_percent(c.peroxide / b)), (tr("Broken DNA"), percent(c.harm.min(1.0)))].into_iter().enumerate() {
-            let y = 66.0 + 30.0 * n as f32;
+        for (n, (name, v)) in [(tr("Water inside"), percent(c.volume / b)), (tr("Voltage"), voltage), (tr("Peroxide"), fine_percent(c.peroxide / b)), (tr("Broken DNA"), percent(c.harm.min(1.0))), (tr("Venom inside"), percent(c.venom.min(1.0)))].into_iter().enumerate() {
+            let y = 52.0 + 29.0 * n as f32;
             k.words(pos2(right - 222.0, y), LEFT, name, text(19.0), BONE);
             k.words(pos2(right, y), RIGHT, v, bold(19.0), BONE);
         }
@@ -226,7 +226,7 @@ impl App {
                 k.words(p - vec2(13.0, 0.0), RIGHT, signal_name(n), text(13.5), faint(SOFT, 0.45 + 0.55 * v.abs().min(1.0)));
             }
         }
-        for n in 21..32 {
+        for n in 20..32 {
             k.words(dot(n) + vec2(15.0, 0.0), LEFT, signal_name(n), bold(16.0), faint(BONE, 0.55 + 0.45 * s[n].abs().min(1.0)));
         }
     }

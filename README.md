@@ -29,7 +29,7 @@ cargo run --release -p nexevolution
 | F11 | Full screen on or off |
 | Esc | Put the brush away, back, or to the menu |
 
-Speeds go from 1x to 100x. Turbo runs as fast as the graphics card can and draws only 5 pictures a second.
+Speeds go from 1x to 100x, with 0.1x and 0.5x as slow motion for hunts and divisions. Turbo runs as fast as the graphics card can and draws only 5 pictures a second.
 
 The game is in English and German. A world saves itself every two minutes and when you leave it. The colored layers at the bottom are its history: click them to see the saved moments and go back to one. Saves are in `%LOCALAPPDATA%\NexEvolution`. After turbo or a longer break, a recap shows what you missed.
 
@@ -53,6 +53,8 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Each cell decides through its own network of 27 senses, 16 signals of its own and 128 links. Besides swimming, turning and eating it can stretch, change its smell, flash, sink or float, grip, grow, rest and divide on its own decision.
 - Genes can be switched: a cell builds more or less of one organelle while a signal is high or low. Every cell has room for three such switches, and they evolve.
 - Every kind of life is made for some warmth. Too much heat unfolds its proteins, too much cold stiffens its membrane, and helper proteins widen the range.
+- Cells can evolve darts, venom, antidote, snap muscles and an alarm light. Darts cost protein, venom numbs whoever bites, and a jolt of calcium sets all of them off.
+- Anyone can become prey, except to its own species: size, bite, skin and taste decide who eats whom.
 - Harsh light and peroxide break DNA. Repair costs energy, and a cell that divides before it is done makes more copying mistakes.
 - Hungry cells rest in a cyst until food returns.
 - Every cell has its own genes: how much of each organelle it builds, its size, diet, colour and control network. Copying mistakes change them at division, and there is no goal or score.

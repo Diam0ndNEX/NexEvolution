@@ -554,6 +554,17 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let hair = line(w, 0.0062 * (1.0 - 0.6 * clamp(d / long, 0.0, 1.0)), px) * (1.0 - smoothstep(long * 0.7, long, d)) * calm;
     rgb += (base * 0.65 + 0.05) * hair * g * (1.0 - inside) * (0.5 + 0.5 * clamp(hairs * 60.0, 0.0, 1.0));
   }
+  // Darts that fly out on an alarm, with venom on their tips.
+  let arms = species[TABLE + id].arms;
+  let fires = cells[id].spark * arms.x;
+  if (fires > 0.02 && d > 0.0) {
+    let k = (turn / 6.2831853 + 0.5) * 22.0;
+    let h = pcg(u32(k) * 77u + seed);
+    let fly = fract(C.time * 2.2 + rnd(h)) * 0.44;
+    let x = (fract(k) - 0.5) / 22.0 * 6.2831853 * (1.0 + d);
+    let rod = line(abs(x), 0.009, px) * smoothstep(fly - 0.16, fly - 0.02, d) * (1.0 - smoothstep(fly, fly + 0.015, d));
+    rgb += mix(vec3f(1.1, 0.9, 0.55), vec3f(0.5, 1.3, 0.2), clamp(arms.y * 2.0, 0.0, 1.0)) * rod * step(rnd(h + 1u), 0.3 + arms.x) * min(fires * 4.0, 1.0) * (1.0 - fly * 1.8);
+  }
   if (inside <= 0.0) { return tint(in, near_blend(in, vec4f(rgb, 0.0))); }
 
   // Cell fluid: dark and clear, a little brighter where it is thin, with fine grain.
@@ -652,6 +663,27 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let spark = 1.0 - smoothstep(0.004, 0.011, length(vec2f(x, y - mix(0.07, -0.07, beat))));
     o += (vec3f(0.22, 0.6, 1.2) * gate + vec3f(1.2, 0.85, 0.35) * spark * sin(beat * 3.14159) * g) * seen(8.0, px) * calm * 0.9;
   }
+  // Darts wait below the skin, and venom in small green drops between them.
+  if (arms.x > 0.02 && deep > skin_at + 0.02 && deep < skin_at + 0.19) {
+    let n = floor(8.0 + 34.0 * arms.x);
+    let k = (turn / 6.2831853 + 0.5) * n;
+    let x = (fract(k) - 0.5) / n * 6.2831853 * (1.0 - deep);
+    let y = (deep - skin_at - 0.04) / 0.13;
+    let rod = line(abs(x), 0.004 + 0.008 * clamp(y, 0.0, 1.0), px) * smoothstep(0.0, 0.08, y) * (1.0 - smoothstep(0.9, 1.0, y));
+    o = mix(o, vec3f(1.05, 0.85, 0.5) * (0.6 + 0.4 * sin(y * 30.0) * seen(12.0, px)) * shade, rod * calm * 0.9);
+  }
+  if (arms.y > 0.02 && deep > skin_at + 0.03 && deep < skin_at + 0.2) {
+    let n = floor(6.0 + 26.0 * arms.y);
+    let k = (turn / 6.2831853 + 0.5) * n + 0.5;
+    let h = pcg(u32(k) * 31u + seed);
+    let v = vec2f((fract(k) - 0.5) / n * 6.2831853 * (1.0 - deep), deep - skin_at - 0.09 - 0.05 * rnd(h));
+    let ball = length(v) / 0.026;
+    o = mix(o, vec3f(0.35, 1.0, 0.12) * (1.15 - 0.6 * ball) * shade, edge(ball - 1.0, px / 0.026) * calm * 0.9) + vec3f(0.1, 0.35, 0.03) * exp(-ball * 1.3) * calm * 0.4;
+  }
+  // Calcium runs through the alarmed cell as a wave of light, and venom of others turns it a sick green.
+  let spark = clamp(cells[id].spark, 0.0, 1.0);
+  o += vec3f(0.35, 0.75, 1.1) * spark * exp(-abs(length(in.p) - fract(C.time * 1.4)) * 9.0) * 0.22;
+  o = mix(o, dot(o, vec3f(0.4)) * vec3f(0.55, 1.05, 0.25), clamp(cells[id].venom, 0.0, 1.0) * 0.6);
   // Wall: layers of stiff fibres outside the skin.
   if (stiff > 0.0 && deep < skin_at) {
     let y = deep / skin_at;

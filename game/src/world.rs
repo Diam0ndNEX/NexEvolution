@@ -177,7 +177,10 @@ pub struct Cell {
     pub shaken: f32,
     pub seen: f32,
     pub kin: f32,
-    pub later: [f32; 2],
+    /// Calcium: jumps to 1 on an alarm and fades.
+    pub spark: f32,
+    /// Poison of others in its body.
+    pub venom: f32,
     pub more: [f32; 8],
 }
 /// The network of a cell: 16 senses, 16 signals of its own and 16 more senses.

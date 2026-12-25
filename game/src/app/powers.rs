@@ -64,7 +64,7 @@ const BANK: &str = "genes.txt";
 fn write_bank(home: &Path, all: &[Kept]) -> std::io::Result<()> {
     let line = |k: &Kept| {
         let g = &k.genes;
-        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.gene]).chain(g.arms).chain(g.room);
+        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.glow]).chain(g.arms).chain(g.room);
         std::iter::once(k.name.clone()).chain(numbers.map(|v| v.to_string())).collect::<Vec<_>>().join("\t")
     };
     std::fs::create_dir_all(home)?;
@@ -79,12 +79,12 @@ fn read_bank(home: &Path) -> Vec<Kept> {
         let name = parts.next()?.to_string();
         let v: Vec<f32> = parts.map_while(|p| p.trim().parse().ok()).collect();
         let [size, hue, life, skin_light, skin_vent, taste] = *v.get(PARTS..)?.first_chunk()?;
-        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches: PLAIN.switches, warm: PLAIN.warm, helper: PLAIN.helper, repair: PLAIN.repair, gene: PLAIN.gene, arms: PLAIN.arms, room: PLAIN.room };
+        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches: PLAIN.switches, warm: PLAIN.warm, helper: PLAIN.helper, repair: PLAIN.repair, glow: PLAIN.glow, arms: PLAIN.arms, room: PLAIN.room };
         // Genes that were kept before cells had switches end here.
         let genes = match v.get(PARTS + 6..).and_then(|v| v.first_chunk::<32>()) {
             Some(more) => {
                 let r: Reactions = bytemuck::cast(*more);
-                Genes { switches: r.switches, warm: r.warm, helper: r.helper, repair: r.repair, gene: r.gene, arms: r.arms, room: r.room, ..genes }
+                Genes { switches: r.switches, warm: r.warm, helper: r.helper, repair: r.repair, glow: r.glow, arms: r.arms, room: r.room, ..genes }
             }
             None => genes,
         };
@@ -300,64 +300,100 @@ impl App {
         const LARGEST: f32 = 0.6;
         let low = (k.size.y - LEAST.y) * 0.4;
         let (left, right) = (48.0, k.size.x - 48.0 - 362.0);
-        for (n, name) in ORGANELLES.iter().enumerate() {
-            let (x, y) = if n < 14 { (left, 256.0 + 39.0 * n as f32) } else { (right, 128.0 + 38.0 * (n - 14) as f32) };
+        let scale = |v: f32, a: f32, b: f32| (v / a).ln() / (b / a).ln();
+        let back = |t: f32, a: f32, b: f32| a * (b / a).powf(t);
+        // The right side has two pages: what the body is made of, and what it can do.
+        let special = self.menus.special;
+        let mut x = right + 20.0;
+        for (n, t) in [tr("Body"), tr("Abilities")].into_iter().enumerate() {
+            let on = special == (n == 1);
+            let w = k.wide(t, jost(22.5));
+            let a = k.press(("genes of", n), Rect::from_min_size(pos2(x - 8.0, 22.0 + low), vec2(w + 16.0, 44.0)));
+            k.words(pos2(x, 42.0 + low), LEFT, t, jost(22.5), if on || a.hovered() { BONE } else { SOFT });
+            if on {
+                k.line(vec![pos2(x, 61.0 + low), pos2(x + w, 61.0 + low)], 2.0, BONE);
+            }
+            if a.clicked() {
+                self.menus.special = n == 1;
+            }
+            x += w + 22.0;
+        }
+        for (n, name) in ORGANELLES.iter().enumerate().filter(|(n, _)| *n < 14 || !special) {
+            let (x, y) = if n < 14 { (left, 256.0 + 39.0 * n as f32) } else { (right, 138.0 + 38.0 * (n - 14) as f32) };
             let v = g.want[n];
             let value = if v < 0.0995 { fine_percent(v) } else { percent(v) };
             if let Some(t) = row(k, x, y + low, tr(name), value, (v / LARGEST).sqrt(), n, false) {
                 share(&mut g, n, t * t * LARGEST);
             }
         }
-        k.words(pos2(right + 146.0, 82.0 + low), RIGHT, tr("Share of the body"), jost(24.0), BONE);
-        k.words(pos2(right + 146.0, 542.0 + low), RIGHT, tr("The whole cell"), jost(24.0), BONE);
-        let scale = |v: f32, a: f32, b: f32| (v / a).ln() / (b / a).ln();
-        let back = |t: f32, a: f32, b: f32| a * (b / a).powf(t);
-        let y = |n: usize| 588.0 + low + 38.0 * n as f32;
-        if let Some(t) = row(k, right, y(0), tr("Size"), thousands(g.size as u32), scale(g.size, 40.0, 1150.0), 100, false) {
-            g.size = back(t, 40.0, 1150.0);
-        }
-        if let Some(t) = row(k, right, y(1), tr("Lifespan"), clock(g.life as f64), scale(g.life, 30.0, 5000.0), 101, false) {
-            g.life = back(t, 30.0, 5000.0);
-        }
-        if let Some(t) = row(k, right, y(2), tr("Color"), String::new(), g.hue, 102, true) {
-            g.hue = t.min(0.999);
-        }
-        let prey = if g.taste > 0.5 { tr("Grazers") } else { tr("Plants") };
-        if let Some(t) = row(k, right, y(3), tr("Hunts"), prey.into(), g.taste, 103, false) {
-            g.taste = t;
-        }
-        if let Some(t) = row(k, right, y(4), tr("Light skin"), percent(g.skin_light * 2.0), g.skin_light * 2.0, 104, false) {
-            g.skin_light = t * 0.5;
-        }
-        if let Some(t) = row(k, right, y(5), tr("Vent skin"), percent(g.skin_vent), g.skin_vent, 105, false) {
-            g.skin_vent = t;
-        }
-        let y = |n: usize| 256.0 + low + 39.0 * (14 + n) as f32;
-        // The sea is about 20 degrees warm on average.
-        if let Some(t) = row(k, left, y(0), tr("Likes warmth"), format!("{:.0} °C", g.warm * 20.0), scale(g.warm, 0.4, 2.0), 106, false) {
-            g.warm = back(t, 0.4, 2.0);
-        }
-        if let Some(t) = row(k, left, y(1), tr("Helper proteins"), percent(g.helper), g.helper, 107, false) {
-            g.helper = t;
-        }
-        if let Some(t) = row(k, left, y(2), tr("DNA repair"), percent(g.repair), g.repair, 108, false) {
-            g.repair = t;
-        }
-        // What its gene switches do, in words.
-        k.words(pos2(right + 146.0, 838.0 + low), RIGHT, tr("Gene switches"), jost(24.0), BONE);
-        let on: Vec<_> = g.switches.iter().filter(|s| s.signal != 0.0 && s.change.abs() > 0.05).collect();
-        if on.is_empty() {
-            k.words(pos2(right + 158.0, 839.0 + low), LEFT, tr("none yet"), text(17.0), SOFT);
-        }
-        for (n, s) in on.into_iter().enumerate() {
-            let (signal, part) = (signal_name(s.signal.abs() as usize - 1), tr(ORGANELLES[(s.part as usize).min(PARTS - 1)]));
-            let line = match (s.signal > 0.0, s.change > 0.0) {
-                (true, true) => fill("{} high: more {}", &[&signal, &part]),
-                (true, false) => fill("{} high: less {}", &[&signal, &part]),
-                (false, true) => fill("{} low: more {}", &[&signal, &part]),
-                (false, false) => fill("{} low: less {}", &[&signal, &part]),
-            };
-            k.words(pos2(k.size.x - 48.0, 872.0 + low + 27.0 * n as f32), RIGHT, &line, text(17.0), SOFT);
+        if special {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Weapons and defences"), jost(24.0), BONE);
+            let y = |n: usize| 172.0 + low + 38.0 * n as f32;
+            let about = [
+                tr("Shot at strangers that touch it, and at attackers"),
+                tr("Leaks out and hurts strangers nearby. Darts carry more of it"),
+                tr("Takes the venom of others apart"),
+                tr("Shorten the body in a blink, to jerk away from an attacker"),
+                tr("Flashes when attacked, which startles the attacker"),
+            ];
+            for (n, (name, v)) in [tr("Darts"), tr("Venom"), tr("Antidote"), tr("Snap muscles"), tr("Alarm light")].into_iter().zip(g.arms.iter_mut().chain([&mut g.glow])).enumerate() {
+                if let Some(t) = row(k, right, y(n), name, percent(*v), *v, 110 + n, false) {
+                    *v = t;
+                }
+                let r = Rect::from_min_max(pos2(right, y(n) - 17.0), pos2(right + 146.0, y(n) + 17.0));
+                k.ui.interact(r, egui::Id::unique(("about gene", n)), egui::Sense::hover()).on_hover_text(about[n]);
+            }
+            k.words(pos2(right + 146.0, 442.0 + low), RIGHT, tr("Hardiness"), jost(24.0), BONE);
+            let y = |n: usize| 488.0 + low + 38.0 * n as f32;
+            // The sea is about 20 degrees warm on average.
+            if let Some(t) = row(k, right, y(0), tr("Likes warmth"), format!("{:.0} °C", g.warm * 20.0), scale(g.warm, 0.4, 2.0), 106, false) {
+                g.warm = back(t, 0.4, 2.0);
+            }
+            if let Some(t) = row(k, right, y(1), tr("Helper proteins"), percent(g.helper), g.helper, 107, false) {
+                g.helper = t;
+            }
+            if let Some(t) = row(k, right, y(2), tr("DNA repair"), percent(g.repair), g.repair, 108, false) {
+                g.repair = t;
+            }
+            // What its gene switches do, in words.
+            k.words(pos2(right + 146.0, 650.0 + low), RIGHT, tr("Gene switches"), jost(24.0), BONE);
+            let on: Vec<_> = g.switches.iter().filter(|s| s.signal != 0.0 && s.change.abs() > 0.05).collect();
+            if on.is_empty() {
+                k.words(pos2(right + 158.0, 651.0 + low), LEFT, tr("none yet"), text(17.0), SOFT);
+            }
+            for (n, s) in on.into_iter().enumerate() {
+                let (signal, part) = (signal_name(s.signal.abs() as usize - 1), tr(ORGANELLES[(s.part as usize).min(PARTS - 1)]));
+                let line = match (s.signal > 0.0, s.change > 0.0) {
+                    (true, true) => fill("{} high: more {}", &[&signal, &part]),
+                    (true, false) => fill("{} high: less {}", &[&signal, &part]),
+                    (false, true) => fill("{} low: more {}", &[&signal, &part]),
+                    (false, false) => fill("{} low: less {}", &[&signal, &part]),
+                };
+                k.words(pos2(k.size.x - 48.0, 688.0 + low + 27.0 * n as f32), RIGHT, &line, text(17.0), SOFT);
+            }
+        } else {
+            k.words(pos2(right + 146.0, 94.0 + low), RIGHT, tr("Share of the body"), jost(24.0), BONE);
+            k.words(pos2(right + 146.0, 542.0 + low), RIGHT, tr("The whole cell"), jost(24.0), BONE);
+            let y = |n: usize| 588.0 + low + 38.0 * n as f32;
+            if let Some(t) = row(k, right, y(0), tr("Size"), thousands(g.size as u32), scale(g.size, 40.0, 1150.0), 100, false) {
+                g.size = back(t, 40.0, 1150.0);
+            }
+            if let Some(t) = row(k, right, y(1), tr("Lifespan"), clock(g.life as f64), scale(g.life, 30.0, 5000.0), 101, false) {
+                g.life = back(t, 30.0, 5000.0);
+            }
+            if let Some(t) = row(k, right, y(2), tr("Color"), String::new(), g.hue, 102, true) {
+                g.hue = t.min(0.999);
+            }
+            let prey = if g.taste > 0.5 { tr("Grazers") } else { tr("Plants") };
+            if let Some(t) = row(k, right, y(3), tr("Hunts"), prey.into(), g.taste, 103, false) {
+                g.taste = t;
+            }
+            if let Some(t) = row(k, right, y(4), tr("Light skin"), percent(g.skin_light * 2.0), g.skin_light * 2.0, 104, false) {
+                g.skin_light = t * 0.5;
+            }
+            if let Some(t) = row(k, right, y(5), tr("Vent skin"), percent(g.skin_vent), g.skin_vent, 105, false) {
+                g.skin_vent = t;
+            }
         }
         let changed = changed || g != before;
         if changed {

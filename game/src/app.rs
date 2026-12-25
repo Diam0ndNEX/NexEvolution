@@ -40,6 +40,8 @@ use winit::{
 /// Speeds to choose from, and how many normal steps each step stands for at that speed.
 const SPEEDS: [(u32, f32); 5] = [(1, 1.0), (4, 1.0), (16, 4.0), (50, 8.0), (100, 8.0)];
 /// As fast as the card can go, with only a few pictures a second.
+/// Slow motion, for hunts and divisions.
+const SLOW: [f64; 2] = [0.1, 0.5];
 const TURBO: u32 = u32::MAX;
 const HISTORY: usize = 600;
 /// Seconds between two saves of a world.
@@ -186,6 +188,8 @@ struct App {
     /// The zoom before a cell was looked at.
     before: f32,
     speed: u32,
+    /// Slow motion: below 1, the world runs at this share of its normal speed.
+    slow: f64,
     paused: bool,
     last: Instant,
     owed: f64,
@@ -234,6 +238,8 @@ struct Menus {
     seeds: Vec<u32>,
     /// The list of organelles to pick from is open.
     picking: bool,
+    /// The gene page shows abilities instead of the body.
+    special: bool,
     /// Pictures of saved moments.
     seas: HashMap<PathBuf, Arc<Sea>>,
     /// Which of the saved worlds is in the middle.
@@ -686,6 +692,7 @@ impl App {
         if self.speed == 1 {
             // Half a step at a time, so the work is spread evenly over the frames.
             let half = 0.5 / STEPS_PER_SECOND;
+            let dt = dt * self.slow;
             self.owed += dt;
             self.since_step += dt;
             let mut done = 0;
@@ -981,6 +988,7 @@ impl App {
         let mut enc = g.device.create_command_encoder(&Default::default());
         let mut asked = false;
         if let (Some(l), true, Some((cam, lock))) = (&mut self.live, scene == Scene::World, cam) {
+            l.view.slow.set(if self.speed == 1 && !self.paused { self.slow } else { 1.0 });
             l.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &l.world, cam, lock, view);
             asked = self.page == Page::Cell && lock && l.view.ask(&mut enc);
             // The drop in the corner needs no more than a few pictures a second.
@@ -1271,6 +1279,7 @@ pub fn run(options: Options) {
         one_cell: options.one_cell,
         plan: options.plan,
         speed: options.speed,
+        slow: 1.0,
         picked: u32::MAX,
         map: options.areas,
         // Every visit begins with another sea, unless the player asked for one.

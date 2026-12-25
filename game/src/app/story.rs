@@ -69,6 +69,7 @@ impl App {
             mutation: live.world.recipe.mutation,
             vents: live.world.has[2],
             cell: live.looked_at.as_ref().filter(|_| watched),
+            ways: &live.world.tale.firsts,
         };
         let new = self.menus.narrator.look(now, &glance);
         if self.menus.telling != Telling::Spoken {

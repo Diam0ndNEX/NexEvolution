@@ -4,6 +4,7 @@ use crate::god::{Act, Cells, Who, MOST};
 use super::cell::{fine_percent, percent, signal_name};
 use crate::groups::Group;
 use crate::lang::{cells, thousands};
+use crate::shape::Shape;
 use crate::share::{self, read_bank, write_bank, Kept};
 use crate::species::{distance, Genes, ORGANELLES, PARTS, SPLIT};
 use crate::ui::palette::{palette, Palette};
@@ -20,6 +21,8 @@ pub enum Hand {
     Copy(Who),
     /// Genes from the bank, with the name of their species.
     Place(Kept),
+    /// Rock, warmth, light or something in the water.
+    Sea(Shape),
 }
 pub struct Brush {
     pub hand: Hand,
@@ -40,9 +43,12 @@ impl Brush {
             Hand::Remove => icons::REMOVE,
             Hand::Copy(_) => icons::COPY,
             Hand::Place(..) => icons::EDIT,
+            Hand::Sea(_) => icons::SHAPE,
         }
     }
 }
+/// What stands for each brush of the sea, in the order of `Shape::ALL`.
+const SWATCHES: [[u8; 3]; 14] = [[122, 112, 104], [58, 66, 84], [236, 130, 66], [120, 186, 236], [240, 84, 52], [255, 238, 170], [40, 44, 72], [226, 176, 92], [150, 226, 255], [126, 206, 110], [196, 104, 72], [240, 240, 244], [190, 214, 74], [86, 206, 206]];
 /// A ring that spreads where a brush was used.
 pub struct Ripple {
     at: [f32; 2],
@@ -82,7 +88,7 @@ fn share(genes: &mut Genes, n: usize, v: f32) {
 impl App {
     /// Sends a wish to the world. Some bring in new matter, so the count begins anew.
     pub(super) fn act(&mut self, act: Act) {
-        if self.forbidden(&act) {
+        if self.forbidden(Some(&act)) {
             return;
         }
         let (Some(g), Some(live)) = (&self.gfx, &mut self.live) else { return };
@@ -109,6 +115,44 @@ impl App {
         live.selected.and(live.looked_at.as_ref()).map(|l| Who::new(l.slot, &l.cell))
     }
 
+    /// Shapes the sea at a place. What is poured in is new matter.
+    fn shape(&mut self, what: Shape, at: [f32; 2], radius: f32) {
+        if self.forbidden(None) {
+            return;
+        }
+        let (Some(g), Some(live)) = (&self.gfx, &mut self.live) else { return };
+        live.recount = 2;
+        live.world.shape(&g.device, &g.queue, &g.life, what, at, radius);
+    }
+
+    /// The brushes of the sea in a row, to change between them.
+    fn sea_brushes(&mut self, k: &mut Kit, chosen: Shape) {
+        let wide: Vec<f32> = Shape::ALL.iter().map(|s| k.wide(tr(s.words().0), text(18.0)) + 50.0).collect();
+        // Two rows where one is too long.
+        let rows = if wide.iter().sum::<f32>() > k.size.x - 200.0 { 2 } else { 1 };
+        let each = Shape::ALL.len().div_ceil(rows);
+        for (row, (shapes, wide)) in Shape::ALL.chunks(each).zip(wide.chunks(each)).enumerate() {
+            let y = k.size.y - 290.0 - 46.0 * (rows - 1 - row) as f32;
+            let mut x = (k.size.x - wide.iter().sum::<f32>()) / 2.0;
+            for (n, (s, w)) in shapes.iter().zip(wide).enumerate() {
+                let r = Rect::from_min_size(pos2(x + 3.0, y - 19.0), vec2(w - 6.0, 38.0));
+                x += w;
+                let a = k.press(("sea brush", row, n), r).on_hover_text(tr(s.words().1));
+                let on = *s == chosen;
+                k.ui.painter().rect_filled(r, 19.0, if on { BONE } else { faint(INK, if a.hovered() { 1.0 } else { 0.85 }) });
+                let [red, green, blue] = SWATCHES[row * each + n];
+                k.dot(pos2(r.left() + 18.0, y), 8.0, Color32::from_rgb(red, green, blue));
+                k.ring(pos2(r.left() + 18.0, y), 8.0, 1.0, faint(if on { INK } else { BONE }, 0.5));
+                k.plain(pos2(r.left() + 32.0, y), LEFT, tr(s.words().0), text(18.0), if on { INK } else { BONE });
+                if a.clicked() {
+                    if let Some(b) = &mut self.menus.brush {
+                        b.hand = Hand::Sea(*s);
+                    }
+                }
+            }
+        }
+    }
+
     /// Does what the brush does at the mouse, if there is one.
     pub(super) fn paint_life(&mut self) {
         let (Some(g), Some(live), Some(b)) = (&self.gfx, &self.live, &mut self.menus.brush) else { return };
@@ -121,7 +165,12 @@ impl App {
         let radius = b.radius * g.point() / self.zoom;
         b.held = Some(Instant::now());
         let around = Cells::Around { at, radius };
+        let mut sea = None;
         let act = match b.hand.clone() {
+            Hand::Sea(s) => {
+                sea = Some(s);
+                Act::Heal(around)
+            }
             Hand::Heal => Act::Heal(around),
             Hand::Breed => Act::Breed(around),
             Hand::Remove => Act::Remove(around),
@@ -138,12 +187,15 @@ impl App {
         if self.menus.ripples.last().is_none_or(|r| r.since.elapsed().as_secs_f32() > 0.4) {
             self.menus.ripples.push(Ripple { at, radius: b.radius, since: Instant::now() });
         }
-        self.act(act);
+        match sea {
+            Some(s) => self.shape(s, at, radius),
+            None => self.act(act),
+        }
     }
 
-    /// Healing and removing go on while the button is held.
+    /// Healing, removing and shaping go on while the button is held.
     pub(super) fn keep_painting(&mut self) {
-        let again = self.menus.brush.as_ref().is_some_and(|b| matches!(b.hand, Hand::Heal | Hand::Remove) && b.held.is_some_and(|t| t.elapsed().as_secs_f32() > 0.12));
+        let again = self.menus.brush.as_ref().is_some_and(|b| matches!(b.hand, Hand::Heal | Hand::Remove | Hand::Sea(_)) && b.held.is_some_and(|t| t.elapsed().as_secs_f32() > 0.12));
         if again && self.page == Page::World && self.next.is_none() {
             self.paint_life();
         }
@@ -162,9 +214,13 @@ impl App {
             k.dot(p, r.radius, faint(BONE, 0.16 * (1.0 - t)));
             k.ring(p, r.radius * (1.0 + 0.12 * t), 2.0, faint(BONE, 0.8 * (1.0 - t)));
         }
-        let Some(b) = &self.menus.brush else { return };
+        if let Some(Hand::Sea(s)) = self.menus.brush.as_ref().map(|b| b.hand.clone()) {
+            self.sea_brushes(k, s);
+        }
+        let (Some(g), Some(b)) = (&self.gfx, &self.menus.brush) else { return };
         let count = crowd(b.radius * g.point() / self.zoom);
         let hint = match &b.hand {
+            Hand::Sea(s) => tr(s.words().1).to_string(),
             Hand::Heal => tr("Click to heal the cells in the ring").to_string(),
             Hand::Breed => tr("Click, and the cells in the ring divide").to_string(),
             Hand::Remove => tr("Click to remove the cells in the ring").to_string(),

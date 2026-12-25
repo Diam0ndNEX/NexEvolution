@@ -16,6 +16,7 @@ mod night;
 mod paper;
 mod pictures;
 mod save;
+mod shape;
 mod share;
 mod soak;
 mod sound;

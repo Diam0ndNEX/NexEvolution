@@ -33,11 +33,17 @@ impl Default for MapPlan {
 const SHALLOWS: usize = 1;
 const DEEP: usize = 2;
 const VENTS: usize = 3;
-const ICE: usize = 4;
+pub const ICE: usize = 4;
 const BRINE: usize = 5;
 const CAVES: usize = 6;
 
-/// One number for each patch of water: light (bits 0 to 7), warmth (8 to 15), vent (16 to 23), area (24 to 27) and rock (28).
+pub const ROCK: u32 = 1 << 28;
+/// Set by the player: keeps most light from what lies below, or lets it in anew.
+pub const SHADE: u32 = 1 << 29;
+pub const LAMP: u32 = 1 << 30;
+
+/// One number for each patch of water: light (bits 0 to 7), warmth (8 to 15), vent (16 to 23), area (24 to 27), rock (28),
+/// and the player's shade (29) and light (30).
 pub struct Map {
     pub ground: Vec<u32>,
     /// Which of the six areas this map has.
@@ -104,6 +110,27 @@ pub fn calm(ground: &[u32], w: usize) -> Vec<u32> {
         }
     }
     d.iter().map(|d| { let t = d / FAR; (t * t * (3.0 - 2.0 * t)).to_bits() }).collect()
+}
+
+/// Light falls from above and spreads a little sideways, so caves and overhangs are dark.
+pub fn light_up(ground: &mut [u32], w: usize) {
+    let mut row = vec![1.0f32; w];
+    for line in ground.chunks_mut(w) {
+        let old = row.clone();
+        for x in 0..w {
+            let g = line[x];
+            let (l, r) = (old[(x + w - 1) % w], old[(x + 1) % w]);
+            let through = if g & ROCK == 0 {
+                1.0
+            } else if g >> 24 & 15 == ICE as u32 {
+                0.93
+            } else {
+                0.0
+            };
+            row[x] = if g & LAMP != 0 { through } else { (old[x] * 0.76 + (l + r) * 0.12) * through * if g & SHADE != 0 { 0.7 } else { 1.0 } };
+            line[x] = g & !255 | (row[x].clamp(0.0, 1.0) * 255.0) as u32;
+        }
+    }
 }
 
 pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
@@ -260,24 +287,7 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
             }
         }
     }
-    // Light falls from above and spreads a little sideways, so caves and overhangs are dark.
-    let mut row = vec![1.0f32; w as usize];
-    for y in 0..h as usize {
-        let old = row.clone();
-        for x in 0..w as usize {
-            let i = y * w as usize + x;
-            let (l, r) = (old[(x + w as usize - 1) % w as usize], old[(x + 1) % w as usize]);
-            let through = if !rock[i] {
-                1.0
-            } else if ground[i] >> 24 & 15 == ICE as u32 {
-                0.93
-            } else {
-                0.0
-            };
-            row[x] = (old[x] * 0.76 + (l + r) * 0.12) * through;
-            ground[i] |= (row[x].clamp(0.0, 1.0) * 255.0) as u32;
-        }
-    }
+    light_up(&mut ground, w as usize);
     has[ICE - 1] = iced;
     Map { ground, has }
 }

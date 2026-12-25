@@ -1,6 +1,7 @@
 //! Watching a world: the counts, the drop in the corner, the speeds, the news and the wheel of tools.
 use super::*;
 use super::powers::{Brush, Hand};
+use super::cell::percent;
 use crate::drops::{paint, place, place_under, Look};
 use crate::lang::{cells, thousands};
 use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, jost_medium, text, way, Fill, BONE, KINDS, LEFT, MID, RIGHT, SOFT, TROUBLE};
@@ -44,6 +45,7 @@ enum Tool {
     Breed,
     Remove,
     Bank,
+    Sea,
     Follow,
     Picture,
     Tree,
@@ -202,10 +204,12 @@ impl App {
         }
         let first = live.first.as_ref().unwrap_or(s);
         let same = s.matter() == first.matter();
+        let oxygen = s.air[1] as f32 / (s.air[0] + s.air[1]).max(1) as f32;
         if open || !same {
             for (t, color) in [
                 (fill("Born {}   Eaten {}   Starved {}   Old age {}", &[&thousands(s.born), &thousands(s.eaten), &thousands(s.starved), &thousands(s.old)]), SOFT),
                 (fill("{} resting in cysts", &[&thousands(s.resting)]), SOFT),
+                (fill("Oxygen and carbon dioxide in the air: {} to {}", &[&percent(oxygen), &percent(1.0 - oxygen)]), SOFT),
                 if same { (tr("Matter: every atom accounted for").into(), SOFT) } else { (tr("Matter: the count has changed").into(), TROUBLE) },
             ] {
                 k.words(pos2(x, y), LEFT, t, text(17.0), color);
@@ -346,6 +350,7 @@ impl App {
             (Tool::Heal, icons::CARE, tr("Heal")),
             (Tool::Breed, icons::BREED, tr("Divide")),
             (Tool::Bank, icons::EDIT, tr("Gene bank")),
+            (Tool::Sea, icons::SHAPE, tr("Shape the sea")),
             (Tool::Remove, icons::REMOVE, tr("Remove")),
             (Tool::Picture, icons::PICTURE, tr("Picture")),
             (Tool::Past, icons::HISTORY, tr("History")),
@@ -395,8 +400,13 @@ impl App {
         if a.clicked() {
             self.menus.wheel = None;
             match hot.map(|i| tools[i].0) {
-                Some(t @ (Tool::Heal | Tool::Breed | Tool::Remove)) => {
-                    let hand = if t == Tool::Heal { Hand::Heal } else if t == Tool::Breed { Hand::Breed } else { Hand::Remove };
+                Some(t @ (Tool::Heal | Tool::Breed | Tool::Remove | Tool::Sea)) => {
+                    let hand = match t {
+                        Tool::Heal => Hand::Heal,
+                        Tool::Breed => Hand::Breed,
+                        Tool::Sea => Hand::Sea(crate::shape::Shape::Rock),
+                        _ => Hand::Remove,
+                    };
                     self.menus.brush = Some(Brush::new(hand));
                     if self.page != Page::World {
                         self.go(Page::World);

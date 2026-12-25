@@ -28,7 +28,7 @@ const SLOT: u64 = 256;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and one spare number.
 const AIR: u64 = 16;
 /// Numbers in each patch of water.
-const CHANNELS: u64 = 16;
+pub const CHANNELS: u64 = 16;
 /// The same in saves before version 4.
 const OLDER_CHANNELS: usize = 12;
 
@@ -318,7 +318,7 @@ impl LifePipelines {
             second: named(&["decide", "swallow", "live", "swim", "divide", "die"]),
             flow: named(&["flow"]),
             count: named(&["stats_clear", "stats_cells", "stats_water"]),
-            god: named(&["touch_cells", "add_cells"]),
+            god: named(&["touch_cells", "add_cells", "pour"]),
             layout,
         }
     }
@@ -423,6 +423,8 @@ pub struct World {
     pub water: wgpu::Buffer,
     pub species: wgpu::Buffer,
     pub ground: wgpu::Buffer,
+    /// The ground as the player has shaped it, see map.rs.
+    pub land: Vec<u32>,
     /// Which of the six areas this sea has.
     pub has: [bool; 6],
     /// Where each area lies, from 0 to 1 across and down.
@@ -557,8 +559,9 @@ impl World {
             water,
             species,
             ground,
-            has: map.has,
             spots: map.spots(water_w),
+            land: map.ground,
+            has: map.has,
             signals,
             links,
             founder_links,
@@ -584,6 +587,13 @@ impl World {
     }
     /// Carries out what god.rs has laid out in the tray.
     pub(crate) fn run_act(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, tray: &[[u32; 2]], new: bool) {
+        self.run_tray(device, queue, p, tray, new as usize);
+    }
+    /// Changes what the water holds, see shape.rs.
+    pub(crate) fn pour(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, tray: &[[u32; 2]]) {
+        self.run_tray(device, queue, p, tray, 2);
+    }
+    fn run_tray(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, tray: &[[u32; 2]], pass: usize) {
         // Between two halves of a step, swallowed matter may be on its way.
         if self.halfway {
             self.half_step(device, queue, p);
@@ -591,7 +601,7 @@ impl World {
         queue.write_buffer(&self.founder_links, 0, bytemuck::cast_slice(tray));
         self.put(queue, 0);
         let mut enc = device.create_command_encoder(&Default::default());
-        self.passes(&mut enc.begin_compute_pass(&Default::default()), 0, std::slice::from_ref(&p.god[new as usize]));
+        self.passes(&mut enc.begin_compute_pass(&Default::default()), 0, std::slice::from_ref(&p.god[pass]));
         queue.submit([enc.finish()]);
     }
 
@@ -640,7 +650,7 @@ impl World {
                 "sum2" | "scan1" => l2.div_ceil(64),
                 "scan2" | "add_cells" => 1,
                 "stats_clear" => 3,
-                "flow" | "stats_water" => water,
+                "flow" | "stats_water" | "pour" => water,
                 "grid_count" | "scatter" | "contacts" => self.params.capacity.div_ceil(256),
                 _ => self.params.capacity.div_ceil(64),
             };
@@ -775,11 +785,11 @@ impl World {
     }
 
     /// What makes up a living world between two steps: the buffer, where to start and how much.
-    fn parts(&self) -> [(&wgpu::Buffer, u64, u64); 8] {
+    fn parts(&self) -> [(&wgpu::Buffer, u64, u64); 9] {
         let water = (self.water.size() - AIR) / 2;
         let all = |b| (b, 0, wgpu::Buffer::size(b));
-        // The stats count births and deaths, and the last part is the air.
-        [all(&self.cells), all(&self.signals), (&self.links, 0, self.links.size() / 3 * 2), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species), (&self.water, water * 2, AIR)]
+        // The stats count births and deaths, and the last parts are the air and the ground.
+        [all(&self.cells), all(&self.signals), (&self.links, 0, self.links.size() / 3 * 2), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species), (&self.water, water * 2, AIR), (&self.ground, 0, self.ground.size() / 2)]
     }
 
     /// Copies the world as it is now, to be saved.
@@ -817,7 +827,7 @@ impl World {
         let patches = (w.params.water_w * w.params.water_h) as usize;
         let count = w.params.capacity as usize;
         let more_genes = size_of::<Genes>() - GENES_3;
-        let whole = whole4 - AIR as usize - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4 - (TABLE + count) * more_genes;
+        let whole = whole4 - AIR as usize - patches * 4 - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4 - (TABLE + count) * more_genes;
         let mut older = Vec::new();
         // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
         let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_3, OLDER_SIGNALS * 4);
@@ -873,7 +883,7 @@ impl World {
             let more: [i32; 4] = [0, 8, 1000, 0xcc00_0000u32 as i32];
             let (same, all) = rest.split_at(rest.len() - genes);
             let air = [112, 100, 100, 0].map(|n| n * patches as i32);
-            older = [cells, &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, &widen(all, GENES_3, &vec![0; more_genes]), bytemuck::bytes_of(&air)].concat();
+            older = [cells, &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, &widen(all, GENES_3, &vec![0; more_genes]), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
         }
         let raw = if older.is_empty() { raw } else { &older };
         if raw.len() != whole4 {
@@ -885,6 +895,8 @@ impl World {
             queue.write_buffer(to, start, &raw[at..at + size as usize]);
             at += size as usize;
         }
+        w.land = bytemuck::pod_collect_to_vec(&raw[at - patches * 4..]);
+        w.lay_ground(queue, true);
         w.age = age;
         w.params.tick = tick;
         w.params.time = (age % 100_000.0) as f32;

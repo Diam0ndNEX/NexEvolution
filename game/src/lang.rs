@@ -307,6 +307,31 @@ const WORDS: &[(&str, &str)] = &[
     ("Carbon dioxide", "Kohlendioxid"),
     ("Nitroplasts", "Nitroplasten"),
     ("Turn nitrogen from the air into ammonium, which is food for building proteins. That costs much energy", "Machen aus dem Stickstoff der Luft Ammonium, aus dem Proteine entstehen. Das kostet viel Energie"),
+    ("Oxygen and carbon dioxide in the air: {} to {}", "Sauerstoff und Kohlendioxid in der Luft: {} zu {}"),
+    ("Shape the sea", "Meer formen"),
+    ("Rock", "Fels"),
+    ("Builds rock, for walls, caves and closed seas", "Baut Fels, für Wände, Höhlen und abgetrennte Meere"),
+    ("Dig", "Graben"),
+    ("Takes rock away", "Nimmt Fels weg"),
+    ("Warm", "Wärmen"),
+    ("Warms the ground here for good", "Wärmt den Ort dauerhaft"),
+    ("Cool", "Kühlen"),
+    ("Cools the ground here for good, and puts out hot vents", "Kühlt den Ort dauerhaft und löscht heiße Quellen"),
+    ("Hot vent", "Heiße Quelle"),
+    ("Opens a hot vent, which gives off heat and sulfide", "Öffnet eine heiße Quelle, aus der Wärme und Sulfid kommen"),
+    ("Lets light in, even under rock", "Lässt Licht herein, sogar unter Fels"),
+    ("Shade", "Schatten"),
+    ("Keeps light from everything below", "Hält das Licht von allem darunter ab"),
+    ("Adds sugar and scraps", "Gibt Zucker und Reste ins Wasser"),
+    ("Adds oxygen for breathing", "Gibt Sauerstoff zum Atmen ins Wasser"),
+    ("Fertilizer", "Dünger"),
+    ("Adds ammonium, phosphate and potassium, which make plants bloom", "Gibt Ammonium, Phosphat und Kalium ins Wasser. Davon blühen Pflanzen auf"),
+    ("Adds iron, which chloroplasts need", "Gibt Eisen ins Wasser, das Chloroplasten brauchen"),
+    ("Adds salt, which draws water out of cells", "Gibt Salz ins Wasser. Es zieht Wasser aus den Zellen"),
+    ("Sour", "Sauer"),
+    ("Adds carbon dioxide. Plants live on it, but much of it makes the water sour", "Gibt Kohlendioxid ins Wasser. Pflanzen leben davon, aber viel davon macht das Wasser sauer"),
+    ("Clean", "Reinigen"),
+    ("Brings the water back to that of a fresh sea", "Macht das Wasser wieder wie in einem frischen Meer"),
     ("Sour water", "Saures Wasser"),
     ("Carbon dioxide made the water too sour for it.", "Kohlendioxid hat das Wasser zu sauer für sie gemacht."),
     ("Died of sour water", "An saurem Wasser gestorben"),
@@ -1125,13 +1150,14 @@ mod tests {
         wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&DEEDS));
         wanted.extend(crate::challenge::ALL.iter().flat_map(|c| [c.name, c.about]));
         wanted.extend(crate::app::watch::MAPS);
+        wanted.extend(crate::shape::Shape::ALL.iter().flat_map(|s| [s.words().0, s.words().1]));
         for t in wanted {
             assert!(known.contains_key(t), "no German for: {t}");
         }
         // And nothing in the table is left over from older versions.
         for (en, _) in WORDS {
             let shown = en.replace('\u{2082}', "\\u{2082}");
-            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || crate::groups::Group::ALL.iter().any(|g| g.name() == *en) || crate::groups::SOURCES.contains(en) || crate::app::watch::MAPS.contains(en);
+            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || crate::groups::Group::ALL.iter().any(|g| g.name() == *en) || crate::groups::SOURCES.contains(en) || crate::app::watch::MAPS.contains(en) || crate::shape::Shape::ALL.iter().any(|s| [s.words().0, s.words().1].contains(en));
             assert!(there, "no longer used: {en}");
         }
     }

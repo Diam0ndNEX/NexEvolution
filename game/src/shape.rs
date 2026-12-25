@@ -1,0 +1,146 @@
+//! Brushes that shape the sea itself: rock, warmth, light, and what is dissolved in the water.
+use crate::map::{calm, light_up, ICE, LAMP, ROCK, SHADE};
+use crate::world::{LifePipelines, World, CHANNELS};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Rock,
+    Open,
+    Warm,
+    Cold,
+    Vent,
+    Light,
+    Shade,
+    Food,
+    Oxygen,
+    Fertilizer,
+    Iron,
+    Salt,
+    Sour,
+    Clean,
+}
+/// A substance of the water, in the order of common.wgsl, and how much of it.
+type Dose = (usize, i32);
+
+impl Shape {
+    pub const ALL: [Self; 14] = {
+        use Shape::*;
+        [Rock, Open, Warm, Cold, Vent, Light, Shade, Food, Oxygen, Fertilizer, Iron, Salt, Sour, Clean]
+    };
+    /// A short name, and what it does.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Rock => ("Rock", "Builds rock, for walls, caves and closed seas"),
+            Self::Open => ("Dig", "Takes rock away"),
+            Self::Warm => ("Warm", "Warms the ground here for good"),
+            Self::Cold => ("Cool", "Cools the ground here for good, and puts out hot vents"),
+            Self::Vent => ("Hot vent", "Opens a hot vent, which gives off heat and sulfide"),
+            Self::Light => ("Light", "Lets light in, even under rock"),
+            Self::Shade => ("Shade", "Keeps light from everything below"),
+            Self::Food => ("Food", "Adds sugar and scraps"),
+            Self::Oxygen => ("Oxygen", "Adds oxygen for breathing"),
+            Self::Fertilizer => ("Fertilizer", "Adds ammonium, phosphate and potassium, which make plants bloom"),
+            Self::Iron => ("Iron", "Adds iron, which chloroplasts need"),
+            Self::Salt => ("Salt", "Adds salt, which draws water out of cells"),
+            Self::Sour => ("Sour", "Adds carbon dioxide. Plants live on it, but much of it makes the water sour"),
+            Self::Clean => ("Clean", "Brings the water back to that of a fresh sea"),
+        }
+    }
+    /// What it adds to each patch of water with every touch.
+    fn adds(self) -> &'static [Dose] {
+        match self {
+            Self::Food => &[(3, 30), (4, 24), (5, 5)],
+            Self::Oxygen => &[(1, 90)],
+            Self::Fertilizer => &[(2, 24), (6, 7), (8, 6)],
+            Self::Iron => &[(13, 6)],
+            Self::Salt => &[(7, 60)],
+            Self::Sour => &[(0, 130)],
+            Self::Warm => &[(14, 60)],
+            Self::Cold => &[(14, -60)],
+            Self::Vent => &[(14, 90), (12, 60)],
+            _ => &[],
+        }
+    }
+    /// What the water comes closer to with every touch.
+    fn leads(self) -> &'static [Dose] {
+        if self == Self::Clean { &[(0, 300), (1, 400), (2, 60), (3, 10), (4, 0), (5, 0), (6, 15), (7, 300), (8, 25), (12, 0), (13, 8)] } else { &[] }
+    }
+}
+
+impl World {
+    /// Does one touch of a brush. Only rock, warmth, vents and light leave the amount of matter as it is.
+    pub fn shape(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, what: Shape, at: [f32; 2], radius: f32) {
+        let [w, h] = self.water_size().map(|n| n as usize);
+        // At least the patch under the mouse.
+        let radius = radius.max(1.5);
+        let doses = if what.leads().is_empty() { what.adds() } else { what.leads() };
+        if !doses.is_empty() {
+            let mut tray = vec![[0u32; 2]; 12];
+            let toward = !what.leads().is_empty();
+            tray[0] = [7, toward as u32];
+            tray[2] = at.map(f32::to_bits);
+            tray[3][0] = radius.to_bits();
+            let mut all = [if toward { -1 } else { 0i32 }; CHANNELS as usize];
+            doses.iter().for_each(|d| all[d.0] = d.1);
+            all.chunks(2).zip(&mut tray[4..]).for_each(|(n, t)| *t = [n[0] as u32, n[1] as u32]);
+            self.pour(device, queue, p, &tray);
+        }
+        if what.adds().iter().any(|d| d.0 != 14 && d.0 != 12) || toward_water(what) {
+            return;
+        }
+        let across = (radius / 2.0).ceil() as i32 + 1;
+        let middle = at.map(|v| (v / 2.0).floor() as i32);
+        for y in (middle[1] - across).max(0)..=(middle[1] + across).min(h as i32 - 1) {
+            for x in middle[0] - across..=middle[0] + across {
+                let far = ((x as f32 * 2.0 + 1.0 - at[0]).powi(2) + (y as f32 * 2.0 + 1.0 - at[1]).powi(2)) / (radius * radius);
+                if far >= 1.0 {
+                    continue;
+                }
+                let g = &mut self.land[y as usize * w + x.rem_euclid(w as i32) as usize];
+                let much = 1.0 - far;
+                let more = |g: &mut u32, from: u32, by: f32| {
+                    let v = ((*g >> from & 255) as f32 + by * much).round().clamp(0.0, 255.0) as u32;
+                    *g = *g & !(255 << from) | v << from;
+                };
+                match what {
+                    Shape::Rock => *g |= ROCK,
+                    // Ice is rock too, and melts for good.
+                    Shape::Open => {
+                        if *g & ROCK != 0 && *g >> 24 & 15 == ICE as u32 {
+                            *g &= !(15 << 24);
+                        }
+                        *g &= !ROCK;
+                    }
+                    Shape::Warm => more(g, 8, 10.0),
+                    Shape::Cold => {
+                        more(g, 8, -10.0);
+                        more(g, 16, -40.0);
+                    }
+                    Shape::Vent => {
+                        more(g, 16, 50.0);
+                        more(g, 8, 6.0);
+                    }
+                    Shape::Light => *g = if *g & SHADE != 0 { *g & !SHADE } else { *g | LAMP },
+                    Shape::Shade => *g = if *g & LAMP != 0 { *g & !LAMP } else { *g | SHADE },
+                    _ => {}
+                }
+            }
+        }
+        if matches!(what, Shape::Rock | Shape::Open | Shape::Light | Shape::Shade) {
+            light_up(&mut self.land, w);
+        }
+        self.lay_ground(queue, matches!(what, Shape::Rock | Shape::Open));
+    }
+
+    /// Sends the ground to the graphics card. How far the rock is matters for the streams.
+    pub(crate) fn lay_ground(&self, queue: &wgpu::Queue, rock: bool) {
+        queue.write_buffer(&self.ground, 0, bytemuck::cast_slice(&self.land));
+        if rock {
+            let calm = calm(&self.land, self.water_size()[0] as usize);
+            queue.write_buffer(&self.ground, self.land.len() as u64 * 4, bytemuck::cast_slice(&calm));
+        }
+    }
+}
+fn toward_water(what: Shape) -> bool {
+    !what.leads().is_empty()
+}

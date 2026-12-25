@@ -4,6 +4,7 @@ use crate::{
     groups::Group,
     god::{Act, Cells, Who},
     map::{generate, MapPlan, Wish},
+    shape::Shape,
     soak::Soak,
     species::{Genes, Start, ESSENTIAL, GENES_3, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
@@ -57,12 +58,13 @@ fn a_saved_world_goes_on_as_before() {
     assert!(World::restore(&s.device, &s.queue, &s.pipes, w.recipe, 0.0, 0, w.tree.clone(), &raw[4..]).is_none());
 }
 
-/// A saved world as version 3 kept it: less in the water, no air above it, and fewer genes.
+/// A saved world as version 3 kept it: less in the water, no air above it, fewer genes, and not the ground.
 fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
     let (n, patches) = (w.capacity() as usize, w.water_cells());
     let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
     let (water, rest) = rest.split_at(patches * 16 * 4);
-    let (same, genes) = rest[..rest.len() - 16].split_at(rest.len() - 16 - (TABLE + n) * size_of::<Genes>());
+    let rest = &rest[..rest.len() - 16 - patches * 4];
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
     let mut old = cells.to_vec();
     old.extend(water.chunks(16 * 4).flat_map(|c| &c[..12 * 4]));
     old.extend_from_slice(same);
@@ -444,4 +446,43 @@ fn scraps_sink_at_every_speed() {
     };
     let (slow, fast) = (middle(1), middle(8));
     assert!(slow > 4.0 && (slow - fast).abs() < slow * 0.2, "{slow} {fast} patches deeper");
+}
+
+#[test]
+fn the_player_can_shape_the_sea() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 3000, false, Start::Full, 6);
+    s.steps(&mut w, 300, 1);
+    let [wide, high] = w.water_size();
+    let at = [w.size[0] - 1.0, w.size[1] * 0.4];
+    let here = (at[1] / 2.0) as usize * wide as usize + wide as usize - 1;
+    let shape = |w: &mut World, what: Shape, times: usize| (0..times).for_each(|_| w.shape(&s.device, &s.queue, &s.pipes, what, at, 14.0));
+    // Rock, light and warmth bring in no matter, and nothing gets lost under rock.
+    let before = s.count(&mut w).matter();
+    for what in [Shape::Rock, Shape::Shade, Shape::Warm, Shape::Vent] {
+        shape(&mut w, what, 3);
+        s.steps(&mut w, 240, 8);
+        assert_eq!(s.count(&mut w).matter(), before, "{what:?}");
+    }
+    assert!(w.land[here] >> 28 & 1 == 1 && w.land[here] >> 16 & 255 > 100);
+    // Below the new rock it is dark.
+    assert!((w.land[here + 5 * wide as usize] & 255) < 40);
+    shape(&mut w, Shape::Open, 1);
+    // What the player pours in counts, for each substance as it should.
+    for (what, n) in [(Shape::Fertilizer, 1), (Shape::Food, 0), (Shape::Salt, 3), (Shape::Iron, 6)] {
+        let before = s.count(&mut w).matter();
+        shape(&mut w, what, 2);
+        assert!(s.count(&mut w).matter()[n] > before[n], "{what:?}");
+    }
+    // A shaped sea is saved with the world.
+    let a = s.count(&mut w);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &raw).unwrap();
+    assert!(back.land == w.land && back.land.len() == (wide * high) as usize);
+    assert_eq!(s.count(&mut back).matter(), a.matter());
+    shape(&mut w, Shape::Clean, 6);
+    s.steps(&mut w, 240, 8);
+    assert!(s.count(&mut w).alive > a.alive / 2);
 }

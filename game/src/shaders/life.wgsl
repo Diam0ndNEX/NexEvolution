@@ -1577,6 +1577,24 @@ fn touch_cells(@builtin(global_invocation_id) id: vec3u) {
     cells[i].species = founder_links[1].y;
   }
 }
+// Pours something into the water, or leads it toward some amounts, see shape.rs. The numbers of all substances lie in the tray.
+@compute @workgroup_size(256)
+fn pour(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= patches() || rock_of(ground[id.x]) > 0.0) { return; }
+  var d = (vec2f(vec2u(id.x % P.water_w, id.x / P.water_w)) + 0.5) * 2.0 - bitcast<vec2f>(founder_links[2]);
+  d.x -= P.world.x * round(d.x / P.world.x);
+  let much = 1.0 - dot(d, d) / pow(bitcast<f32>(founder_links[3].x), 2.0);
+  if (much <= 0.0) { return; }
+  dice = pcg(P.tick * 7919u + id.x);
+  let at = (P.water_side * patches() + id.x) * CHANNELS;
+  for (var k = 0u; k < WAYS; k++) {
+    let n = bitcast<i32>(founder_links[4u + k / 2u][k % 2u]);
+    let had = max(atomicLoad(&water[at + k]), 0);
+    var more = f32(n) * much;
+    if (founder_links[0].y == 1u) { more = select(f32(n - had) * 0.35 * much, 0.0, n < 0); }
+    atomicStore(&water[at + k], max(had + i32(floor(more + roll())), 0));
+  }
+}
 @compute @workgroup_size(1)
 fn add_cells() {
   let copy = founder_links[0].x == COPY;

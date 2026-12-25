@@ -12,6 +12,7 @@ const K_ROUGH = 0u; const K_SMOOTH = 1u; const K_SPINDLE = 2u; const K_STORE = 3
 const K_GOLGI = 5u; const K_NUCLEUS = 6u; const K_LOOSE_DNA = 7u; const K_CHLORO = 8u; const K_MITO = 9u;
 const K_PEROX = 10u; const K_LYSO = 11u; const K_PUMP = 12u; const K_STARCH = 13u; const K_FAT = 14u;
 const K_CENTRO = 15u; const K_CHROMO = 16u; const K_VESICLE = 17u; const K_EYE = 18u;
+const K_HYDRO = 19u; const K_CHROMA = 20u; const K_NITRO = 21u; const K_MITOSOME = 22u; const K_VIRUS = 23u;
 
 struct Camera {
   center: vec2f, zoom: f32, alpha: f32, screen: vec2f, world: vec2f,

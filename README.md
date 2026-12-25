@@ -89,12 +89,15 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Every cell has its own genes: how much of each organelle it builds, its size, diet, colour and control network. Copying mistakes change them at division, and there is no goal or score.
 - A cell whose genes drift too far from its species starts a new one. The family tree shows them all.
 - Mitochondria and chloroplasts only come from a living guest that was swallowed or crept in (`move_in` in life.wgsl), never from a mutation. All other parts can evolve step by step.
+- Four more parts began as guests (`guest` and `nitro` in the genes). Nitroplasts come from a guest that lives from the nitrogen of the air, chromatophores from one in three green guests. Hydrogenosomes and mitosomes are mitochondria that changed: the first work without oxygen, the second are tiny leftovers, and there is no way back from them.
 - More parts need more DNA, which costs matter and time to copy. Cells without a nucleus stay small and fast, and pick up genes from their neighbors. A nucleus protects the DNA and makes room for more parts.
 - Besides swallowing, cells can pierce others, burst them with poison, bite off pieces, hunt in groups or digest scraps outside their body. Walls are made of cellulose, bacterial mesh, chitin or glass, and each needs its own enzymes. Membranes can be soft, stiff, double or slimy.
 - New things begin with a gene that is copied by mistake (`vary` in life.wgsl): the cell then owns two versions of a part, and the copy changes. `parts.rs` lists all versions, such as whip and wave tails, a cup eye, armor, several nuclei, thrifty mitochondria, or breathing nitrate.
 - Cells that ferment leave acids and alcohol behind, which harm them in large amounts and feed others. Dead walls leave tough fibers that only some can digest.
 - Black vents are hot and full of sulfide. White ones are mild, and the rock under them makes simple food for microbes. Water and the smallest cells get into crumbly rock, where nobody big can follow. Rock full of minerals breaks down dead matter faster.
 - Each species has its own smell (`odor`). Relatives can find each other by it, and prey that smells like its hunter often gets away.
+- Viruses drift in the water (channel 18) and only fit cells whose skin mark (`ill.x`) is like their own. They multiply inside a cell until it bursts, or sleep in its DNA. Cutting enzymes destroy them, and a cell can remember the last one. New viruses begin as jumping genes that break free, so crowded species get ill most often.
+- Under stress, cells with the gene for it mix their genes with those of a relative before they divide (`cross_over`).
 
 ## Check it
 

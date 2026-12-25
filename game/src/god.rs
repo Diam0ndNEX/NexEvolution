@@ -46,7 +46,7 @@ pub enum Act {
 /// Most cells that one act can add.
 pub const MOST: u32 = 200;
 /// Numbers before the links in the shader's `tray`.
-pub const TRAY_HEAD: usize = 60;
+pub const TRAY_HEAD: usize = 66;
 
 impl World {
     /// Copies and placed cells bring new matter into the world. Nothing else here does.

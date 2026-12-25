@@ -358,13 +358,13 @@ impl Desk<'_> {
         let mut deaths = [0u32; FATES];
         for f in &tale.folks {
             let (a, b) = (fates_at(f, self.from, false), fates_at(f, self.to, self.now));
-            (0..DEATHS).for_each(|k| deaths[k] += b[k].saturating_sub(a[k]));
+            (0..FATES).filter(|k| tale::deadly(*k)).for_each(|k| deaths[k] += b[k].saturating_sub(a[k]));
         }
         let all: u32 = deaths.iter().sum();
         if deaths[tale::REMOVED] > 0 {
             self.plain(47.0, tr("Giant hand seen over the sea"), tr("Again and again, cells vanish upward without a trace. The authorities ask everyone to stay calm and to look as small as possible."));
         }
-        if let Some(k) = (0..DEATHS).max_by_key(|k| deaths[*k]).filter(|_| all > 50) {
+        if let Some(k) = (0..FATES).filter(|k| tale::deadly(*k)).max_by_key(|k| deaths[*k]).filter(|_| all > 50) {
             self.plain(24.0, tr("Our health desk advises"), fill("Most common cause of death this season: “{}”, with {} of all cases. Doctors strongly advise against it.", &[&cause(k), &percent(deaths[k] as f32 / all as f32)]));
         }
         // Whoever is everywhere.

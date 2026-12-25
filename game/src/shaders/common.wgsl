@@ -42,6 +42,8 @@ struct Cell {
   acts: vec2u,                     // what its network wants it to do, see `pack_acts` in life.wgsl
   // What it lived from lately, one byte each: light, vents, dissolved sugar, scraps | plants, plant eaters, hunters, its own species.
   food_a: u32, food_b: u32,
+  virus: f32,                      // below 0: a virus sleeps in its DNA. Above 0: how far new ones are, at 1 they burst the cell
+  strain: f32,                     // which skin that virus fits, from 0 to 1
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
@@ -75,6 +77,13 @@ struct Species {
   // Second versions of parts: a gene was copied by mistake, and the copy changed. Each is the share of the new version,
   // from 0 to 1. See `V_` below and parts.rs.
   kinds: array<vec4f, 7>,
+  // The mark on its skin that viruses hold on to, enzymes that cut foreign DNA, the last virus that it cut up (its strain,
+  // or 0), and bits of DNA that copy themselves inside its own.
+  ill: vec4f,
+  bond: vec4f,                     // how often it mixes its genes with another of its kind. The rest is for what is to come
+  // Guests that changed: the share of its mitochondria that are hydrogenosomes, chloroplasts of the second kind
+  // (chromatophores), and mitochondria that shrank to mitosomes. The last number is free.
+  guest: vec4f,
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;
@@ -96,7 +105,7 @@ struct Params {
   season: f32,                     // how warm this time of the year is: 1 is the average
   sink: f32,                       // how much more dead matter spreads down than up, from 0 to 1
 }
-// Water channels. Each patch of water holds 19 numbers. After both copies of the water comes the air, which
+// Water channels. Each patch of water holds 20 numbers. After both copies of the water comes the air, which
 // holds carbon dioxide, oxygen and nitrogen in the same order.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;
 const DEBRIS_C = 4u; const DEBRIS_N = 5u; const PHOSPHATE = 6u; const SALT = 7u;
@@ -106,8 +115,9 @@ const HEAT = 14u;                 // 1000 is the average sea
 const BROTH = 15u;                // what fermenting leaves behind: acids and alcohol
 const FIBER = 16u;                // tough fibers of dead walls
 const ODOR = 17u;                 // all scents here, each times the `odor` of its owner
-const WAYS = 18u;                 // how the water moves here, see `ways_at` in life.wgsl
-const CHANNELS = 19u;
+const VIRUS = 18u;                // free viruses: how many (lower 16 bits), and the sum of their strains (upper 16 bits)
+const WAYS = 19u;                 // how the water moves here, see `ways_at` in life.wgsl
+const CHANNELS = 20u;
 const PATCH_VOLUME = 600.0;       // turns amounts in a patch into concentrations
 
 // Which number of `kinds` stands for what, in the order of `VERSIONS` in parts.rs.
@@ -121,12 +131,12 @@ const V_CLOCK = 24u; const V_FEAR = 25u; const V_GLIDE = 26u; const V_INCH = 27u
 
 // Units of DNA in one full set of genes: every part needs its own, and so does every second version of one. More
 // nuclei hold more copies of it. The same sum as `Genes::genome` in species.rs.
-fn genome_of(want: array<vec4f, 6>, kinds: array<vec4f, 7>) -> i32 {
+fn genome_of(want: array<vec4f, 6>, kinds: array<vec4f, 7>, jumpers: f32) -> i32 {
   var n = 0.0;
   for (var k = 0u; k < 6u; k++) { n += dot(vec4f(want[k] > vec4f(0.0)), vec4f(1.0)); }
   var more = 0.0;
   for (var k = 0u; k < 7u; k++) { more += dot(vec4f(kinds[k] > vec4f(0.0)), vec4f(1.0)); }
-  return 4 + 2 * i32(n) + i32(more) + i32(8.0 * kinds[1].z + 16.0 * kinds[1].w);
+  return 4 + 2 * i32(n) + i32(more) + i32(8.0 * kinds[1].z + 16.0 * kinds[1].w) + i32(16.0 * jumpers);
 }
 
 // What each kind of wall holds out against someone without its enzyme.

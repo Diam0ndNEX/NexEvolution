@@ -46,7 +46,13 @@ pub const BORN: usize = 12;
 pub const FED: usize = 13;
 pub const JOINED: usize = 14;
 /// The other daughter of the pet.
-const CHILD: usize = 15;
+const CHILD: usize = 16;
+/// Burst by viruses. It came later than the other deaths, so it has a number of its own.
+pub const LYSED: usize = 15;
+/// Whether this is a way to die.
+pub fn deadly(what: usize) -> bool {
+    what < DEATHS || what == LYSED
+}
 /// How many of these numbers are deaths.
 pub const DEATHS: usize = 12;
 
@@ -116,7 +122,7 @@ pub struct Folk {
 }
 impl Folk {
     pub fn deaths(&self) -> u32 {
-        self.fates[..DEATHS].iter().sum()
+        self.fates.iter().enumerate().filter(|f| deadly(f.0)).map(|f| f.1).sum()
     }
 }
 
@@ -525,8 +531,8 @@ impl Tale {
         let from = best.map_or([0; FATES], |s| s.fates);
         let since = best.map_or(l.born, |s| s.age);
         let gone: Vec<u32> = (0..FATES).map(|k| f.fates[k].saturating_sub(from[k])).collect();
-        let deaths = gone[..DEATHS].iter().sum::<u32>();
-        let cause = (0..DEATHS).max_by_key(|k| gone[*k]).unwrap_or(STARVED);
+        let deaths = gone.iter().enumerate().filter(|f| deadly(f.0)).map(|f| f.1).sum::<u32>();
+        let cause = (0..FATES).filter(|k| deadly(*k)).max_by_key(|k| gone[*k]).unwrap_or(STARVED);
         let meals = |n: u32| -> Vec<(u32, f32)> {
             let mut v: Vec<(u32, f32)> = self.web.iter().map(|(p, w)| (unpair(*p), w[1])).filter(|((_, b), _)| *b == n).map(|((a, _), w)| (a, w)).collect();
             v.sort_by(|a, b| b.1.total_cmp(&a.1));

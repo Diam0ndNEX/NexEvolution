@@ -1,7 +1,7 @@
 //! Worlds on disk. Every world has a folder with the moments it can be rewound to.
 use crate::{
     map::{MapPlan, Wish},
-    species::{Genes, Start, GENES_3, OLDER_GENES, PLAIN},
+    species::{Genes, Start, GENES_3, GENES_4, OLDER_GENES, PLAIN},
     tale::Tale,
     tree::{Event, Line, Tree},
     world::{Balance, Export, Recipe, MUTATION},
@@ -17,7 +17,7 @@ use std::{
 const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Goes up whenever a change to the game would make older saves behave wrongly.
 /// Version 1, without genes and family tree, and version 2, with fewer senses and no gene switches, can still be read.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 /// How many moments a world keeps.
 const KEEP: usize = 12;
 /// The file with the name that the player gave a world.
@@ -336,11 +336,15 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
     let (h, more, recipe) = begin(&mut f)?;
     let history: Vec<Count> = list(&mut f, h.history)?;
     let events: Vec<Event> = list(&mut f, h.events)?;
-    let lines: Vec<Line> = if h.version > 3 {
+    let lines: Vec<Line> = if h.version > 4 {
         list(&mut f, more.lines)?
     } else {
         // Species had fewer genes, and before version 3 no gene switches.
-        let had = if h.version == 3 { GENES_3 } else { OLDER_GENES };
+        let had = match h.version {
+            4 => GENES_4,
+            3 => GENES_3,
+            _ => OLDER_GENES,
+        };
         let missing = size_of::<Genes>() - had;
         let size = size_of::<Line>() - missing;
         let mut old = Vec::new();

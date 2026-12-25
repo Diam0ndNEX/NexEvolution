@@ -148,7 +148,7 @@ fn several(kind: u32, units: i32, unit: f32, most: u32, size: f32, lit: f32, see
 }
 fn reach_of(p: Part) -> f32 {
   switch p.kind {
-    case K_CHLORO: { return p.size * 0.8; }
+    case K_CHLORO, K_CHROMA: { return p.size * 0.8; }
     case K_MITO: { return p.size * 0.72; }
     case K_GOLGI: { return p.size * 0.7; }
     default: { return p.size; }
@@ -194,8 +194,16 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   let big = count;
 
   // Everything else floats in what room is left.
-  var n = several(K_CHLORO, c.org[CHLOROPLASTS], unit, 12u, one, 0.35 + 0.65 * c.light, s, 0u);
-  n = several(K_MITO, c.org[MITOCHONDRIA], unit, 12u, one, clamp(energy, 0.15, 1.0), s, n);
+  let g = species[TABLE + list[2u * C.capacity + id.x]];
+  var n = several(select(K_CHLORO, K_CHROMA, g.guest.y > 0.5), c.org[CHLOROPLASTS], unit, 12u, one, 0.35 + 0.65 * c.light, s, 0u);
+  if (g.guest.z > 0.5) { n = several(K_MITOSOME, c.org[MITOCHONDRIA], unit * 0.25, 6u, one * 0.3, 0.3, s, n); }
+  else {
+    let hydro = i32(f32(c.org[MITOCHONDRIA]) * g.guest.x);
+    n = several(K_MITO, c.org[MITOCHONDRIA] - hydro, unit, 12u, one, clamp(energy, 0.15, 1.0), s, n);
+    n = several(K_HYDRO, hydro, unit, 8u, one * 0.72, clamp(energy, 0.15, 1.0), s, n);
+  }
+  // In bacteria the enzymes for the nitrogen of the air float freely. Only a guest has a body of its own.
+  if (c.org[NUCLEUS] > 0 && g.nitro > 0.02) { n = several(K_NITRO, i32(ceil(unit * 2.0 * g.nitro)), unit, 2u, one * 0.95, 0.7, s, n); }
   n = several(K_PEROX, c.org[PEROXISOMES], unit * 0.6, 4u, one * 0.42, clamp(c.peroxide / b * 20.0, 0.2, 1.0), s, n);
   n = several(K_LYSO, c.org[LYSOSOMES], unit * 0.9, 8u, one * 0.5, clamp(meal * 5.0, 0.25, 1.0), s, n);
   if (c.org[CONTRACTILE] > 0) {
@@ -206,6 +214,8 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   }
   n = several(K_STARCH, c.starch, b / 8.0, 5u, one * 0.36, 1.0, s, n);
   n = several(K_FAT, c.lipid, b / 8.0, 5u, one * 0.32, 1.0, s, n);
+  // New viruses, more and more of them until the cell bursts.
+  if (c.virus > 0.0) { n = several(K_VIRUS, i32(c.virus * 160.0), 10.0, 16u, 0.05, 1.0, s, n); }
 
   // Push overlapping parts apart, and keep them inside.
   for (var round = 0; round < 12; round++) {

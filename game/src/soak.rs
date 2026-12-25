@@ -200,7 +200,7 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usi
     s.wait();
     let start = s.count(&mut w);
     say(format!("{}, room for {} cells, {:.0} MB, seed {}", s.card, w.capacity(), w.bytes as f64 / 1e6, recipe.seed));
-    say("minute,alive,plants,grazers,hunters,simple,resting,of these plants/grazers/hunters/simple,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed".into());
+    say("minute,alive,plants,grazers,hunters,simple,resting,of these plants/grazers/hunters/simple,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed,ill,asleep".into());
     let clock = Instant::now();
     let every = if minutes > 12.0 { 60.0 } else { 15.0 };
     let mut last = start.clone();
@@ -211,8 +211,10 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usi
         last = s.count(&mut w);
         let kinds = last.kinds;
         let same = last.matter() == start.matter();
+        // Cells that are full of viruses, and cells where one sleeps.
+        let ill = s.cells(&mut w).iter().filter(|c| c.alive == 1).fold([0; 2], |n, c| [n[0] + (c.virus > 0.0) as u32, n[1] + (c.virus < 0.0) as u32]);
         say(format!(
-            "{:.2},{},{},{},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x",
+            "{:.2},{},{},{},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x,{},{}",
             w.age() / 60.0,
             last.alive,
             kinds[0],
@@ -230,6 +232,8 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usi
             last.free_nitrogen as f64 / last.nitrogen as f64 * 100.0,
             if same { "exact" } else { "CHANGED" },
             (w.age() + minutes * 60.0 - end) / clock.elapsed().as_secs_f64(),
+            ill[0],
+            ill[1],
         ));
         if let Some(c) = challenge.map(|n| &crate::challenge::ALL[n]) {
             history.push([last.tick, kinds[0], kinds[1], kinds[2], kinds[3]]);
@@ -282,6 +286,9 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usi
     }
     let with = |part: usize| cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.want[part] > 0.0).count();
     say(format!("{} guests moved in for good. Cells with a nucleus: {}, mitochondria: {}, chloroplasts: {}", last.joined, with(2), with(8), with(9)));
+    let mean = |what: fn(&crate::species::Genes) -> f32| cells.iter().zip(&genes).filter(|(c, _)| c.alive == 1).map(|(_, g)| what(g)).sum::<f32>() / last.alive as f32;
+    let burst: u32 = w.tale.folks.iter().map(|f| f.fates[crate::tale::LYSED]).sum();
+    say(format!("Burst by viruses: {burst}. Mixed their genes: {}. On average: cutting enzymes {:.2}, jumping genes {:.2}, mixing {:.2}. Remember a virus: {}", last.mated, mean(|g| g.ill[1]), mean(|g| g.ill[3]), mean(|g| g.bond[0]), genes.iter().zip(&cells).filter(|(g, c)| c.alive == 1 && g.ill[2] > 0.0).count()));
     for l in top.iter().take(12) {
         let sum = diets[l.slot as usize].iter().sum::<f32>().max(1.0);
         say(format!("{} is a {:?} and lives from {:.2?}", l.name(), group(l), diets[l.slot as usize].map(|d| d / sum)));

@@ -53,6 +53,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     case 9u: { heat = clamp((f32(water[a + CO2]) - 100.0) / 900.0, 0.0, 1.0); }
     case 10u: { heat = part(water[a + IRON], 8.0); }
     case 11u: { heat = part(water[a + SULFIDE], 100.0); }
+    case 12u: { heat = part(bitcast<i32>(bitcast<u32>(water[a + VIRUS]) & 0xffffu), 60.0); }
     default: {}
   }
   s.heat = mix(s.heat, heat, C.ease);

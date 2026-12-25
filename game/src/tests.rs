@@ -3,9 +3,9 @@ use crate::{
     god::{Act, Cells, Who},
     map::{generate, MapPlan, Wish},
     soak::Soak,
-    species::{Genes, Start, ESSENTIAL, TABLE},
+    species::{Genes, Start, ESSENTIAL, LINKS, TABLE},
     tree::Tree,
-    world::{Cell, Recipe, World, BALANCE, MUTATION, NEWER_CELL},
+    world::{Cell, Recipe, Sky, World, BALANCE, DAY, MUTATION, NEWER_CELL, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -146,9 +146,9 @@ fn one_cell_fills_the_water() {
     let s = Soak::new().unwrap();
     let mut w = world(&s, 2000, true, Start::Full, 1);
     assert_eq!(s.count(&mut w).alive, 1);
-    s.steps(&mut w, 30 * 240, 1);
+    s.steps(&mut w, 30 * 360, 1);
     let b = s.count(&mut w);
-    assert!(b.alive > 20, "only {} cells after four minutes", b.alive);
+    assert!(b.alive > 20, "only {} cells after six minutes, with two nights", b.alive);
 }
 
 #[test]
@@ -218,4 +218,111 @@ fn peek_inside_one_cell() {
             w.age(), c.generation, c.atp / b, c.volume / b, c.light, c.sugar, c.starch, c.lipid, c.pyruvate, c.amino, c.ammonium, c.phosphate, c.nucleo, c.mrna, c.dna, c.raw, c.folded, c.packed, c.co2, c.o2, c.org
         );
     }
+}
+
+#[test]
+fn the_card_notes_what_happens() {
+    use crate::census::{Census, CensusPipelines, Pick};
+    use crate::tale::*;
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 4000, false, Start::Full, 3);
+    let pipes = CensusPipelines::new(&s.device);
+    let mut c = Census::new(&s.device, &pipes, &w);
+    let a = s.count(&mut w);
+    // Watch a few cells from the start.
+    for slot in 0..WATCHED as u32 {
+        w.ask_cell(&s.device, &s.queue, slot, [0.0; 2]);
+        s.wait();
+        let c = w.cell().unwrap().cell;
+        let line = w.tree.lines.iter().position(|l| l.slot == c.species).unwrap();
+        let n = w.tale.watch(c.seed, slot, line as u32, w.age(), c.generation);
+        w.watch(&s.queue, n);
+    }
+    let mut look = None;
+    for _ in 0..40 {
+        s.steps(&mut w, 64, 4);
+        s.count(&mut w);
+        c.wish = 0;
+        for _ in 0..4 {
+            c.step(&s.device, &s.queue, &pipes, &w);
+        }
+        s.wait();
+        let l = c.finish().unwrap();
+        w.tale.measure(&w.tree, l.age, &l.all);
+        look = Some(l);
+    }
+    let b = s.count(&mut w);
+    let sum = |k: usize| w.tale.folks.iter().map(|f| f.fates[k]).sum::<u32>();
+    assert_eq!((sum(EATEN), sum(BORN), sum(OLD_AGE)), (b.eaten, b.born, b.old));
+    assert_eq!((1..DEATHS).filter(|k| *k != OLD_AGE).map(sum).sum::<u32>(), b.starved);
+    assert_eq!(sum(FED), b.eaten);
+    let web: f32 = w.tale.web.values().map(|v| v[0]).sum();
+    assert!((web - b.eaten as f32).abs() < 1.0 + b.eaten as f32 * 0.01, "{web} meals in the web, {} eaten", b.eaten);
+    for p in w.tale.web.keys() {
+        let (eater, prey) = unpair(*p);
+        let kind = |l: u32| w.tree.lines[l as usize].genes.kind;
+        assert!(matches!(kind(eater), 1 | 2), "{} eats {}", kind(eater), kind(prey));
+    }
+    let look = look.unwrap();
+    assert_eq!(look.all.iter().flatten().map(|m| m.count).sum::<u32>(), b.alive);
+    assert_eq!(look.map.iter().sum::<u32>(), look.all[0].as_ref().map_or(0, |m| m.count));
+    let big = look.pick(Pick::Largest).unwrap();
+    w.ask_cell(&s.device, &s.queue, big.slot, [0.0; 2]);
+    s.wait();
+    let cell = w.cell().unwrap().cell;
+    assert_eq!((cell.seed, cell.body() as u32), (big.seed, big.score));
+    println!("{:?}", w.tale.lives);
+    assert!(w.tale.lives.iter().any(|l| l.moments.iter().any(|m| m.what == SPLIT)), "one of them had children");
+    // A story that goes on has the seed of the cell that lives there now.
+    for l in w.tale.lives.clone().into_iter().filter(|l| !l.over) {
+        w.ask_cell(&s.device, &s.queue, l.slot, [0.0; 2]);
+        s.wait();
+        let c = w.cell().unwrap().cell;
+        assert_eq!((c.alive, c.seed, c.generation), (1, l.seed, l.generation));
+    }
+    assert_eq!(a.matter(), b.matter());
+}
+
+#[test]
+fn day_and_season_bring_as_much_light_as_ever() {
+    let year = DAY * YEAR;
+    let all: Vec<Sky> = (0..100_000).map(|i| Sky::at(year * i as f64 / 100_000.0)).collect();
+    let mean = |f: fn(&Sky) -> f32| all.iter().map(|s| f(s) as f64).sum::<f64>() / all.len() as f64;
+    assert!((mean(|s| s.day) - 1.0).abs() < 0.01, "{}", mean(|s| s.day));
+    assert!((mean(|s| s.season) - 1.0).abs() < 0.01);
+    assert!(all.iter().any(|s| s.night && s.day < 0.15) && all.iter().any(|s| s.day > 1.4));
+    assert!(!Sky::at(0.0).night);
+}
+
+/// How many atoms of dead carbon lie in the upper and the lower half of the water.
+#[test]
+fn scraps_sink_at_every_speed() {
+    let s = Soak::new().unwrap();
+    let middle = |stride: u32| {
+        let mut w = world(&s, 2000, true, Start::Full, 1);
+        let [wide, high] = w.water_size();
+        // Everything dead starts in one row, in a sea without rock.
+        s.queue.write_buffer(&w.ground, 0, &vec![0x80ff_u32; (wide * high) as usize].iter().flat_map(|g| g.to_le_bytes()).collect::<Vec<_>>());
+        let row = high / 4;
+        for x in 0..wide {
+            s.queue.write_buffer(&w.water, (((w.water_offset() + row * wide + x) * 12 + 4) * 4) as u64, &300i32.to_le_bytes());
+        }
+        let before = s.count(&mut w).matter();
+        s.steps(&mut w, 240, stride);
+        assert_eq!(s.count(&mut w).matter(), before);
+        let copy = w.export(&s.device, &s.queue, &s.pipes);
+        s.wait();
+        let raw = copy.read().unwrap();
+        let from = w.capacity() as usize * (size_of::<Cell>() + 32 * 4 + LINKS * 8);
+        let water: Vec<[i32; 12]> = bytemuck::pod_collect_to_vec(&raw[from..from + (wide * high) as usize * 48]);
+        let (mut sum, mut all) = (0.0, 0.0);
+        for (i, p) in water.iter().enumerate() {
+            sum += p[4] as f64 * (i as u32 / wide) as f64;
+            all += p[4] as f64;
+        }
+        assert!(all > 1000.0);
+        sum / all - row as f64
+    };
+    let (slow, fast) = (middle(1), middle(8));
+    assert!(slow > 4.0 && (slow - fast).abs() < slow * 0.2, "{slow} {fast} patches deeper");
 }

@@ -135,6 +135,16 @@ impl App {
                 volume,
             };
         }
+        if let (Page::Film, Some(e)) = (self.page, &self.menus.evolution) {
+            // It begins with glass alone, like life itself, and each new kind brings its part.
+            let t = e.share();
+            let from = |a: f32| crate::sound::smooth(a, a + 0.3, t);
+            (mix.life, mix.kinds, mix.loss) = (0.12 + 0.88 * t, [from(0.1), from(0.35), from(0.6), 1.0], 0.0);
+            // A film that is being saved runs at the speed of the disk.
+            if e.saving {
+                mix.volume = [0.0; 2];
+            }
+        }
         h.sound.set(mix);
     }
 

@@ -1,6 +1,6 @@
 //! Drawing the world, and the glow around everything bright.
 use crate::motion::Meter;
-use crate::world::{bind, storage, uniform, Readback, World, COMMON};
+use crate::world::{bind, storage, uniform, Readback, Sky, World, COMMON};
 use bytemuck::{Pod, Zeroable};
 use std::cell::Cell;
 use std::time::Instant;
@@ -12,6 +12,7 @@ const PARTS: &str = include_str!("shaders/parts.wgsl");
 const MAX_NEAR: u64 = 2048;
 const PART_BYTES: u64 = 96 * 32;
 pub const SHOWN_BYTES: u64 = 80;
+pub const SEA_BYTES: u64 = 24;
 const TILE_BYTES: u64 = 12 * 12 * 16;
 
 /// One part of a cell as it was last drawn, as laid out in parts.wgsl.
@@ -47,7 +48,22 @@ pub struct Camera {
     pub passed: f32,
     /// The cell whose parts the menus want to know, or `u32::MAX`.
     pub focus: u32,
-    pub pad: [u32; 3],
+    /// How bright the day looks. If 0, `View::draw` finds out.
+    pub day: f32,
+    /// Which heat map lies over the water, or 0.
+    pub map: u32,
+    pub season: f32,
+}
+
+/// How the microscope shows the world.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Lens {
+    /// Living light, the look of the game.
+    #[default]
+    Glow,
+    Stained,
+    DarkField,
+    XRay,
 }
 
 /// How pictures follow the world.
@@ -77,7 +93,8 @@ pub struct ViewPipelines {
     near: [wgpu::RenderPipeline; 2],
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
-    finish: wgpu::RenderPipeline,
+    /// One for each `Lens`.
+    finish: [wgpu::RenderPipeline; 4],
     sampler: wgpu::Sampler,
 }
 
@@ -166,7 +183,7 @@ impl ViewPipelines {
             near: [render(&draw_m, &draw_pl, "tail_near_vs", "tail_fs", HDR, over), render(&draw_m, &draw_pl, "near_vs", "near_fs", HDR, over)],
             down: render(&post_m, &post_pl, "vs", "down", HDR, None),
             up: render(&post_m, &post_pl, "vs", "up", HDR, Some(wgpu::BlendState { color: add, alpha: add })),
-            finish: render(&post_m, &post_pl, "vs", "finish", format, None),
+            finish: ["finish", "stained", "dark_field", "x_ray"].map(|f| render(&post_m, &post_pl, "vs", f, format, None)),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             lock_layout,
             sea_layout,
@@ -238,6 +255,7 @@ pub struct View {
     pub beat: Cell<Option<f64>>,
     /// For scenes whose world stands still while its cell lives on, like the menu.
     pub alive: Cell<bool>,
+    pub lens: Cell<Lens>,
     /// Where each cell is drawn, see parts.wgsl.
     pub shown: wgpu::Buffer,
     /// The water as it is drawn, see sea.wgsl.
@@ -257,7 +275,7 @@ impl View {
         let tiles = buf(MAX_NEAR * TILE_BYTES, wgpu::BufferUsages::STORAGE);
         let shown = buf(w.capacity() as u64 * SHOWN_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let [sea_w, sea_h] = w.water_size();
-        let sea = buf(sea_w as u64 * sea_h as u64 * 16, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let sea = buf(sea_w as u64 * sea_h as u64 * SEA_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let args = buf(64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
             focus: Readback::new(device, PART_BYTES),
@@ -272,6 +290,7 @@ impl View {
             pace: Cell::new(None),
             beat: Cell::new(None),
             alive: Cell::new(false),
+            lens: Cell::new(Lens::Glow),
             shown,
             meter: Meter::new(device, w.size[0], w.capacity()),
         }
@@ -321,6 +340,13 @@ impl View {
         let glide = 0.07 * pace.rate.clamp(1.0, 16.0).powf(0.45);
         (cam.time, cam.passed, cam.ease) = (pace.calm as f32, passed as f32, (1.0 - (-dt / glide).exp()) as f32);
         (pace.drawn, pace.age) = (now, age);
+        let sky = Sky::at(age);
+        cam.season = sky.season;
+        if cam.day == 0.0 {
+            // Days that fly past would flicker, so in fast-forward the light settles at its average.
+            let seen = 1.0 / (1.0 + (pace.rate / 9.0).powi(3)) as f32;
+            cam.day = 1.0 + (sky.day - 1.0) * seen;
+        }
         self.pace.set(Some(pace));
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&cam));
         {
@@ -379,6 +405,6 @@ impl View {
         for i in (0..GLOW_LEVELS - 1).rev() {
             step(&s.glow[i], true, &p.up, &s.up[i]);
         }
-        step(out, false, &p.finish, &s.finish);
+        step(out, false, &p.finish[self.lens.get() as usize], &s.finish);
     }
 }

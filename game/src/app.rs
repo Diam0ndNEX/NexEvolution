@@ -1,13 +1,21 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
+mod annals;
+mod bets;
+mod book;
+mod camera;
 pub mod cell;
+mod cinema;
 mod hear;
+mod marks;
 mod menu;
 mod past;
+mod portrait;
 mod powers;
 mod stage;
 mod tour;
-mod watch;
+pub mod watch;
 
+use crate::census::{self, Census, CensusPipelines};
 use crate::drops::{Drops, Sea, Shot, Strip};
 use crate::lang::{fill, set_german, tr};
 use crate::map::MapPlan;
@@ -62,6 +70,9 @@ enum Page {
     Past,
     Tree,
     Bank,
+    Book,
+    Film,
+    Poster,
 }
 /// What is behind the words of a screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,6 +104,7 @@ struct Gfx {
     device: wgpu::Device,
     queue: wgpu::Queue,
     life: LifePipelines,
+    census: CensusPipelines,
     view: ViewPipelines,
     screen: Screen,
     egui: egui::Context,
@@ -119,6 +131,13 @@ struct Live {
     history_next: u32,
     selected: Option<(u32, u32)>,
     looked_at: Option<Closeup>,
+    census: Census,
+    /// The last answer of the census, and when it was asked for.
+    look: Option<census::Look>,
+    looked: Instant,
+    /// The chosen cell: whether an enemy is near it, since when, and whether it rests in a cyst.
+    fear: Option<f64>,
+    resting: Option<(u32, bool)>,
     /// Where the parts of that cell were in the last picture.
     parts: Vec<Part>,
     /// Where this world is saved. A speed test has no place.
@@ -263,6 +282,9 @@ struct Menus {
     wish: Option<(u32, crate::species::Genes)>,
     /// The gene bank, once it was read.
     kept: Option<Vec<powers::Kept>>,
+    /// The heat map over the water, or 0 for none, and whether the list of them is open.
+    map: usize,
+    maps: bool,
     /// Everything but the world is hidden.
     bare: bool,
     news: Vec<watch::News>,
@@ -272,6 +294,24 @@ struct Menus {
     alerts: watch::Alerts,
     /// Take a picture of the world with the next frame.
     photo: bool,
+    book: book::Book,
+    /// The menu of the camera is open.
+    camera: bool,
+    lens: crate::view::Lens,
+    documentary: Option<camera::Documentary>,
+    recording: Option<camera::Recording>,
+    /// Films that are finished, but not on the disk yet.
+    developing: Vec<JoinHandle<std::io::Result<PathBuf>>>,
+    portraits: [Option<portrait::Portrait>; 2],
+    /// The film of a species that is on.
+    evolution: Option<cinema::Evolution>,
+    /// Whose poster is shown, and whether it is to be saved.
+    poster: usize,
+    print: bool,
+    /// This picture is for a file, so it shows no buttons.
+    clean: bool,
+    /// The records and discoveries of all worlds, once they were read.
+    hall: Option<crate::hall::Hall>,
     /// Open the page of the next cell that answers a click.
     enter: bool,
 }
@@ -314,6 +354,7 @@ impl Gfx {
             drops,
             egui_render,
             life: LifePipelines::new(&device),
+            census: CensusPipelines::new(&device),
             screen: Screen::new(&device, &view, config.width, config.height),
             card: adapter.get_info().name,
             view,
@@ -386,6 +427,7 @@ impl App {
 
     /// Leaves the world that is running and frees its place on the card.
     fn leave(&mut self) {
+        self.stop_recording();
         self.save();
         let g = self.gfx.as_ref().unwrap();
         self.live = None;
@@ -403,6 +445,7 @@ impl App {
         }
         self.next = Some(page);
         self.menus.wheel = None;
+        self.menus.camera = false;
     }
     /// How visible the words of the screen are.
     fn fade(&mut self) -> f32 {
@@ -485,6 +528,11 @@ impl App {
             strip: Strip::new(&g.device, &g.drops, &g.view, &world),
             strip_drawn: None,
             listener: hear::Listener::new(&g.device, &world),
+            census: Census::new(&g.device, &g.census, &world),
+            look: None,
+            looked: Instant::now(),
+            fear: None,
+            resting: None,
             world,
             view,
             first: None,
@@ -522,6 +570,7 @@ impl App {
 
     /// Copies the world to disk. The copying is quick and the writing happens beside the game.
     fn save(&mut self) {
+        self.keep_book();
         let (Some(g), Some(live)) = (self.gfx.as_ref(), self.live.as_mut()) else { return };
         let (Some(folder), Some(now)) = (live.folder.clone(), live.now.as_ref()) else { return };
         if live.world.age() == live.saved_age {
@@ -547,6 +596,7 @@ impl App {
             history: live.history.clone(),
             history_every: live.history_every,
             tree: live.world.tree.clone(),
+            tale: live.world.tale.clone(),
         };
         live.saved = Instant::now();
         live.saved_age = story.age;
@@ -593,7 +643,11 @@ impl App {
             self.live = None;
             let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
             let world = World::restore(&g.device, &g.queue, &g.life, story.recipe, story.age, story.tick, std::mem::take(&mut story.tree), &raw);
-            world.map(|w| (w, story)).ok_or_else(|| tr("the save is damaged").to_string())
+            let tale = std::mem::take(&mut story.tale);
+            world.map(|mut w| {
+                w.remember(&g.queue, tale);
+                (w, story)
+            }).ok_or_else(|| tr("the save is damaged").to_string())
         });
         match back {
             Ok((world, story)) => {
@@ -790,6 +844,25 @@ impl App {
             }
             live.now = Some(s);
         }
+        // The census takes about a second, or longer when the world hardly moves on.
+        if live.census.busy() || live.looked.elapsed().as_secs_f64() > 1.0 && (live.look.as_ref().is_none_or(|l| l.age != live.world.age() || l.wish != live.census.wish)) {
+            if !live.census.busy() {
+                live.looked = Instant::now();
+            }
+            live.census.step(&g.device, &g.queue, &g.census, &live.world);
+        }
+        if let Some(look) = live.census.finish() {
+            live.world.tale.measure(&live.world.tree, look.age, &look.all);
+            if live.world.tale.judge(&live.world.tree, look.age) {
+                let right = live.world.tale.bets.last().is_some_and(|b| b.right());
+                self.menus.note = Some((Instant::now(), if right { tr("Your prediction came true. See the field book.") } else { tr("Your prediction is over. See the field book.") }.into(), crate::ui::BONE));
+                if self.speed == TURBO {
+                    self.speed = 1;
+                }
+            }
+            crate::hall::look(&mut live.world.tale, &live.world.tree, &look);
+            live.look = Some(look);
+        }
         if let Some((slot, seed)) = live.selected.filter(|s| s.0 != u32::MAX) {
             live.world.ask_cell(&g.device, &g.queue, slot, live.looked_at.as_ref().map_or([0.0; 2], |l| l.cell.pos));
             if let Some(close) = live.world.cell() {
@@ -817,9 +890,18 @@ impl App {
                         }
                         self.follow = false;
                         if self.page == Page::Cell {
-                            self.go(Page::World);
+                            // Its story has just ended, so it is told.
+                            let life = live.world.tale.lives.iter().rposition(|l| l.slot == slot);
+                            match life {
+                                Some(n) => self.open_story(n),
+                                None => self.go(Page::World),
+                            }
                         }
                     } else {
+                        // The documentary visits too many cells to keep all their stories.
+                        if self.menus.documentary.is_none() || live.world.tale.lives.iter().any(|l| !l.over && l.slot == close.slot) {
+                            marks::follow_life(live, &g.queue, &close);
+                        }
                         live.looked_at = Some(close);
                         if std::mem::take(&mut self.menus.enter) && self.page == Page::World {
                             self.go(Page::Cell);
@@ -844,7 +926,7 @@ impl App {
         // Pictures nobody can see would only take power from the world. At high speeds the world
         // gets nearly everything, and turbo draws just now and then.
         let gap = match self.speed {
-            _ if self.paused || self.page.menu() || self.options.tour.is_some() => self.refresh,
+            _ if self.paused || self.page.menu() || self.options.tour.is_some() || self.film_due() => self.refresh,
             TURBO => 0.2,
             16.. => 1.0 / 75.0,
             _ => self.refresh,
@@ -861,6 +943,8 @@ impl App {
             self.bench(dt, seconds, event_loop);
         }
         let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
+        self.direct();
+        self.play(dt as f32);
         // The walk through all screens doesn't wait for the camera to glide.
         self.move_camera(if self.options.tour.is_some() { 0.3 } else { dt as f32 });
         self.hear(dt as f32);
@@ -883,6 +967,7 @@ impl App {
             _ => return,
         };
         self.draw(&target.texture.create_view(&Default::default()), alpha, event_loop);
+        self.print_pages(alpha, event_loop);
         let g = self.gfx.as_mut().unwrap();
         g.window.pre_present_notify();
         g.queue.present(target);
@@ -938,7 +1023,7 @@ impl App {
     fn camera(&self, alpha: f32) -> Option<(Camera, bool)> {
         let (live, g) = (self.live.as_ref()?, self.gfx.as_ref()?);
         let held = self.held();
-        let ring = self.page != Page::Cell && !self.menus.photo;
+        let ring = self.page != Page::Cell && !self.menus.photo && self.menus.documentary.is_none();
         Some((
             Camera {
                 center: self.hold.filter(|_| held.is_some()).unwrap_or(self.center),
@@ -948,6 +1033,7 @@ impl App {
                 time: (live.world.age() % 100_000.0) as f32 + if self.paused { 0.0 } else { self.since_step.min(0.1) as f32 },
                 selected: live.selected.filter(|_| ring).map_or(u32::MAX, |s| s.0),
                 focus: held.unwrap_or(u32::MAX),
+                map: self.menus.map as u32,
                 ..bytemuck::Zeroable::zeroed()
             },
             held.is_some() && self.hold.is_some(),
@@ -982,6 +1068,7 @@ impl App {
         let mut enc = g.device.create_command_encoder(&Default::default());
         let mut asked = false;
         if let (Some(l), true, Some((cam, lock))) = (&mut self.live, scene == Scene::World, cam) {
+            l.view.lens.set(self.menus.lens);
             l.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &l.world, cam, lock, view);
             asked = self.page == Page::Cell && lock && l.view.ask(&mut enc);
             // The drop in the corner needs no more than a few pictures a second.
@@ -990,6 +1077,9 @@ impl App {
                 l.strip_drawn = Some(Instant::now());
                 l.strip.draw(&g.queue, &mut enc, &g.drops, &g.view, &l.world);
             }
+        }
+        for p in self.menus.portraits.iter_mut().flatten() {
+            p.draw(g, &mut enc, time);
         }
         let mut staged = false;
         if let (Some(s), true) = (&mut self.menus.stage, scene == Scene::Stage) {
@@ -1036,6 +1126,7 @@ impl App {
                 l.parts = parts;
             }
         }
+        self.film(alpha);
     }
 
     /// Saves what the player sees, without the menus.
@@ -1056,6 +1147,10 @@ impl App {
         let mut shot = Shot::new(&g.device, &mut enc, &t, 0);
         g.queue.submit([enc.finish()]);
         shot.start();
+        self.keep_picture(shot);
+    }
+    /// Writes a picture into the player's folder for pictures.
+    fn keep_picture(&mut self, shot: Shot) {
         let folder = save::pictures(&self.home);
         let path = folder.join(format!("NexEvolution {}.png", save::now()));
         let shown = folder.display().to_string();
@@ -1087,11 +1182,21 @@ impl App {
             Page::Worlds => self.your_worlds(k),
             Page::Settings => self.settings(k),
             Page::Split => self.split(k),
-            Page::World => self.watch(k),
+            Page::World => {
+                self.watch(k);
+                self.documentary(k);
+                self.filming(k);
+            }
             Page::Cell => self.look_inside(k),
             Page::Past => self.past(k),
             Page::Tree => self.family_tree(k),
             Page::Bank => self.bank(k),
+            Page::Book => {
+                self.book(k);
+                self.filming(k);
+            }
+            Page::Film => self.evolution(k),
+            Page::Poster => self.poster(k),
         }
         self.wheel(k);
         self.notes(k);
@@ -1099,15 +1204,22 @@ impl App {
 
     /// One step back, as the Escape key does.
     fn back(&mut self) {
-        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.naming.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
+        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.book.name.take().is_some() || self.menus.naming.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
             return;
         }
-        if std::mem::take(&mut self.menus.bare) {
+        if self.menus.documentary.is_some() {
+            return self.stop_documentary();
+        }
+        if std::mem::take(&mut self.menus.camera) || std::mem::take(&mut self.menus.bare) {
             return;
         }
         match self.page {
             Page::World => self.open_menu(),
-            Page::Cell | Page::Past | Page::Tree | Page::Bank => self.go(Page::World),
+            Page::Film | Page::Poster => {
+                self.stop_film();
+                self.go(Page::Book);
+            }
+            Page::Cell | Page::Past | Page::Tree | Page::Bank | Page::Book => self.go(Page::World),
             Page::Menu if self.live.is_some() => self.go(Page::World),
             Page::Menu | Page::Split => {}
             _ => self.go(Page::Menu),
@@ -1175,8 +1287,17 @@ impl ApplicationHandler for App {
                 PhysicalKey::Code(KeyCode::ArrowRight) => self.arrow(1),
                 PhysicalKey::Code(KeyCode::KeyM) => self.toggle_mute(),
                 _ if self.page.menu() => {}
+                PhysicalKey::Code(KeyCode::Space) if self.page == Page::Film => self.pause_film(),
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
+                PhysicalKey::Code(KeyCode::KeyB) => self.mark_here(),
+                PhysicalKey::Code(KeyCode::KeyL) if world => self.next_lens(),
+                PhysicalKey::Code(KeyCode::KeyR) if self.page == Page::World => self.record(None),
+                PhysicalKey::Code(KeyCode::KeyC) if self.page == Page::World => match self.menus.documentary {
+                    Some(_) => self.stop_documentary(),
+                    None => self.start_documentary(),
+                },
+                PhysicalKey::Code(KeyCode::KeyH) => self.menus.map = (self.menus.map + 1) % watch::MAPS.len(),
                 PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
                 _ => {}
@@ -1244,6 +1365,7 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.finish_films();
         self.save();
         self.finish_saving();
     }

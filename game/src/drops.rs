@@ -222,15 +222,21 @@ impl Shot {
         });
         self.rx = Some(rx);
     }
-    /// Waits for the picture and writes it. Runs beside the game, which must keep polling the card.
-    pub fn write(self, path: &Path) -> std::io::Result<()> {
+    /// Waits for the picture: its bytes, the length of a row and whether blue comes first. Runs beside
+    /// the game, which must keep polling the card.
+    pub fn wait(self) -> std::io::Result<(Vec<u8>, usize, bool)> {
         let failed = || std::io::Error::other("no picture");
         if !self.rx.ok_or_else(failed)?.recv().unwrap_or(false) {
             return Err(failed());
         }
         let raw = self.buf.slice(..).get_mapped_range().map_err(|_| failed())?[..].to_vec();
+        Ok((raw, self.row as usize, self.blue_first))
+    }
+    /// Waits for the picture and writes it.
+    pub fn write(self, path: &Path) -> std::io::Result<()> {
         let [w, h] = self.size;
-        let rgb: Vec<u8> = raw.chunks(self.row as usize).flat_map(|r| r[..w as usize * 4].chunks(4)).flat_map(|p| if self.blue_first { [p[2], p[1], p[0]] } else { [p[0], p[1], p[2]] }).collect();
+        let (raw, row, blue_first) = self.wait()?;
+        let rgb: Vec<u8> = raw.chunks(row).flat_map(|r| r[..w as usize * 4].chunks(4)).flat_map(|p| if blue_first { [p[2], p[1], p[0]] } else { [p[0], p[1], p[2]] }).collect();
         let mut png = png::Encoder::new(std::io::BufWriter::new(std::fs::File::create(path)?), w, h);
         png.set_color(png::ColorType::Rgb);
         png.write_header().and_then(|mut p| p.write_image_data(&rgb)).map_err(std::io::Error::other)
@@ -258,6 +264,7 @@ impl Strip {
             time: (w.age() % 100_000.0) as f32,
             selected: u32::MAX,
             focus: u32::MAX,
+            day: 1.0,
             ..Zeroable::zeroed()
         };
         self.view.draw(queue, enc, p, &self.screen, w, cam, false, &self.sea.levels[0]);

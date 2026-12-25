@@ -233,10 +233,11 @@ fn film(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path, speed: 
         // How much dead matter (DEBRIS_C) shows in the water, as it is and as it is drawn.
         let raw_sea = s.read(v.sea.size(), |enc, buf| enc.copy_buffer_to_buffer(&v.sea, 0, buf, 0, v.sea.size()));
         let raw_water = s.read(w.water.size(), |enc, buf| enc.copy_buffer_to_buffer(&w.water, 0, buf, 0, w.water.size()));
+        const SEA: usize = crate::view::SEA_BYTES as usize;
         let water: Vec<i32> = bytemuck::pod_collect_to_vec(&raw_water);
-        let channels = water.len() / 2 / (raw_sea.len() / 16);
+        let channels = water.len() / 2 / (raw_sea.len() / SEA);
         let first = w.water_offset() as usize;
-        let drawn: Vec<f32> = raw_sea.chunks(16).map(|c| 1.0 - bytemuck::pod_read_unaligned::<f32>(&c[12..])).collect();
+        let drawn: Vec<f32> = raw_sea.chunks(SEA).map(|c| 1.0 - bytemuck::pod_read_unaligned::<f32>(&c[12..])).collect();
         seas.push([(0..drawn.len()).map(|i| water[(first + i) * channels + 4].max(0) as f32).map(|n| n / (n + 60.0)).collect(), drawn]);
         paths.push(raw.chunks(80).map(|c| bytemuck::pod_read_unaligned(&c[..8])).collect());
     }

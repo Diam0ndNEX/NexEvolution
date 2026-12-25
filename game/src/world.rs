@@ -2,6 +2,7 @@
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::species::{Genes, Start, LINKS, PARTS, TABLE};
+use crate::tale::{Tale, S_MEALS, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::mpsc};
@@ -10,7 +11,7 @@ pub const COMMON: &str = include_str!("shaders/common.wgsl");
 pub const STEPS_PER_SECOND: f64 = 30.0;
 const MAX_CELLS: u32 = 1 << 18;
 /// Counts that come back from the card, laid out as at the top of life.wgsl.
-const STATS: u64 = 1024;
+const STATS: u64 = crate::tale::S_END as u64;
 const S_SPECIES: usize = 16;
 const S_BORN: usize = 528;
 const S_STRAYS: usize = 536;
@@ -48,7 +49,9 @@ struct Params {
     hop: u32,
     leak: f32,
     mutation: f32,
-    pad3: [f32; 3],
+    day: f32,
+    season: f32,
+    sink: f32,
 }
 
 /// The few numbers that decide whether plants, grazers and hunters can live side by side:
@@ -56,7 +59,50 @@ struct Params {
 pub type Balance = [f32; 8];
 /// The chance that a newborn cell carries a changed gene.
 pub const MUTATION: f32 = 0.3;
-pub const BALANCE: Balance = [1.3, 1.3, 0.03, 0.03, 80.0, 40.0, 60.0, 150.0];
+pub const BALANCE: Balance = [1.3, 1.1, 0.03, 0.07, 80.0, 40.0, 60.0, 150.0];
+
+/// Seconds from one midnight to the next, and days in a year.
+pub const DAY: f64 = 180.0;
+pub const YEAR: f64 = 12.0;
+/// How much more dead matter spreads down than up in a normal step.
+const SINK: f32 = 0.28;
+
+/// Light and warmth at one moment. Both are 1 on average, so the sea gets as much energy as without them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sky {
+    /// Brightness of the daylight. A little moonlight is left at night.
+    pub day: f32,
+    /// How warm the season is.
+    pub season: f32,
+    /// Spring, summer, autumn and winter.
+    pub quarter: usize,
+    /// Counted from 1.
+    pub date: u32,
+    pub night: bool,
+}
+impl Sky {
+    pub fn at(age: f64) -> Self {
+        // A world begins on a spring morning.
+        let days = age / DAY + 0.25;
+        let height = -(days.fract() * std::f64::consts::TAU).cos();
+        let shine = |h: f64| {
+            let t = ((h + 0.5) / 1.15).clamp(0.0, 1.0);
+            0.06 + t * t * (3.0 - 2.0 * t)
+        };
+        let year = (age / DAY / YEAR).fract();
+        let wave = (year * std::f64::consts::TAU).sin();
+        // The average of `shine` over a whole day.
+        const MEAN: f64 = 0.5352;
+        Self {
+            day: (shine(height) / MEAN * (1.0 + 0.22 * wave)) as f32,
+            // Water warms up and cools down later than the light changes.
+            season: (1.0 + 0.14 * ((year - 0.06) * std::f64::consts::TAU).sin()) as f32,
+            quarter: (year * 4.0) as usize % 4,
+            date: days as u32 + 1,
+            night: height < -0.15,
+        }
+    }
+}
 
 /// All that is needed to make the same world again.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,7 +169,8 @@ pub struct Cell {
     /// The shape of the soft body, see common.wgsl.
     pub soft: [u32; 4],
     pub grab: f32,
-    pub spare: f32,
+    /// How many cells it has swallowed.
+    pub meals: f32,
 }
 /// Bytes at the end of a cell that the first saved worlds don't have.
 pub const NEWER_CELL: usize = 24;
@@ -336,7 +383,7 @@ pub struct World {
     pub has: [bool; 6],
     /// Where each area lies, from 0 to 1 across and down.
     pub spots: [Option<[f32; 2]>; 6],
-    signals: wgpu::Buffer,
+    pub signals: wgpu::Buffer,
     links: wgpu::Buffer,
     /// Used once for the first cells, and after that as the tray for what the player does.
     founder_links: wgpu::Buffer,
@@ -349,6 +396,8 @@ pub struct World {
     halfway: bool,
     age: f64,
     pub tree: Tree,
+    /// What is remembered about its species and its watched cells.
+    pub tale: Tale,
 }
 
 impl Stats {
@@ -411,6 +460,7 @@ impl World {
         let rest = [&cells, &push, &counts, &starts, &sorted, &signals, &links, &water, &meals, &free, &stats, &species, &founder_links, &ground];
         entries.extend(rest.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32 + 1, resource: b.as_entire_binding() }));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("life"), layout: &p.layout, entries: &entries });
+        let sky = Sky::at(0.0);
         let params = Params {
             capacity,
             grid_w: grid[0],
@@ -431,7 +481,9 @@ impl World {
             hop: 1,
             leak: 0.125,
             mutation,
-            pad3: [0.0; 3],
+            day: sky.day,
+            season: sky.season,
+            sink: SINK,
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
         let mut enc = device.create_command_encoder(&Default::default());
@@ -469,6 +521,7 @@ impl World {
             halfway: false,
             age: 0.0,
             tree: Tree::new(lines, Vec::new()),
+            tale: Tale::default(),
         }
     }
 
@@ -513,6 +566,11 @@ impl World {
         self.age
     }
 
+    /// Finds out how bright and warm it is now.
+    fn look_up(&mut self) {
+        let sky = Sky::at(self.age);
+        (self.params.day, self.params.season) = (sky.day, sky.season);
+    }
     fn put(&self, queue: &wgpu::Queue, slot: u32) {
         queue.write_buffer(&self.params_buf, slot as u64 * SLOT, bytemuck::bytes_of(&self.params));
     }
@@ -591,9 +649,11 @@ impl World {
     fn spread<'a>(&mut self, queue: &wgpu::Queue, p: &'a LifePipelines, slot: u32, stride: f32) -> Option<Work<'a>> {
         let mut first = None;
         if stride <= 1.0 {
-            (self.params.hop, self.params.leak) = (1, 0.125);
+            (self.params.hop, self.params.leak, self.params.sink) = (1, 0.125, SINK);
         } else {
             // A jump twice as far counts four times, so both turns together do the work of `stride` steps.
+            // For sinking it counts only twice, so scraps lean down more to get as deep.
+            self.params.sink = SINK / 0.6;
             (self.params.hop, self.params.leak) = (2, stride / 40.0);
             self.params.stride = stride / 2.0;
             let tick = self.params.tick;
@@ -625,6 +685,7 @@ impl World {
             self.age += self.params.stride as f64 / STEPS_PER_SECOND;
             // Kept small so that motion stays smooth in worlds that run for days.
             self.params.time = (self.age % 100_000.0) as f32;
+            self.look_up();
         } else {
             self.params.water_side ^= 1;
         }
@@ -740,6 +801,7 @@ impl World {
         w.age = age;
         w.params.tick = tick;
         w.params.time = (age % 100_000.0) as f32;
+        w.look_up();
         w.put(queue, 0);
         let mut enc = device.create_command_encoder(&Default::default());
         {
@@ -767,6 +829,7 @@ impl World {
         enc.copy_buffer_to_buffer(&self.stats, 0, &self.stats_back.buf, 0, STATS * 4);
         // Room for the next strays.
         enc.clear_buffer(&self.stats, S_STRAYS as u64 * 4, Some(4));
+        enc.clear_buffer(&self.stats, S_MEALS as u64 * 4, Some(8));
         queue.submit([enc.finish()]);
         let tick = (self.age * STEPS_PER_SECOND) as u32;
         self.stats_back.start(tick);
@@ -783,9 +846,12 @@ impl World {
             .map(|s| Stray { slot: s[0], genes: bytemuck::pod_read_unaligned(bytemuck::cast_slice(&s[4..])) })
             .collect();
         let age = self.stats_back.tag as f64 / STEPS_PER_SECOND;
+        self.tale.owners(&self.tree);
+        self.tale.hear(age, &v);
         for (slot, genes) in self.tree.update(age, v[0], v[S_BORN + 4], counts, &strays) {
             queue.write_buffer(&self.species, slot as u64 * size_of::<Genes>() as u64, bytemuck::bytes_of(&genes));
         }
+        self.tale.follow(&mut self.tree);
         Some(Stats {
             tick: self.stats_back.tag,
             alive: v[0],
@@ -806,6 +872,25 @@ impl World {
             old: v[S_BORN + 3],
             nearest: (v[4] != u32::MAX).then_some(v[4] & 0x3ffff),
         })
+    }
+
+    /// Lets the card note what happens to this cell of `Tale::lives` from now on.
+    pub fn watch(&mut self, queue: &wgpu::Queue, life: usize) {
+        if let Some(place) = self.tale.seat(life) {
+            self.tell_seat(queue, place, self.tale.lives[life].seed);
+        }
+    }
+    fn tell_seat(&self, queue: &wgpu::Queue, place: usize, seed: u32) {
+        queue.write_buffer(&self.stats, (S_WATCHED + place) as u64 * 4, bytemuck::bytes_of(&seed));
+    }
+    /// Takes back what was remembered when this world was saved.
+    pub fn remember(&mut self, queue: &wgpu::Queue, tale: Tale) {
+        self.tale = tale;
+        for l in &self.tale.lives {
+            if let Some(place) = l.place {
+                self.tell_seat(queue, place, l.seed);
+            }
+        }
     }
 
     /// Asks about a cell, and about the water at this place.

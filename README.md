@@ -26,6 +26,7 @@ cargo run --release -p nexevolution
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |
+| N | Open the newspaper, and close it again |
 | M | Sound on or off |
 | B | Mark the chosen cell, or this place |
 | C | Documentary: the camera finds something worth filming |
@@ -43,6 +44,8 @@ The powers are on the tool wheel and on the page of each cell: heal, divide, cop
 The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the smell of plants, grazers or hunters.
 
 A narrator tells what happens in short lines, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
+
+Each world has a newspaper, "The Daily Cell". A new issue comes out every season (9 minutes of world time) and tells the biggest events as a funny front page: who died out, who moved in, who ate whom. The arrows lead to older issues, a click on a story opens the species in the field book, and an issue can be saved as a picture.
 
 Every new world has a code of 12 letters and numbers at the top right (17 if you picked the organelles yourself). Someone who types it gets the same map and the same first cells. The gene bank saves a cell as a small `.nexcell` file in `Documents\NexEvolution`. To use a cell from someone else, put its file there or drop it onto the window.
 
@@ -142,6 +145,12 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - `app/pet.rs` is the pet: a cell that the player has adopted. The card itself enters its children behind the watched cells (`CHILD` in `life.wgsl`), so that none is missed at high speed.
 - `app/bets.rs` is the page of predictions. `Bet` in `tale.rs` counts the families and decides who won.
 - The notes are saved next to each saved moment as `.tale`. Without that file a world still opens, only its stories are gone.
+
+## How the newspaper works
+
+- `paper.rs` writes an issue from what the game remembers anyway: the family tree, the counts, records, discoveries, meals and watched cells. Nothing extra is saved, so older worlds have old issues too, and going back in time also turns the paper back.
+- Each story has a weight. The heaviest is the headline, and `app/press.rs` fills the columns with the others as long as there is room.
+- The numbers and names are always true, only the comments are invented. A new kind of story needs an entry in `write`, and its German text in `lang.rs`.
 
 ## How the menus are made
 

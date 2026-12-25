@@ -114,6 +114,7 @@ impl App {
         if k.act("book", pos2(418.0, high - 168.0), icons::BOOK, tr("Field book"), false).on_hover_text(tr("Every species, who eats whom, and the lives you followed")).clicked() {
             to = Some(Page::Book);
         }
+        self.paper_button(k);
         self.camera_menu(k);
         self.marks(k);
         self.pet(k);
@@ -283,7 +284,8 @@ impl App {
         let y = k.size.y - 152.0;
         let names: Vec<(u32, String)> = SPEEDS.iter().map(|s| (s.0, format!("{}×", s.0))).chain([(TURBO, tr("Turbo").to_string())]).collect();
         let widths: Vec<f32> = names.iter().map(|n| (k.wide(&n.1, bold(20.0)) + 26.0).max(50.0)).collect();
-        let mut x = k.size.x / 2.0 - (widths.iter().sum::<f32>() + 72.0) / 2.0;
+        // To the right of the round buttons on narrow screens.
+        let mut x = (k.size.x / 2.0 - (widths.iter().sum::<f32>() + 72.0) / 2.0).max(706.0);
         let icon = if self.paused { icons::PLAY } else { icons::PAUSE };
         if k.knob("pause", pos2(x + 30.0, y), 30.0, icon, Fill::Solid, if self.paused { tr("Play") } else { tr("Pause") }).clicked() {
             self.paused = !self.paused;
@@ -431,7 +433,7 @@ impl App {
         k.ui.set_opacity(left.min(1.0));
         // The field book has its tabs up there, and the history an explanation.
         let y = match self.page {
-            Page::Book => k.size.y - 48.0,
+            Page::Book | Page::Paper => k.size.y - 48.0,
             Page::Past => 122.0,
             _ => 48.0,
         };

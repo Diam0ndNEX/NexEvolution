@@ -205,11 +205,14 @@ pub struct Shot {
 impl Shot {
     /// Copies one level of a texture. Call `start` once the copy was sent to the card.
     pub fn new(device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, t: &wgpu::Texture, level: u32) -> Self {
-        let size = [(t.width() >> level).max(1), (t.height() >> level).max(1)];
+        Self::part(device, enc, t, level, [0; 2], [(t.width() >> level).max(1), (t.height() >> level).max(1)])
+    }
+    /// The same for a part of the picture.
+    pub fn part(device: &wgpu::Device, enc: &mut wgpu::CommandEncoder, t: &wgpu::Texture, level: u32, at: [u32; 2], size: [u32; 2]) -> Self {
         let row = (size[0] * 4).next_multiple_of(256);
         let buf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("picture"), size: (row * size[1]) as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         enc.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { mip_level: level, ..t.as_image_copy() },
+            wgpu::TexelCopyTextureInfo { mip_level: level, origin: wgpu::Origin3d { x: at[0], y: at[1], z: 0 }, ..t.as_image_copy() },
             wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None } },
             wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
         );

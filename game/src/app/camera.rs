@@ -226,7 +226,7 @@ impl App {
     /// Draws a page once more for a file, without its buttons.
     pub(super) fn print_pages(&mut self, alpha: f32, event_loop: &ActiveEventLoop) {
         let film = self.page == Page::Film && self.menus.evolution.as_ref().is_some_and(|e| e.saving);
-        let print = std::mem::take(&mut self.menus.print) && self.page == Page::Poster;
+        let print = std::mem::take(&mut self.menus.print) && matches!(self.page, Page::Poster | Page::Paper);
         if !film && !print {
             return;
         }
@@ -264,7 +264,13 @@ impl App {
         self.menus.clean = false;
         let g = self.gfx.as_ref().unwrap();
         let mut enc = g.device.create_command_encoder(&Default::default());
-        let mut shot = Shot::new(&g.device, &mut enc, &t, 0);
+        let mut shot = match self.menus.press.as_ref().filter(|_| print && self.page == Page::Paper) {
+            Some(p) => {
+                let (at, size) = p.place(g.point(), [t.width(), t.height()]);
+                Shot::part(&g.device, &mut enc, &t, 0, at, size)
+            }
+            None => Shot::new(&g.device, &mut enc, &t, 0),
+        };
         g.queue.submit([enc.finish()]);
         shot.start();
         if let (true, Some(r)) = (film, &mut self.menus.recording) {

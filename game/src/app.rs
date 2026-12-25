@@ -1,7 +1,7 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
 mod annals;
 mod bets;
-mod book;
+pub mod book;
 mod camera;
 pub mod cell;
 mod cinema;
@@ -14,6 +14,7 @@ mod past;
 mod pet;
 mod portrait;
 mod powers;
+mod press;
 mod stage;
 mod story;
 mod tour;
@@ -78,6 +79,7 @@ enum Page {
     Book,
     Film,
     Poster,
+    Paper,
 }
 /// What is behind the words of a screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -316,6 +318,11 @@ struct Menus {
     /// Whose poster is shown, and whether it is to be saved.
     poster: usize,
     print: bool,
+    /// The newspaper, and which of its issues is wanted. None is the newest.
+    press: Option<press::Press>,
+    issue: Option<u32>,
+    /// How many issues the player has seen.
+    read: u32,
     /// This picture is for a file, so it shows no buttons.
     clean: bool,
     /// The records and discoveries of all worlds, once they were read.
@@ -564,6 +571,7 @@ impl App {
             self.goal = 40.0;
         }
         let view = View::new(&g.device, &g.view, &world);
+        (self.menus.press, self.menus.issue, self.menus.read) = (None, None, crate::paper::newest(world.age()));
         self.live = Some(Live {
             strip: Strip::new(&g.device, &g.drops, &g.view, &world),
             strip_drawn: None,
@@ -1243,6 +1251,7 @@ impl App {
             }
             Page::Film => self.evolution(k),
             Page::Poster => self.poster(k),
+            Page::Paper => self.newspaper(k),
         }
         self.judge();
         self.talk(k);
@@ -1267,7 +1276,7 @@ impl App {
                 self.stop_film();
                 self.go(Page::Book);
             }
-            Page::Cell | Page::Past | Page::Tree | Page::Bank | Page::Book => self.go(Page::World),
+            Page::Cell | Page::Past | Page::Tree | Page::Bank | Page::Book | Page::Paper => self.go(Page::World),
             Page::Menu if self.live.is_some() => self.go(Page::World),
             Page::Menu | Page::Split => {}
             _ => self.go(Page::Menu),
@@ -1368,6 +1377,7 @@ impl ApplicationHandler for App {
                     None => self.start_documentary(),
                 },
                 PhysicalKey::Code(KeyCode::KeyH) => self.menus.map = (self.menus.map + 1) % watch::MAPS.len(),
+                PhysicalKey::Code(KeyCode::KeyN) if matches!(self.page, Page::World | Page::Paper) => self.open_paper(),
                 PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
                 _ => {}

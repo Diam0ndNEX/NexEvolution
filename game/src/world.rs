@@ -1105,6 +1105,47 @@ impl World {
         }
     }
 
+    /// Runs one long step and counts all matter after each part of it. For finding out which part makes or loses some.
+    /// The seven numbers are in the order of `Stats::matter`.
+    pub fn hunted_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, stride: f32, mut found: impl FnMut(&'static str, [u32; 7])) {
+        // A place for settings that no part of the step uses.
+        const OWN: u32 = 8;
+        for _ in 0..2 {
+            let flows = !self.halfway;
+            let work: Vec<_> = self.half(queue, p, 0, stride).collect();
+            let runs = work.len();
+            let parts: Vec<_> = work.iter().enumerate().flat_map(|(n, (slot, parts))| parts.iter().map(move |one| (n, *slot, one))).collect();
+            for (k, (n, slot, one)) in parts.iter().enumerate() {
+                // Water only counts once all of it has moved to the other side.
+                let done = parts.get(k + 1).is_none_or(|next| next.0 != *n);
+                let look = !flows || done;
+                let kept = self.params.water_side;
+                if flows && *n + 1 < runs {
+                    self.params.water_side ^= 1;
+                }
+                self.put(queue, OWN);
+                self.params.water_side = kept;
+                let mut enc = device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = enc.begin_compute_pass(&Default::default());
+                    self.passes(&mut pass, *slot, std::slice::from_ref(*one));
+                    if look {
+                        self.passes(&mut pass, OWN, &p.count);
+                    }
+                }
+                let back = device.create_buffer(&wgpu::BufferDescriptor { label: Some("hunt"), size: 64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+                enc.copy_buffer_to_buffer(&self.stats, 0, &back, 0, 64);
+                queue.submit([enc.finish()]);
+                if look {
+                    back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+                    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                    let v: Vec<u32> = bytemuck::pod_collect_to_vec(&back.slice(..).get_mapped_range().expect("a mapped buffer"));
+                    found(one.0, [v[1], v[2], v[8], v[9], v[10], v[3], v[15]]);
+                }
+            }
+        }
+    }
+
     /// Sends up to `BATCH` whole steps to the card in one go. With a `stride` above 1 each step
     /// covers more time, which is how the world runs very fast.
     pub fn steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32) {

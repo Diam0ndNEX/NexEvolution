@@ -2362,6 +2362,9 @@ fn stats_clear(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(64)
 fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
+  // What was swallowed in this step and hasn't arrived yet. Between whole steps there is none.
+  let way = vec3i(atomicLoad(&meals[id.x * 4u]), atomicLoad(&meals[id.x * 4u + 1u]), atomicLoad(&meals[id.x * 4u + 2u]));
+  if (any(way != vec3i(0))) { atomicAdd(&stats[1], u32(way.x)); atomicAdd(&stats[2], u32(way.y)); atomicAdd(&stats[8], u32(way.z)); }
   var c = cells[id.x];
   if (c.alive == 0u) { return; }
   atomicAdd(&stats[0], 1u);

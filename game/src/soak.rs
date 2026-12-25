@@ -160,6 +160,31 @@ pub fn trace(recipe: Recipe, minutes: u32, out: &std::path::Path) -> Result<(), 
     Ok(())
 }
 
+/// Counts all matter after every part of every long step, and says which part made or lost some. Slow, and only for that.
+pub fn hunt(recipe: Recipe, minutes: u32, out: &std::path::Path) -> Result<(), String> {
+    let s = Soak::new()?;
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
+    let mut before = s.count(&mut w).matter();
+    let mut lines = format!("{}\n", s.card);
+    for minute in 0..minutes {
+        for step in 0..225 {
+            let weather = w.weather;
+            w.hunted_step(&s.device, &s.queue, &s.pipes, 8.0, |name, now| {
+                if now != before {
+                    let off: Vec<i32> = now.iter().zip(before).map(|(a, b)| a.wrapping_sub(b) as i32).collect();
+                    lines += &format!("minute {minute}, step {step}, {name}: carbon, nitrogen, phosphorus, sodium, potassium, gases, iron changed by {off:?}, {weather:?}\n");
+                    before = now;
+                }
+            });
+        }
+        w.change(&s.device, &s.queue, &s.pipes, true);
+        lines += &format!("minute {minute}: {} cells, {}\n", s.count(&mut w).alive, s.wrongs(&w));
+        std::fs::write(out, &lines).map_err(|e| e.to_string())?;
+    }
+    println!("{lines}");
+    Ok(())
+}
+
 /// Opens the newest moment of every saved world, without changing any, and says whether it works.
 pub fn check_saves(out: Option<&std::path::Path>) -> Result<(), String> {
     let s = Soak::new()?;

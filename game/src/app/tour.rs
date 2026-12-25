@@ -13,8 +13,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 53] = [
-    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "film-start", "film-later", "film-saved", "poster", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 55] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -117,6 +117,26 @@ impl App {
             (l.peak, l.now) = (90 + 40 * n as u32, 30 * n as u32 + 12);
             tree.lines.push(l);
             tale.folks.push(tale.folks[0].clone());
+        }
+    }
+
+    /// Adopts a cell and gives it a life worth telling.
+    fn grow_pet(&mut self) {
+        use crate::tale::{Kin, ATE, EATEN, SPLIT};
+        let live = self.live.as_mut().unwrap();
+        let queue = &self.gfx.as_ref().unwrap().queue;
+        let Some(life) = live.world.tale.lives.last().cloned() else { return };
+        live.world.adopt(queue, life.clone(), "Momo".into(), None);
+        live.world.adopt(queue, life, "Pip".into(), Some("Momo".into()));
+        let Some(p) = &mut live.world.tale.pet else { return };
+        let moment = |age: f64, what, who, times| crate::tale::Moment { age, what, who, times };
+        p.life.over = false;
+        p.life.moments.extend([moment(260.0, ATE, Some(0), 3), moment(410.0, SPLIT, None, 1), moment(655.0, SPLIT, None, 1), moment(700.0, ATE, Some(1), 1), moment(910.0, SPLIT, None, 1)]);
+        for number in 1..=3 {
+            let mut life = p.life.clone();
+            life.moments = if number == 1 { vec![moment(600.0, EATEN, Some(1), 1)] } else { vec![moment(890.0, SPLIT, None, 1); 3 - number] };
+            life.over = number == 1;
+            p.kin.push(Kin { number: number as u32, life });
         }
     }
 
@@ -291,6 +311,14 @@ impl App {
                 let tale = &mut self.live.as_mut().unwrap().world.tale;
                 let field = vec![(0, 300, 420), (1, 200, 260), (2, 340, 130), (3, 60, 0)];
                 tale.bet = Some(crate::tale::Bet { line: 1, field, since: 0.0, until: None, from: 0.0, goal: 10 });
+            }
+            "pet" => {
+                self.grow_pet();
+                self.show(Page::World);
+            }
+            "book-pet" => {
+                self.menus.book.tab = book::Tab::Pet;
+                self.show(Page::Book);
             }
             "film-start" => {
                 self.grow_line();

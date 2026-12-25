@@ -116,6 +116,7 @@ impl App {
         }
         self.camera_menu(k);
         self.marks(k);
+        self.pet(k);
         self.maps(k);
         self.speeds(k);
         if k.act("menu", pos2(wide - 104.0, high - 168.0), icons::MENU, tr("Menu"), false).clicked() {

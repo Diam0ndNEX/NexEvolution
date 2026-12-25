@@ -284,6 +284,42 @@ fn the_card_notes_what_happens() {
 }
 
 #[test]
+fn the_card_follows_the_children_of_a_pet() {
+    use crate::tale::{SEATS, SPLIT};
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 4000, false, Start::Full, 3);
+    s.count(&mut w);
+    let mut divided = 0;
+    // One of a few cells will have children before it dies.
+    for slot in 0..12 {
+        w.ask_cell(&s.device, &s.queue, slot, [0.0; 2]);
+        s.wait();
+        let c = w.cell().unwrap().cell;
+        if c.alive == 0 {
+            continue;
+        }
+        let n = w.tale.watch(c.seed, slot, 0, w.age(), c.generation);
+        let life = w.tale.lives[n].clone();
+        w.adopt(&s.queue, life, "Pip".into(), None);
+        for _ in 0..30 {
+            s.steps(&mut w, 64, 4);
+            s.count(&mut w);
+        }
+        let p = w.tale.pet.clone().unwrap();
+        divided += p.life.count(SPLIT);
+        assert!(p.kin.len() as u32 <= p.life.count(SPLIT) && p.kin.iter().filter(|k| !k.life.over).count() < SEATS - 8);
+        assert!(p.life.count(SPLIT) == 0 || !p.kin.is_empty());
+        for l in std::iter::once(&p.life).chain(p.kin.iter().map(|k| &k.life)) {
+            w.ask_cell(&s.device, &s.queue, l.slot, [0.0; 2]);
+            s.wait();
+            let c = w.cell().unwrap().cell;
+            assert_eq!(c.alive == 1 && c.seed == l.seed, !l.over);
+        }
+    }
+    assert!(divided > 2, "only {divided} divisions");
+}
+
+#[test]
 fn day_and_season_bring_as_much_light_as_ever() {
     let year = DAY * YEAR;
     let all: Vec<Sky> = (0..100_000).map(|i| Sky::at(year * i as f64 / 100_000.0)).collect();

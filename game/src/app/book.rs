@@ -20,6 +20,7 @@ pub enum Tab {
     Records,
     Finds,
     Bets,
+    Pet,
 }
 /// Where the field book is open.
 #[derive(Default)]
@@ -91,7 +92,7 @@ pub fn why(tree: &Tree, n: usize, e: &End) -> String {
 }
 
 /// One line of a life story.
-fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
+pub fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
     let who = m.who.and_then(|l| tree.lines.get(l as usize)).map_or("?", |l| l.name()).to_string();
     let many = m.times > 1;
     match m.what {
@@ -144,7 +145,7 @@ impl App {
         k.solid.push(whole);
         k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.95));
         let mut x = 100.0 + k.wide(tr("Field book"), jost(36.0)) + 40.0;
-        for (tab, t) in [(Tab::Species, tr("Species")), (Tab::Web, tr("Food web")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Over time")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions"))] {
+        for (tab, t) in [(Tab::Species, tr("Species")), (Tab::Web, tr("Food web")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Over time")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions")), (Tab::Pet, tr("Pet"))] {
             let a = k.pill(("book", t), pos2(x, 48.0), t, 21.0, self.menus.book.tab == tab);
             x = a.rect.right() + 4.0;
             if a.clicked() {
@@ -161,6 +162,7 @@ impl App {
             Tab::Records => self.records(k),
             Tab::Finds => self.discoveries(k),
             Tab::Bets => self.bets(k),
+            Tab::Pet => self.pet_page(k),
         }
         if k.back(tr("Field book")) {
             self.go(Page::World);

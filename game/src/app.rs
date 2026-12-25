@@ -11,6 +11,7 @@ mod hear;
 mod marks;
 mod menu;
 mod past;
+mod pet;
 mod portrait;
 mod powers;
 mod stage;
@@ -322,6 +323,10 @@ struct Menus {
     /// Open the page of the next cell that answers a click.
     enter: bool,
     telling: story::Telling,
+    /// When the last message about the pet was shown.
+    pet_told: Option<Instant>,
+    /// The seed of the pet when it was last looked for and not found, and when.
+    pet_lost: Option<(u32, Instant)>,
     narrator: crate::narrator::Narrator,
     /// When the narrator looks at the world again.
     listen_at: f64,
@@ -878,7 +883,9 @@ impl App {
                 live.first.get_or_insert_with(|| s.clone());
             }
             live.now = Some(s);
+            self.pet_news();
         }
+        let (Some(g), Some(live)) = (self.gfx.as_ref(), self.live.as_mut()) else { return };
         // The census takes about a second, or longer when the world hardly moves on.
         if live.census.busy() || live.looked.elapsed().as_secs_f64() > 1.0 && (live.look.as_ref().is_none_or(|l| l.age != live.world.age() || l.wish != live.census.wish)) {
             if !live.census.busy() {
@@ -918,6 +925,9 @@ impl App {
                         }
                     }
                     if ended {
+                        if live.world.tale.pet.as_ref().is_some_and(|p| !p.life.over && p.life.slot == slot && p.life.seed == seed) {
+                            self.menus.pet_lost = Some((seed, Instant::now()));
+                        }
                         live.selected = None;
                         live.looked_at = None;
                         if (self.follow || self.page == Page::Cell) && !self.page.menu() {

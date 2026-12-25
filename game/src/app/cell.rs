@@ -57,6 +57,10 @@ fn sign() -> &'static str {
     if german() { "\u{a0}%" } else { "%" }
 }
 
+fn live_name(live: Option<&Live>) -> Option<String> {
+    live?.world.tale.pet.as_ref().map(|p| p.name.clone())
+}
+
 impl App {
     pub(super) fn look_inside(&mut self, k: &mut Kit) {
         let Some(close) = self.live.as_ref().filter(|l| l.selected.is_some()).and_then(|l| l.looked_at.clone()) else {
@@ -95,6 +99,9 @@ impl App {
         k.ui.set_opacity(seen);
 
         let line = self.live.as_ref().and_then(|l| l.world.tree.lines.iter().find(|l| l.slot == c.species)).map_or("?", |l| l.name()).to_string();
+        // A pet has a name of its own.
+        let pet = self.is_pet().then(|| live_name(self.live.as_ref())).flatten();
+        let line = pet.unwrap_or(line);
         let kind = close.genes.kind as usize % 4;
         let name = k.wide(&line, italic(50.0));
         let back = k.press("back", Rect::from_min_size(pos2(46.0, 36.0), vec2(name + 64.0, 64.0)));

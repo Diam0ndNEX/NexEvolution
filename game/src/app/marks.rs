@@ -41,6 +41,7 @@ pub fn follow_life(live: &mut Live, queue: &wgpu::Queue, close: &Closeup) {
     }
     live.resting = Some((c.seed, rests));
     live.world.watch(queue, n);
+    pet::keep_up(live, queue, close, line as u32);
 }
 
 impl App {

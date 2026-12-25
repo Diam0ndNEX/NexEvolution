@@ -128,14 +128,16 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
     use crate::nature::{sky, Weather, FALL};
     s.soak.steps(&mut w, 60, 1);
     let day = |age: f64, a: &Weather| sky(age, a).day;
+    // Lowest when the ice is thickest.
+    let winter = |age: f64| ((age / crate::world::DAY / crate::world::YEAR - 0.1) * std::f64::consts::TAU).sin() as f32;
     let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 11] = [
-        ("calm", &|t, a| day(t, a) - a.storm * 9.0 - a.rain * 9.0 - a.dust * 9.0),
+        ("calm", &|t, a| day(t, a) - a.storm * 9.0 - a.rain * 9.0 - a.dust * 9.0 - a.climate.abs() * 9.0),
         ("storm", &|_, a| a.storm),
         ("rainbow", &|t, a| if a.storm < 0.12 && (0.3..0.36).contains(&sky(t, a).hour) { a.rain } else { 0.0 }),
         ("full-moon", &|t, a| (a.moon * std::f32::consts::PI).sin() * 2.0 - day(t, a) - a.storm * 3.0),
         ("half-moon", &|t, a| -(a.moon - 0.25).abs() * 4.0 - day(t, a) - a.storm * 3.0),
         ("eclipse", &|_, a| a.eclipse - a.storm),
-        ("ice-age", &|t, a| a.climate * 9.0 + day(t, a) - a.storm - a.dust * 9.0),
+        ("ice-age", &|t, a| a.climate * 9.0 + day(t, a) - winter(t) - a.storm - a.dust * 9.0),
         ("falling", &|_, a| -(a.meteor - FALL as f32 + 1.6).abs()),
         ("impact", &|_, a| -(a.meteor - FALL as f32 - 2.2).abs()),
         ("dust", &|t, a| a.dust * 3.0 + day(t, a)),

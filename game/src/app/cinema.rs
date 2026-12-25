@@ -3,8 +3,8 @@ use super::*;
 use crate::lang::{cells, tenths, thousands};
 use crate::species::{founders, Genes};
 use crate::tree::Line;
-use crate::ui::{faint, icons, italic, jost, text, way, BONE, KINDS, LEFT, MID, RIGHT, SOFT};
-use egui::{pos2, vec2, Pos2, Rect};
+use crate::ui::{faint, icons, italic, jost, text, BONE, KINDS, LEFT, MID, RIGHT, SOFT};
+use egui::{pos2, vec2, Rect};
 
 struct Stage {
     name: String,
@@ -32,6 +32,10 @@ impl Evolution {
     const END: f32 = 4.0;
     fn long(&self) -> f32 {
         self.step() * (self.stages.len() - 1) as f32 + Self::END
+    }
+    /// Starts again.
+    pub fn play_from_start(&mut self) {
+        (self.at, self.playing) = (0.0, true);
     }
     /// The stage, and how far the cell has changed into the next one.
     fn now(&self) -> (usize, f32) {
@@ -64,7 +68,13 @@ impl App {
         }
         for n in chain {
             let l = &tree.lines[n];
-            let news = stages.last().map_or(Vec::new(), |s| book::changes(&s.genes, &l.genes).into_iter().take(3).map(|(what, from, to)| format!("{what}: {from} → {to}")).collect());
+            let news = stages.last().map_or(Vec::new(), |s| {
+                // New parts are the big steps. What only grew or shrank comes after them.
+                let is_new = |i: &usize| s.genes.want[*i] < 0.002 && l.genes.want[*i] > 0.004;
+                let new = (0..crate::species::PARTS).filter(is_new).map(|i| fill("New: {}", &[&tr(crate::species::ORGANELLES[i])]));
+                let rest = book::changes(&s.genes, &l.genes).into_iter().filter(|c| !(0..crate::species::PARTS).any(|i| is_new(&i) && tr(crate::species::ORGANELLES[i]) == c.0));
+                new.chain(rest.map(|(what, from, to)| fill("{}: from {} to {}", &[&what, &from, &to]))).take(6).collect()
+            });
             stages.push(Stage { name: l.name().into(), genes: l.genes, when: clock(l.born), news });
         }
         self.menus.evolution = Some(Evolution { line, stages, at: 0.0, playing: true, saving: false });
@@ -76,6 +86,16 @@ impl App {
         let Some(e) = &mut self.menus.evolution else { return };
         if self.page == Page::Film && e.playing && !e.saving {
             e.at = (e.at + dt.min(0.1)).min(e.long());
+        }
+    }
+
+    /// Stops the film for a moment, goes on with it, or starts it again after its end.
+    pub(super) fn pause_film(&mut self) {
+        match &mut self.menus.evolution {
+            Some(e) if e.saving => {}
+            Some(e) if e.at >= e.long() => e.play_from_start(),
+            Some(e) => e.playing = !e.playing,
+            None => {}
         }
     }
 
@@ -100,8 +120,8 @@ impl App {
         k.glow(at, vec2(720.0, 560.0), faint(color(&genes), 0.16), Color32::TRANSPARENT);
         self.pose(0, genes, line as u32 + 7);
         if let Some(p) = &mut self.menus.portraits[0] {
-            p.scale = scale;
-            p.show(k, at, 330.0);
+            p.scale = scale * 0.7;
+            p.float(k, at, 470.0, 0.72);
         }
         let e = self.menus.evolution.as_ref().unwrap();
         // Names and news cross over in the middle of the change.
@@ -110,23 +130,28 @@ impl App {
         k.words(pos2(at.x, 768.0 + low * 1.5), MID, &s.name, italic(48.0), faint(BONE, seen));
         k.words(pos2(at.x, 812.0 + low * 1.5), MID, &s.when, text(21.0), faint(SOFT, seen));
         for (i, t) in s.news.iter().enumerate() {
-            k.words(pos2(at.x + 380.0, 330.0 + low + 38.0 * i as f32), LEFT, t, text(22.0), faint(BONE, seen));
+            k.words(pos2(at.x + 380.0, 400.0 + low + 38.0 * (i as f32 - (s.news.len() - 1) as f32 / 2.0)), LEFT, t, text(22.0), faint(BONE, seen));
         }
         // The way so far, with a dot for each species.
         let y = k.size.y - 92.0;
         let (from, to) = (k.size.x * 0.2, k.size.x * 0.8);
         let place = |v: f32| pos2(from + (to - from) * v / last.max(1) as f32, y);
-        k.line(vec![place(0.0), place(last as f32)], 2.0, faint(BONE, 0.25));
+        k.line(vec![place(0.0), place(last.max(1) as f32)], 2.0, faint(BONE, 0.25));
         k.line(vec![place(0.0), place(n as f32 + t)], 3.0, color(&genes));
         for (i, s) in e.stages.iter().enumerate() {
             let past = i as f32 <= n as f32 + t + 0.01;
             k.dot(place(i as f32), if past { 7.0 } else { 5.0 }, if past { color(&s.genes) } else { faint(BONE, 0.4) });
         }
-        k.words(pos2(from, y + 28.0), LEFT, &e.stages[0].name, text(17.0), SOFT);
-        k.words(pos2(to, y + 28.0), RIGHT, tr("Today"), text(17.0), SOFT);
+        if last > 0 {
+            k.words(pos2(from, y + 28.0), LEFT, &e.stages[0].name, text(17.0), SOFT);
+            k.words(pos2(to, y + 28.0), RIGHT, tr("Today"), text(17.0), SOFT);
+        } else {
+            k.words(pos2(at.x, y + 28.0), MID, tr("It has not changed into anything new yet. Come back when its line has grown."), text(19.0), SOFT);
+        }
         if self.menus.clean {
             k.words(pos2(k.size.x - 48.0, 48.0), RIGHT, "NexEvolution", jost(22.0), faint(BONE, 0.6));
-            return;
+            // The buttons stay where they are, unseen. Otherwise a click between two pictures would get lost.
+            k.ui.set_opacity(0.0);
         }
         let (over, saving, playing) = (e.at >= e.long(), e.saving, e.playing);
         let share = e.at / e.long();
@@ -136,14 +161,10 @@ impl App {
         } else {
             let icon = if playing && !over { icons::PAUSE } else { icons::PLAY };
             if k.knob("play film", pos2(from - 70.0, y), 26.0, icon, crate::ui::Fill::Solid, "").clicked() {
-                let e = self.menus.evolution.as_mut().unwrap();
-                if over {
-                    e.at = 0.0;
-                }
-                e.playing = over || !playing;
+                self.pause_film();
             }
             if k.act("save film", pos2(k.size.x - 110.0, k.size.y - 120.0), icons::SAVE, tr("Save as video"), false).clicked() {
-                self.menus.evolution.as_mut().unwrap().at = 0.0;
+                self.menus.evolution.as_mut().unwrap().play_from_start();
                 self.record_evolution();
             }
         }
@@ -158,9 +179,10 @@ impl App {
             (e.at, e.playing) = (e.long() * share, false);
         }
     }
-    /// Stops saving, without keeping half a film.
+    /// Stops saving. What was filmed so far is kept. The page stays as it is while it fades away.
     pub(super) fn stop_film(&mut self) {
-        if self.menus.evolution.take().is_some_and(|e| e.saving) {
+        if let Some(e) = self.menus.evolution.as_mut().filter(|e| e.saving) {
+            (e.saving, e.playing) = (false, false);
             self.stop_recording();
         }
     }
@@ -192,8 +214,8 @@ impl App {
         k.glow(at, vec2(760.0, 700.0), faint(color, 0.22), Color32::TRANSPARENT);
         self.pose(0, l.genes, line as u32 + 7);
         if let Some(p) = &mut self.menus.portraits[0] {
-            p.scale = 1.0;
-            p.show(k, at, 340.0);
+            p.scale = 0.72;
+            p.float(k, at, 470.0, 0.72);
         }
         let live = self.live.as_ref().unwrap();
         let x = 860.0;
@@ -296,11 +318,6 @@ fn family(k: &Kit, tree: &Tree, line: usize, age: f64, r: Rect) {
         k.words(end + vec2(14.0, 0.0), LEFT, l.name(), italic(size), bright);
     }
     if order.len() == 1 {
-        for i in 0..3 {
-            // A line that has only begun.
-            let d: Pos2 = pos2(x(age), spot(root).unwrap()) + way(-0.5 + 0.5 * i as f32) * 16.0;
-            k.dot(d, 1.5, faint(BONE, 0.5));
-        }
         k.words(pos2(r.left(), r.top() + 58.0), LEFT, tr("It stands at the beginning of its line."), text(18.0), SOFT);
     }
 }

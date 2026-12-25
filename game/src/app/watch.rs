@@ -358,6 +358,9 @@ impl App {
 
     /// Short notes at the top, over every screen.
     pub(super) fn notes(&mut self, k: &mut Kit) {
+        if self.menus.clean {
+            return;
+        }
         let Some((at, t, color)) = &self.menus.note else { return };
         let left = 5.0 - at.elapsed().as_secs_f32();
         if left <= 0.0 {
@@ -366,7 +369,9 @@ impl App {
         }
         let seen = k.opacity();
         k.ui.set_opacity(left.min(1.0));
-        k.note(pos2(k.size.x / 2.0, 48.0), t, *color);
+        // The field book has its tabs up there.
+        let y = if self.page == Page::Book { k.size.y - 48.0 } else { 48.0 };
+        k.note(pos2(k.size.x / 2.0, y), t, *color);
         k.ui.set_opacity(seen);
     }
 

@@ -90,12 +90,17 @@ impl Portrait {
 
     /// Puts the picture into a round window with a soft edge.
     pub fn show(&self, k: &Kit, at: Pos2, r: f32) {
+        self.float(k, at, r, 0.9);
+        k.ring(at, r * 0.985, 1.5, faint(BONE, 0.35));
+    }
+    /// The picture without a window: it fades out from this share of its radius on.
+    pub fn float(&self, k: &Kit, at: Pos2, r: f32, edge: f32) {
         const N: u32 = 96;
         let mut m = Mesh::with_texture(self.id);
         let seen = k.opacity();
         let mut point = |p: Pos2, f: egui::Vec2, a: f32| m.vertices.push(egui::epaint::Vertex { pos: p, uv: pos2(0.5, 0.5) + f * 0.5, color: Color32::WHITE.gamma_multiply(a * seen) });
         point(at, vec2(0.0, 0.0), 1.0);
-        for (size, a) in [(0.9, 1.0), (1.0, 0.0)] {
+        for (size, a) in [(edge, 1.0), (1.0, 0.0)] {
             for i in 0..N {
                 let d = way(i as f32 / N as f32 * TAU);
                 point(at + d * r * size, d * size, a);
@@ -107,6 +112,5 @@ impl Portrait {
         }
         // The painter fades everything by itself, except the colours of a mesh.
         k.ui.painter().add(Shape::mesh(m));
-        k.ring(at, r * 0.985, 1.5, faint(BONE, 0.35));
     }
 }

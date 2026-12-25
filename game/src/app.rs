@@ -1277,6 +1277,7 @@ impl ApplicationHandler for App {
                 PhysicalKey::Code(KeyCode::ArrowLeft) => self.arrow(-1),
                 PhysicalKey::Code(KeyCode::ArrowRight) => self.arrow(1),
                 _ if self.page.menu() => {}
+                PhysicalKey::Code(KeyCode::Space) if self.page == Page::Film => self.pause_film(),
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
                 PhysicalKey::Code(KeyCode::KeyB) => self.mark_here(),

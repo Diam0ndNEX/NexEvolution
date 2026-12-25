@@ -276,6 +276,7 @@ impl App {
     fn power_drawer(&mut self, k: &mut Kit, area: Rect) {
         let mut pick = None;
         let mut bank = false;
+        let mut call = None;
         let hand = self.menus.brush.as_ref().map(|b| b.hand.clone());
         k.scroll("powers", area, |k, r| {
             let mut y = r.top() + 8.0;
@@ -304,8 +305,20 @@ impl App {
                 }
                 y += 81.0 * shapes.len().div_ceil(5) as f32 - 7.0;
             }
-            y
+            y += 22.0;
+            k.head(pos2(r.left() + 2.0, y), tr("Events"));
+            y += 18.0;
+            for (n, c) in nature::CALLS.into_iter().enumerate() {
+                let (name, about) = nature::call_words(c);
+                if k.tile(("call", n), spot(n, y), nature::call_icon(c), name, hand == Some(Hand::Call(c)), Some(nature::deed_color(c))).on_hover_text(about).clicked() {
+                    call = Some(c);
+                }
+            }
+            y + 81.0 * nature::CALLS.len().div_ceil(5) as f32 - 7.0
         });
+        if let Some(c) = call {
+            self.pick_call(c);
+        }
         if bank {
             self.go(Page::Bank);
         }
@@ -1243,7 +1256,7 @@ impl App {
             Until::Age(a) if live.world.age() >= *a => Some(None),
             Until::Event(w, n) => tree.events.iter().skip(*n).find(|e| e.what == *w).map(|e| Some(e.species as usize)),
             Until::Nucleus(n) => nucleus(*n).map(|e| Some(e.species as usize)),
-            Until::Stir(n) => tree.events.iter().skip(*n).find(|e| e.nature() && e.what != tree::VENT).map(|_| None),
+            Until::Stir(n) => tree.events.iter().skip(*n).find(|e| e.nature() && !e.called() && e.what != tree::VENT).map(|_| None),
             Until::Cells(n) => live.now.as_ref().filter(|s| s.alive >= *n).map(|_| None),
             _ => None,
         };
@@ -1414,8 +1427,9 @@ impl App {
         let live = self.live.as_ref().unwrap();
         let age = live.world.age();
         let sky = Sky::at(age);
-        let r = Rect::from_min_size(pos2(k.size.x / 2.0 - 220.0, top), vec2(440.0, 400.0));
+        let r = Rect::from_min_size(pos2(k.size.x / 2.0 - 220.0, top), vec2(440.0, 632.0));
         k.panel(r, 25.0);
+        nature::moon(k, pos2(r.right() - 42.0, r.top() + 38.0), 15.0, live.world.weather.moon);
         k.plain(r.min + vec2(24.0, 38.0), LEFT, date(age), jost(25.0), BONE);
         // The way of the sun from midnight to midnight.
         let line = r.top() + 172.0;
@@ -1441,6 +1455,13 @@ impl App {
         if let Some(s) = &live.now {
             let oxygen = s.air[1] as f32 / (s.air[0] + s.air[1]).max(1) as f32;
             k.plain(pos2(r.left() + 24.0, r.top() + 340.0), LEFT, fill("The air: {} oxygen, {} carbon dioxide", &[&super::cell::percent(oxygen), &super::cell::percent(1.0 - oxygen)]), text(17.0), SOFT);
+        }
+        let y = r.top() + 404.0;
+        k.head(pos2(r.left() + 24.0, y), tr("Almanac"));
+        for (n, (what, when)) in self.almanac().into_iter().enumerate() {
+            let y = y + 30.0 + 28.0 * n as f32;
+            let end = k.plain(pos2(r.right() - 24.0, y), RIGHT, &when, text(17.0), BONE).left();
+            k.fitted(pos2(r.left() + 24.0, y), LEFT, what, 17.0, end - r.left() - 40.0, SOFT);
         }
     }
 

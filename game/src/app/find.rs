@@ -23,6 +23,7 @@ impl Find {
 enum To {
     Species(usize),
     Power(Hand),
+    Call(u32),
     Map(usize),
     Gene(usize),
     Part(usize),
@@ -85,6 +86,9 @@ impl App {
         }
         for s in Shape::ALL {
             add(shape_icon(s), shape_color(s), tr(s.words().0), power.into(), To::Power(Hand::Sea(s)), 60);
+        }
+        for c in super::nature::CALLS {
+            add(super::nature::call_icon(c), super::nature::deed_color(c), super::nature::call_words(c).0, power.into(), To::Call(c), 60);
         }
         for (n, at) in &live.world.places {
             add(icons::AREA, crate::ui::GOLD, tr(crate::land::LANDS[*n]), tr("Place in the sea").into(), To::Place(*at), 55);
@@ -205,6 +209,7 @@ impl App {
                 self.menus.library.going = Some(n);
             }
             To::Species(n) => self.open_species(n),
+            To::Call(c) => self.pick_call(c),
             To::Power(h) => {
                 self.menus.brush = None;
                 self.hold_brush(h);

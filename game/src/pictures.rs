@@ -128,7 +128,7 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
     use crate::nature::{sky, Weather, FALL};
     s.soak.steps(&mut w, 60, 1);
     let day = |age: f64, a: &Weather| sky(age, a).day;
-    let (nature, sites, wide) = (w.nature, w.sites.clone(), w.water_size()[0] as usize);
+    let (nature, sites, wide) = (w.nature.clone(), w.sites.clone(), w.water_size()[0] as usize);
     // Lowest when the ice is thickest.
     let winter = |age: f64| ((age / crate::world::DAY / crate::world::YEAR - 0.1) * std::f64::consts::TAU).sin() as f32;
     let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 17] = [

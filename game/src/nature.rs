@@ -54,6 +54,8 @@ const SLIDE_LASTS: f64 = 25.0;
 /// The reactor in the rock runs for a while, boils its water away, and starts again when it has cooled down.
 const REACTOR_ON: f64 = 100.0;
 const REACTOR_OFF: f64 = 170.0;
+/// How long an ice age or a warm age lasts when the player calls it.
+const CALLED_AGE: f64 = 1500.0;
 /// Things that drift on the sea: at most this many are on their way at once.
 pub const FLOATS: usize = 8;
 /// Seconds from one new moon to the next.
@@ -214,12 +216,36 @@ fn near(v: f64, step: f32) -> f32 {
 }
 
 /// When things happen in one world.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Nature {
     seed: u32,
     wild: Wild,
     /// Seas from before there were landmarks only get the weather.
     classic: bool,
+    /// What the player called up, in order.
+    calls: Vec<Call>,
+}
+/// Something that happens because the player wants it: a `CALL_` of tree.rs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Call {
+    what: u32,
+    age: f64,
+    /// Where, from 0 to 1 around the world.
+    x: f32,
+    /// Which volcano or which mountain.
+    which: usize,
+}
+/// What is to come, in seconds from now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Outlook {
+    pub full_moon: f64,
+    pub new_moon: f64,
+    /// When the tide runs strongest next.
+    pub tide: f64,
+    pub eclipse: Option<f64>,
+    pub storm: Option<f64>,
+    pub eruption: Option<f64>,
+    pub quake: Option<f64>,
 }
 // Numbers that keep the dice of different things apart.
 const K_STORM: u32 = 1;
@@ -238,7 +264,74 @@ const K_ICICLE: u32 = 800;
 
 impl Nature {
     pub fn new(seed: u32, plan: &MapPlan) -> Self {
-        Self { seed, wild: plan.wild, classic: plan.classic }
+        Self { seed, wild: plan.wild, classic: plan.classic, calls: Vec::new() }
+    }
+    /// Which of these may happen in this sea when the player wants it.
+    pub fn may(&self, sites: &Sites, what: u32, age: f64) -> bool {
+        // Seas that stand still have only a sky that can change.
+        let moves = self.wild != Wild::Off && !self.classic;
+        match what {
+            tree::CALL_ERUPTION => moves && !sites.volcanoes.is_empty(),
+            tree::CALL_QUAKE => moves && !sites.passes.is_empty(),
+            tree::CALL_SLIDE => moves && (self.slides(age) as usize) < sites.slopes.len(),
+            tree::CALL_ICE | tree::CALL_WARM => moves,
+            _ => true,
+        }
+    }
+    /// Lets something happen from this age on, at `x` or as near to it as there is a place for it. Returns what to write
+    /// into the history.
+    pub fn call(&mut self, sites: &Sites, w: usize, h: usize, what: u32, age: f64, x: f32) -> Event {
+        let (wf, hf) = (w as f32, h as f32);
+        let near = |all: Vec<[f32; 2]>| {
+            let far = |p: &[f32; 2]| { let d = p[0] / wf - x; (d - d.round()).abs() };
+            all.into_iter().enumerate().min_by(|a, b| far(&a.1).total_cmp(&far(&b.1)))
+        };
+        let (which, at) = match what {
+            tree::CALL_ERUPTION => near(sites.volcanoes.iter().map(|v| v.at).collect()),
+            tree::CALL_QUAKE => near(sites.passes.iter().map(|p| p.at[0]).collect()),
+            // They come down one after the other.
+            tree::CALL_SLIDE => sites.slopes.get(self.slides(age) as usize).map(|s| (0, s.at)),
+            _ => None,
+        }.unwrap_or((0, [x * wf, 0.0]));
+        self.calls.push(Call { what, age, x: x.rem_euclid(1.0), which });
+        Event { age, what, species: tree::place(at[0] / wf, at[1] / hf) }
+    }
+    /// Takes up what the player called in a world that was saved.
+    pub fn recall(&mut self, sites: &Sites, w: usize, h: usize, events: &[Event]) {
+        self.calls.clear();
+        for e in events.iter().filter(|e| e.what >= tree::CALLED) {
+            self.call(sites, w, h, e.what, e.age, e.at().map_or(0.0, |p| p[0]));
+        }
+    }
+    /// How long ago each call of this sort was, for this place.
+    fn called(&self, what: u32, which: usize, age: f64) -> impl Iterator<Item = (f64, &Call)> {
+        self.calls.iter().filter(move |c| c.what == what && c.which == which && c.age <= age).map(move |c| (age - c.age, c))
+    }
+    /// How many slopes have come down by now, and how many earthquakes a mountain has had.
+    fn slides(&self, age: f64) -> i64 {
+        let own = if self.wild.calm() || self.classic { 0 } else { self.count(K_SLIDE, self.every(SLIDES), age).max(0) };
+        own + self.called(tree::CALL_SLIDE, 0, age).count() as i64
+    }
+    fn quakes(&self, k: usize, age: f64) -> i64 {
+        let own = if self.wild.calm() || self.classic { 0 } else { self.count(K_QUAKE + k as u32, self.every(QUAKES), age).max(0) };
+        own + self.called(tree::CALL_QUAKE, k, age).count() as i64
+    }
+    /// What is to come, for the almanac.
+    pub fn outlook(&self, sites: &Sites, age: f64) -> Outlook {
+        let to = |phase: f64| (phase - (age / MONTH + 0.2)).rem_euclid(1.0) * MONTH;
+        let next = |what: u32, every: f64| (0..3).map(|k| self.time(what, every, (age / every).floor() as i64 + k)).find(|t| *t > age).map(|t| t - age);
+        let least = |all: Vec<Option<f64>>| all.into_iter().flatten().min_by(f64::total_cmp);
+        let still = self.wild == Wild::Off;
+        let rough = !self.wild.calm() && !self.classic;
+        Outlook {
+            full_moon: to(0.5),
+            new_moon: to(0.0),
+            tide: to(0.5).min(to(0.0)),
+            eclipse: if still { None } else { (0..60).filter_map(|n| self.eclipse(age + n as f64 * MONTH)).find(|t| *t > age).map(|t| t - age) },
+            storm: if still { None } else { next(K_STORM, self.every(STORMS)) },
+            eruption: if rough { least((0..sites.volcanoes.len()).map(|k| next(K_ERUPT + k as u32, self.every(ERUPTIONS))).collect()) } else { None },
+            quake: if rough { least((0..sites.passes.len()).map(|k| next(K_QUAKE + k as u32, self.every(QUAKES))).collect()) } else { None },
+        }
     }
     /// A number from 0 to 1 that belongs to the `n`th time something happens.
     fn roll(&self, what: u32, n: i64, more: u32) -> f64 {
@@ -265,6 +358,48 @@ impl Nature {
     }
 
     pub fn weather(&self, sites: &Sites, age: f64) -> Weather {
+        let mut w = self.own_weather(sites, age);
+        for (t, _) in self.called(tree::CALL_STORM, 0, age) {
+            let shape = (smooth(t / 14.0) * smooth((130.0 - t) / 30.0)) as f32;
+            w.wind += 0.6 * (shape - w.storm).max(0.0);
+            (w.storm, w.rain) = (w.storm.max(shape), w.rain.max(shape));
+        }
+        for (t, c) in self.called(tree::CALL_METEOR, 0, age) {
+            let t = t - FALL;
+            if t < 40.0 {
+                (w.meteor, w.meteor_at) = ((t + FALL) as f32, c.x);
+            }
+            if t > 0.0 {
+                w.layer = (0.8 + 7.0 * (t / METEORS).min(1.0)) as f32;
+                w.dust = w.dust.max((smooth(t / 12.0) * smooth((DUST - t) / (DUST * 0.6))) as f32);
+                w.quake = w.quake.max((1.0 - t / 9.0).max(0.0) as f32);
+            }
+        }
+        for k in 0..sites.passes.len() {
+            for (t, _) in self.called(tree::CALL_QUAKE, k, age) {
+                w.quake = w.quake.max((0.9 * (1.0 - t / 9.0)).max(0.0) as f32);
+            }
+        }
+        if !self.classic && self.wild != Wild::Off {
+            for k in 0..sites.volcanoes.len() {
+                w.eruption = w.eruption.max(self.eruption(k, age) as f32);
+            }
+            w.quake = w.quake.max(0.12 * w.eruption);
+            // The slope that came down last.
+            let own = self.last(K_SLIDE, self.every(SLIDES), age).filter(|_| !self.wild.calm()).map(|(_, at)| age - at);
+            let last = self.called(tree::CALL_SLIDE, 0, age).map(|c| c.0).chain(own).min_by(f64::total_cmp);
+            if let Some((t, s)) = last.zip(sites.slopes.get((self.slides(age) - 1).max(0) as usize)) {
+                w.slide = (smooth(t / 2.0) * smooth((SLIDE_LASTS - t) / 15.0)) as f32;
+                // It runs from the top of the slope to its foot.
+                let down = smooth(t / (SLIDE_LASTS * 0.6)) as f32;
+                w.slide_at = [s.at[0] + (s.foot[0] - s.at[0]) * down, s.at[1] + (s.foot[1] - s.at[1]) * down];
+                w.quake = w.quake.max(0.35 * w.slide);
+            }
+        }
+        w
+    }
+    /// The weather without what the player called up.
+    fn own_weather(&self, sites: &Sites, age: f64) -> Weather {
         let month = (age / MONTH + 0.2).fract();
         let mut w = Weather { moon: month as f32, meteor: -1.0, layer: -1.0, magnet: 1.0, ..Default::default() };
         if self.wild == Wild::Off {
@@ -315,10 +450,6 @@ impl Nature {
                 w.quake = w.quake.max((0.8 * (1.0 - (age - at) / 8.0)).max(0.0) as f32);
             }
         }
-        for k in 0..sites.volcanoes.len() {
-            w.eruption = w.eruption.max(self.eruption(k, age) as f32);
-        }
-        w.quake = w.quake.max(0.12 * w.eruption);
         if let Some((n, at)) = self.last(K_FLIP, self.every(FLIPS), age) {
             let t = (age - at) / FLIP_LASTS;
             w.magnet = (1.0 - 0.95 * smooth(t / 0.25) * smooth((1.0 - t) / 0.25)) as f32;
@@ -327,16 +458,6 @@ impl Nature {
         if !sites.ore.is_empty() {
             let t = age.rem_euclid(REACTOR_ON + REACTOR_OFF);
             w.reactor = (smooth(t / 12.0) * smooth((REACTOR_ON - t) / 30.0)) as f32;
-        }
-        if let Some((n, at)) = self.last(K_SLIDE, self.every(SLIDES), age) {
-            if let Some(s) = sites.slopes.get(n as usize) {
-                let t = age - at;
-                w.slide = (smooth(t / 2.0) * smooth((SLIDE_LASTS - t) / 15.0)) as f32;
-                // It runs from the top of the slope to its foot.
-                let down = smooth(t / (SLIDE_LASTS * 0.6)) as f32;
-                w.slide_at = [s.at[0] + (s.foot[0] - s.at[0]) * down, s.at[1] + (s.foot[1] - s.at[1]) * down];
-                w.quake = w.quake.max(0.35 * w.slide);
-            }
         }
         w
     }
@@ -364,6 +485,10 @@ impl Nature {
     }
     /// From -1, a warm age, to 1, an ice age.
     fn climate(&self, age: f64) -> f64 {
+        let part = |what: u32| self.called(what, 0, age).map(|(t, _)| smooth(t / 200.0) * smooth((CALLED_AGE - t) / 300.0)).fold(0.0, f64::max);
+        (self.own_climate(age) + part(tree::CALL_ICE) - part(tree::CALL_WARM)).clamp(-1.0, 1.0)
+    }
+    fn own_climate(&self, age: f64) -> f64 {
         if self.wild.calm() || self.classic {
             return 0.0;
         }
@@ -380,13 +505,8 @@ impl Nature {
     }
     /// How strongly the `k`th volcano erupts.
     fn eruption(&self, k: usize, age: f64) -> f64 {
-        if self.wild.calm() || self.classic {
-            return 0.0;
-        }
-        self.last(K_ERUPT + k as u32, self.every(ERUPTIONS), age).map_or(0.0, |(_, at)| {
-            let t = age - at;
-            smooth(t / 5.0) * smooth((ERUPTION_LASTS - t) / 45.0)
-        })
+        let own = self.last(K_ERUPT + k as u32, self.every(ERUPTIONS), age).filter(|_| !self.wild.calm() && !self.classic).map(|(_, at)| age - at);
+        self.called(tree::CALL_ERUPTION, k, age).map(|c| c.0).chain(own).map(|t| smooth(t / 5.0) * smooth((ERUPTION_LASTS - t) / 45.0)).fold(0.0, f64::max)
     }
 
     /// Light and warmth with the weather in them, as factors of what they would be without.
@@ -428,12 +548,13 @@ impl Nature {
             let n = if rough { self.count(K_ERUPT + k as u32, every, age) } else { 0 };
             // The last one is still growing while it erupts.
             let new = if n > 0 { 1.0 - ((age - self.time(K_ERUPT + k as u32, every, n - 1)) / ERUPTION_LASTS).clamp(0.0, 1.0) } else { 0.0 };
-            near((n as f64 - new) * 1.3, 0.25).min(GROWS)
+            let called: f64 = self.called(tree::CALL_ERUPTION, k, age).map(|(t, _)| (t / ERUPTION_LASTS).min(1.0)).sum();
+            near((n as f64 - new + called) * 1.3, 0.25).min(GROWS)
         });
-        let open = (0..sites.passes.len()).map(|k| Self::ways(if rough { self.count(K_QUAKE + k as u32, self.every(QUAKES), age) } else { 0 }));
+        let open = (0..sites.passes.len()).map(|k| Self::ways(if fixed { 0 } else { self.quakes(k, age) }));
         let sheet = sites.ice.map(|ice| if fixed { Sheet { at: ice.0, half: ice.1, thick: 1.0, moved: 0.0 } } else { self.sheet(ice, w as f64, age) });
         let bergs = self.floats(sites, w, age).into_iter().map(|b| Berg { x: near(b.x as f64, 0.5), half: near(b.half as f64, 0.5), deep: near(b.deep as f64, 0.5), ..b }).filter(|b| b.half >= 1.0).collect();
-        let slid = if rough && !self.classic { (self.count(K_SLIDE, self.every(SLIDES), age).max(0) as usize).min(sites.slopes.len()) } else { 0 };
+        let slid = if fixed || self.classic { 0 } else { (self.slides(age) as usize).min(sites.slopes.len()) };
         let icicles = sites.ice.filter(|_| !fixed && !self.classic).map_or(Vec::new(), |ice| self.icicles(ice, w as f64, age));
         State { vents, grown: grown.collect(), open: open.collect(), sheet, bergs, slid, icicles }
     }
@@ -547,6 +668,17 @@ impl Nature {
     /// What happened after `from` and up to `to`, in order, for the history of the world.
     pub fn events(&self, sites: &Sites, w: usize, h: usize, from: f64, to: f64) -> Vec<Event> {
         let mut out = Vec::new();
+        for c in &self.calls {
+            // Some time passes between the wish and what comes of it.
+            let (after, what) = match c.what {
+                tree::CALL_METEOR => (FALL, tree::METEOR),
+                tree::CALL_ICE | tree::CALL_WARM => (CALLED_AGE, tree::AGE_OVER),
+                _ => continue,
+            };
+            if c.age + after > from && c.age + after <= to {
+                out.push(Event { age: c.age + after, what, species: tree::place(c.x, 0.0) });
+            }
+        }
         if self.wild == Wild::Off || to <= from {
             return out;
         }
@@ -574,13 +706,14 @@ impl Nature {
                     each(K_ERUPT + k as u32, self.every(ERUPTIONS), &mut |_, _| Some((tree::ERUPTION, v.at)));
                 }
                 for (k, p) in sites.passes.iter().enumerate() {
-                    each(K_QUAKE + k as u32, self.every(QUAKES), &mut |n, _| {
+                    each(K_QUAKE + k as u32, self.every(QUAKES), &mut |n, age| {
+                        let n = n + self.called(tree::CALL_QUAKE, k, age).count() as i64;
                         let (old, new) = (Self::ways(n), Self::ways(n + 1));
                         let way = (0..2).find(|i| old[*i] != new[*i]).unwrap_or(0);
                         Some((if new[way] { tree::PASS_OPEN } else { tree::PASS_SHUT }, p.at[way]))
                     });
                 }
-                each(K_SLIDE, self.every(SLIDES), &mut |n, _| sites.slopes.get(n as usize).map(|s| (tree::SLIDE, s.at)));
+                each(K_SLIDE, self.every(SLIDES), &mut |n, age| sites.slopes.get(n as usize + self.called(tree::CALL_SLIDE, 0, age).count()).map(|s| (tree::SLIDE, s.at)));
                 each(K_FLIP, self.every(FLIPS), &mut |_, _| Some((tree::FLIP, [0.0, 0.0])));
                 each(K_METEOR, self.every(METEORS), &mut |n, _| Some((tree::METEOR, [self.roll(K_METEOR, n, 1) as f32 * size[0], 0.0])));
                 let at = sites.ice.map_or(0.0, |i| i.0);
@@ -961,6 +1094,44 @@ mod tests {
             most = most.max(n);
         }
         (all, most)
+    }
+    #[test]
+    fn the_player_can_call_events() {
+        let (w, h) = (1200usize, 460usize);
+        let plan = MapPlan { wild: Wild::Calm, lands: [Wish::Always; 8], ..Default::default() };
+        let m = generate(w as u32, h as u32, 4, &plan);
+        let mut n = Nature::new(4, &plan);
+        let (own, start) = (n.clone(), 1000.0);
+        let mut events = Vec::new();
+        for (k, what) in [tree::CALL_ERUPTION, tree::CALL_QUAKE, tree::CALL_SLIDE, tree::CALL_ICE, tree::CALL_METEOR, tree::CALL_STORM].into_iter().enumerate() {
+            assert!(n.may(&m.sites, what, start), "{what}");
+            let mut one = own.clone();
+            events.push(n.call(&m.sites, w, h, what, start + k as f64, 0.4));
+            one.call(&m.sites, w, h, what, start, 0.4);
+            assert_eq!(one.weather(&m.sites, start - 1.0), own.weather(&m.sites, start - 1.0), "{what} changed the past");
+            // What lies on the ground, or what is in the air.
+            let after = [60.0, 400.0].map(|t| (one.state(&m.sites, w, start + t), one.weather(&m.sites, start + t)));
+            let without = [60.0, 400.0].map(|t| (own.state(&m.sites, w, start + t), own.weather(&m.sites, start + t)));
+            if what != tree::CALL_METEOR && what != tree::CALL_STORM {
+                assert_ne!(after[1].0, without[1].0, "{what} does nothing to the ground");
+            }
+            if what != tree::CALL_QUAKE {
+                assert_ne!(after[0].1, without[0].1, "{what} does nothing to the weather");
+            }
+        }
+        // A saved world remembers them.
+        let mut again = own.clone();
+        again.recall(&m.sites, w, h, &events);
+        for t in [10.0, 90.0, 500.0, 3000.0] {
+            assert_eq!(again.weather(&m.sites, start + t), n.weather(&m.sites, start + t));
+            assert_eq!(again.state(&m.sites, w, start + t), n.state(&m.sites, w, start + t));
+        }
+        assert_eq!(n.events(&m.sites, w, h, start, start + 60.0).iter().filter(|e| e.what == tree::METEOR).count(), 1);
+        // Every slope falls only once.
+        while n.may(&m.sites, tree::CALL_SLIDE, start + 9.0) {
+            n.call(&m.sites, w, h, tree::CALL_SLIDE, start + 9.0, 0.0);
+        }
+        assert_eq!(n.slides(start + 10.0) as usize, m.sites.slopes.len());
     }
     #[test]
     fn one_sea_holds_everything() {

@@ -994,6 +994,21 @@ impl World {
         self.look_up();
         self.change(device, queue, p, true);
     }
+    pub fn may_call(&self, what: u32) -> bool {
+        self.nature.may(&self.sites, what, self.age)
+    }
+    /// Lets something happen in the sea, at `x` from 0 to 1. Returns whether this sea has a place for it.
+    pub fn call_up(&mut self, what: u32, x: f32) -> bool {
+        if !self.may_call(what) {
+            return false;
+        }
+        let [w, h] = self.water_size().map(|n| n as usize);
+        let e = self.nature.call(&self.sites, w, h, what, self.age, x);
+        self.tree.events.push(e);
+        // It shows at once and not after the next look.
+        self.laid.0 = f64::NEG_INFINITY;
+        true
+    }
     /// The ground as the player shaped it, without what changes by itself.
     pub fn sketch(&self) -> Vec<u32> {
         if self.base.is_empty() { self.land.clone() } else { self.base.to_vec() }
@@ -1414,6 +1429,8 @@ impl World {
         set_reach(queue, &w.reach, high_of(&raw[free..][..parts[4].2 as usize]), w.params.capacity);
         w.land = bytemuck::pod_collect_to_vec(&raw[at - patches * 4..]);
         w.lay_ground(queue, true);
+        let [wide, high] = w.water_size().map(|n| n as usize);
+        w.nature.recall(&w.sites, wide, high, &w.tree.events);
         (w.age, w.told, w.laid.0) = (age, age, f64::NEG_INFINITY);
         let air = &raw[raw.len() - patches * 4 - AIR as usize..];
         let air: [u32; 4] = bytemuck::pod_read_unaligned(&air[..AIR as usize]);

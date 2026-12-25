@@ -23,6 +23,8 @@ pub enum Hand {
     Place(Kept),
     /// Rock, warmth, light or something in the water.
     Sea(Shape),
+    /// Something that happens at a place, a `CALL_` of tree.rs.
+    Call(u32),
 }
 pub struct Brush {
     pub hand: Hand,
@@ -49,6 +51,7 @@ impl Brush {
             Hand::Copy(_) => icons::COPY,
             Hand::Place(..) => icons::PLACE,
             Hand::Sea(s) => super::sea::shape_icon(s),
+            Hand::Call(c) => super::nature::call_icon(c),
         }
     }
 }
@@ -138,9 +141,18 @@ impl App {
         ];
         let radius = b.radius * g.point() / self.zoom;
         b.held = Some(Instant::now());
+        // Once is enough for what shakes the whole sea.
+        if let Hand::Call(call) = b.hand {
+            self.menus.ripples.push(Ripple::new(at, b.radius));
+            if self.call_up(call, at[0] / size[0]) {
+                self.menus.brush = None;
+            }
+            return;
+        }
         let around = Cells::Around { at, radius };
         let mut sea = None;
         let act = match b.hand.clone() {
+            Hand::Call(_) => return,
             Hand::Sea(s) => {
                 sea = Some(s);
                 Act::Heal(around)
@@ -192,6 +204,7 @@ impl App {
         let count = crowd(b.radius * g.point() / self.zoom);
         let hint = match &b.hand {
             Hand::Sea(s) => tr(s.words().1).to_string(),
+            Hand::Call(c) => super::nature::call_words(*c).1.to_string(),
             Hand::Heal => tr("Click to heal the cells in the ring").to_string(),
             Hand::Breed => tr("Click, and the cells in the ring divide").to_string(),
             Hand::Remove => tr("Click to remove the cells in the ring").to_string(),

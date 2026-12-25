@@ -7,15 +7,18 @@ use std::collections::HashMap;
 
 /// Where the notes of the graphics card begin, as in life.wgsl. All of these count numbers of 4 bytes.
 pub const S_MEALS: usize = 1024;
-pub const S_WATCHED: usize = 1032;
 const S_FATES: usize = 1040;
 const S_NOTES: usize = 9232;
 const NOTES: usize = 512;
 const S_OWN_NOTES: usize = 13328;
-const OWN_NOTES: usize = 64;
-pub const S_END: usize = S_OWN_NOTES + OWN_NOTES * 8;
+const OWN_NOTES: usize = 256;
+pub const S_WATCHED: usize = S_OWN_NOTES + OWN_NOTES * 8;
+pub const S_END: usize = S_WATCHED + SEATS;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
+/// Behind them sits the pet, and then its children, which the card enters by itself.
+pub const PET: usize = 8;
+pub const SEATS: usize = 16;
 
 /// How cells die, and other things that are counted for each species, in the order of life.wgsl.
 pub const FATES: usize = 16;
@@ -33,6 +36,8 @@ pub const BORN: usize = 12;
 #[allow(dead_code)] // the card counts them, and the tests check them
 pub const FED: usize = 13;
 pub const JOINED: usize = 14;
+/// The other daughter of the pet.
+const CHILD: usize = 15;
 /// How many of these numbers are deaths.
 pub const DEATHS: usize = 12;
 
@@ -155,6 +160,39 @@ impl Body {
     }
 }
 impl Life {
+    fn new(seed: u32, slot: u32, line: u32, since: f64, generation: u32) -> Self {
+        Self { seed, slot, line, since, generation, moments: Vec::new(), over: false, place: None, body: None }
+    }
+    /// Takes in one note of the card, if it is about this cell. Returns what happened, and with whom.
+    fn hear(&mut self, age: f64, n: &Note) -> Option<(usize, Option<u32>)> {
+        let who = |l: u32| (l != NONE).then_some(l);
+        let news = if self.over {
+            return None;
+        } else if self.seed == n.seed {
+            match n.what {
+                BORN => {
+                    self.seed = n.other_seed;
+                    self.generation += 1;
+                    if n.line != NONE {
+                        self.line = n.line;
+                    }
+                    (SPLIT, None)
+                }
+                JOINED => (JOINED, who(n.other_line)),
+                _ => {
+                    self.over = true;
+                    self.place = None;
+                    (n.what, who(n.other_line).filter(|_| n.what == EATEN))
+                }
+            }
+        } else if self.seed == n.other_seed && n.what == EATEN {
+            (ATE, who(n.line))
+        } else {
+            return None;
+        };
+        self.add(age, news.0, news.1);
+        Some(news)
+    }
     fn add(&mut self, age: f64, what: usize, who: Option<u32>) {
         // The same thing again soon after is one line in the story.
         if let Some(m) = self.moments.last_mut().filter(|m| m.what == what && m.who == who && age - m.age < 60.0) {
@@ -206,6 +244,39 @@ pub fn family(tree: &Tree, line: u32, others: &[u32]) -> u32 {
     (0..tree.lines.len()).filter(|n| tree.lines[*n].now > 0 && of(*n)).map(|n| tree.lines[n].now).sum()
 }
 
+/// One cell that the player has adopted and named. It lives on as the daughter that stays in its place.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pet {
+    pub name: String,
+    pub life: Life,
+    /// Its children that are or were followed, the oldest first.
+    pub kin: Vec<Kin>,
+    /// The name of the pet it was a child of.
+    pub mother: Option<String>,
+    pub since: f64,
+    /// When it died, or when the player let it go.
+    pub until: Option<f64>,
+    /// How often it was seen with a daughter's seed without any news of a division.
+    #[serde(skip)]
+    pub late: u32,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Kin {
+    /// Which child it is, counted from 1.
+    pub number: u32,
+    pub life: Life,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PetNews {
+    /// Which child, or none for the pet itself.
+    pub child: Option<u32>,
+    pub what: usize,
+    pub who: Option<u32>,
+}
+/// How many children are remembered. Those that live are never forgotten.
+const KIN: usize = 24;
+const PETS: usize = 12;
+
 /// Something the player wants to find again.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Mark {
@@ -224,6 +295,13 @@ pub struct Tale {
     pub web: HashMap<u64, [f32; 2]>,
     pub lives: Vec<Life>,
     pub marks: Vec<Mark>,
+    /// The cell that the player has adopted.
+    pub pet: Option<Pet>,
+    /// The pets before it, the newest last.
+    pub pets: Vec<Pet>,
+    /// What happened to the pet and its children since the last look.
+    #[serde(skip)]
+    pub pet_news: Vec<PetNews>,
     /// How all cells together were, over time.
     pub whole: Vec<Sample>,
     whole_every: f64,
@@ -317,25 +395,62 @@ impl Tale {
     }
 
     fn live_on(&mut self, age: f64, n: &Note) {
-        let who = |l: u32| (l != NONE).then_some(l);
-        for l in self.lives.iter_mut().filter(|l| !l.over) {
-            if l.seed == n.seed {
-                match n.what {
-                    BORN => {
-                        l.add(age, SPLIT, None);
-                        l.seed = n.other_seed;
-                        l.generation += 1;
-                    }
-                    JOINED => l.add(age, JOINED, who(n.other_line)),
-                    _ => {
-                        l.add(age, n.what, who(n.other_line).filter(|_| n.what == EATEN));
-                        l.over = true;
-                        l.place = None;
+        if n.what == CHILD {
+            if let Some(p) = &mut self.pet {
+                let mut life = Life::new(n.seed, n.slot, n.line, age, p.life.generation);
+                life.place = Some(n.other as usize);
+                p.kin.push(Kin { number: p.life.count(SPLIT), life });
+                if p.kin.len() > KIN {
+                    if let Some(k) = p.kin.iter().position(|k| k.life.over) {
+                        p.kin.remove(k);
                     }
                 }
-            } else if l.seed == n.other_seed && n.what == EATEN {
-                l.add(age, ATE, who(n.line));
             }
+            return;
+        }
+        for l in &mut self.lives {
+            l.hear(age, n);
+        }
+        if let Some(p) = &mut self.pet {
+            if let Some((what, who)) = p.life.hear(age, n) {
+                self.pet_news.push(PetNews { child: None, what, who });
+                if p.life.over {
+                    p.until = Some(age);
+                }
+            }
+            for k in &mut p.kin {
+                if let Some((what, who)) = k.life.hear(age, n).filter(|_| k.life.over) {
+                    self.pet_news.push(PetNews { child: Some(k.number), what, who });
+                }
+            }
+        }
+    }
+
+    /// Makes this cell the pet. The one before it goes to the earlier pets.
+    pub fn adopt(&mut self, mut life: Life, name: String, mother: Option<String>, age: f64) {
+        self.let_go(age);
+        life.place = Some(PET);
+        self.pet = Some(Pet { name, life, kin: Vec::new(), mother, since: age, until: None, late: 0 });
+        self.pet_news.clear();
+    }
+    /// The pet is gone, and nobody knows why.
+    pub fn lose_pet(&mut self, seed: u32, age: f64) {
+        if let Some(p) = self.pet.as_mut().filter(|p| !p.life.over && p.life.seed == seed) {
+            p.life.add(age, DEATHS - 1, None);
+            (p.life.over, p.life.place, p.until) = (true, None, Some(age));
+            self.pet_news.push(PetNews { child: None, what: DEATHS - 1, who: None });
+        }
+    }
+    pub fn let_go(&mut self, age: f64) {
+        let Some(mut p) = self.pet.take() else { return };
+        p.until.get_or_insert(age);
+        // Nobody follows them any more.
+        for l in std::iter::once(&mut p.life).chain(p.kin.iter_mut().map(|k| &mut k.life)) {
+            l.place = None;
+        }
+        self.pets.push(p);
+        if self.pets.len() > PETS {
+            self.pets.remove(0);
         }
     }
 
@@ -366,7 +481,8 @@ impl Tale {
             }
         }
         self.web = self.web.drain().map(|(p, w)| (unpair(p), w)).filter(|((a, b), _)| new(*a) != NONE && new(*b) != NONE).map(|((a, b), w)| (pair(new(a), new(b)), w)).collect();
-        for l in &mut self.lives {
+        let pets = self.pet.iter_mut().chain(&mut self.pets).flat_map(|p| std::iter::once(&mut p.life).chain(p.kin.iter_mut().map(|k| &mut k.life)));
+        for l in self.lives.iter_mut().chain(pets) {
             l.line = new(l.line);
             l.moments.iter_mut().for_each(|m| m.who = m.who.map(new).filter(|l| *l != NONE));
         }
@@ -472,7 +588,7 @@ impl Tale {
                 }
             }
         }
-        self.lives.push(Life { seed, slot, line, since: age, generation, moments: Vec::new(), over: false, place: None, body: None });
+        self.lives.push(Life::new(seed, slot, line, age, generation));
         self.lives.len() - 1
     }
 
@@ -494,6 +610,10 @@ impl Tale {
     pub fn note(&mut self, n: usize, age: f64, what: usize) {
         if let Some(l) = self.lives.get_mut(n).filter(|l| !l.over) {
             l.add(age, what, None);
+            let seed = l.seed;
+            if let Some(p) = self.pet.as_mut().filter(|p| !p.life.over && p.life.seed == seed) {
+                p.life.add(age, what, None);
+            }
         }
     }
 
@@ -584,6 +704,30 @@ mod tests {
         assert_eq!(t.bet.as_ref().unwrap().field[1].2, 130);
         t.whole.push(sample(15.0));
         assert!(t.judge(&tree, 3.0) && t.bet.is_none() && t.bets[0].right());
+    }
+
+    #[test]
+    fn a_pet_has_children() {
+        let mut t = Tale { owner: vec![0, 1], ..Default::default() };
+        t.adopt(Life::new(7, 2, 1, 5.0, 3), "Pip".into(), None, 5.0);
+        let mut say = |age, notes: &[[u32; 8]]| {
+            let mut v = vec![0; S_END];
+            v[S_MEALS + 1] = notes.len() as u32;
+            v[S_OWN_NOTES..][..notes.len() * 8].copy_from_slice(&notes.concat());
+            t.hear(age, &v);
+            std::mem::take(&mut t.pet_news)
+        };
+        let born = |seed: u32, stays: u32, other: u32, seat: u32| [[BORN as u32 | 2 << 8, 9, seed, 1, stays, 1, 0, 0], [CHILD as u32 | 9 << 8, seat, other, 1, stays, 1, 0, 0]];
+        assert_eq!(say(10.0, &born(7, 8, 100, 9)).len(), 1);
+        say(20.0, &born(8, 11, 101, 10));
+        // The first child is swallowed by the pet's own next self, and then the pet starves.
+        let news = say(30.0, &[[EATEN as u32 | 9 << 8, 2, 100, 1, 11, 1, 0, 0], [STARVED as u32 | 2 << 8, NONE, 11, 1, 0, 0, 0, 0]]);
+        assert_eq!(news.iter().map(|n| (n.child, n.what)).collect::<Vec<_>>(), [(None, ATE), (Some(1), EATEN), (None, STARVED)]);
+        let p = t.pet.clone().unwrap();
+        assert_eq!((p.until, p.life.generation, p.kin.len()), (Some(30.0), 5, 2));
+        assert!(p.kin[0].life.over && !p.kin[1].life.over && p.kin[1].number == 2);
+        t.adopt(p.kin[1].life.clone(), "Momo".into(), Some(p.name), 31.0);
+        assert_eq!((t.pets.len(), t.pet.as_ref().unwrap().life.seed), (1, 101));
     }
 
     #[test]

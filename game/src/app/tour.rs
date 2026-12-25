@@ -8,11 +8,13 @@ pub struct Tour {
     step: usize,
     /// Pictures drawn of this step so far.
     drawn: u32,
+    /// When this step began. Some screens fade in by the clock.
+    began: Option<Instant>,
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 62] = [
-    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 64] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -28,7 +30,12 @@ impl App {
         let dir = self.options.tour.clone().unwrap();
         if t.drawn == 0 {
             set_german(german);
+            if t.step == STEPS.len() {
+                // It was said in the other language.
+                self.menus.note = None;
+            }
             self.stand(name);
+            t.began = Some(Instant::now());
         }
         if self.next.is_none() {
             // Nothing waits for a fade here.
@@ -62,7 +69,7 @@ impl App {
         let wanted = self.options.only.split(',').any(|w| name.contains(w));
         if !wanted && t.drawn >= 3 && self.next.is_none() {
             (t.step, t.drawn) = (t.step + 1, 0);
-        } else if t.drawn >= SETTLE && self.next.is_none() {
+        } else if t.drawn >= SETTLE && t.began.is_some_and(|b| b.elapsed().as_secs_f32() > 1.5) && self.next.is_none() {
             let mut enc = g.device.create_command_encoder(&Default::default());
             let mut shot = Shot::new(&g.device, &mut enc, &target, 0);
             g.queue.submit([enc.finish()]);
@@ -110,6 +117,26 @@ impl App {
             (l.peak, l.now) = (90 + 40 * n as u32, 30 * n as u32 + 12);
             tree.lines.push(l);
             tale.folks.push(tale.folks[0].clone());
+        }
+    }
+
+    /// Adopts a cell and gives it a life worth telling.
+    fn grow_pet(&mut self) {
+        use crate::tale::{Kin, ATE, EATEN, SPLIT};
+        let live = self.live.as_mut().unwrap();
+        let queue = &self.gfx.as_ref().unwrap().queue;
+        let Some(life) = live.world.tale.lives.last().cloned() else { return };
+        live.world.adopt(queue, life.clone(), "Momo".into(), None);
+        live.world.adopt(queue, life, "Pip".into(), Some("Momo".into()));
+        let Some(p) = &mut live.world.tale.pet else { return };
+        let moment = |age: f64, what, who, times| crate::tale::Moment { age, what, who, times };
+        p.life.over = false;
+        p.life.moments.extend([moment(260.0, ATE, Some(0), 3), moment(410.0, SPLIT, None, 1), moment(655.0, SPLIT, None, 1), moment(700.0, ATE, Some(1), 1), moment(910.0, SPLIT, None, 1)]);
+        for number in 1..=3 {
+            let mut life = p.life.clone();
+            life.moments = if number == 1 { vec![moment(600.0, EATEN, Some(1), 1)] } else { vec![moment(890.0, SPLIT, None, 1); 3 - number] };
+            life.over = number == 1;
+            p.kin.push(Kin { number: number as u32, life });
         }
     }
 
@@ -285,6 +312,14 @@ impl App {
                 let field = vec![(0, 300, 420), (1, 200, 260), (2, 340, 130), (3, 60, 0)];
                 tale.bet = Some(crate::tale::Bet { line: 1, field, since: 0.0, until: None, from: 0.0, goal: 10 });
             }
+            "pet" => {
+                self.grow_pet();
+                self.show(Page::World);
+            }
+            "book-pet" => {
+                self.menus.book.tab = book::Tab::Pet;
+                self.show(Page::Book);
+            }
             "film-start" => {
                 self.grow_line();
                 self.open_film(self.newest());
@@ -304,8 +339,8 @@ impl App {
             "overnight" => self.show(Page::Night),
             "asleep" => {
                 self.begin_night(8);
-                // A very short night.
-                for _ in 0..24 {
+                // A very short night, but long enough for a film in the morning.
+                for _ in 0..36 {
                     let (g, l) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
                     l.world.steps(&g.device, &g.queue, &g.life, 5, 8.0);
                     let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
@@ -366,7 +401,10 @@ impl App {
                 }
                 self.touched();
             }
-            "main-menu-again" => self.show(Page::Menu),
+            "main-menu-again" => {
+                self.menus.note = None;
+                self.show(Page::Menu);
+            }
             "your-worlds" => self.show(Page::Worlds),
             "settings" => self.show(Page::Settings),
             _ => {}

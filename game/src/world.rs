@@ -2,6 +2,7 @@
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::species::{Genes, Start, LINKS, PARTS, TABLE};
+use crate::tale::{Tale, S_MEALS, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::mpsc};
@@ -10,7 +11,7 @@ pub const COMMON: &str = include_str!("shaders/common.wgsl");
 pub const STEPS_PER_SECOND: f64 = 30.0;
 const MAX_CELLS: u32 = 1 << 18;
 /// Counts that come back from the card, laid out as at the top of life.wgsl.
-const STATS: u64 = 1024;
+const STATS: u64 = crate::tale::S_END as u64;
 const S_SPECIES: usize = 16;
 const S_BORN: usize = 528;
 const S_STRAYS: usize = 536;
@@ -168,7 +169,8 @@ pub struct Cell {
     /// The shape of the soft body, see common.wgsl.
     pub soft: [u32; 4],
     pub grab: f32,
-    pub spare: f32,
+    /// How many cells it has swallowed.
+    pub meals: f32,
 }
 /// Bytes at the end of a cell that the first saved worlds don't have.
 pub const NEWER_CELL: usize = 24;
@@ -381,7 +383,7 @@ pub struct World {
     pub has: [bool; 6],
     /// Where each area lies, from 0 to 1 across and down.
     pub spots: [Option<[f32; 2]>; 6],
-    signals: wgpu::Buffer,
+    pub signals: wgpu::Buffer,
     links: wgpu::Buffer,
     /// Used once for the first cells, and after that as the tray for what the player does.
     founder_links: wgpu::Buffer,
@@ -394,6 +396,8 @@ pub struct World {
     halfway: bool,
     age: f64,
     pub tree: Tree,
+    /// What is remembered about its species and its watched cells.
+    pub tale: Tale,
 }
 
 impl Stats {
@@ -517,6 +521,7 @@ impl World {
             halfway: false,
             age: 0.0,
             tree: Tree::new(lines, Vec::new()),
+            tale: Tale::default(),
         }
     }
 
@@ -824,6 +829,7 @@ impl World {
         enc.copy_buffer_to_buffer(&self.stats, 0, &self.stats_back.buf, 0, STATS * 4);
         // Room for the next strays.
         enc.clear_buffer(&self.stats, S_STRAYS as u64 * 4, Some(4));
+        enc.clear_buffer(&self.stats, S_MEALS as u64 * 4, Some(8));
         queue.submit([enc.finish()]);
         let tick = (self.age * STEPS_PER_SECOND) as u32;
         self.stats_back.start(tick);
@@ -840,9 +846,12 @@ impl World {
             .map(|s| Stray { slot: s[0], genes: bytemuck::pod_read_unaligned(bytemuck::cast_slice(&s[4..])) })
             .collect();
         let age = self.stats_back.tag as f64 / STEPS_PER_SECOND;
+        self.tale.owners(&self.tree);
+        self.tale.hear(age, &v);
         for (slot, genes) in self.tree.update(age, v[0], v[S_BORN + 4], counts, &strays) {
             queue.write_buffer(&self.species, slot as u64 * size_of::<Genes>() as u64, bytemuck::bytes_of(&genes));
         }
+        self.tale.follow(&mut self.tree);
         Some(Stats {
             tick: self.stats_back.tag,
             alive: v[0],
@@ -863,6 +872,25 @@ impl World {
             old: v[S_BORN + 3],
             nearest: (v[4] != u32::MAX).then_some(v[4] & 0x3ffff),
         })
+    }
+
+    /// Lets the card note what happens to this cell of `Tale::lives` from now on.
+    pub fn watch(&mut self, queue: &wgpu::Queue, life: usize) {
+        if let Some(place) = self.tale.seat(life) {
+            self.tell_seat(queue, place, self.tale.lives[life].seed);
+        }
+    }
+    fn tell_seat(&self, queue: &wgpu::Queue, place: usize, seed: u32) {
+        queue.write_buffer(&self.stats, (S_WATCHED + place) as u64 * 4, bytemuck::bytes_of(&seed));
+    }
+    /// Takes back what was remembered when this world was saved.
+    pub fn remember(&mut self, queue: &wgpu::Queue, tale: Tale) {
+        self.tale = tale;
+        for l in &self.tale.lives {
+            if let Some(place) = l.place {
+                self.tell_seat(queue, place, l.seed);
+            }
+        }
     }
 
     /// Asks about a cell, and about the water at this place.

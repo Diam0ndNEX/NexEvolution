@@ -52,6 +52,15 @@ impl Line {
         let end = self.name.iter().position(|b| *b == 0).unwrap_or(32);
         std::str::from_utf8(&self.name[..end]).unwrap_or("?")
     }
+    /// Gives it a name of the player's choice, as long as there is room for.
+    pub fn rename(&mut self, name: &str) {
+        let mut end = name.len().min(self.name.len());
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.name = [0; 32];
+        self.name[..end].copy_from_slice(&name.as_bytes()[..end]);
+    }
     pub fn alive(&self) -> bool {
         self.ended < 0.0
     }
@@ -75,10 +84,12 @@ pub struct Tree {
     closing: Vec<u32>,
     joined: bool,
     over: bool,
+    /// After forgetting some lines: where each of the old ones is now, or `NONE`.
+    pub moved: Option<Vec<u32>>,
 }
 impl Tree {
     pub fn new(lines: Vec<Line>, events: Vec<Event>) -> Self {
-        Self { joined: events.iter().any(|e| e.what == JOINED), over: events.iter().any(|e| e.what == LIFE_GONE), lines, events, closing: Vec::new() }
+        Self { joined: events.iter().any(|e| e.what == JOINED), over: events.iter().any(|e| e.what == LIFE_GONE), lines, events, closing: Vec::new(), moved: None }
     }
 
     fn in_slot(&self, slot: u32) -> Option<usize> {
@@ -194,6 +205,7 @@ impl Tree {
         });
         self.lines.iter_mut().for_each(|l| l.parent = new(l.parent));
         self.events.iter_mut().for_each(|e| e.species = new(e.species));
+        self.moved = Some(place);
     }
 
     /// The nearest ancestor that was more than a twig.

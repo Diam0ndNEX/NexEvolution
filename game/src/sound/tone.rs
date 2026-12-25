@@ -92,6 +92,13 @@ pub enum Tone {
     /// Swells and holds until its time is over.
     Cello,
     Bass,
+    Piano,
+    /// Short metal tongues over a wooden box.
+    Thumb,
+    Flute,
+    /// Voices without words, far away.
+    Choir,
+    Drum,
 }
 /// Overtones: how many times the frequency, how loud, and the seconds they ring.
 type Overtones = [(f32, f32, f32); 6];
@@ -105,6 +112,11 @@ impl Tone {
             Tone::Bell => [(1.0, 1.0, 7.0), (2.0, 0.32, 4.4), (3.0, 0.13, 2.4), (4.02, 0.05, 1.4), none, none],
             Tone::Cello => [(1.0, 1.0, 0.0), (2.0, 0.55, 0.0), (3.0, 0.34, 0.0), (4.0, 0.16, 0.0), (5.0, 0.09, 0.0), (6.0, 0.05, 0.0)],
             Tone::Bass => [(1.0, 1.0, 0.0), (2.0, 0.42, 0.0), (3.0, 0.16, 0.0), (4.0, 0.05, 0.0), none, none],
+            Tone::Piano => [(1.0, 1.0, 3.6), (2.0, 0.46, 2.4), (3.0, 0.2, 1.5), (4.01, 0.11, 1.0), (5.03, 0.05, 0.6), (6.06, 0.025, 0.4)],
+            Tone::Thumb => [(1.0, 1.0, 1.7), (2.0, 0.12, 0.7), (5.95, 0.13, 0.16), (9.8, 0.03, 0.06), none, none],
+            Tone::Flute => [(1.0, 1.0, 0.0), (2.0, 0.16, 0.0), (3.0, 0.07, 0.0), (4.0, 0.015, 0.0), none, none],
+            Tone::Choir => [(1.0, 0.7, 0.0), (1.004, 0.6, 0.0), (2.0, 0.42, 0.0), (2.993, 0.3, 0.0), (4.0, 0.1, 0.0), (5.01, 0.06, 0.0)],
+            Tone::Drum => [(1.0, 1.0, 0.55), (1.59, 0.35, 0.28), (2.14, 0.16, 0.18), (3.6, 0.06, 0.07), none, none],
         }
     }
     /// Seconds to rise, and to fade once a held note ends.
@@ -115,6 +127,9 @@ impl Tone {
             Tone::Bell => (0.012, 0.0),
             Tone::Cello => (1.7, 2.6),
             Tone::Bass => (1.4, 3.2),
+            Tone::Piano | Tone::Thumb | Tone::Drum => (0.004, 0.0),
+            Tone::Flute => (0.16, 0.5),
+            Tone::Choir => (1.6, 2.4),
         }
     }
 }
@@ -132,6 +147,8 @@ struct Voice {
     end: f32,
     release: f32,
     sway: f32,
+    /// How much higher a drum is in the moment it is hit.
+    drop: f32,
     sides: [f32; 2],
 }
 impl Voice {
@@ -144,7 +161,7 @@ pub struct Notes {
     rate: f32,
     voices: Vec<Voice>,
 }
-const MOST: usize = 40;
+const MOST: usize = 56;
 impl Notes {
     pub fn new(rate: f32) -> Self {
         Self { rate, voices: Vec::with_capacity(MOST) }
@@ -172,7 +189,13 @@ impl Notes {
             rise,
             end: if held { hold } else { f32::MAX },
             release,
-            sway: if tone == Tone::Cello { 0.003 } else { 0.0 },
+            sway: match tone {
+                Tone::Cello => 0.003,
+                Tone::Flute => 0.0035,
+                Tone::Choir => 0.0045,
+                _ => 0.0,
+            },
+            drop: if tone == Tone::Drum { 0.9 } else { 0.0 },
             sides: sides(pan),
         };
         for (i, (times, level, ring)) in tone.overtones().into_iter().enumerate() {
@@ -203,7 +226,9 @@ impl Notes {
                 if v.age > v.end {
                     loud *= 1.0 - smooth(0.0, v.release, v.age - v.end);
                 }
-                let sway = if v.sway > 0.0 { 1.0 + v.sway * smooth(0.6, 2.0, v.age) * (v.age * TAU * 4.7).sin() } else { 1.0 };
+                let sway = if v.drop > 0.0 {
+                    1.0 + v.drop * (-v.age * 38.0).exp()
+                } else if v.sway > 0.0 { 1.0 + v.sway * smooth(0.6, 2.0, v.age) * (v.age * TAU * 4.7).sin() } else { 1.0 };
                 let mut x = 0.0;
                 for i in 0..6 {
                     if v.level[i] > 1e-5 {

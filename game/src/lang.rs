@@ -400,7 +400,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Rename", "Umbenennen"),
     // Sound
     ("Music", "Musik"),
-    ("Water sounds", "Wassergeräusche"),
+    ("Sounds", "Geräusche"),
     ("Sound on", "Ton an"),
     ("Sound off", "Ton aus"),
     // Narrator

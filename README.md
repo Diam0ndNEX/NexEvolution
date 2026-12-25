@@ -129,9 +129,11 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 ## How the sound is made
 
 - There are no recordings: `game/src/sound/` makes everything while it plays.
-- `music.rs`: each kind of life has its own part. Plants play the harp, grazers the wood, hunters the cello and simple cells the glass. More cells and species make the music fuller, and a loss thins it out for a while. Each world has a tune of its own, from its seed.
-- `water.rs`: swallowing, dividing, vents, bubbles and storms, louder the closer the camera is.
-- `ears.rs` and `ears.wgsl` look at the cells in view 15 times a second, beside the steps of the world, and find those that swallowed something or divided.
+- `music.rs`: each kind of life has its own part, such as the harp for plants, wood for grazers, the cello for hunters and glass for simple cells. More cells and species make the music fuller, and a loss thins it out for a while. Each world has a tune of its own, from its seed. Night makes it quieter and darker, and drums join when hunters take over.
+- `places.rs` has the chords, pace and instruments of each part of the sea, and the song of the menus. The music changes at the end of a chord, once the camera has been in a new place for 5 seconds.
+- `water.rs`: swallowing, dividing, swimming, vents, bubbles and storms, louder the closer the camera is. It also has the sounds of single places, such as cracking ice or drops in caves.
+- `taps.rs` answers the player: buttons, pause and the powers. Its notes come from the chord that is playing.
+- `ears.rs` and `ears.wgsl` look at the cells in view 15 times a second, beside the steps of the world, and find those that swallowed something or divided. They also find out how much swims there, and which part of the sea it is.
 - `mood.rs` turns the counts of a world into how the music feels.
 - The game has no storms yet. Their sound is ready: set `storm` from 0 to 1 in `hear()` in `game/src/app/hear.rs`.
 - Sound only comes out on Windows. Builds for other systems are silent, so they need no sound library.

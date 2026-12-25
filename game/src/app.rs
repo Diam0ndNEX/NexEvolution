@@ -1118,6 +1118,7 @@ impl App {
     fn draw(&mut self, view: &wgpu::TextureView, alpha: f32, event_loop: &ActiveEventLoop) {
         if self.menus.photo {
             self.take_picture(alpha);
+            self.hearing.tap(crate::sound::Tap::Photo);
             self.menus.photo = false;
         }
         let g = self.gfx.as_mut().unwrap();

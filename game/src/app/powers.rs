@@ -1,5 +1,6 @@
 //! What the player can do to life: brushes for many cells, the genes of one cell, and the gene bank.
 use super::*;
+use crate::sound::Tap;
 use crate::god::{Act, Cells, Who, MOST};
 use super::cell::{fine_percent, percent};
 use crate::lang::{cells, thousands};
@@ -88,6 +89,14 @@ impl App {
         if matches!(act, Act::Copy { .. } | Act::Place { .. }) {
             live.recount = 2;
         }
+        self.hearing.tap(match &act {
+            Act::Heal(_) => Tap::Heal,
+            Act::Breed(_) => Tap::Breed,
+            Act::Remove(_) => Tap::Remove,
+            Act::Copy { .. } => Tap::Copy,
+            Act::Place { .. } => Tap::Place,
+            Act::Edit(..) => Tap::Edit,
+        });
         // The story of the cell knows who meddled with it.
         let deed = match &act {
             Act::Heal(Cells::One(w)) => Some((w.seed, crate::tale::HEALED)),
@@ -237,6 +246,7 @@ impl App {
         if !all.iter().any(|k| k.same(&kept)) {
             all.insert(0, kept);
         }
+        self.hearing.tap(Tap::Keep);
         match write_bank(&self.home, &all) {
             Ok(()) => self.tell(fill("The genes of {} are in the gene bank", &[&name]), BONE),
             Err(e) => self.tell(fill("Could not save the genes: {}", &[&e]), crate::ui::TROUBLE),

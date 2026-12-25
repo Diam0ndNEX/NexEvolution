@@ -17,8 +17,13 @@ cargo run --release -p nexevolution
 |---|---|
 | Scroll | Zoom toward the mouse |
 | Drag or arrow keys | Move around |
-| Click a cell | Look inside it: its life, organelles, chemistry and genes |
-| Right-click | Open the tool wheel around the mouse |
+| Click a cell | Choose it. The buttons around it follow, feed, heal, divide, change it, or lead inside and to its senses |
+| Double click a cell, or Enter | Look inside it: its life, body, brain and genes |
+| G, V | Change the genes of the chosen cell, see the sea with its senses |
+| 1 to 5 | Powers, life, story, view, camera |
+| / | Find anything: species, powers, maps, parts, genes, pages |
+| Z | Take back the last stroke on the ground, or the last new genes |
+| Right-click | See what the water is like there, with tools around it |
 | Click with a brush | Heal, divide, remove or add the cells in the ring; hold to keep healing or removing |
 | Scroll with a brush | Change the size of the ring |
 | F | Follow the chosen cell |
@@ -39,9 +44,9 @@ cargo run --release -p nexevolution
 
 Speeds go from 1x to 100x, with 0.1x and 0.5x as slow motion for hunts and divisions. Turbo runs as fast as the graphics card can and draws only 5 pictures a second.
 
-The game is in English and German. A world saves itself every two minutes and when you leave it. The colored layers at the bottom are its history: click them to see the saved moments and go back to one. Saves are in `%LOCALAPPDATA%\NexEvolution`. After turbo or a longer break, a recap shows what you missed.
+The game is in English and German, and its menus come in three sizes. A world saves itself every two minutes and when you leave it. The colored layers at the bottom are its history: click them to see an earlier moment and go back to it. "Run until" runs fast until the next morning, a new species, an extinction or something else, and then slows down. Saves are in `%LOCALAPPDATA%\NexEvolution`. After turbo or a longer break, a recap shows what you missed.
 
-The powers are on the tool wheel and on the page of each cell: heal, divide, copy, remove, and change its genes. A cell with new genes rebuilds itself as its old parts wear out, and a big change starts a new species. Added cells bring their own matter, so the count of atoms starts anew from there. The gene bank keeps saved genes for all worlds, in `genes.txt` beside the saves, and can bring back every species of a world, also after all life died.
+The powers are on the left, around the mouse and around each cell: heal, divide, copy, remove, and change its genes. "Change" starts from ideas such as a hunter or a fortress, has every gene as a slider, and labels around the cell that can be pulled while the cell shows how it will look. The new genes go to one cell or to its whole species. A cell with new genes rebuilds itself as its old parts wear out, and a big change starts a new species. Added cells bring their own matter, so the count of atoms starts anew from there. The gene bank keeps saved genes for all worlds, in `genes.txt` beside the saves, and can bring back every species of a world, also after all life died.
 
 Food is easy to see: sugar as soft green clouds, dead matter as golden crumbs that sink, oxygen as bubbles rising from plants, dead cells falling to pieces, and prey inside its eater until it is digested. E keeps the sea clear.
 

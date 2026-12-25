@@ -1,14 +1,16 @@
 //! The sound of the game. All of it is made while it plays: there are no recordings.
 //!
-//! `music.rs` makes the music and `water.rs` the water. `ears.rs` finds out what happens in view,
+//! `music.rs` makes the music from the styles in `places.rs`, `water.rs` the water, and `taps.rs` answers the player. `ears.rs` finds out what happens in view,
 //! `mood.rs` how a world is doing, and `out.rs` brings the result to the speakers.
 pub mod demo;
 pub mod ears;
 pub mod mood;
 mod music;
 mod out;
+mod places;
 #[cfg(test)]
 mod tests;
+mod taps;
 mod tone;
 mod water;
 
@@ -19,10 +21,29 @@ use std::sync::{
     mpsc::{sync_channel, Receiver, SyncSender},
     Arc, Mutex,
 };
+use taps::Taps;
 use water::Water;
 
 /// Samples that are made in one go.
 const BLOCK: usize = 64;
+
+/// Where the player is. Each place has music and sounds of its own. The first seven have the numbers of the areas on the map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Place {
+    #[default]
+    Open,
+    Shallows,
+    Deep,
+    Vents,
+    Ice,
+    Brine,
+    Caves,
+    Menu,
+}
+impl Place {
+    /// The areas of a map, by their numbers.
+    pub const AREAS: [Self; 7] = [Self::Open, Self::Shallows, Self::Deep, Self::Vents, Self::Ice, Self::Brine, Self::Caves];
+}
 
 /// How everything is right now. Changes are eased, so this can be set at any time.
 #[derive(Clone, Copy, Debug)]
@@ -33,6 +54,15 @@ pub struct Scene {
     pub kinds: [f32; 4],
     /// How much was lost lately. The music thins out with it.
     pub loss: f32,
+    pub place: Place,
+    /// From 0, full daylight, to 1.
+    pub night: f32,
+    /// Hunters are taking over, from 0 to 1.
+    pub danger: f32,
+    /// How much swims in view, on which side, and how many strokes it makes in a second.
+    pub swim: f32,
+    pub swim_pan: f32,
+    pub strokes: f32,
     /// Each world has a tune of its own.
     pub seed: u32,
     /// How much water is heard at all.
@@ -51,7 +81,25 @@ pub struct Scene {
 }
 impl Default for Scene {
     fn default() -> Self {
-        Self { life: 0.0, kinds: [0.0; 4], loss: 0.0, seed: 1, water: 0.0, close: 0.0, depth: 0.3, vent: 0.0, vent_pan: 0.0, storm: 0.0, volume: [0.0; 2] }
+        Self {
+            life: 0.0,
+            kinds: [0.0; 4],
+            loss: 0.0,
+            place: Place::Open,
+            night: 0.0,
+            danger: 0.0,
+            swim: 0.0,
+            swim_pan: 0.0,
+            strokes: 1.0,
+            seed: 1,
+            water: 0.0,
+            close: 0.0,
+            depth: 0.3,
+            vent: 0.0,
+            vent_pan: 0.0,
+            storm: 0.0,
+            volume: [0.0; 2],
+        }
     }
 }
 
@@ -62,8 +110,28 @@ pub enum Event {
     Swallow { size: f32, pan: f32, loud: f32, wait: f32 },
     Divide { size: f32, pan: f32, loud: f32, wait: f32 },
     NewSpecies,
+    /// A swallowed cell lives on inside its eater.
+    Joined,
     /// How bad a loss was, from 0 to 1.
     Loss(f32),
+    /// The player did something.
+    Tap(Tap),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tap {
+    Press,
+    Open,
+    Back,
+    Pause,
+    Resume,
+    Heal,
+    Breed,
+    Remove,
+    Place,
+    Copy,
+    Edit,
+    Keep,
+    Photo,
 }
 
 enum Message {
@@ -76,6 +144,7 @@ pub struct Engine {
     scene: Scene,
     music: Music,
     water: Water,
+    taps: Taps,
     volume: [f32; 2],
     rate: f32,
     ready: [[f32; 2]; BLOCK],
@@ -83,7 +152,7 @@ pub struct Engine {
 }
 impl Engine {
     pub fn new(rate: f32) -> Self {
-        Self { scene: Scene::default(), music: Music::new(rate), water: Water::new(rate), volume: [0.0; 2], rate, ready: [[0.0; 2]; BLOCK], used: BLOCK }
+        Self { scene: Scene::default(), music: Music::new(rate), water: Water::new(rate), taps: Taps::new(rate), volume: [0.0; 2], rate, ready: [[0.0; 2]; BLOCK], used: BLOCK }
     }
     pub fn set(&mut self, scene: Scene) {
         self.scene = scene;
@@ -91,6 +160,9 @@ impl Engine {
     pub fn event(&mut self, e: Event) {
         self.music.event(&e);
         self.water.event(&e);
+        if let Event::Tap(t) = e {
+            self.taps.tap(t, self.music.chord());
+        }
     }
     /// The next sample, left and right.
     pub fn next(&mut self) -> [f32; 2] {
@@ -110,6 +182,7 @@ impl Engine {
         }
         if on[1] {
             self.water.add(&self.scene, &mut parts[1]);
+            self.taps.add(&mut parts[1]);
         }
         let k = 1.0 - (-1.0 / (0.12 * self.rate)).exp();
         for (i, r) in self.ready.iter_mut().enumerate() {

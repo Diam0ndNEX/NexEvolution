@@ -3,9 +3,10 @@ use super::*;
 use crate::sound::{
     ears::{Around, Ears},
     mood::{Census, Mood},
-    Event, Scene as Mix, Sound,
+    smooth, Event, Place, Scene as Mix, Sound, Tap,
 };
-use crate::ui::BONE;
+use crate::ui::{pressed, BONE};
+use crate::world::Sky;
 
 /// The most cells that are heard in a second. More would only be noise.
 const HEARD: f32 = 7.0;
@@ -22,7 +23,13 @@ pub struct Hearing {
     /// How many cells may still be heard right now.
     room: f32,
     vent: [f32; 2],
+    place: Place,
+    /// How much swims in view, on which side, and how hard.
+    swim: [f32; 3],
     page: Page,
+    paused: bool,
+    /// The last thing the player did, so that a brush that is held doesn't rattle.
+    tapped: Option<(Tap, Instant)>,
     /// How much of the music is left while the narrator talks.
     hush: f32,
 }
@@ -42,17 +49,30 @@ impl Listener {
 /// How near the camera is, from 0 to 1, when a point of the world has this many points on the screen.
 fn closeness(zoom: f32) -> f32 {
     // From cells that are dots to cells whose parts can be seen.
-    crate::sound::smooth(2.5f32.ln(), 60f32.ln(), zoom.max(0.01).ln())
+    smooth(2.5f32.ln(), 60f32.ln(), zoom.max(0.01).ln())
 }
 
 impl Hearing {
     pub fn new(on: bool) -> Self {
-        Self { sound: Sound::new(on), volume: [7, 7], mute: false, asked: Instant::now(), room: HEARD, vent: [0.0; 2], page: Page::Menu, hush: 1.0 }
+        Self { sound: Sound::new(on), volume: [7, 7], mute: false, asked: Instant::now(), room: HEARD, vent: [0.0; 2], place: Place::Open, swim: [0.0; 3], page: Page::Menu, paused: false, tapped: None, hush: 1.0 }
     }
 
+    /// Answers something that the player did.
+    pub fn tap(&mut self, tap: Tap) {
+        if self.tapped.is_some_and(|(t, when)| t == tap && when.elapsed().as_secs_f32() < if tap == Tap::Press { 0.03 } else { 0.5 }) {
+            return;
+        }
+        self.tapped = Some((tap, Instant::now()));
+        self.sound.event(Event::Tap(tap));
+    }
+    /// Remembers what is around the camera.
+    fn look(&mut self, a: &Around, still: bool) {
+        self.vent = [a.vent, a.vent_side];
+        self.place = a.place;
+        self.swim = if still { [0.0; 3] } else { [a.swim, a.swim_side, a.effort] };
+    }
     /// Cells that were heard become sounds.
     fn play(&mut self, around: Around, close: f32) {
-        self.vent = [around.vent, around.vent_side];
         let mut heard = around.heard;
         // The largest and nearest to the middle come first.
         let weight = |h: &crate::sound::ears::Heard| h.size * (1.3 - 0.45 * h.at[0].hypot(h.at[1]));
@@ -79,13 +99,22 @@ impl App {
     pub(super) fn hear(&mut self, dt: f32) {
         let h = &mut self.hearing;
         h.room = (h.room + dt * HEARD).min(HEARD * 0.6);
-        let changed = std::mem::replace(&mut h.page, self.page) != self.page;
+        let before = std::mem::replace(&mut h.page, self.page);
+        let changed = before != self.page;
         if changed && self.page == Page::Split {
             h.sound.event(Event::Divide { size: 1.3, pan: 0.0, loud: 1.2, wait: 0.5 });
+        } else if changed && before != Page::Split {
+            h.tap(if matches!(self.page, Page::Menu | Page::World) { Tap::Back } else { Tap::Open });
+        }
+        if self.gfx.as_ref().is_some_and(|g| g.egui.data_mut(|d| d.remove_temp::<bool>(pressed())).is_some()) {
+            h.tap(Tap::Press);
+        }
+        if std::mem::replace(&mut h.paused, self.paused) != self.paused && self.page == Page::World && !changed {
+            h.tap(if self.paused { Tap::Pause } else { Tap::Resume });
         }
         let volume = if h.mute { [0.0; 2] } else { h.volume.map(|v| v as f32 / 10.0) };
         // The menus have a calm music of their own.
-        let mut mix = Mix { life: 0.5, kinds: [0.8, 0.0, 0.0, 0.7], water: 0.35, volume, ..Default::default() };
+        let mut mix = Mix { life: 0.5, kinds: [0.8, 0.0, 0.0, 0.7], place: Place::Menu, water: 0.35, volume, ..Default::default() };
         if let (Some(live), Some(g), false) = (self.live.as_mut(), self.gfx.as_ref(), self.page.menu()) {
             let l = &mut live.listener;
             let tree = &live.world.tree;
@@ -94,7 +123,8 @@ impl App {
                 let mut lost = l.mood.count(Census { alive: s.alive, room, kinds: s.kinds, species: s.species }, dt);
                 for e in tree.events.iter().skip(l.told) {
                     match e.what {
-                        tree::SPECIES_NEW | tree::JOINED => h.sound.event(Event::NewSpecies),
+                        tree::SPECIES_NEW => h.sound.event(Event::NewSpecies),
+                        tree::JOINED => h.sound.event(Event::Joined),
                         tree::SPECIES_GONE => {
                             let peak = tree.lines.get(e.species as usize).map_or(0, |l| l.peak);
                             lost = lost.max(l.mood.grieve(peak as f32 / room as f32));
@@ -111,18 +141,32 @@ impl App {
             // At turbo speed there are only a few pictures a second, and nothing to follow.
             let watching = matches!(self.page, Page::World | Page::Cell) && self.speed != TURBO;
             if let Some(a) = l.ears.answer() {
+                h.look(&a, self.paused);
                 if watching && !self.paused {
                     h.play(a, close);
-                } else {
-                    h.vent = [a.vent, a.vent_side];
                 }
             }
-            if watching && close > 0.0 && h.volume[1] > 0 && !h.mute && h.asked.elapsed().as_secs_f64() > LOOK {
+            // From far away only the place matters, and that changes slowly.
+            let gap = if close > 0.0 && h.volume[1] > 0 { LOOK } else { 1.0 };
+            let reach = [g.config.width as f32 / self.zoom / 2.0, g.config.height as f32 / self.zoom / 2.0];
+            if watching && h.volume != [0; 2] && !h.mute && h.asked.elapsed().as_secs_f64() > gap {
                 h.asked = Instant::now();
-                let reach = [g.config.width as f32 / self.zoom / 2.0, g.config.height as f32 / self.zoom / 2.0];
                 l.ears.ask(&g.device, &g.queue, &live.world, self.center, reach);
             }
+            // A day passes in seconds when the world runs fast. Then the music keeps to the average.
+            let night = 1.0 - smooth(0.25, 1.0, Sky::at(live.world.age()).day);
+            let fast = if self.speed == TURBO { 1.0 } else { smooth(5.0, 12.0, self.speed as f32) };
+            let [swim, swim_side, effort] = h.swim;
+            // A picture of nearly the whole sea is no place in particular.
+            let wide = reach[1] * 2.0 > live.world.size[1] * 0.7;
             mix = Mix {
+                place: if wide { Place::Open } else { h.place },
+                night: night * (1.0 - fast),
+                danger: l.mood.danger,
+                swim: (swim * 0.3).min(1.0).sqrt(),
+                swim_pan: swim_side * 0.8,
+                // As fast as the oars are drawn.
+                strokes: (3.0 + 16.0 * effort) / std::f32::consts::TAU,
                 life: l.mood.life,
                 kinds: l.mood.kinds,
                 loss: l.mood.loss,
@@ -140,8 +184,9 @@ impl App {
         if let (Page::Film, Some(e)) = (self.page, &self.menus.evolution) {
             // It begins with glass alone, like life itself, and each new kind brings its part.
             let t = e.share();
-            let from = |a: f32| crate::sound::smooth(a, a + 0.3, t);
+            let from = |a: f32| smooth(a, a + 0.3, t);
             (mix.life, mix.kinds, mix.loss) = (0.12 + 0.88 * t, [from(0.1), from(0.35), from(0.6), 1.0], 0.0);
+            (mix.place, mix.night, mix.danger, mix.swim) = (Place::Open, 0.0, 0.0, 0.0);
             // A film that is being saved runs at the speed of the disk.
             if e.saving {
                 mix.volume = [0.0; 2];

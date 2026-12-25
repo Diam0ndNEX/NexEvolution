@@ -21,6 +21,9 @@ pub struct Mood {
     /// How things usually were: cells and species, over the last minute or so.
     usual: Option<[f32; 2]>,
     had: [bool; 4],
+    /// Hunters are taking over, from 0 to 1, and the part of the animals that usually hunts.
+    pub danger: f32,
+    hunt: Option<f32>,
 }
 /// Seconds until the music has got over a loss.
 const HEAL: f32 = 40.0;
@@ -56,6 +59,12 @@ impl Mood {
             }
             *had = n > 0;
         }
+        // Where hunters are always many, they are nothing to fear. It counts when they become more.
+        let animals = (c.kinds[1] + c.kinds[2]).max(1) as f32;
+        let part = c.kinds[2] as f32 / animals;
+        let hunt = self.hunt.get_or_insert(part);
+        self.danger = smooth(0.06, 0.22, part - *hunt) * smooth(10.0, 60.0, c.kinds[2] as f32);
+        *hunt += (part - *hunt) * (1.0 - (-dt / 90.0).exp());
         if c.alive == 0 && usual[0] > 0.5 {
             loss = 1.0;
         }

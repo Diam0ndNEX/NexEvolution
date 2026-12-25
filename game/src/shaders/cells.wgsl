@@ -156,6 +156,18 @@ const EMBER = vec3f(1.0, 0.27, 0.035);
 const ROSE = vec3f(0.95, 0.05, 0.32);
 const VIOLET = vec3f(0.42, 0.13, 1.0);
 
+// Spikes: stiff needles all around, thick at the skin and sharp at the end. They fold away in a cyst.
+fn spines(p: vec2f, d: f32, id: u32, px: f32) -> f32 {
+  let have = species[TABLE + id].spikes * (1.0 - cells[id].rest);
+  if (have < 0.05 || d < -0.02) { return 0.0; }
+  let n = floor(11.0 + 9.0 * have);
+  let k = (atan2(p.y, p.x) / 6.2831853 + 0.5) * n;
+  let long = (0.16 + 0.26 * have) * (0.8 + 0.2 * rnd(u32(k) * 91u + cells[id].seed));
+  let x = abs(fract(k) - 0.5) / n * 6.2831853 * length(p);
+  let up = clamp(d / long, 0.0, 1.0);
+  return line(x, 0.03 * (1.0 - up) + 0.002, px) * (1.0 - smoothstep(0.92, 1.0, up)) * (1.1 - 0.5 * up);
+}
+
 // ---- middle: a lit drop with a soft light for each large part ----
 fn mid_look(in: Body, p: vec2f) -> vec4f {
   let t = in.a.z; let g = in.a.x;
@@ -187,7 +199,8 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
   o = mix(o, vec3f(0.62, 0.6, 0.52) * g, chalk * (1.0 - smoothstep(0.08, 0.16, deep)) * 0.8);
   let far = 1.0 - smoothstep(MID_AT, MID_AT * 2.2, in.c.x);
   o = mix(o, in.base * 0.66 * g + 0.05 * g, far);
-  return vec4f(o * inside + in.base * halo * 0.085 * g, inside * mix(0.8, 0.7, far));
+  let needles = spines(p, d, in.id.x, pix) * (1.0 - far) * (1.0 - inside);
+  return vec4f(o * inside + in.base * (halo * 0.085 + needles * 0.8) * g, inside * mix(0.8, 0.7, far));
 }
 @fragment fn mid_fs(raw: Body) -> @location(0) vec4f { let in = bent(raw); return tint(in, mid_look(in, in.p)); }
 // Sick cells lose their colour.
@@ -582,6 +595,7 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let hair = line(w, 0.0062 * (1.0 - 0.6 * clamp(d / long, 0.0, 1.0)), px) * (1.0 - smoothstep(long * 0.7, long, d)) * calm;
     rgb += (base * 0.65 + 0.05) * hair * g * (1.0 - inside) * (0.5 + 0.5 * clamp(hairs * 60.0, 0.0, 1.0));
   }
+  rgb += spines(in.p, d, in.id.x, px) * warm * g * calm * (1.0 - inside);
   // Darts that fly out on an alarm, with venom on their tips.
   let arms = species[TABLE + id].arms;
   let fires = cells[id].spark * arms.x;

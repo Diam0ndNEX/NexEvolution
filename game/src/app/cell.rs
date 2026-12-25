@@ -1,5 +1,6 @@
 //! Looking into one cell: how it is, what it is made of, and its chemistry.
 use super::*;
+use crate::groups::{self, Group};
 use crate::lang::{german, tenths, thousands};
 use crate::species::{JOBS, LESSONS, ORGANELLES};
 use crate::ui::{bold, faint, icons, italic, jost, text, way, BONE, KINDS, LEFT, RIGHT, SOFT, TROUBLE};
@@ -115,7 +116,7 @@ impl App {
         k.icon(icons::BACK, pos2(71.0, 70.0), 30.0, BONE);
         k.words(pos2(100.0, 68.0), LEFT, &line, italic(50.0), BONE);
         k.dot(pos2(108.0, 119.0), 6.0, KINDS[kind]);
-        k.words(pos2(124.0, 119.0), LEFT, fill("{}, generation {}, {} old", &[&tr(Kind::ALL[kind].name()), &thousands(c.generation), &clock(c.age as f64)]), text(20.0), BONE);
+        k.words(pos2(124.0, 119.0), LEFT, fill("{}, generation {}, {} old", &[&tr(Group::of(&groups::remembered(c.food), &close.genes).name()), &thousands(c.generation), &clock(c.age as f64)]), text(20.0), BONE);
         let b = c.body().max(1) as f32;
         let doing = if c.rest > 0.0 {
             tr("Resting in a cyst until food comes")

@@ -39,7 +39,9 @@ struct Cell {
   venom: f32,                      // poison of others in its body
   shell: i32,                      // chalk: carbon dioxide turned to stone
   anchor_x: f32, anchor_y: f32,    // where its stalk holds on to rock or the seabed, or 0
-  more_a: f32, more_b: vec2f, more_c: vec2f,           // for later
+  more_a: f32, more_b: vec2f,      // for later
+  // What it lived from lately, one byte each: light, vents, dissolved sugar, scraps | plants, plant eaters, hunters, its own species.
+  food_a: u32, food_b: u32,
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
@@ -59,7 +61,9 @@ struct Species {
   form: vec4f,                     // the shape at rest: how long, how large its arms, how many of them (0 to 1: 3 to 5), how bent
   coat: vec4f,                     // chalk shell, floats, sunscreen and stalk, each from 0 to 1
   rear: f32,                       // where its tail sits: 0 behind, 1 in front
-  room_a: f32, room_b: f32, room_c: f32,               // for later genes
+  spikes: f32,                     // hard to swallow, from 0 to 1
+  room: f32,                       // for a later gene
+  cannibal: f32,                   // above a half it also swallows its own species
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;

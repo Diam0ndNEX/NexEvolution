@@ -232,7 +232,7 @@ impl App {
         y += 62.0;
         k.dot(pos2(x + 8.0, y), 7.0, color);
         let state = if l.alive() { cells(l.now) } else { fill("died out at {}", &[&clock(l.ended)]) };
-        k.words(pos2(x + 26.0, y), LEFT, format!("{}, {state}", tr(Kind::ALL[l.genes.kind as usize % 4].name())), text(24.0), BONE);
+        k.words(pos2(x + 26.0, y), LEFT, format!("{}, {state}", tr(live.world.tale.group(&live.world.tree, line).name())), text(24.0), BONE);
         y += 66.0;
         if let Some(s) = live.world.tale.folks.get(line).and_then(|f| f.samples.last()) {
             let facts = [(tr("Size"), thousands(s.traits[0] as u32)), (tr("Top speed"), tenths(s.traits[1])), (tr("Armor"), cell::percent(s.traits[2])), (tr("Generation"), thousands(s.traits[7] as u32))];

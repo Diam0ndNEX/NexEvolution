@@ -148,7 +148,7 @@ pub struct Body {
 }
 impl Body {
     pub fn genes(&self) -> Option<crate::species::Genes> {
-        bytemuck::try_pod_read_unaligned(&self.genes).ok()
+        crate::species::Genes::from_saved(&self.genes)
     }
 }
 impl Life {
@@ -168,6 +168,39 @@ impl Life {
     pub fn count(&self, what: usize) -> u32 {
         self.moments.iter().filter(|m| m.what == what).map(|m| m.times).sum()
     }
+}
+
+/// The player's guess which species will rule. Descendants count for their ancestor.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bet {
+    pub line: u32,
+    /// Who could be chosen, and how many cells each family had then and has now, or had at the end.
+    pub field: Vec<(u32, u32, u32)>,
+    pub since: f64,
+    pub until: Option<f64>,
+    /// The mean generation at the start, and how many are to pass.
+    pub from: f32,
+    pub goal: u32,
+}
+impl Bet {
+    pub fn right(&self) -> bool {
+        let best = self.field.iter().map(|f| f.2).max().unwrap_or(0);
+        best > 0 && self.field.iter().any(|f| f.0 == self.line && f.2 == best)
+    }
+}
+/// How many cells a family has: this species, and all that came from it, except those of another family in the list.
+pub fn family(tree: &Tree, line: u32, others: &[u32]) -> u32 {
+    let of = |n: usize| {
+        let mut p = n as u32;
+        while p != NONE && p != line {
+            if others.contains(&p) {
+                return false;
+            }
+            p = tree.lines[p as usize].parent;
+        }
+        p == line
+    };
+    (0..tree.lines.len()).filter(|n| tree.lines[*n].now > 0 && of(*n)).map(|n| tree.lines[n].now).sum()
 }
 
 /// Something the player wants to find again.
@@ -193,6 +226,9 @@ pub struct Tale {
     whole_every: f64,
     pub records: Vec<Option<crate::hall::Record>>,
     pub finds: Vec<crate::hall::Find>,
+    pub bet: Option<Bet>,
+    /// The bets that are over: the newest last.
+    pub bets: Vec<Bet>,
     heard: f64,
     /// Which line each slot of the table had last.
     #[serde(skip)]
@@ -332,6 +368,11 @@ impl Tale {
             l.moments.iter_mut().for_each(|m| m.who = m.who.map(new).filter(|l| *l != NONE));
         }
         self.owner.iter_mut().for_each(|o| *o = new(*o));
+        // All who took part were notable, so they are never forgotten.
+        for b in self.bet.iter_mut().chain(&mut self.bets) {
+            b.line = new(b.line);
+            b.field.iter_mut().for_each(|f| f.0 = new(f.0));
+        }
     }
 
     /// Works out why a species died out, from what happened after its best time.
@@ -391,6 +432,26 @@ impl Tale {
             self.whole.push(Sample { age, count, traits: std::array::from_fn(mean), fates: [0; FATES] });
             thin(&mut self.whole, &mut self.whole_every);
         }
+    }
+
+    /// How many generations have passed since the bet was made.
+    pub fn passed(&self) -> f32 {
+        self.bet.as_ref().map_or(0.0, |b| (self.whole.last().map_or(0.0, |s| s.traits[7]) - b.from).max(0.0))
+    }
+    /// Counts the families of a running bet. Returns true when it has just ended.
+    pub fn judge(&mut self, tree: &Tree, age: f64) -> bool {
+        let passed = self.passed();
+        let Some(b) = &mut self.bet else { return false };
+        let all: Vec<u32> = b.field.iter().map(|f| f.0).collect();
+        for f in &mut b.field {
+            f.2 = family(tree, f.0, &all);
+        }
+        let over = passed >= b.goal as f32 || b.field.iter().all(|f| f.2 == 0);
+        if over {
+            b.until = Some(age);
+            self.bets.extend(self.bet.take());
+        }
+        over
     }
 
     /// Begins the story of a cell, or finds the one it has.
@@ -502,6 +563,24 @@ mod tests {
         // It survives the disk.
         let back: Tale = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
         assert_eq!((back.folks.clone(), back.web.len()), (t.folks.clone(), 1));
+    }
+
+    #[test]
+    fn a_bet_is_judged() {
+        let mut tree = tree();
+        (tree.lines[0].now, tree.lines[1].now) = (100, 60);
+        // A child of the second species counts for its family.
+        tree.lines.push(Line::new("Grazer nova", tree.lines[1].genes, 1, 2, 5.0));
+        tree.lines[2].now = 70;
+        let mut t = Tale::default();
+        let sample = |generation| Sample { age: 1.0, count: 1, traits: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, generation], fates: [0; FATES] };
+        t.whole.push(sample(5.0));
+        t.bet = Some(Bet { line: 1, field: vec![(0, 100, 100), (1, 60, 60)], since: 1.0, until: None, from: 5.0, goal: 10 });
+        t.whole.push(sample(12.0));
+        assert!(!t.judge(&tree, 2.0) && t.passed() == 7.0);
+        assert_eq!(t.bet.as_ref().unwrap().field[1].2, 130);
+        t.whole.push(sample(15.0));
+        assert!(t.judge(&tree, 3.0) && t.bet.is_none() && t.bets[0].right());
     }
 
     #[test]

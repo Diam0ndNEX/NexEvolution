@@ -1,8 +1,10 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
 mod annals;
+mod bets;
 mod book;
 mod camera;
 pub mod cell;
+mod cinema;
 mod marks;
 mod menu;
 mod past;
@@ -68,6 +70,8 @@ enum Page {
     Tree,
     Bank,
     Book,
+    Film,
+    Poster,
 }
 /// What is behind the words of a screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -293,6 +297,13 @@ struct Menus {
     /// Films that are finished, but not on the disk yet.
     developing: Vec<JoinHandle<std::io::Result<PathBuf>>>,
     portraits: [Option<portrait::Portrait>; 2],
+    /// The film of a species that is on.
+    evolution: Option<cinema::Evolution>,
+    /// Whose poster is shown, and whether it is to be saved.
+    poster: usize,
+    print: bool,
+    /// This picture is for a file, so it shows no buttons.
+    clean: bool,
     /// The records and discoveries of all worlds, once they were read.
     hall: Option<crate::hall::Hall>,
     /// Open the page of the next cell that answers a click.
@@ -835,6 +846,13 @@ impl App {
         }
         if let Some(look) = live.census.finish() {
             live.world.tale.measure(&live.world.tree, look.age, &look.all);
+            if live.world.tale.judge(&live.world.tree, look.age) {
+                let right = live.world.tale.bets.last().is_some_and(|b| b.right());
+                self.menus.note = Some((Instant::now(), if right { tr("Your prediction came true. See the field book.") } else { tr("Your prediction is over. See the field book.") }.into(), crate::ui::BONE));
+                if self.speed == TURBO {
+                    self.speed = 1;
+                }
+            }
             crate::hall::look(&mut live.world.tale, &live.world.tree, &look);
             live.look = Some(look);
         }
@@ -919,6 +937,7 @@ impl App {
         }
         let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
         self.direct();
+        self.play(dt as f32);
         // The walk through all screens doesn't wait for the camera to glide.
         self.move_camera(if self.options.tour.is_some() { 0.3 } else { dt as f32 });
         if let Some(steps) = self.tour.take() {
@@ -940,6 +959,7 @@ impl App {
             _ => return,
         };
         self.draw(&target.texture.create_view(&Default::default()), alpha, event_loop);
+        self.print_pages(alpha, event_loop);
         let g = self.gfx.as_mut().unwrap();
         g.window.pre_present_notify();
         g.queue.present(target);
@@ -1118,6 +1138,10 @@ impl App {
         let mut shot = Shot::new(&g.device, &mut enc, &t, 0);
         g.queue.submit([enc.finish()]);
         shot.start();
+        self.keep_picture(shot);
+    }
+    /// Writes a picture into the player's folder for pictures.
+    fn keep_picture(&mut self, shot: Shot) {
         let folder = save::pictures(&self.home);
         let path = folder.join(format!("NexEvolution {}.png", save::now()));
         let shown = folder.display().to_string();
@@ -1158,7 +1182,12 @@ impl App {
             Page::Past => self.past(k),
             Page::Tree => self.family_tree(k),
             Page::Bank => self.bank(k),
-            Page::Book => self.book(k),
+            Page::Book => {
+                self.book(k);
+                self.filming(k);
+            }
+            Page::Film => self.evolution(k),
+            Page::Poster => self.poster(k),
         }
         self.wheel(k);
         self.notes(k);
@@ -1177,6 +1206,10 @@ impl App {
         }
         match self.page {
             Page::World => self.open_menu(),
+            Page::Film | Page::Poster => {
+                self.stop_film();
+                self.go(Page::Book);
+            }
             Page::Cell | Page::Past | Page::Tree | Page::Bank | Page::Book => self.go(Page::World),
             Page::Menu if self.live.is_some() => self.go(Page::World),
             Page::Menu | Page::Split => {}

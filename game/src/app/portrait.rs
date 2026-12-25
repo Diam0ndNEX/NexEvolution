@@ -10,7 +10,7 @@ use crate::world::{Cell, Recipe, World, BALANCE};
 use egui::{pos2, vec2, Color32, Mesh, Pos2, Shape};
 use std::f32::consts::TAU;
 
-const SIZE: u32 = 900;
+const SIZE: u32 = 1200;
 
 pub struct Portrait {
     /// A small sea in which time stands still.
@@ -21,6 +21,8 @@ pub struct Portrait {
     pub id: egui::TextureId,
     cell: Cell,
     shown: Option<(u32, Genes)>,
+    /// How large the cell is in the picture. 1 fills it well.
+    pub scale: f32,
     /// Somebody looks at it in this picture.
     wanted: bool,
 }
@@ -44,7 +46,7 @@ impl Portrait {
             })
             .create_view(&Default::default());
         let id = g.egui_render.register_native_texture(&g.device, &target, wgpu::FilterMode::Linear);
-        Self { screen: Screen::new(&g.device, &g.view, SIZE, SIZE), world, view, target, id, cell: Cell::default(), shown: None, wanted: false }
+        Self { screen: Screen::new(&g.device, &g.view, SIZE, SIZE), world, view, target, id, cell: Cell::default(), shown: None, scale: 1.0, wanted: false }
     }
 
     /// Shows a grown cell with these genes. The seed decides how its parts lie.
@@ -53,13 +55,16 @@ impl Portrait {
         if self.shown == Some((seed, genes)) {
             return;
         }
-        self.shown = Some((seed, genes));
+        let first = self.shown.replace((seed, genes)).is_none();
         let line = Line::new("", genes, NONE, 0, 0.0);
         self.cell = grown(&line, 0, seed.wrapping_mul(7919) | 1, [self.world.size[0] * 0.5, self.world.size[1] * 0.2], -0.5, 0.95);
         self.world.tree.lines[0].genes = genes;
-        let mut all = vec![Cell::default(); self.world.capacity() as usize];
-        all[0] = self.cell;
-        g.queue.write_buffer(&self.world.cells, 0, bytemuck::cast_slice(&all));
+        if first {
+            // Nobody else lives here.
+            let mut all = vec![Cell::default(); self.world.capacity() as usize];
+            all[0] = self.cell;
+            g.queue.write_buffer(&self.world.cells, 0, bytemuck::cast_slice(&all));
+        }
         self.world.give_genes(&g.queue, &[self.cell]);
     }
 
@@ -72,7 +77,7 @@ impl Portrait {
         g.queue.write_buffer(&self.world.cells, 0, bytemuck::bytes_of(&self.cell));
         let cam = Camera {
             center: self.cell.pos,
-            zoom: SIZE as f32 * 0.31 / self.cell.radius,
+            zoom: SIZE as f32 * 0.31 * self.scale / self.cell.radius,
             alpha: 1.0,
             screen: [SIZE as f32; 2],
             time: time + 3.0,

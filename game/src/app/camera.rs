@@ -49,6 +49,8 @@ pub struct Recording {
     /// For time-lapse: seconds of the world between two pictures, when the next one is due, and the
     /// speed to go back to.
     lapse: Option<(f64, f64, u32)>,
+    /// It films a page of the menus instead of the world.
+    page: bool,
 }
 /// Films are at most this long, in seconds.
 const LONGEST: u32 = 60;
@@ -213,17 +215,83 @@ impl App {
 
     // ---- films ----
 
+    /// Begins to save the film of a species, picture by picture.
+    pub(super) fn record_evolution(&mut self) {
+        self.stop_recording();
+        self.record(None);
+        if let (Some(r), Some(e)) = (&mut self.menus.recording, &mut self.menus.evolution) {
+            (r.page, e.saving) = (true, true);
+        }
+    }
+    /// Draws a page once more for a file, without its buttons.
+    pub(super) fn print_pages(&mut self, alpha: f32, event_loop: &ActiveEventLoop) {
+        let film = self.page == Page::Film && self.menus.evolution.as_ref().is_some_and(|e| e.saving);
+        let print = std::mem::take(&mut self.menus.print) && self.page == Page::Poster;
+        if !film && !print {
+            return;
+        }
+        let mut at = 0;
+        if film {
+            let r = self.menus.recording.as_ref();
+            if r.is_none_or(|r| r.writer.is_finished()) {
+                // Stopped, or the disk is full. The writer tells why.
+                self.menus.evolution.as_mut().unwrap().saving = false;
+                return self.stop_recording();
+            }
+            // The writer takes its time, and the film waits for it.
+            if r.is_some_and(|r| r.waiting.load(Ordering::Acquire) > 6) {
+                return;
+            }
+            let Some(n) = self.next_picture() else { return self.stop_recording() };
+            at = n;
+        }
+        let g = self.gfx.as_ref().unwrap();
+        let t = match (&self.menus.recording, film) {
+            (Some(r), true) => r.texture.clone(),
+            _ => g.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("poster"),
+                size: wgpu::Extent3d { width: g.config.width, height: g.config.height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: g.config.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            }),
+        };
+        self.menus.clean = true;
+        self.draw(&t.create_view(&Default::default()), alpha, event_loop);
+        self.menus.clean = false;
+        let g = self.gfx.as_ref().unwrap();
+        let mut enc = g.device.create_command_encoder(&Default::default());
+        let mut shot = Shot::new(&g.device, &mut enc, &t, 0);
+        g.queue.submit([enc.finish()]);
+        shot.start();
+        if let (true, Some(r)) = (film, &mut self.menus.recording) {
+            r.last = Some(at);
+            r.waiting.fetch_add(1, Ordering::AcqRel);
+            if let Some(to) = &r.to {
+                let _ = to.send((shot, at));
+            }
+        } else if print {
+            self.keep_picture(shot);
+        }
+    }
+
     pub(super) fn record(&mut self, lapse: Option<f64>) {
         if self.menus.recording.is_some() {
             return self.stop_recording();
         }
+        // A page of the menus is filmed as large as it is.
+        let page = self.page == Page::Film;
         let (Some(live), Some(g)) = (&self.live, &self.gfx) else { return };
         // At most as wide as Full HD. Videos need even sides.
-        let scale = (1920.0 / g.config.width as f32).min(1.0);
+        let scale = if page { 1.0 } else { (1920.0 / g.config.width as f32).min(1.0) };
         let size = [g.config.width, g.config.height].map(|s| (((s as f32 * scale) as u32) & !1).max(16));
+        let whole = if page { [g.config.width, g.config.height] } else { size };
         let texture = g.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("film"),
-            size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width: whole[0], height: whole[1], depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -257,7 +325,7 @@ impl App {
             Ok(folder)
         });
         let lapse = lapse.map(|hours| (hours * 3600.0 / (LONGEST * RATE) as f64, live.world.age(), self.speed));
-        self.menus.recording = Some(Recording { screen: Screen::new(&g.device, &g.view, size[0], size[1]), texture, size, to: Some(to), waiting, writer, began: Instant::now(), last: None, lapse });
+        self.menus.recording = Some(Recording { screen: Screen::new(&g.device, &g.view, size[0], size[1]), texture, size, to: Some(to), waiting, writer, began: Instant::now(), last: None, lapse, page: false });
         self.menus.camera = false;
         if lapse.is_some() {
             self.speed = TURBO;
@@ -287,6 +355,9 @@ impl App {
                 Ok(Err(e)) => self.tell(fill("The film could not be saved: {}", &[&e]), TROUBLE),
                 Err(_) => self.tell(fill("The film could not be saved: {}", &[&"?"]), TROUBLE),
             }
+        }
+        if self.menus.recording.as_ref().is_none_or(|r| r.page) {
+            return;
         }
         let Some((mut cam, lock)) = self.camera(alpha) else { return self.stop_recording() };
         let (Some(live), Some(g), Some(r)) = (&self.live, &self.gfx, &mut self.menus.recording) else { return };
@@ -339,7 +410,7 @@ impl App {
 
     /// The red light while a film is made. It is never part of the film.
     pub(super) fn filming(&mut self, k: &mut Kit) {
-        let Some(r) = &self.menus.recording else { return };
+        let Some(r) = self.menus.recording.as_ref().filter(|r| !r.page) else { return };
         let shot = r.last.unwrap_or(0) / RATE;
         let t = match r.lapse {
             Some(_) => fill("Time-lapse {} of {}", &[&clock(shot as f64), &clock(LONGEST as f64)]),

@@ -19,6 +19,7 @@ pub enum Tab {
     Traits,
     Records,
     Finds,
+    Bets,
 }
 /// Where the field book is open.
 #[derive(Default)]
@@ -35,6 +36,10 @@ pub struct Book {
     /// Which trait is shown over time.
     pub trait_n: usize,
     pub record: usize,
+    /// For predictions: the chosen species, after how many generations, and whether a new one is being made.
+    pub guess: Option<usize>,
+    pub goal: usize,
+    pub new_bet: bool,
 }
 
 /// How cells die, in words, in the order of `tale::FATES`.
@@ -136,7 +141,7 @@ impl App {
         k.solid.push(whole);
         k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.95));
         let mut x = 100.0 + k.wide(tr("Field book"), jost(36.0)) + 40.0;
-        for (tab, t) in [(Tab::Species, tr("Species")), (Tab::Web, tr("Food web")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Over time")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries"))] {
+        for (tab, t) in [(Tab::Species, tr("Species")), (Tab::Web, tr("Food web")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Over time")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions"))] {
             let a = k.pill(("book", t), pos2(x, 48.0), t, 21.0, self.menus.book.tab == tab);
             x = a.rect.right() + 4.0;
             if a.clicked() {
@@ -152,6 +157,7 @@ impl App {
             Tab::Traits => self.traits(k),
             Tab::Records => self.records(k),
             Tab::Finds => self.discoveries(k),
+            Tab::Bets => self.bets(k),
         }
         if k.back(tr("Field book")) {
             self.go(Page::World);
@@ -412,6 +418,20 @@ impl App {
                 self.go(Page::World);
             }
         }
+        // What can be made of it.
+        let (film, poster) = {
+            let y = 846.0 + low;
+            let film = k.act("film", pos2(right - 90.0, y - 116.0), crate::ui::icons::FILM, tr("Evolution"), false).on_hover_text(tr("Watch it change from the first cell to today")).clicked();
+            let poster = k.act("poster", pos2(right - 90.0, y - 232.0), crate::ui::icons::PICTURE, tr("Poster"), false).on_hover_text(tr("A glowing picture of it with its family, to keep")).clicked();
+            (film, poster)
+        };
+        if film {
+            return self.open_film(n);
+        }
+        if poster {
+            self.menus.poster = n;
+            return self.go(Page::Poster);
+        }
         if let Some(name) = rename {
             self.menus.book.name = None;
             let tree = &mut self.live.as_mut().unwrap().world.tree;
@@ -445,6 +465,7 @@ impl App {
     pub(super) fn pose(&mut self, which: usize, genes: Genes, seed: u32) {
         let mut p = self.menus.portraits[which].take().unwrap_or_else(|| portrait::Portrait::new(self.gfx.as_mut().unwrap()));
         p.sit(self.gfx.as_ref().unwrap(), genes, seed);
+        p.scale = 1.0;
         self.menus.portraits[which] = Some(p);
     }
 

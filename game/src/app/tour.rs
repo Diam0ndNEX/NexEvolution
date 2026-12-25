@@ -10,8 +10,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 39] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 44] = [
+    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "film-start", "film-later", "poster", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -77,6 +77,19 @@ impl App {
     /// Whether this cell is the one that was clicked, and no newer click waits for its answer.
     fn held_by(&self, slot: u32) -> bool {
         self.live.as_ref().is_some_and(|l| l.selected.is_some_and(|s| s.0 == slot))
+    }
+
+    /// The living species with the most ancestors.
+    fn newest(&self) -> usize {
+        let tree = &self.live.as_ref().unwrap().world.tree;
+        let deep = |mut n: usize| {
+            let mut d = 0;
+            while let Some(p) = tree.real_parent(n) {
+                (n, d) = (p, d + 1);
+            }
+            d
+        };
+        (0..tree.lines.len()).filter(|n| tree.lines[*n].now > 0).max_by_key(|n| deep(*n)).unwrap_or(0)
     }
 
     /// Goes to one screen and puts something worth seeing there.
@@ -210,6 +223,23 @@ impl App {
             "book-traits" => self.menus.book.tab = book::Tab::Traits,
             "book-records" => self.menus.book.tab = book::Tab::Records,
             "book-finds" => self.menus.book.tab = book::Tab::Finds,
+            "book-bets" => {
+                self.menus.book.tab = book::Tab::Bets;
+                self.menus.book.goal = 2;
+                self.menus.book.guess = (0..self.live.as_ref().unwrap().world.tree.lines.len()).find(|n| self.live.as_ref().unwrap().world.tree.lines[*n].now > 0);
+            }
+            "book-race" => {
+                let tale = &mut self.live.as_mut().unwrap().world.tale;
+                let field = vec![(0, 300, 420), (1, 200, 260), (2, 340, 130), (3, 60, 0)];
+                tale.bet = Some(crate::tale::Bet { line: 1, field, since: 0.0, until: None, from: 0.0, goal: 10 });
+            }
+            "film-start" => self.open_film(self.newest()),
+            "film-later" => self.play_to(0.62),
+            "poster" => {
+                self.menus.poster = self.newest();
+                self.menus.print = true;
+                self.show(Page::Poster);
+            }
             "book-stories" => self.menus.book.tab = book::Tab::Stories,
             "history" => self.show(Page::Past),
             "history-earlier" => self.menus.moment = Some(self.moments.len() / 3),

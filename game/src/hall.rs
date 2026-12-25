@@ -24,7 +24,7 @@ pub struct Record {
 }
 impl Record {
     pub fn genes(&self) -> Option<Genes> {
-        bytemuck::try_pod_read_unaligned(&self.genes).ok()
+        Genes::from_saved(&self.genes)
     }
 }
 
@@ -136,13 +136,15 @@ impl Hall {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_best_of_all_worlds_is_kept() {
         let record = |value| Some(Record { value, name: "Alga".into(), kind: 0, genes: bytemuck::bytes_of(&<Genes as bytemuck::Zeroable>::zeroed()).to_vec(), seed: 1, age: 5.0, world: String::new() });
-        let mut t = Tale { records: vec![record(3.0), None], ..Default::default() };
+        let mut t = Tale::default();
+        t.records = vec![record(3.0), None];
         t.finds.push(Find { what: 6, age: 9.0, name: "Alga".into(), kind: 0, world: String::new() });
         let mut h = Hall::default();
         assert!(h.add(&t, "Blue"));

@@ -139,6 +139,27 @@ pub struct Genes {
     pub home: f32,
 }
 impl Genes {
+    /// Reads genes that an earlier version may have saved, when there were fewer of them.
+    /// Zero must mean "nothing special" for every number that is added later; otherwise fill it in here.
+    pub fn from_saved(raw: &[u8]) -> Option<Self> {
+        let mut g = Self::zeroed();
+        let n = raw.len().min(size_of::<Self>());
+        bytemuck::bytes_of_mut(&mut g)[..n].copy_from_slice(&raw[..n]);
+        (raw.len() >= 128).then_some(g)
+    }
+    /// Something between two sets of genes: 0 is this one, 1 the other.
+    pub fn toward(&self, to: &Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        let mut g = if t < 0.5 { *self } else { *to };
+        g.want = std::array::from_fn(|n| mix(self.want[n], to.want[n]));
+        g.size = mix(self.size, to.size);
+        // Colors go the short way around.
+        let turn = to.hue - self.hue;
+        g.hue = (self.hue + (turn - turn.round()) * t).rem_euclid(1.0);
+        g.skin_light = mix(self.skin_light, to.skin_light);
+        g.skin_vent = mix(self.skin_vent, to.skin_vent);
+        g
+    }
     /// Makes genes livable, whatever was asked for: every cell needs a membrane and ribosomes, all shares
     /// together make one body, and the way of life follows from the parts. The end of `mutate` in life.wgsl
     /// does the same.

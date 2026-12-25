@@ -22,6 +22,9 @@ pub struct Board {
 
 /// Colours for lines that are no kind of life. They differ for every kind of eye, and from the night of the sea.
 const OWN: [Color32; 5] = [Color32::from_rgb(51, 140, 237), Color32::from_rgb(231, 102, 36), Color32::from_rgb(152, 135, 239), Color32::from_rgb(210, 142, 5), Color32::from_rgb(0, 168, 136)];
+pub(super) fn own_color(n: usize) -> Color32 {
+    OWN[n % OWN.len()]
+}
 fn color(p: Paint) -> Color32 {
     match p {
         Paint::Kind(n) => KINDS[n % 4],
@@ -130,8 +133,12 @@ impl App {
     }
 
     pub(super) fn statistics(&mut self, k: &mut Kit) {
-        let cards = ledger::cards();
+        let mut cards = ledger::cards();
         let Some(live) = &self.live else { return };
+        // Only the buoys that are out there.
+        for c in cards.iter_mut().filter(|c| c.topic == ledger::BUOYED) {
+            c.curves.retain(|l| live.world.tale.ledger.late.values.contains_key(l.key));
+        }
         let end = live.world.age().max(1.0);
         let b = &self.menus.book.board;
         let (late, topic, open) = (b.late && end > WHILE, b.topic, b.open);
@@ -185,7 +192,10 @@ impl App {
                 list.retain(|c| self.curve(c.curves[0].key, late).iter().any(|p| p.1 > 0.0));
                 list.sort_by(|a, b| now(b).total_cmp(&now(a)));
             }
-            if list.is_empty() {
+            list.retain(|c| !c.curves.is_empty());
+            if list.is_empty() && topic == ledger::BUOYED {
+                k.words(whole.min + vec2(4.0, 20.0), LEFT, tr("Mark a place in the sea (B), and a buoy measures the water around it from then on."), text(21.0), SOFT);
+            } else if list.is_empty() {
                 k.words(whole.min + vec2(4.0, 20.0), LEFT, tr("Give the world a little time, and the first lines appear here."), text(21.0), SOFT);
             }
             const GAP: f32 = 12.0;

@@ -17,7 +17,7 @@ pub const MAP_SIZE: [usize; 2] = [96, 36];
 const HERE: usize = MAP + MAP_SIZE[0] * MAP_SIZE[1];
 /// Into how many parts the sea is divided for the atlas, across and down.
 pub const PARTS_OF_SEA: [usize; 2] = [64, 16];
-const HERE_N: usize = 9;
+const HERE_N: usize = 12;
 const WORDS: usize = HERE + PARTS_OF_SEA[0] * PARTS_OF_SEA[1] * HERE_N;
 
 /// Who lives in a part of the sea, and how its water is. These are sums, so that parts can be put together.
@@ -27,10 +27,13 @@ pub struct Here {
     /// Thousandths of a full store.
     pub energy: u32,
     pub size: u32,
-    /// How many patches of water were tasted, and the sums of their warmth and oxygen.
+    /// How many patches of water were tasted, and the sums of what is in them.
     pub patches: u32,
     pub heat: u32,
     pub oxygen: u32,
+    pub co2: u32,
+    pub ammonium: u32,
+    pub sulfide: u32,
 }
 impl Here {
     pub fn add(&mut self, o: &Here) {
@@ -40,6 +43,9 @@ impl Here {
         self.patches += o.patches;
         self.heat += o.heat;
         self.oxygen += o.oxygen;
+        self.co2 += o.co2;
+        self.ammonium += o.ammonium;
+        self.sulfide += o.sulfide;
     }
     pub fn cells(&self) -> u32 {
         self.kinds.iter().sum()
@@ -205,7 +211,7 @@ impl Census {
             let c = &v[FOUND + n * 8..][..8];
             (c[7] == 1).then(|| Found { slot: c[0], seed: c[1], species: c[2], pos: [f32::from_bits(c[3]), f32::from_bits(c[4])], radius: f32::from_bits(c[5]), score: c[6] })
         });
-        let parts = v[HERE..].chunks_exact(HERE_N).map(|c| Here { kinds: [c[0], c[1], c[2], c[3]], energy: c[4], size: c[5], patches: c[6], heat: c[7], oxygen: c[8] }).collect();
+        let parts = v[HERE..].chunks_exact(HERE_N).map(|c| Here { kinds: [c[0], c[1], c[2], c[3]], energy: c[4], size: c[5], patches: c[6], heat: c[7], oxygen: c[8], co2: c[9], ammonium: c[10], sulfide: c[11] }).collect();
         Some(Look { age: self.age, all, picks, wish: self.asked, map: v[MAP..HERE].to_vec(), parts })
     }
 }

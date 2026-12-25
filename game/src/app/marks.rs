@@ -44,7 +44,32 @@ pub fn follow_life(live: &mut Live, queue: &wgpu::Queue, close: &Closeup) {
     pet::keep_up(live, queue, close, line as u32);
 }
 
+/// What a buoy measures right now.
+fn readings(v: &[f32; tale::PROBES]) -> String {
+    fill("{}°, oxygen {}, ammonium {}, {} cells", &[&crate::lang::tenths(v[1]), &(v[2].round() as u32), &(v[4].round() as u32), &(v[0] as u32)])
+}
+
 impl App {
+    /// The buoys in the water: a float with its number, on a line to a weight below.
+    pub(super) fn buoys(&mut self, k: &mut Kit) {
+        let (Some(g), Some(live)) = (&self.gfx, &self.live) else { return };
+        let wide = live.world.size[0];
+        for (n, b) in live.world.tale.buoys.iter().enumerate().filter_map(|(n, b)| Some((n, b.as_ref()?))) {
+            let mut d = b.at[0] - self.center[0];
+            d -= wide * (d / wide).round();
+            let foot = k.mid() + vec2(d, b.at[1] - self.center[1]) * self.zoom / g.point();
+            // It rocks in the swell.
+            let top = foot - vec2(3.0 * (k.time * 0.9 + n as f32).sin(), 26.0);
+            if !k.whole().expand(40.0).contains(foot) {
+                continue;
+            }
+            k.line(vec![foot, top], 1.5, faint(BONE, 0.7));
+            k.dot(foot, 3.0, BONE);
+            k.dot(top, 11.0, INK);
+            k.ring(top, 11.0, 2.0, stats::own_color(n));
+            k.words(top, MID, (n + 1).to_string(), bold(14.0), BONE);
+        }
+    }
     /// Marks the chosen cell, or this place if none is chosen.
     pub(super) fn mark_here(&mut self) {
         let Some(live) = &mut self.live else { return };
@@ -60,8 +85,9 @@ impl App {
         } else if tale.marks.len() >= MARKS {
             self.tell(fill("There is room for {} marks. Right-click one to remove it.", &[&MARKS]), SOFT);
         } else {
-            let t = if matches!(new, Mark::Cell(_)) { tr("This cell is marked") } else { tr("This place is marked") };
+            let t = if matches!(new, Mark::Cell(_)) { tr("This cell is marked") } else { tr("A buoy floats here now. The statistics show what it measures") };
             tale.marks.push(new);
+            tale.moor();
             self.tell(t, BONE);
         }
     }
@@ -73,7 +99,8 @@ impl App {
             return self.tell(fill("There is room for {} marks. Right-click one to remove it.", &[&MARKS]), SOFT);
         }
         marks.push(Mark::Place { at, zoom });
-        self.tell(tr("This place is marked"), BONE);
+        live.world.tale.moor();
+        self.tell(tr("A buoy floats here now. The statistics show what it measures"), BONE);
     }
     /// Whether the chosen cell is marked.
     pub(super) fn is_marked(&self) -> bool {
@@ -98,6 +125,7 @@ impl App {
             y -= 50.0;
         }
         let (mut go, mut gone) = (None, None);
+        let buoy_at = |m: &Mark| if let Mark::Place { at, .. } = m { tale.buoy(*at) } else { None };
         for (n, m) in tale.marks.iter().enumerate() {
             let at = pos2(x, y);
             let r = Rect::from_center_size(at, vec2(44.0, 44.0));
@@ -114,15 +142,28 @@ impl App {
                     }
                     if l.over { format!("{name} ({})", tr("died")) } else { name.to_string() }
                 }
-                Mark::Place { .. } => {
+                Mark::Place { at: at_sea, .. } => {
                     k.ring(at, 19.0, if hot { 3.0 } else { 1.8 }, BONE);
-                    k.words(at, MID, (n + 1).to_string(), bold(18.0), BONE);
-                    tr("Place").to_string()
+                    match tale.buoy(*at_sea) {
+                        Some(b) => {
+                            k.words(at, MID, (b + 1).to_string(), bold(18.0), BONE);
+                            tr(crate::ledger::BUOY_NAMES[b]).to_string()
+                        }
+                        None => {
+                            k.dot(at, 5.0, BONE);
+                            tr("Place").to_string()
+                        }
+                    }
                 }
             };
             if hot {
                 let r = k.words(at - vec2(32.0, 0.0), RIGHT, name, italic(20.0), BONE);
-                k.words(pos2(r.right(), y + 20.0), RIGHT, tr("Right-click removes it"), text(15.0), SOFT);
+                let mut low = y + 20.0;
+                if let Some(v) = buoy_at(m).and_then(|n| tale.buoys[n]?.now) {
+                    k.words(pos2(r.right(), low), RIGHT, readings(&v), text(15.0), BONE);
+                    low += 20.0;
+                }
+                k.words(pos2(r.right(), low), RIGHT, tr("Right-click removes it"), text(15.0), SOFT);
             }
             if a.clicked() {
                 go = Some(m.clone());
@@ -133,7 +174,9 @@ impl App {
             y -= 50.0;
         }
         if let Some(n) = gone {
-            self.live.as_mut().unwrap().world.tale.marks.remove(n);
+            let tale = &mut self.live.as_mut().unwrap().world.tale;
+            tale.marks.remove(n);
+            tale.moor();
             self.menus.wheel = None;
         }
         match go {

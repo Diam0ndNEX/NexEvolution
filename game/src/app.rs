@@ -1002,6 +1002,8 @@ impl App {
                 }
             }
             crate::hall::look(&mut live.world.tale, &live.world.tree, &look);
+            let size = live.world.size;
+            live.world.tale.read_buoys(size, &look.parts);
             live.look = Some(look);
             self.menus.library.refresh(&mut live.world, true);
         } else {

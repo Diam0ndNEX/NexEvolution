@@ -25,7 +25,7 @@ const MAP_W = 96u; const MAP_H = 36u;
 // What lives in each part of the sea and how its water is, for the atlas: plants, grazers, hunters, simple cells,
 // the sums of their energy and of their size, then patches of open water and the sums of their warmth and oxygen.
 const HERE = 13804u;                   // MAP + MAP_W * MAP_H
-const HERE_W = 64u; const HERE_H = 16u; const HERE_N = 9u;
+const HERE_W = 64u; const HERE_H = 16u; const HERE_N = 12u;
 fn here(at: vec2f) -> u32 {
   let f = vec2u(clamp(at, vec2f(0.0), vec2f(0.9999)) * vec2f(f32(HERE_W), f32(HERE_H)));
   return HERE + (f.y * HERE_W + f.x) * HERE_N;
@@ -107,6 +107,9 @@ fn taste(@builtin(global_invocation_id) id: vec3u) {
   atomicAdd(&out[part + 6u], 1u);
   atomicAdd(&out[part + 7u], u32(clamp(water[a + HEAT], 0, 4000)));
   atomicAdd(&out[part + 8u], u32(clamp(water[a + OXYGEN], 0, 4000)));
+  atomicAdd(&out[part + 9u], u32(clamp(water[a + CO2], 0, 4000)));
+  atomicAdd(&out[part + 10u], u32(clamp(water[a + NITROGEN], 0, 4000)));
+  atomicAdd(&out[part + 11u], u32(clamp(water[a + SULFIDE], 0, 4000)));
 }
 // Writes down who was picked, as long as they are still there.
 @compute @workgroup_size(NPICKS)

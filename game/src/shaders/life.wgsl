@@ -792,11 +792,11 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.health -= dt * 0.02 * burnt;   // cause of death: sunburn
   c.health -= dt * (0.25 * max(heat - 0.1, 0.0) + 0.1 * max(cold - 0.15, 0.0));   // cause of death: heat or cold
   // Harsh light and peroxide break DNA. Mending it costs energy, and what stays broken is copied wrongly.
-  c.harm += dt * (0.05 * burnt + 0.4 * max(poison - 0.02, 0.0));
+  c.harm += dt * (0.025 * burnt + 0.4 * max(poison - 0.025, 0.0));
   let mend = min(c.harm, dt * pace * power * (0.004 + 0.05 * sp.repair));
   c.harm = min(c.harm - mend, 2.0);
   spent += mend * bf * 0.3 + dt * pace * bf * (0.001 * sp.repair + 0.002 * sp.helper);
-  c.health -= dt * 0.05 * max(c.harm - 0.7, 0.0);   // cause of death: broken DNA
+  c.health -= dt * 0.05 * max(c.harm - 1.0, 0.0);   // cause of death: broken DNA
 
   if (awake > 0.0 && c.atp > 0.12 * atp_max && c.divide <= 0.0) {
     // Smooth ER turns sugar into lipids for membranes and stores.
@@ -1266,7 +1266,7 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   else if (c.peroxide / b > 0.03) { cause = POISONED; }
   else if (burns(c.pos, f32(c.org[WALL]) / b, c.rest) > 0.3) { cause = SUNBURN; }
   else if (c.stress > 0.1 || c.stress < -0.15) { cause = WEATHER; }
-  else if (c.harm > 0.7) { cause = BROKEN; }
+  else if (c.harm > 1.0) { cause = BROKEN; }
   log_it(cause, id.x, c.seed, c.species, 0xffffffffu, 0u, 0u, c.pos);
   release_slot(id.x);
 }

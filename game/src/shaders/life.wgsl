@@ -1521,8 +1521,11 @@ fn invent(g: ptr<function, Species>, part: u32) {
   if (k == CENTROSOME && (*g).want[4].y == 0.0) { k = MICROTUBULES; }
   if ((*g).want[k / 4u][k % 4u] == 0.0) { (*g).want[k / 4u][k % 4u] = 0.012; }
   // Swallowing only pays with both a food vacuole and enzymes in it, so they come together: the enzymes were there
-  // before, to recycle the cell's own parts.
-  if (k == FOOD_VACUOLES || k == LYSOSOMES) { (*g).want[2].z = max((*g).want[2].z, 0.045); (*g).want[3].x = max((*g).want[3].x, 0.045); }
+  // before, to recycle the cell's own parts. Without actin to grip it couldn't hold anyone, and it has to be bigger than its prey.
+  if (k == FOOD_VACUOLES || k == LYSOSOMES) {
+    if ((*g).want[2].z == 0.0 || (*g).want[3].x == 0.0) { (*g).size = min((*g).size * 1.35, 1150.0); }
+    (*g).want[2].z = max((*g).want[2].z, 0.05); (*g).want[3].x = max((*g).want[3].x, 0.05); (*g).want[4].z = max((*g).want[4].z, 0.06);
+  }
 }
 // Cells without a nucleus take up genes from others around them, alive or not related at all, as bacteria do.
 fn pick_up(g: ptr<function, Species>, who: u32) {

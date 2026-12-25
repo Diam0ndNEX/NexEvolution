@@ -187,7 +187,9 @@ pub struct Cell {
     pub shell: i32,
     /// Where its stalk holds on, or 0.
     pub anchor: [f32; 2],
-    pub more: [f32; 3],
+    pub more: f32,
+    /// What its network wants it to do, short for the card.
+    pub acts: [u32; 2],
     /// What it lived from lately, see `groups::remembered`.
     pub food: [u32; 2],
 }

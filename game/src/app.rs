@@ -24,6 +24,7 @@ mod portrait;
 mod powers;
 mod press;
 mod stage;
+mod stats;
 mod story;
 mod tour;
 pub mod watch;
@@ -964,6 +965,7 @@ impl App {
             } else {
                 live.first.get_or_insert_with(|| s.clone());
             }
+            crate::ledger::look(&mut live.world, &s);
             live.now = Some(s);
             self.pet_news();
         }

@@ -110,7 +110,7 @@ impl App {
             (icons::GRAIN, tr("Food web"), To::Tab(book::Tab::Web)),
             (icons::HISTORY, tr("Life stories"), To::Tab(book::Tab::Stories)),
             (icons::GROUP, tr("Compare"), To::Tab(book::Tab::Compare)),
-            (icons::CLOCK, tr("Traits over time"), To::Tab(book::Tab::Traits)),
+            (icons::CLOCK, tr("Statistics"), To::Tab(book::Tab::Traits)),
             (icons::FLAG, tr("Records"), To::Tab(book::Tab::Records)),
             (icons::FIND, tr("Discoveries"), To::Tab(book::Tab::Finds)),
             (icons::DICE, tr("Predictions"), To::Tab(book::Tab::Bets)),

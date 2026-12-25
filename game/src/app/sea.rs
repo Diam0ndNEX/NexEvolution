@@ -501,8 +501,8 @@ impl App {
         let first = live.first.as_ref().unwrap_or(s);
         let same = s.matter() == first.matter();
         let cysts = s.cysts_by_kind(&live.world.tree);
-        let oxygen = s.air[1] as f32 / (s.air[0] + s.air[1]).max(1) as f32;
-        let mut bring = false;
+        let tiles = self.tiles();
+        let (mut bring, mut open) = (false, None);
         k.scroll("numbers", area, |k, r| {
             let mut y = r.top();
             // The first thing that is wrong, if there is something.
@@ -540,23 +540,38 @@ impl App {
                 k.plate(g.expand(3.0), 6.0);
                 k.graph(g, &values, KINDS[n]);
                 k.plain(pos2(r.right() - 6.0, y + 20.0), RIGHT, thousands(s.kinds[n]), bold(18.0), BONE);
+                if k.press(("kind", n), Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 44.0))).clicked() {
+                    open = Some(Some(["Plants", "Grazers", "Hunters", "Simple cells"][n]));
+                }
                 y += 52.0;
             }
-            y += 6.0;
-            let shares = [("Born", s.born), ("Eaten", s.eaten), ("Starved", s.starved), ("Died of old age", s.old), ("Resting in cysts", s.resting), ("Species alive", s.species), ("Guests that moved in", s.joined)];
-            for (name, v) in shares.map(|(n, v)| (match n { "Born" => tr("Born"), "Eaten" => tr("Eaten"), "Starved" => tr("Starved"), "Died of old age" => tr("Died of old age"), "Resting in cysts" => tr("Resting in cysts"), "Species alive" => tr("Species alive"), _ => tr("Guests that moved in") }, v)) {
-                k.plain(pos2(r.left() + 4.0, y + 12.0), LEFT, name, text(18.0), SOFT);
-                k.plain(pos2(r.right() - 6.0, y + 12.0), RIGHT, thousands(v), text(18.0), BONE);
-                y += 27.0;
+            y += 8.0;
+            // The numbers of the last while. Each opens its chart.
+            let half = (r.width() - 8.0) / 2.0;
+            for (n, (name, chart, v, points)) in tiles.iter().enumerate() {
+                let b = Rect::from_min_size(pos2(r.left() + (half + 8.0) * (n % 2) as f32, y + 88.0 * (n / 2) as f32), vec2(half, 80.0));
+                let (a, color) = k.row(("number", *name), b, false);
+                k.plate(b, 15.0);
+                k.fitted(pos2(b.left() + 13.0, b.top() + 19.0), LEFT, tr(name), 16.0, half - 26.0, SOFT);
+                k.plain(pos2(b.left() + 13.0, b.bottom() - 25.0), LEFT, v, bold(22.0), color);
+                if half > 150.0 {
+                    k.graph(Rect::from_min_max(pos2(b.right() - 78.0, b.bottom() - 40.0), pos2(b.right() - 13.0, b.bottom() - 14.0)), points, BLUE);
+                }
+                if a.clicked() {
+                    open = Some(Some(*chart));
+                }
             }
-            y += 12.0;
-            k.plain(pos2(r.left() + 4.0, y + 10.0), LEFT, tr("Oxygen in the air"), text(18.0), SOFT);
-            k.plain(pos2(r.right() - 6.0, y + 10.0), RIGHT, super::cell::percent(oxygen), text(18.0), BONE);
-            k.meter(Rect::from_min_size(pos2(r.left() + 4.0, y + 26.0), vec2(r.width() - 10.0, 7.0)), oxygen, BLUE);
-            y += 48.0;
+            y += 88.0 * tiles.len().div_ceil(2) as f32 + 4.0;
+            if k.button("statistics", Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 44.0)), Some(icons::CLOCK), tr("All statistics"), false).clicked() {
+                open = Some(None);
+            }
+            y += 58.0;
             let (t, c) = if same { (tr("Matter: every atom accounted for"), SOFT) } else { (tr("Matter: the count has changed"), TROUBLE) };
             k.lines(pos2(r.left() + 4.0, y), r.width() - 8.0, t, text(16.0), c, Align::Min).bottom() + 6.0
         });
+        if let Some(chart) = open {
+            self.open_chart(chart);
+        }
         if bring {
             self.go(Page::Bank);
         }

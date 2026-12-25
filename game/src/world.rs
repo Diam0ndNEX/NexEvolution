@@ -841,6 +841,23 @@ impl World {
         self.params.green = (1.0 + 0.03 * ((co2 as f32 + 6.0 * methane as f32) / (112.0 * n)).max(0.05).log2()).clamp(0.9, 1.1);
     }
 
+    /// The weather, the air and the ground in numbers, for the charts.
+    pub fn outside(&self) -> [(&'static str, f64); 7] {
+        let [w, _] = self.water_size().map(|n| n as usize);
+        let share = |of: &[u32], f: &dyn Fn(u32) -> bool| of.iter().filter(|g| f(**g)).count() as f64 / of.len().max(1) as f64;
+        let ice = |g: u32| g & crate::map::ROCK != 0 && (g >> 24 & 7) as usize == crate::map::ICE;
+        [
+            ("weather.wind", self.weather.wind as f64),
+            ("weather.storm", self.weather.storm as f64),
+            ("weather.day", self.params.day as f64),
+            ("weather.uv", self.params.uv as f64),
+            // In tenths, and never a zero with a minus.
+            ("weather.green", (200.0 * (self.params.green as f64 - 1.0)).round() / 10.0 + 0.0),
+            ("world.ice", share(&self.land[..w.min(self.land.len())], &ice)),
+            ("world.vents", share(&self.land, &|g| g & crate::map::ROCK == 0 && g >> 16 & 255 > 12)),
+        ]
+    }
+
     /// Lets the sea change by itself, as far as it has not yet at this age. With `wait`, all of it is done at once.
     pub fn change(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, wait: bool) {
         let [w, h] = self.water_size().map(|n| n as usize);

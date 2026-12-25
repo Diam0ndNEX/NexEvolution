@@ -289,14 +289,14 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
     // Slime slips away, and stiff skin gives no hold.
     + 0.25 * slimy + 0.12 * species[g_at].skin.y;
   // Neighbours need all of this, and looking it up in the cells themselves would be slow. The place counts in parts of
-  // the world, so that distances work across the seam. Its last bits are free: speed, cannibal and flash go with x, and half
-  // of the weapon with y. Then slot, kind, the other half of the weapon and radius. Then bites, defence and species.
+  // the world, so that distances work across the seam. Its last bits are free: speed, cannibal and flash go with x, and most
+  // of the weapon with y. Then slot, kind, the rest of the weapon and radius. Then bites, defence and species.
   let place = vec2u(clamp(c.pos / P.world, vec2f(0.0), vec2f(0.9999999)) * 4294967296.0) & PLACE;
   let signs = u32(clamp(c.thrust * (1.0 - c.rest), 0.0, 1.0) * 3.0) | (u32(species[g_at].cannibal > 0.5) << 2u) | (u32(c.flash > 0.5) << 3u);
   let armed = u32(min(weapon, 1.0) * 255.0 + 0.5);
-  let key = id.x | (species[g_at].kind << 18u) | ((armed >> 4u) << 20u) | (u32(clamp(c.radius * 100.0, 0.0, 255.0)) << 24u);
+  let key = id.x | (species[g_at].kind << 19u) | ((armed >> 5u) << 21u) | (u32(clamp(c.radius * 100.0, 0.0, 255.0)) << 24u);
   let more = vec3u(clamp(vec3f(power * likes, defence) / 4.0, vec3f(0.0), vec3f(1.0)) * vec3f(255.0, 127.0, 255.0) + 0.5);
-  sorted[at] = vec4u(place.x | signs, place.y | (armed & 15u), key, more.x | (more.y << 8u) | (more.z << 15u) | (c.species << 23u));
+  sorted[at] = vec4u(place.x | signs, place.y | (armed & 31u), key, more.x | (more.y << 8u) | (more.z << 15u) | (c.species << 23u));
   // Only those who touch need the rest: enzymes, walls, and other ways to eat.
   var wall = wall_kinds(species[g_at].walls) * TOUGH * min(f32(c.org[WALL]) / b, 0.3);
   wall += vec4f(0.0, 0.0, 0.0, 0.5) * species[g_at].kinds[1].y;   // armour plates under the skin
@@ -305,7 +305,9 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // ---- 2. contacts, and who swallows whom ----
-const PLACE = vec2u(0xfffffff0u);
+const PLACE = vec2u(0xfffffff0u, 0xffffffe0u);
+// The bits of a slot number, see MAX_CELLS in world.rs.
+const ID = 0x7ffffu;
 // How well such a wall resists these enzymes.
 fn holds_out(wall: u32, cut: u32) -> f32 { return 3.0 * dot(unpack4x8unorm(wall), 1.0 - 0.85 * unpack4x8unorm(cut)); }
 // Bite for plants, bite for animals and defence of a cell in `sorted`.
@@ -333,7 +335,7 @@ fn dent(waves: ptr<function, array<vec2f, 4>>, u: vec2f, deep: f32) {
 // In the last number of `push`: who swallows the cell (its slot + 1), and how strongly it is under fire.
 // TORN says that the other one only takes pieces, and the top bits how much of its poison makes holes in the skin.
 const TORN = 0x80000u;
-fn eater_of(i: u32) -> u32 { return bitcast<u32>(push[i * 2u].w) & 0x7ffffu; }
+fn eater_of(i: u32) -> u32 { return bitcast<u32>(push[i * 2u].w) & ID; }
 fn is_torn(i: u32) -> bool { return (bitcast<u32>(push[i * 2u].w) & TORN) != 0u; }
 fn hurt_of(i: u32) -> f32 { return f32((bitcast<u32>(push[i * 2u].w) >> 20u) & 255u) / 127.0; }
 fn holes_of(i: u32) -> f32 { return f32(bitcast<u32>(push[i * 2u].w) >> 28u) / 15.0; }
@@ -398,7 +400,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       seen += near * 4.0 * f32((o.x >> 3u) & 1u);
       let reach = r + or;
       // Darts and leaking venom reach a little further than the body.
-      let armed = f32((o.y & 15u) | ((ok >> 16u) & 0xf0u)) / 255.0;
+      let armed = f32((o.y & 31u) | ((ok >> 16u) & 0xe0u)) / 255.0;
       let stranger = o.w >> 23u != me.w >> 23u;
       if (stranger && armed > 0.0 && l2 < (reach + DARTS) * (reach + DARTS)) {
         hurt += many * armed * clamp((reach + DARTS - sqrt(l2)) / DARTS, 0.0, 1.0);
@@ -406,8 +408,8 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       if (l2 >= reach * reach) { continue; }
       let l = sqrt(max(l2, 1e-8));
       let theirs = strength_of(o.w);
-      let my_kind = (key >> 18u) & 3u;
-      let their_kind = (ok >> 18u) & 3u;
+      let my_kind = (key >> 19u) & 3u;
+      let their_kind = (ok >> 19u) & 3u;
       let other = sorted[P.capacity + i];
       let shell = mine.z + holds_out(also.y, other.x);
       let they_eat = (stranger || ((o.x >> 2u) & 1u) == 1u) && bites(theirs, or, my_kind, r, shell);
@@ -418,7 +420,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       dent(&dents, -d / l, 1.0 - clamp((l2 + r * r - or * or) / (2.0 * l * r), 0.55, 1.0));
       if (they_eat && l < or) {
         let force = max(theirs.x, theirs.y) * or;
-        if (force > strongest) { strongest = force; eater = (ok & 0x3ffffu) + 1u; }
+        if (force > strongest) { strongest = force; eater = (ok & ID) + 1u; }
       }
       if (stranger && other.z != 0u) {
         let way = unpack4x8unorm(other.z);
@@ -429,18 +431,18 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
         let lot = rnd(ok ^ (P.tick * 2654435769u) ^ (key << 7u));
         if (tool > 0.1 && bite * (0.6 + 0.9 * tool) > shell && or > 0.35 * r) {
           tearing += tool * or;
-          if (lot * tearing < tool * or) { tearer = (ok & 0x3ffffu) + 1u; }
+          if (lot * tearing < tool * or) { tearer = (ok & ID) + 1u; }
         }
         if (way.w > 0.1 && bite > 0.7 * shell) {
           gang += way.w * or; heads += 1u;
-          if (lot * gang < way.w * or) { member = (ok & 0x3ffffu) + 1u; }
+          if (lot * gang < way.w * or) { member = (ok & ID) + 1u; }
         }
       }
       // Once in a very long time a bacterium slips into a larger cell and stays. See `move_in`.
-      if (stranger && also.w == 0u && or > 1.2 * r && other.z == 0u && rnd(ok ^ (P.tick * 2246822519u) ^ (key << 5u)) < SLIPS * P.stride) { host = (ok & 0x3ffffu) + 1u; }
+      if (stranger && also.w == 0u && or > 1.2 * r && other.z == 0u && rnd(ok ^ (P.tick * 2246822519u) ^ (key << 5u)) < SLIPS * P.stride) { host = (ok & ID) + 1u; }
       if (they_eat || i_eat) { continue; }
       // Two cells in the very same place are pushed apart by their slot numbers.
-      let away = select(d / l, vec2f(select(-1.0, 1.0, (key & 0x3ffffu) > (ok & 0x3ffffu)), 0.3), l2 < 1e-6);
+      let away = select(d / l, vec2f(select(-1.0, 1.0, (key & ID) > (ok & ID)), 0.3), l2 < 1e-6);
       // They give way at first, and push back hard when squeezed together.
       let give = 0.12 * min(r, or);
       f += many * away * (0.2 * min(reach - l, give) + 0.45 * max(reach - l - give, 0.0));
@@ -450,7 +452,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
     if (heads > 1u && gang > 0.7 * r) { eater = member | TORN; } else if (tearer != 0u) { eater = tearer | TORN; }
     else if (host != 0u) { eater = host | TORN; }
   }
-  let to = (key & 0x3ffffu) * 2u;
+  let to = (key & ID) * 2u;
   // Bodies can't share one place. Where there are more than fit side by side, they are squeezed out
   // to where there is more room, faster the tighter it is.
   let tight = bodies * 3.1416 / (9.0 * SQUARE * SQUARE) - 0.75;
@@ -472,6 +474,9 @@ fn swirls() -> vec4f {
   let lap = 6.2831853 / P.world.x;
   return vec4f(lap * max(round(0.045 / lap), 1.0), 0.045, lap * max(round(0.0167 / lap), 1.0), 0.0184);
 }
+// Storms stir the upper water. Tides move all of it to and fro in two large rings.
+fn stirred(y: f32) -> f32 { return 0.9 * (1.0 + 1.8 * P.storm * exp(-7.0 * y / P.world.y)); }
+fn tides() -> vec2f { return vec2f(12.5663706 / P.world.x, 3.1415927 / P.world.y); }
 // The swirls as hills and valleys: water runs along lines of equal height, so as much flows into any place as
 // flows out. The hills end at rock and at the seabed. The second half of `ground` says how near those are.
 fn hill(x: u32, y: u32) -> f32 {
@@ -480,7 +485,9 @@ fn hill(x: u32, y: u32) -> f32 {
   let t = P.time * 0.02;
   let p = vec2f(f32(x), f32(y)) * 2.0;
   let calm = bitcast<f32>(ground[patches() + y * P.water_w + x % P.water_w]);
-  return -0.9 * calm * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w);
+  let far = tides();
+  return -calm * (stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
+    + 0.7 * P.tide * sin(p.x * far.x) * sin(p.y * far.y) / max(far.x, far.y));
 }
 // How the water leaves a patch, in one number: 6 bits each for how fast it streams out to the left, right, up
 // and down, up to one patch a second, and 4 bits each for how much it mixes up and down.
@@ -637,9 +644,12 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     if (y == 0u) {
       for (var k = CO2; k <= OXYGEN; k++) {
         let gap = look(air(), k) / (0.25 * f32(n)) - f32(v[k]);
-        let much = whole(abs(gap) * 0.02 * P.stride);
+        // Waves mix more air into the water.
+        let much = whole(abs(gap) * 0.02 * (1.0 + 2.5 * P.storm) * P.stride);
         if (gap > 0.0) { v[k] += take(air(), k, much); } else { let out = min(much, v[k]); v[k] -= out; give(air(), k, out); }
       }
+      // Lightning splits the nitrogen of the air, and rain washes it into the sea.
+      if (P.storm > 0.3) { v[NITROGEN] += take(air(), NITROGEN, whole(0.015 * P.storm * P.stride)); }
     }
   }
   let o = ((1u - P.water_side) * n + id.x) * CHANNELS;
@@ -1484,7 +1494,9 @@ fn current(p: vec2f) -> vec2f {
   let a = vec2f(-sin(p.x * k.x + t) * cos(p.y * k.y), k.x / k.y * cos(p.x * k.x + t) * sin(p.y * k.y));
   let b = vec2f(-sin(p.x * k.z - t) * cos(p.y * k.w), k.z / k.w * cos(p.x * k.z - t) * sin(p.y * k.w));
   let g = ground[patch_of(p)];
-  return ((a + b) * 0.9 - vec2f(0.0, select(2.5, 0.8, white(g))) * vent_of(g)) * (1.0 - 0.8 * rock_of(g));     // hot water rises from vents
+  let far = tides();
+  let tide = 0.7 * P.tide * vec2f(-sin(p.x * far.x) * cos(p.y * far.y) * far.y, cos(p.x * far.x) * sin(p.y * far.y) * far.x) / max(far.x, far.y);
+  return ((a + b) * stirred(p.y) + tide - vec2f(0.0, select(2.5, 0.8, white(g))) * vent_of(g)) * (1.0 - 0.8 * rock_of(g));     // hot water rises from vents
 }
 // The way to the nearest open water, for a cell that rock or ice has closed in. Ice floats on top, so its way out is down.
 fn way_out(p: vec2f) -> vec2f {
@@ -1823,7 +1835,7 @@ fn neighbour(me: u32, pos: vec2f) -> u32 {
   let at = grid_of(pos);
   let from_ = starts[at]; let to = starts[at + 1u];
   if (to <= from_) { return me; }
-  let who = sorted[from_ + u32(roll() * f32(to - from_)) % (to - from_)].z & 0x3ffffu;
+  let who = sorted[from_ + u32(roll() * f32(to - from_)) % (to - from_)].z & ID;
   return select(me, who, cells[who].alive == 1u);
 }
 fn mutate(g: ptr<function, Species>) {
@@ -2252,7 +2264,7 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
   if (c.rest > 0.0) { atomicAdd(&stats[7], 1u); atomicAdd(&stats[S_CYSTS + c.species], 1u); }
   // The cell nearest to where the player clicked.
   let d = distance(c.pos, P.pick) - c.radius;
-  if (d < 6.0) { atomicMin(&stats[4], (u32((d + 2.0) * 1000.0) << 18u) | id.x); }
+  if (d < 6.0) { atomicMin(&stats[4], (u32((d + 2.0) * 1000.0) << 19u) | id.x); }
 }
 @compute @workgroup_size(256)
 fn stats_water(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) n: vec3u) {

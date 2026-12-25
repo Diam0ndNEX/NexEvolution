@@ -12,13 +12,14 @@ use std::{
 // ---- worlds as codes ----
 
 /// The choices for a new world. A code holds only their places in these lists, so add new ones at the end.
-pub const SIZES: [u32; 4] = [20_000, 50_000, 100_000, 200_000];
+pub const SIZES: [u32; 5] = [20_000, 50_000, 100_000, 200_000, 400_000];
 pub const RATES: [f32; 4] = [0.0, 0.1, MUTATION, 0.9];
 
 /// Letters and digits that can't be mistaken for each other, as Crockford chose them.
 const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-/// Goes up when a world needs more than fits into the codes of today.
-const VERSION: u128 = 0;
+/// Goes up when a world needs more than fits into the codes of today. Seas without landmarks still have the codes of
+/// version 0, which are shorter.
+const VERSION: u128 = 1;
 
 /// Fills a number from its lowest bits up.
 struct Bits(u128, u32);
@@ -42,7 +43,7 @@ fn check(v: u128) -> u32 {
     (h ^ h >> 16) & 255
 }
 
-/// Twelve letters that make the same sea with the same first cells anywhere, or seventeen with a choice of organelles.
+/// Letters that make the same sea with the same first cells anywhere: sixteen, or 21 with a choice of organelles.
 /// None if the world was made with numbers that the menu doesn't offer.
 pub fn code(r: &Recipe) -> Option<String> {
     let size = SIZES.iter().position(|s| *s == r.scale)? as u32;
@@ -55,13 +56,21 @@ pub fn code(r: &Recipe) -> Option<String> {
         Start::Full => (1, None),
         Start::Pick(bits) => (2, Some(bits & 0xff_ffff)),
     };
-    let mut b = Bits(VERSION, 3);
+    if r.map.classic && size > 3 {
+        return None;
+    }
+    let mut b = Bits(if r.map.classic { 0 } else { VERSION }, 3);
     b.put(start, 2);
     b.put(r.seed, 32);
-    b.put(r.map.areas.iter().fold(0, |n, w| n * 3 + *w as u32), 10);
+    b.put(Wish::pack(&r.map.areas), 10);
     b.put(r.one_cell as u32, 1);
-    b.put(size, 2);
+    b.put(size & 3, 2);
     b.put(rate, 2);
+    if !r.map.classic {
+        b.put(r.map.pack(), 17);
+        // One bit for the largest worlds, and two for what is to come.
+        b.put(size >> 2, 3);
+    }
     if let Some(p) = picked {
         b.put(p, 25);
     }
@@ -79,33 +88,31 @@ pub fn decode(text: &str) -> Option<Recipe> {
             'I' | 'L' => '1',
             c => c,
         };
-        if b.1 >= 85 {
+        if b.1 >= 105 {
             return None;
         }
         b.put(LETTERS.iter().position(|l| *l as char == c)? as u32, 5);
     }
     let long = b.1;
     let (start, body) = (b.0 >> 3 & 3, b.0 & ((1u128 << long.checked_sub(8)?) - 1));
-    if b.0 & 7 != VERSION || long != if start == 2 { 85 } else { 60 } || (b.0 >> (long - 8)) as u32 != check(body) {
+    let version = b.0 & 7;
+    if version > VERSION || long != if start == 2 { 85 } else { 60 } + 20 * version as u32 || (b.0 >> (long - 8)) as u32 != check(body) {
         return None;
     }
     b.take(5);
     let seed = b.take(32);
-    let mut wishes = b.take(10);
-    let mut areas = [Wish::Any; 6];
-    for a in areas.iter_mut().rev() {
-        *a = [Wish::Any, Wish::Always, Wish::Never][wishes as usize % 3];
-        wishes /= 3;
-    }
+    let areas = Wish::unpack(b.take(10));
     let one_cell = b.take(1) == 1;
-    let (scale, mutation) = (SIZES[b.take(2) as usize], RATES[b.take(2) as usize]);
+    let (size, mutation) = (b.take(2), RATES[b.take(2) as usize]);
+    let (map, size) = if version == 0 { (MapPlan::classic(areas), size) } else { (MapPlan::unpack(areas, b.take(17)), size | b.take(3) << 2) };
+    let scale = *SIZES.get(size as usize)?;
     let start = match start {
         0 => Start::Early,
         1 => Start::Full,
         2 => Start::Pick(b.take(24)),
         _ => return None,
     };
-    Some(Recipe { scale, one_cell, start, map: MapPlan { areas }, seed, balance: BALANCE, mutation })
+    Some(Recipe { scale, one_cell, start, map, seed, balance: BALANCE, mutation })
 }
 
 // ---- cells ----
@@ -222,29 +229,33 @@ pub fn open_folder(folder: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{map::Form, nature::Wild};
 
     #[test]
     fn a_code_makes_the_same_world() {
         let mut d = crate::species::Dice(3);
         let mut any = |n: u32| (d.roll() * n as f32) as u32 % n;
         for _ in 0..500 {
+            let areas = std::array::from_fn(|_| Wish::ALL[any(3) as usize]);
+            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(4) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
+            let map = if any(2) == 1 { new } else { MapPlan::classic(areas) };
             let r = Recipe {
-                scale: SIZES[any(4) as usize],
+                scale: SIZES[any(if map.classic { 4 } else { 5 }) as usize],
                 one_cell: any(2) == 1,
                 start: [Start::Early, Start::Full, Start::Pick(any(1 << 24))][any(3) as usize],
-                map: MapPlan { areas: std::array::from_fn(|_| [Wish::Any, Wish::Always, Wish::Never][any(3) as usize]) },
+                map,
                 seed: any(1 << 16) << 16 | any(1 << 16),
                 balance: BALANCE,
                 mutation: RATES[any(4) as usize],
             };
             let c = code(&r).unwrap();
-            assert_eq!(c.len(), if matches!(r.start, Start::Pick(_)) { 21 } else { 14 });
+            assert_eq!(c.len(), if matches!(r.start, Start::Pick(_)) { 21 } else { 14 } + if r.map.classic { 0 } else { 5 });
             assert_eq!(decode(&c), Some(r), "{c}");
             assert_eq!(decode(&format!(" {} ", c.to_lowercase().replace('-', " ").replace('0', "o"))), Some(r));
             // One wrong letter is noticed nearly always, and a missing one always.
             assert!(decode(&c[1..]).is_none());
         }
-        let r = Recipe { scale: 100_000, one_cell: false, start: Start::Full, map: MapPlan::default(), seed: 7, balance: BALANCE, mutation: MUTATION };
+        let r = Recipe { scale: 100_000, one_cell: false, start: Start::Full, map: MapPlan::classic([Wish::Any; 6]), seed: 7, balance: BALANCE, mutation: MUTATION };
         let c = code(&r).unwrap();
         let wrong = (0..c.len()).filter(|n| &c[*n..*n + 1] != "-").flat_map(|n| LETTERS.iter().map(move |l| (n, *l as char)));
         let missed = wrong.filter(|(n, l)| decode(&format!("{}{l}{}", &c[..*n], &c[n + 1..])).is_some_and(|w| w != r)).count();

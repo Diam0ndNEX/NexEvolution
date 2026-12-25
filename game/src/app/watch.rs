@@ -19,6 +19,8 @@ pub struct News {
     pub species: String,
     /// Its place in the tree of life, if it is about one species.
     pub line: Option<usize>,
+    /// Where it happened, from 0 to 1 across and down, if it has a place.
+    pub place: Option<[f32; 2]>,
     pub text: String,
     pub color: Color32,
 }
@@ -42,7 +44,12 @@ impl App {
         let first = |n: u32| tree.lines.len() > n as usize && crate::types::became_complex(tree, n as usize) == Some(n as usize);
         let events = &tree.events;
         for e in events.iter().skip(self.menus.told) {
-            if self.menus.alerts == Alerts::Off || self.menus.alerts == Alerts::Important && e.what == tree::SPECIES_NEW && !first(e.species) {
+            if self.menus.alerts == Alerts::Off || self.menus.alerts == Alerts::Important && (e.what == tree::SPECIES_NEW && !first(e.species) || e.what == tree::VENT) {
+                continue;
+            }
+            if e.nature() {
+                let place = e.at().filter(|_| super::nature::has_place(e.what));
+                self.menus.news.push(News { at: Instant::now(), line: None, place, species: String::new(), text: super::nature::deed(e.what).into(), color: super::nature::deed_color(e.what) });
                 continue;
             }
             let line = live.world.tree.lines.get(e.species as usize);
@@ -56,7 +63,7 @@ impl App {
                 tree::JOINED => (String::new(), tr("A swallowed cell lived on inside its eater"), BONE),
                 _ => (String::new(), tr("The last living cell died"), TROUBLE),
             };
-            self.menus.news.push(News { at: Instant::now(), line: (!species.is_empty()).then_some(e.species as usize), species, text: text.to_string(), color });
+            self.menus.news.push(News { at: Instant::now(), line: (!species.is_empty()).then_some(e.species as usize), place: None, species, text: text.to_string(), color });
         }
         self.menus.told = events.len();
         self.menus.news.retain(|n| n.at.elapsed().as_secs_f32() < NEWS);

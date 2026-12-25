@@ -104,6 +104,9 @@ struct Params {
   day: f32,                        // daylight now: 1 is the average over day and night
   season: f32,                     // how warm this time of the year is: 1 is the average
   sink: f32,                       // how much more dead matter spreads down than up, from 0 to 1
+  storm: f32,                      // how rough the surface is, from 0 to 1
+  tide: f32,                       // which way the tide runs, and how strongly: from -1 to 1
+  pad: vec2f,
 }
 // Water channels. Each patch of water holds 20 numbers. After both copies of the water comes the air, which
 // holds carbon dioxide, oxygen and nitrogen in the same order.

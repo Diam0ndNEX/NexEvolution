@@ -1,6 +1,7 @@
 //! Brushes that shape the sea itself: rock, warmth, light, and what is dissolved in the water.
 use crate::map::{calm, light_up, ICE, KIND_A, KIND_B, LAMP, ROCK, SHADE};
 use crate::world::{LifePipelines, World, CHANNELS};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
@@ -96,42 +97,44 @@ impl World {
                 if far >= 1.0 {
                     continue;
                 }
-                let g = &mut self.land[y as usize * w + x.rem_euclid(w as i32) as usize];
-                let much = 1.0 - far;
-                let more = |g: &mut u32, from: u32, by: f32| {
-                    let v = ((*g >> from & 255) as f32 + by * much).round().clamp(0.0, 255.0) as u32;
-                    *g = *g & !(255 << from) | v << from;
-                };
-                match what {
-                    Shape::Rock => *g = *g & !(KIND_A | KIND_B) | ROCK,
-                    // Ice is rock too, and melts for good.
-                    Shape::Open => {
-                        if *g & ROCK != 0 && *g >> 24 & 7 == ICE as u32 {
-                            *g &= !(7 << 24);
-                        }
-                        if *g & ROCK != 0 {
-                            *g &= !(ROCK | KIND_A | KIND_B);
-                        }
+                let i = y as usize * w + x.rem_euclid(w as i32) as usize;
+                touch(&mut self.land[i], what, 1.0 - far);
+                if !self.base.is_empty() {
+                    // The ground without what changes by itself, where two bits say what must stay as the player made it.
+                    let g = &mut Arc::make_mut(&mut self.base)[i];
+                    touch(g, what, 1.0 - far);
+                    match what {
+                        Shape::Rock | Shape::Open => *g |= 1,
+                        Shape::Cold => *g |= 2,
+                        Shape::Vent => *g &= !2,
+                        _ => {}
                     }
-                    Shape::Warm => more(g, 8, 10.0),
-                    Shape::Cold => {
-                        more(g, 8, -10.0);
-                        more(g, 16, -40.0);
-                    }
-                    Shape::Vent => {
-                        more(g, 16, 50.0);
-                        more(g, 8, 6.0);
-                    }
-                    Shape::Light => *g = if *g & SHADE != 0 { *g & !SHADE } else { *g | LAMP },
-                    Shape::Shade => *g = if *g & LAMP != 0 { *g & !LAMP } else { *g | SHADE },
-                    _ => {}
                 }
             }
         }
+        // What is being worked out now knows nothing of this.
+        (self.fresh, self.state) = (None, None);
         if matches!(what, Shape::Rock | Shape::Open | Shape::Light | Shape::Shade) {
-            light_up(&mut self.land, w);
+            light_up(&mut self.land, w, &self.recipe.map);
         }
         self.lay_ground(queue, matches!(what, Shape::Rock | Shape::Open));
+    }
+
+    /// Puts back a ground that `sketch` gave.
+    pub fn redraw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, land: Vec<u32>) {
+        if self.base.is_empty() || self.recipe.map.wild == crate::nature::Wild::Off {
+            if !self.base.is_empty() {
+                let w = self.water_size()[0] as usize;
+                self.land = crate::nature::lay(&land, &self.sites, &self.nature.state(&self.sites, w, 0.0), w, self.recipe.seed, &self.recipe.map);
+                self.base = Arc::new(land);
+            } else {
+                self.land = land;
+            }
+            self.lay_ground(queue, true);
+        } else {
+            (self.base, self.fresh, self.state) = (Arc::new(land), None, None);
+            self.change(device, queue, p, true);
+        }
     }
 
     /// Sends the ground to the graphics card. How far the rock is matters for the streams.
@@ -141,6 +144,37 @@ impl World {
             let calm = calm(&self.land, self.water_size()[0] as usize);
             queue.write_buffer(&self.ground, self.land.len() as u64 * 4, bytemuck::cast_slice(&calm));
         }
+    }
+}
+/// Changes one patch, by `much` from 0 to 1.
+fn touch(g: &mut u32, what: Shape, much: f32) {
+    let more = |g: &mut u32, from: u32, by: f32| {
+        let v = ((*g >> from & 255) as f32 + by * much).round().clamp(0.0, 255.0) as u32;
+        *g = *g & !(255 << from) | v << from;
+    };
+    match what {
+        Shape::Rock => *g = *g & !(KIND_A | KIND_B) | ROCK,
+        // Ice is rock too, and melts for good.
+        Shape::Open => {
+            if *g & ROCK != 0 && *g >> 24 & 7 == ICE as u32 {
+                *g &= !(7 << 24);
+            }
+            if *g & ROCK != 0 {
+                *g &= !(ROCK | KIND_A | KIND_B);
+            }
+        }
+        Shape::Warm => more(g, 8, 10.0),
+        Shape::Cold => {
+            more(g, 8, -10.0);
+            more(g, 16, -40.0);
+        }
+        Shape::Vent => {
+            more(g, 16, 50.0);
+            more(g, 8, 6.0);
+        }
+        Shape::Light => *g = if *g & SHADE != 0 { *g & !SHADE } else { *g | LAMP },
+        Shape::Shade => *g = if *g & LAMP != 0 { *g & !LAMP } else { *g | SHADE },
+        _ => {}
     }
 }
 fn toward_water(what: Shape) -> bool {

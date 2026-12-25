@@ -29,7 +29,7 @@ pub struct Stage {
 }
 impl Stage {
     pub fn new(g: &Gfx) -> Self {
-        let recipe = Recipe { scale: 2000, one_cell: false, start: Start::Full, map: MapPlan::default(), seed: 1, balance: BALANCE, mutation: 0.0 };
+        let recipe = Recipe { scale: 2000, one_cell: false, start: Start::Full, map: MapPlan { wild: crate::nature::Wild::Off, ..MapPlan::classic([crate::map::Wish::Any; 6]) }, seed: 1, balance: BALANCE, mutation: 0.0 };
         let world = World::new(&g.device, &g.queue, &g.life, recipe);
         let n = world.tree.lines.iter().enumerate().filter(|l| l.1.genes.kind == Kind::Plant as u32).nth(1).map_or(0, |l| l.0);
         let cell = grown(&world.tree.lines[n], n as u32, 7 * 7919, [world.size[0] * 0.5, world.size[1] * 0.2], ANGLE, 0.95);

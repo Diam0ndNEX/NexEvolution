@@ -30,6 +30,7 @@ enum To {
     Tab(book::Tab),
     Drawer(Drawer, usize),
     Over(Over),
+    Place([f32; 2]),
     Do(&'static str),
 }
 struct Hit {
@@ -84,6 +85,14 @@ impl App {
         }
         for s in Shape::ALL {
             add(shape_icon(s), shape_color(s), tr(s.words().0), power.into(), To::Power(Hand::Sea(s)), 60);
+        }
+        for (n, at) in &live.world.places {
+            add(icons::AREA, crate::ui::GOLD, tr(crate::land::LANDS[*n]), tr("Place in the sea").into(), To::Place(*at), 55);
+        }
+        for (n, at) in live.world.spots.iter().enumerate().filter(|s| live.world.has[s.0]) {
+            if let Some(at) = at {
+                add(icons::AREA, crate::ui::GOLD, tr(crate::map::AREAS[n]), tr("Place in the sea").into(), To::Place(*at), 54);
+            }
         }
         for (n, m) in watch::MAPS.iter().enumerate() {
             add(icons::AREA, BONE, tr(m), tr("Heat map").into(), To::Map(n), 30);
@@ -200,6 +209,7 @@ impl App {
                 self.menus.brush = None;
                 self.hold_brush(h);
             }
+            To::Place(at) => self.go_to(at),
             To::Map(n) => self.menus.map = n,
             To::Gene(group) if some => {
                 (self.menus.tab, self.menus.change.group) = (3, group);

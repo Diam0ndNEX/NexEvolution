@@ -5,14 +5,16 @@ mod census;
 mod challenge;
 mod drops;
 mod film;
-mod hall;
 mod god;
 mod groups;
+mod hall;
+mod land;
 mod lang;
 mod library;
 mod map;
 mod motion;
 mod narrator;
+mod nature;
 mod night;
 mod paper;
 mod parts;
@@ -46,7 +48,7 @@ pub struct Options {
     windowed: bool,
     /// Speed to start at, 1 to 100, or 0 for turbo.
     speed: u32,
-    /// Filters for the six areas of the map, such as ++?-??
+    /// Filters for the six areas of the map and for its landmarks, its shape, and how much it changes by itself.
     areas: map::MapPlan,
     /// Skip the menu.
     start: bool,
@@ -87,6 +89,16 @@ impl Options {
     }
 }
 
+/// Reads filters such as ++?-??
+fn wishes(all: &mut [map::Wish], text: &str) {
+    for (a, c) in all.iter_mut().zip(text.chars()) {
+        *a = match c {
+            '+' => map::Wish::Always,
+            '-' => map::Wish::Never,
+            _ => map::Wish::Any,
+        };
+    }
+}
 fn options() -> Options {
     let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, from: None, trace: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
     let mut it = std::env::args().skip(1);
@@ -105,17 +117,16 @@ fn options() -> Options {
             "--early" => o.plan = species::Start::Early,
             "--windowed" => o.windowed = true,
             "--areas" => {
-                for (a, c) in o.areas.areas.iter_mut().zip(it.next().unwrap_or_default().chars()) {
-                    *a = match c {
-                        '+' => map::Wish::Always,
-                        '-' => map::Wish::Never,
-                        _ => map::Wish::Any,
-                    };
-                }
+                wishes(&mut o.areas.areas, &it.next().unwrap_or_default());
             }
+            "--lands" => wishes(&mut o.areas.lands, &it.next().unwrap_or_default()),
+            "--form" => o.areas.form = it.next().and_then(|v| map::Form::ALL.into_iter().find(|f| f.words().0.eq_ignore_ascii_case(&v))).unwrap_or(o.areas.form),
+            "--wild" => o.areas.wild = it.next().and_then(|v| v.parse().ok()).and_then(|n: usize| nature::Wild::ALL.get(n).copied()).unwrap_or(o.areas.wild),
+            // A sea as the first versions of the game made it.
+            "--classic" => o.areas = map::MapPlan::classic([map::Wish::Any; 6]),
             "--speed" => o.speed = it.next().and_then(|v| v.parse().ok()).map_or(1, |v| if v == 0 { u32::MAX } else { v }),
             "--start" => o.start = true,
-            "--cells" => o.cells = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.cells).clamp(1000, 200_000),
+            "--cells" => o.cells = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.cells).clamp(1000, 400_000),
             "--seed" => o.seed = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.seed),
             "--soak" => o.soak = it.next().and_then(|v| v.parse().ok()),
             "--challenge" => {

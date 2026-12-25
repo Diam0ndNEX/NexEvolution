@@ -1687,6 +1687,87 @@ const WORDS: &[(&str, &str)] = &[
     ("Ground", "Boden"),
     ("knows one", "kennt eins"),
     ("knows none", "kennt keins"),
+    ("At {}: {}", "Bei {}: {}"),
+    ("An undersea volcano erupts", "Ein Vulkan am Meeresgrund bricht aus"),
+    ("An earthquake closes the way between two basins", "Ein Erdbeben versperrt den Weg zwischen zwei Becken"),
+    ("An earthquake opens a new way between two basins", "Ein Erdbeben öffnet einen neuen Weg zwischen zwei Becken"),
+    ("A hot vent goes out, and another one opens", "Eine heiße Quelle erlischt, und eine andere öffnet sich"),
+    ("An ice age begins", "Eine Eiszeit beginnt"),
+    ("A warm age begins", "Eine Warmzeit beginnt"),
+    ("The climate is back to normal", "Das Klima ist wieder normal"),
+    ("A meteor hits the sea", "Ein Meteorit trifft das Meer"),
+    ("Areas", "Gebiete"),
+    ("Landmarks", "Landschaften"),
+    ("Shape and events", "Form und Ereignisse"),
+    ("Shape of the sea", "Form des Meeres"),
+    ("What happens by itself", "Was von selbst passiert"),
+    ("Eclipse", "Sonnenfinsternis"),
+    ("Dust hides the sun", "Staub verdeckt die Sonne"),
+    ("Storm", "Sturm"),
+    ("Rain", "Regen"),
+    ("Calm weather", "Ruhiges Wetter"),
+    ("new moon", "Neumond"),
+    ("waxing moon", "zunehmender Mond"),
+    ("full moon", "Vollmond"),
+    ("waning moon", "abnehmender Mond"),
+    ("ice age", "Eiszeit"),
+    ("warm age", "Warmzeit"),
+    ("Something big happens in the sea", "Im Meer passiert etwas Großes"),
+    ("Place in the sea", "Ort im Meer"),
+    ("Down below, the seabed breaks open. The ash will feed whoever survives the heat.", "Tief unten bricht der Meeresgrund auf. Die Asche ernährt alle, die die Hitze überleben."),
+    ("The ground shook, and rocks closed the way between two basins. From now on, life on each side goes its own way.", "Die Erde bebte, und Felsen versperren den Weg zwischen zwei Becken. Ab jetzt geht das Leben auf jeder Seite seinen eigenen Weg."),
+    ("The ground shook, and a new way opened between two basins. Strangers will meet.", "Die Erde bebte, und zwischen zwei Becken hat sich ein neuer Weg geöffnet. Fremde werden sich begegnen."),
+    ("It grows cold. The ice will spread from the edges and take the light away from the water below.", "Es wird kalt. Das Eis breitet sich aus und nimmt dem Wasser darunter das Licht."),
+    ("The ice draws back. For a long time, this sea will be warm.", "Das Eis zieht sich zurück. Für lange Zeit wird dieses Meer warm sein."),
+    ("The climate settles. The sea looks almost like it used to.", "Das Klima beruhigt sich. Das Meer sieht fast wieder aus wie früher."),
+    ("A stone from the sky has hit the sea. Dust will dim the sun for days, and the plants will feel it first.", "Ein Stein vom Himmel hat das Meer getroffen. Staub wird die Sonne tagelang verdunkeln, und die Pflanzen spüren es zuerst."),
+    ("Volcano clears its throat", "Vulkan räuspert sich"),
+    ("After a long silence, the volcano has spoken, at length and with its mouth full. The neighbourhood is warmer, richer in minerals and partly buried. House prices are unchanged at zero.", "Nach langem Schweigen hat der Vulkan gesprochen, ausführlich und mit vollem Mund. Die Gegend ist nun wärmer, reicher an Mineralien und teilweise verschüttet. Die Hauspreise liegen unverändert bei null."),
+    ("Road closed until further notice", "Weg bis auf Weiteres gesperrt"),
+    ("An earthquake has shut the way between two basins. Travellers are asked to wait or to evolve. Families on the other side can no longer be reached and will be a different species when they can.", "Ein Erdbeben hat den Weg zwischen zwei Becken versperrt. Reisende werden gebeten, zu warten oder sich weiterzuentwickeln. Verwandte auf der anderen Seite sind nicht mehr erreichbar, und wenn doch, dann als andere Art."),
+    ("Shortcut opens after earthquake", "Abkürzung nach Erdbeben eröffnet"),
+    ("The ground shook, and now there is a way where there was a wall. Both sides say they had always wanted to meet the others. Hunters said it a little too quickly.", "Die Erde bebte, und wo eine Wand war, ist nun ein Weg. Beide Seiten sagen, sie hätten die anderen schon immer kennenlernen wollen. Die Jäger sagten es etwas zu schnell."),
+    ("Hot spring moves without notice", "Heiße Quelle zieht ohne Ankündigung um"),
+    ("A hot vent has gone cold and another has opened elsewhere. Regular guests found the kitchen closed and are now looking for the new address.", "Eine heiße Quelle ist erkaltet, eine andere hat anderswo aufgemacht. Die Stammgäste standen vor geschlossener Küche und suchen nun die neue Adresse."),
+    ("Winter to last a little longer", "Winter dauert etwas länger"),
+    ("The editors have asked the ice when it plans to leave. It did not answer and grew by another patch. Readers are advised to move towards the middle or to enjoy the dark.", "Die Redaktion hat das Eis gefragt, wann es zu gehen gedenkt. Es gab keine Antwort und wuchs noch ein Stück. Der Leserschaft wird geraten, wegzuziehen oder die Dunkelheit zu genießen."),
+    ("Summer refuses to end", "Sommer weigert sich zu enden"),
+    ("The ice has gone on holiday and the sea is pleasantly warm. Plants call it progress. Everyone who had just got used to the cold calls it unfair.", "Das Eis ist verreist, und das Meer ist angenehm warm. Die Pflanzen nennen es Fortschritt. Alle, die sich gerade an die Kälte gewöhnt hatten, nennen es ungerecht."),
+    ("Weather back to normal", "Wetter wieder normal"),
+    ("The climate has returned to what older readers remember as normal. There are no older readers.", "Das Klima ist wieder so, wie es die ältere Leserschaft als normal in Erinnerung hat. Es gibt keine ältere Leserschaft."),
+    ("Stone falls from sky", "Stein fällt vom Himmel"),
+    ("A large stone has entered the sea without paying. Those who stood below had no comment. The sun is hidden behind dust, and plants are asked to use what they have stored.", "Ein großer Stein ist ins Meer gekommen, ohne Eintritt zu zahlen. Wer darunter stand, wollte sich nicht äußern. Die Sonne ist hinter Staub verschwunden, und Pflanzen werden gebeten, ihre Vorräte zu nutzen."),
+    ("Separate basins", "Getrennte Becken"),
+    ("Floating islands", "Schwebende Inseln"),
+    ("Deep trench", "Tiefer Graben"),
+    ("Hidden sea", "Verborgenes Meer"),
+    ("Glowing caves", "Leuchtende Höhlen"),
+    ("Undersea volcano", "Unterwasservulkan"),
+    ("Coral maze", "Korallenlabyrinth"),
+    ("Arches and pillars", "Bögen und Säulen"),
+    ("Mountains part the sea, with only a narrow way through. Life on each side evolves on its own", "Berge teilen das Meer und lassen nur einen schmalen Weg frei. Auf jeder Seite entwickelt sich das Leben für sich"),
+    ("Rocks that hang in the open water and cast shade below", "Felsen, die im offenen Wasser hängen und Schatten werfen"),
+    ("A dark crack in the seabed, with hot vents at its bottom", "Ein dunkler Spalt im Meeresgrund, mit heißen Quellen am Boden"),
+    ("A closed sea under the seabed, with hot vents of its own and one way in", "Ein abgeschlossenes Meer unter dem Meeresgrund, mit eigenen heißen Quellen und einem einzigen Zugang"),
+    ("Crystals light up caves far below, so plants can grow in the deep", "Kristalle erhellen Höhlen weit unten, sodass Pflanzen in der Tiefe wachsen können"),
+    ("A mountain that brings hot vents up into the light", "Ein Berg, der heiße Quellen hinauf ins Licht bringt"),
+    ("Crumbly reefs full of small chambers, where the smallest can hide", "Bröckelige Riffe voller kleiner Kammern, in denen sich die Kleinsten verstecken können"),
+    ("Tall pillars of rock, some of them joined by arches", "Hohe Felssäulen, manche durch Bögen verbunden"),
+    ("Grand", "Groß"),
+    ("Wide and deep, with room for everything. It gets dark far below", "Weit und tief, mit Platz für alles. Weit unten wird es dunkel"),
+    ("Broad", "Breit"),
+    ("Wider and not as deep, so more of it is bright", "Breiter und nicht so tief, also ist mehr davon hell"),
+    ("Endless", "Endlos"),
+    ("Very wide and shallow. A long way around for everyone", "Sehr breit und flach. Ein langer Weg für alle"),
+    ("Abyss", "Abgrund"),
+    ("Deeper than wide. Only hot vents, crystals and what sinks down feed life at its black bottom", "Tiefer als breit. Am schwarzen Grund leben alle nur von heißen Quellen, Kristallen und dem, was herabsinkt"),
+    ("Nothing", "Nichts"),
+    ("Only day and night and the seasons. The sea itself stays as it is", "Nur Tag und Nacht und die Jahreszeiten. Das Meer selbst bleibt, wie es ist"),
+    ("Calm", "Ruhig"),
+    ("Weather, tides, drifting ice, and hot vents that slowly move", "Wetter, Gezeiten, treibendes Eis und heiße Quellen, die langsam wandern"),
+    ("Also eruptions, earthquakes, ice ages, and very rarely a meteor", "Dazu Ausbrüche, Erdbeben, Eiszeiten und sehr selten ein Meteorit"),
+    ("Wild", "Wild"),
+    ("All of it, and much more often", "Alles davon, und viel öfter"),
 ];
 
 #[cfg(test)]
@@ -1730,6 +1811,7 @@ mod tests {
             include_str!("paper.rs"),
             include_str!("app/watch.rs"),
             include_str!("app/sea.rs"),
+            include_str!("app/nature.rs"),
             include_str!("app/find.rs"),
             include_str!("app/change.rs"),
             include_str!("types.rs"),
@@ -1758,6 +1840,7 @@ mod tests {
         wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&DEEDS));
         wanted.extend(crate::challenge::ALL.iter().flat_map(|c| [c.name, c.about]));
         wanted.extend(crate::app::watch::MAPS);
+        wanted.extend(crate::app::nature::texts());
         wanted.extend(crate::types::Type::ALL.map(|t| t.name()));
         wanted.extend(crate::parts::VERSIONS.iter().flat_map(|v| [v.name, v.about]));
         wanted.extend(crate::shape::Shape::ALL.iter().flat_map(|s| [s.words().0, s.words().1]));
@@ -1770,7 +1853,7 @@ mod tests {
         // And nothing in the table is left over from older versions.
         for (en, _) in WORDS {
             let shown = en.replace('\u{2082}', "\\u{2082}");
-            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || crate::groups::Group::ALL.iter().any(|g| g.name() == *en) || crate::groups::SOURCES.contains(en) || crate::app::watch::MAPS.contains(en) || crate::shape::Shape::ALL.iter().any(|s| [s.words().0, s.words().1].contains(en));
+            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || crate::groups::Group::ALL.iter().any(|g| g.name() == *en) || crate::groups::SOURCES.contains(en) || crate::app::watch::MAPS.contains(en) || crate::app::nature::texts().contains(en) || crate::shape::Shape::ALL.iter().any(|s| [s.words().0, s.words().1].contains(en));
             assert!(there, "no longer used: {en}");
         }
     }

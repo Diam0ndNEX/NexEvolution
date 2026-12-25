@@ -42,7 +42,7 @@ impl Portrait {
         Self::on(g, SIZE, target, id)
     }
     fn on(g: &Gfx, size: u32, target: wgpu::TextureView, id: egui::TextureId) -> Self {
-        let recipe = Recipe { scale: 1000, one_cell: false, start: Start::Full, map: MapPlan::default(), seed: 1, balance: BALANCE, mutation: 0.0 };
+        let recipe = Recipe { scale: 1000, one_cell: false, start: Start::Full, map: MapPlan { wild: crate::nature::Wild::Off, ..MapPlan::classic([crate::map::Wish::Any; 6]) }, seed: 1, balance: BALANCE, mutation: 0.0 };
         let world = World::new(&g.device, &g.queue, &g.life, recipe);
         let view = View::new(&g.device, &g.view, &world);
         view.alive.set(true);

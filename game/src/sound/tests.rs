@@ -157,7 +157,7 @@ fn a_crowd_is_not_too_loud() {
 #[test]
 fn ears_hear_what_the_world_counts() {
     let s = Soak::new().unwrap();
-    let mut w = World::new(&s.device, &s.queue, &s.pipes, Recipe { scale: 4000, one_cell: false, start: Start::Full, map: MapPlan::default(), seed: 3, balance: BALANCE, mutation: MUTATION });
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, Recipe { scale: 4000, one_cell: false, start: Start::Full, map: MapPlan::classic([crate::map::Wish::Any; 6]), seed: 3, balance: BALANCE, mutation: MUTATION });
     s.wait();
     let mut ears = Ears::new(&s.device, &w);
     let (middle, half) = (w.size.map(|v| v / 2.0), w.size.map(|v| v / 2.0));

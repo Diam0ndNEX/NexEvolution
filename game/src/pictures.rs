@@ -88,7 +88,7 @@ pub fn grown(f: &Line, species: u32, seed: u32, pos: [f32; 2], angle: f32, size:
 
 /// The sky through a day, over the ice and over open water, and that of a young world without oxygen.
 fn sky(s: &Studio, cells: u32, seed: u32, size: [u32; 2], dir: &Path) -> Result<(), String> {
-    let mut map = MapPlan::default();
+    let mut map = MapPlan::classic([crate::map::Wish::Any; 6]);
     map.areas[crate::map::ICE - 1] = crate::map::Wish::Always;
     for (start, name) in [(Start::Full, "sky"), (Start::Early, "sky-early")] {
         let recipe = Recipe { scale: cells, one_cell: false, start, map, seed, balance: BALANCE, mutation: MUTATION };
@@ -104,6 +104,48 @@ fn sky(s: &Studio, cells: u32, seed: u32, size: [u32; 2], dir: &Path) -> Result<
                 let t = s.draw(&w, &View::new(&s.soak.device, &s.pipes, &w), [x, y], zoom, w.age() as f32, size);
                 s.save(&t, &dir.join(format!("{name}-{hour}-{place}.png")))?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// What the sea does by itself: each kind of weather and upheaval at the moment when most of it can be seen.
+fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> Result<(), String> {
+    use crate::nature::{sky, Weather, FALL};
+    s.soak.steps(&mut w, 60, 1);
+    let day = |age: f64, a: &Weather| sky(age, a).day;
+    let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 11] = [
+        ("calm", &|t, a| day(t, a) - a.storm * 9.0 - a.rain * 9.0 - a.dust * 9.0),
+        ("storm", &|_, a| a.storm),
+        ("rainbow", &|t, a| if a.storm < 0.12 && (0.3..0.36).contains(&sky(t, a).hour) { a.rain } else { 0.0 }),
+        ("full-moon", &|t, a| (a.moon * std::f32::consts::PI).sin() * 2.0 - day(t, a) - a.storm * 3.0),
+        ("half-moon", &|t, a| -(a.moon - 0.25).abs() * 4.0 - day(t, a) - a.storm * 3.0),
+        ("eclipse", &|_, a| a.eclipse - a.storm),
+        ("ice-age", &|t, a| a.climate * 9.0 + day(t, a) - a.storm - a.dust * 9.0),
+        ("falling", &|_, a| -(a.meteor - FALL as f32 + 1.6).abs()),
+        ("impact", &|_, a| -(a.meteor - FALL as f32 - 2.2).abs()),
+        ("dust", &|t, a| a.dust * 3.0 + day(t, a)),
+        ("eruption", &|_, a| a.eruption),
+    ];
+    for (name, how) in list.into_iter().filter(|l| only.is_empty() || only.contains(l.0)) {
+        let ages = (0..60_000).map(|n| n as f64 * 0.7).map(|t| (t, how(t, &w.nature.weather(&w.sites, t))));
+        let Some((age, much)) = ages.max_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+        w.wait_until(&s.soak.device, &s.soak.queue, &s.soak.pipes, age);
+        let a = w.weather;
+        println!("{name}: at {age:.0}, {much:.2}, {a:?}");
+        let fit = (size[0] as f32 / w.size[0]).min(size[1] as f32 / (w.size[1] * 1.25));
+        let x = if a.meteor >= 0.0 { a.meteor_at } else { w.spots[crate::map::ICE - 1].map_or(0.5, |p| p[0]) } * w.size[0];
+        let zoom = size[1] as f32 / (w.size[1] * 0.42);
+        let mut shots = vec![("whole", [w.size[0] / 2.0, w.size[1] * 0.42], fit), ("sky", [x, -w.size[1] * 0.04], zoom)];
+        if name == "eruption" {
+            let v = w.sites.volcanoes.first().map_or([0.0; 2], |v| v.at);
+            shots.push(("near", [v[0] * 2.0, v[1] * 2.0], zoom * 1.5));
+        }
+        for (place, center, zoom) in shots {
+            // Lightning comes and goes, so a storm needs a moment with some.
+            let time = if name == "storm" { (0..4000).map(|n| 100.0 + n as f32 * 0.05).max_by(|a, b| crate::nature::flash(*a, w.weather.storm).total_cmp(&crate::nature::flash(*b, w.weather.storm))).unwrap() } else { 40.0 };
+            let t = s.draw(&w, &View::new(&s.soak.device, &s.pipes, &w), center, zoom, time, size);
+            s.save(&t, &dir.join(format!("{name}-{place}.png")))?;
         }
     }
     Ok(())
@@ -139,6 +181,9 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
     }
     if only == "sky" {
         return sky(&s, cells, seed, size, dir);
+    }
+    if let Some(only) = only.strip_prefix("nature") {
+        return nature(&s, new(cells, Start::Full), only, size, dir);
     }
     let full = new(2000, Start::Full);
     let early = new(2000, Start::Early);

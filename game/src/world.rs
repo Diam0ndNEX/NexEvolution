@@ -1,20 +1,23 @@
 //! The living world on the graphics card.
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
+use crate::nature::{Fresh, Nature, Sites, State, Weather, Wild};
 use crate::species::{Genes, Start, GENES_3, GENES_4, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
 use crate::tale::{Life, Tale, PET, SEATS, S_CYSTS, S_MEALS, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
-use std::{mem::offset_of, sync::mpsc};
+use std::{mem::offset_of, sync::{mpsc, Arc}, thread::JoinHandle, time::Instant};
 
 pub const COMMON: &str = include_str!("shaders/common.wgsl");
 pub const STEPS_PER_SECOND: f64 = 30.0;
-/// Neighbours find each other by numbers of 18 bits.
-const MAX_CELLS: u32 = (1 << 18) - 64;
+/// Neighbours find each other by numbers of 19 bits.
+const MAX_CELLS: u32 = (1 << 19) - 64;
 /// How many cells fit into the memory of a world for `scale` cells. Food ends their growth before that:
 /// at about `scale` full cells, or twice as many simple ones, which are small.
 pub fn slots(scale: u32) -> u32 {
-    (scale * 5 / 2).clamp(1024, MAX_CELLS).next_multiple_of(64)
+    // Worlds of up to 200,000 were saved when there were only 18 bits.
+    let most = if scale > 200_000 { MAX_CELLS } else { (1 << 18) - 64 };
+    (scale * 5 / 2).clamp(1024, most).next_multiple_of(64)
 }
 /// The same in worlds that were saved when memory was tight, and stopped growing.
 pub fn older_slots(scale: u32) -> u32 {
@@ -31,8 +34,19 @@ const STRAYS: usize = 7;
 pub const BATCH: u32 = 64;
 /// Settings for each half of a step: its own, and those for the extra turn of the water.
 const SLOTS: u32 = 2;
-/// Width of the sea compared with its depth.
-const WIDE: f32 = 2.6;
+/// How much room each cell gets. The seas of today hold more rock and deep dark water, so they are larger.
+const ROOM: f32 = 13.0;
+const MORE_ROOM: f32 = 1.5;
+/// Seconds of the world, and of the player, that pass at least before the ground is laid out anew.
+const LAY_EVERY: f64 = 4.0;
+const LAY_WAIT: f32 = 0.25;
+/// Width and height of a sea in patches.
+pub fn sea_size(scale: u32, plan: &MapPlan) -> [u32; 2] {
+    let area = scale as f32 * ROOM * if plan.classic { 1.0 } else { MORE_ROOM };
+    // Wide like an ocean, with a seam where left meets right.
+    let wide = plan.form.wide();
+    [((area * wide).sqrt() / 2.0).ceil() as u32, ((area / wide).sqrt() / 2.0).ceil() as u32]
+}
 /// Uniform data must start at multiples of this.
 const SLOT: u64 = 256;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and one spare number.
@@ -68,6 +82,9 @@ struct Params {
     day: f32,
     season: f32,
     sink: f32,
+    storm: f32,
+    tide: f32,
+    pad: [f32; 2],
 }
 
 /// The few numbers that decide whether plants, grazers and hunters can live side by side:
@@ -422,6 +439,7 @@ pub struct Export {
     buf: wgpu::Buffer,
     rx: mpsc::Receiver<bool>,
     capacity: usize,
+    base: Arc<Vec<u32>>,
 }
 impl Export {
     /// Waits for the copy. The game must keep polling the card meanwhile, so call this on another thread.
@@ -441,6 +459,7 @@ impl Export {
                 raw[self.capacity * (cell + signals) + i * links..][..links].fill(0);
             }
         }
+        raw.extend_from_slice(bytemuck::cast_slice(&self.base));
         Some(raw)
     }
 }
@@ -508,6 +527,19 @@ pub struct World {
     pub land: Vec<u32>,
     /// Which of the six areas this sea has.
     pub has: [bool; 6],
+    /// The landmarks of this sea, and where they lie.
+    pub places: Vec<(usize, [f32; 2])>,
+    /// What changes by itself, see nature.rs: when it does, the ground without it, and where.
+    pub nature: Nature,
+    pub(crate) base: Arc<Vec<u32>>,
+    pub sites: Arc<Sites>,
+    pub weather: Weather,
+    /// How the changing parts lie in `land`, and the next ones, which are worked out beside the game.
+    pub(crate) state: Option<State>,
+    pub(crate) fresh: Option<JoinHandle<Fresh>>,
+    laid: (f64, Instant),
+    /// Up to which age the events are in the history.
+    told: f64,
     /// Where each area lies, from 0 to 1 across and down.
     pub spots: [Option<[f32; 2]>; 6],
     /// Which areas each field of the census lies in, see map.rs.
@@ -553,10 +585,7 @@ impl World {
         let Recipe { scale, one_cell, start, map: plan, seed, balance, mutation } = recipe;
         let founders = crate::species::founders(seed, start);
         let capacity = slots(scale);
-        let area = scale as f32 * 13.0;
-        // Wide like an ocean, with a seam where left meets right.
-        let water_w = ((area * WIDE).sqrt() / 2.0).ceil() as u32;
-        let water_h = ((area / WIDE).sqrt() / 2.0).ceil() as u32;
+        let [water_w, water_h] = sea_size(scale, &plan);
         let size = [water_w as f32 * 2.0, water_h as f32 * 2.0];
         let grid = size.map(|s| (s / 3.2) as u32);
         let squares = (grid[0] * grid[1]) as u64;
@@ -634,6 +663,9 @@ impl World {
             day: sky.day,
             season: sky.season,
             sink: SINK,
+            storm: 0.0,
+            tide: 0.0,
+            pad: [0.0; 2],
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
         let mut enc = device.create_command_encoder(&Default::default());
@@ -662,10 +694,19 @@ impl World {
             water,
             species,
             ground,
-            spots: map.spots(water_w),
+            spots: crate::map::Map::spots(&map.ground, water_w),
             fields: crate::map::fields(&map.ground, water_w),
             land: map.ground,
             has: map.has,
+            places: map.places,
+            nature: Nature::new(seed, &plan),
+            base: Arc::new(map.base),
+            sites: Arc::new(map.sites),
+            weather: Weather::default(),
+            state: None,
+            fresh: None,
+            laid: (0.0, Instant::now()),
+            told: 0.0,
             signals,
             links,
             founder_links,
@@ -735,8 +776,54 @@ impl World {
 
     /// Finds out how bright and warm it is now.
     fn look_up(&mut self) {
-        let sky = Sky::at(self.age);
+        self.weather = self.nature.weather(&self.sites, self.age);
+        let sky = crate::nature::sky(self.age, &self.weather);
         (self.params.day, self.params.season) = (sky.day, sky.season);
+        (self.params.storm, self.params.tide) = (self.weather.storm, self.weather.tide);
+    }
+
+    /// Lets the sea change by itself, as far as it has not yet at this age. With `wait`, all of it is done at once.
+    pub fn change(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, wait: bool) {
+        let [w, h] = self.water_size().map(|n| n as usize);
+        let from = std::mem::replace(&mut self.told, self.age);
+        for e in self.nature.events(&self.sites, w, h, from, self.age) {
+            self.tree.events.push(e);
+            if let (crate::tree::METEOR, Some(at)) = (e.what, e.at()) {
+                let radius = (self.size[1] * 0.17).min(120.0);
+                self.act(device, queue, p, crate::god::Act::Remove(crate::god::Cells::Around { at: [at[0] * self.size[0], 0.0], radius }));
+            }
+        }
+        if self.base.is_empty() || self.recipe.map.wild == Wild::Off {
+            return;
+        }
+        if self.fresh.as_ref().is_some_and(|f| wait || f.is_finished()) {
+            if let Some(f) = self.fresh.take().and_then(|f| f.join().ok()) {
+                queue.write_buffer(&self.ground, 0, bytemuck::cast_slice(&f.ground));
+                queue.write_buffer(&self.ground, f.ground.len() as u64 * 4, bytemuck::cast_slice(&f.calm));
+                (self.land, self.spots, self.fields, self.state) = (f.ground, f.spots, f.fields, Some(f.state));
+            }
+        }
+        if self.fresh.is_none() && (wait || (self.age - self.laid.0).abs() >= LAY_EVERY && self.laid.1.elapsed().as_secs_f32() > LAY_WAIT) {
+            let state = self.nature.state(&self.sites, w, self.age);
+            self.laid = (self.age, Instant::now());
+            if self.state.as_ref() != Some(&state) {
+                let (base, sites, seed, plan) = (self.base.clone(), self.sites.clone(), self.recipe.seed, self.recipe.map);
+                self.fresh = Some(std::thread::spawn(move || Fresh::new(&base, &sites, state, w, seed, &plan)));
+                if wait {
+                    self.change(device, queue, p, true);
+                }
+            }
+        }
+    }
+    /// Lets only the sea grow older, and nothing in it. For pictures of its weather.
+    pub fn wait_until(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, age: f64) {
+        self.age = age;
+        self.look_up();
+        self.change(device, queue, p, true);
+    }
+    /// The ground as the player shaped it, without what changes by itself.
+    pub fn sketch(&self) -> Vec<u32> {
+        if self.base.is_empty() { self.land.clone() } else { self.base.to_vec() }
     }
     fn put(&self, queue: &wgpu::Queue, slot: u32) {
         queue.write_buffer(&self.params_buf, slot as u64 * SLOT, bytemuck::bytes_of(&self.params));
@@ -828,6 +915,9 @@ impl World {
         let work = self.half(queue, p, 0, 1.0);
         self.run(&mut enc.begin_compute_pass(&Default::default()), work);
         queue.submit([enc.finish()]);
+        if !self.halfway {
+            self.change(device, queue, p, false);
+        }
         !self.halfway
     }
 
@@ -923,6 +1013,7 @@ impl World {
             }
         }
         queue.submit([enc.finish()]);
+        self.change(device, queue, p, false);
     }
 
     /// What makes up a living world between two steps: the buffer, where to start and how much.
@@ -962,12 +1053,17 @@ impl World {
         buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r.is_ok());
         });
-        Export { buf, rx, capacity: self.params.capacity as usize }
+        Export { buf, rx, capacity: self.params.capacity as usize, base: self.base.clone() }
     }
 
     /// Makes a world exactly as it was saved. Fails if the copy does not fit the recipe.
     pub fn restore(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, age: f64, tick: u32, tree: Tree, raw: &[u8]) -> Option<Self> {
         let mut w = Self::new(device, queue, p, recipe);
+        // Seas that change also keep their ground without the changes.
+        let (raw, base) = raw.split_at(raw.len().checked_sub(w.base.len() * 4)?);
+        if !base.is_empty() {
+            w.base = Arc::new(bytemuck::pod_collect_to_vec(base));
+        }
         let parts = w.parts();
         let whole5 = parts.iter().map(|p| p.2).sum::<u64>() as usize;
         // Before version 4 the water held fewer substances, and there was no air above it.
@@ -1086,7 +1182,7 @@ impl World {
         set_reach(queue, &w.reach, high_of(&raw[free..][..parts[4].2 as usize]), w.params.capacity);
         w.land = bytemuck::pod_collect_to_vec(&raw[at - patches * 4..]);
         w.lay_ground(queue, true);
-        w.age = age;
+        (w.age, w.told, w.laid.0) = (age, age, f64::NEG_INFINITY);
         w.params.tick = tick;
         w.params.time = (age % 100_000.0) as f32;
         w.look_up();
@@ -1163,7 +1259,7 @@ impl World {
             old: v[S_BORN + 3],
             joined: v[S_BORN + 4],
             mated: v[S_BORN + 5],
-            nearest: (v[4] != u32::MAX).then_some(v[4] & 0x3ffff),
+            nearest: (v[4] != u32::MAX).then_some(v[4] & 0x7ffff),
         })
     }
 

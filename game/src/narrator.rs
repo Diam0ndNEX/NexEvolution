@@ -36,6 +36,7 @@ enum Topic {
     Welcome,
     End,
     Joined,
+    Nature(u32),
     Way(usize),
     KindGone(usize),
     Gone,
@@ -57,14 +58,14 @@ impl Topic {
         match self {
             Topic::Fact | Topic::New | Topic::Gone => 75.0,
             Topic::Welcome | Topic::Joined | Topic::Way(_) | Topic::Most(_) => f64::INFINITY,
-            Topic::End => 600.0,
+            Topic::End | Topic::Nature(tree::ERUPTION | tree::PASS_SHUT | tree::PASS_OPEN) => 600.0,
             Topic::Lead => 900.0,
             _ => 300.0,
         }
     }
     /// Things that may cut into the quiet between two lines.
     fn urgent(self) -> bool {
-        matches!(self, Topic::Welcome | Topic::End | Topic::Joined | Topic::Way(_) | Topic::KindGone(_) | Topic::Cell(_))
+        matches!(self, Topic::Welcome | Topic::End | Topic::Joined | Topic::Nature(_) | Topic::Way(_) | Topic::KindGone(_) | Topic::Cell(_))
     }
 }
 
@@ -158,6 +159,20 @@ impl Narrator {
             debug_assert_eq!(e.species, tree::NONE);
             out.push((Topic::Joined, tr("One cell swallowed another and did not digest it. Now the two live as one.").into()));
         }
+        // Fast-forward brings many at once, and only the latest is still news.
+        if let Some(e) = fresh.iter().rev().find(|e| e.nature()) {
+            let t = match e.what {
+                tree::ERUPTION => Some(tr("Down below, the seabed breaks open. The ash will feed whoever survives the heat.")),
+                tree::PASS_SHUT => Some(tr("The ground shook, and rocks closed the way between two basins. From now on, life on each side goes its own way.")),
+                tree::PASS_OPEN => Some(tr("The ground shook, and a new way opened between two basins. Strangers will meet.")),
+                tree::VENT => None,
+                tree::ICE_AGE => Some(tr("It grows cold. The ice will spread from the edges and take the light away from the water below.")),
+                tree::WARM_AGE => Some(tr("The ice draws back. For a long time, this sea will be warm.")),
+                tree::AGE_OVER => Some(tr("The climate settles. The sea looks almost like it used to.")),
+                _ => Some(tr("A stone from the sky has hit the sea. Dust will dim the sun for days, and the plants will feel it first.")),
+            };
+            out.extend(t.map(|t| (Topic::Nature(e.what), t.into())));
+        }
         // Those of the first day were there all along.
         for (way, first) in Group::ALL.iter().zip(g.ways) {
             if first.is_some_and(|t| t > DAY && g.age - t < 120.0) {
@@ -179,7 +194,7 @@ impl Narrator {
             self.about_cell(c, &mut out);
         }
         for e in fresh.iter().rev() {
-            let Some(l) = g.tree.lines.get(e.species as usize) else { continue };
+            let Some(l) = e.line().and_then(|n| g.tree.lines.get(n)) else { continue };
             if e.what == tree::SPECIES_GONE && l.peak >= 100 {
                 out.push((Topic::Gone, fill("{} has died out. At its height, this species had {} cells.", &[&l.name(), &thousands(l.peak)])));
             }

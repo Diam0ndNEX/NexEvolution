@@ -25,7 +25,7 @@ fn clear(@builtin(global_invocation_id) id: vec3u) {
   if (id.x < arrayLength(&out)) { atomicStore(&out[id.x], 0u); }
 }
 fn vote(n: u32, score: f32, i: u32) {
-  if (score > 0.0) { atomicMax(&out[PICKS + n], (u32(clamp(score, 0.0, 16382.0) + 1.0) << 18u) | i); }
+  if (score > 0.0) { atomicMax(&out[PICKS + n], (u32(clamp(score, 0.0, 8190.0) + 1.0) << 19u) | i); }
 }
 @compute @workgroup_size(64)
 fn look(@builtin(global_invocation_id) id: vec3u) {
@@ -84,13 +84,13 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(NPICKS)
 fn find(@builtin(global_invocation_id) id: vec3u) {
   let v = atomicLoad(&out[PICKS + id.x]);
-  let i = v & 0x3ffffu;
+  let i = v & 0x7ffffu;
   if (v == 0u || i >= A.capacity) { return; }
   if (cells[i].alive == 0u) { return; }
   let c = cells[i];
   let at = FOUND + id.x * 8u;
   atomicStore(&out[at], i); atomicStore(&out[at + 1u], c.seed); atomicStore(&out[at + 2u], c.species);
   atomicStore(&out[at + 3u], bitcast<u32>(c.pos.x)); atomicStore(&out[at + 4u], bitcast<u32>(c.pos.y));
-  atomicStore(&out[at + 5u], bitcast<u32>(c.radius)); atomicStore(&out[at + 6u], (v >> 18u) - 1u);
+  atomicStore(&out[at + 5u], bitcast<u32>(c.radius)); atomicStore(&out[at + 6u], (v >> 19u) - 1u);
   atomicStore(&out[at + 7u], 1u);
 }

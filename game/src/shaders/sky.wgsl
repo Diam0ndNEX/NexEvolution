@@ -3,7 +3,8 @@
 
 // How high the air reaches, seen from the surface, before it thins out into space.
 fn air_high() -> f32 { return C.world.y * 0.3; }
-// What the sky knows about a column of the sea: how thick the ice (or rock) at the surface is, and 1 if it is ice.
+// What the sky knows about a column of the sea: how thick the ice (or rock) at the surface is, and 1 if it is ice. Below 0 it
+// is how high an island of rock rises there.
 fn column(x: f32) -> vec2f {
   let f = x * 0.5 - 0.5;
   let w = i32(C.water_w);
@@ -25,11 +26,12 @@ fn shore(x: f32, land: vec2f) -> f32 {
   let around = x / C.world.x * 6.2831853;
   let k = max(round(C.world.x / vec3f(74.0, 31.0, 12.0)), vec3f(1.0));
   let wave = 0.8 * sin(around * k.x + C.time * 0.5) + 0.4 * sin(around * k.y - C.time * 0.8) + 0.16 * sin(around * k.z + C.time * 1.4);
-  let water = 1.5 + wave * (1.0 + 1.5 * C.storm) * (1.0 - smoothstep(0.0, 4.0, land.x));
+  let water = 1.5 + 1.3 * C.tide + wave * (1.0 + 1.5 * C.storm) * (1.0 - smoothstep(0.0, 4.0, land.x));
   let n = i32(max(round(C.world.x / 17.0), 2.0));
   let rough = x / C.world.x * f32(n);
   let ice = min(land.x, C.world.y * 0.05) * (0.22 + 0.3 * ring(vec2f(rough, 3.0), n) + 0.1 * ring(vec2f(rough * 4.0, 9.0), n * 4));
-  return max(water, ice + 0.5 * smoothstep(0.0, 3.0, land.x));
+  let island = -land.y * (0.55 + 0.65 * ring(vec2f(rough * 1.3, 21.0), n * 13 / 10) + 0.22 * ring(vec2f(rough * 6.0, 33.0), n * 6)) - 1.0;
+  return max(water, select(ice + 0.5 * smoothstep(0.0, 3.0, land.x), island, land.y < 0.0));
 }
 // Points that keep their size on the screen, in a grid of `size` units: how bright this pixel is.
 fn points(p: vec2f, size: f32, share: f32, wide: f32) -> f32 {
@@ -42,6 +44,19 @@ fn points(p: vec2f, size: f32, share: f32, wide: f32) -> f32 {
   let d = length((fract(q) - at) * vec2f(C.world.x / n, size)) * C.zoom;
   return (1.0 - smoothstep(wide * 0.4, wide, d)) * (0.3 + 0.7 * rnd(h + 3u));
 }
+
+// Lightning: how brightly it flashes right now, and where in the view it strikes. It never comes more often than every
+// few seconds, and not at all when days fly past.
+fn flash() -> vec2f {
+  let slot = floor(C.time / 3.1);
+  let h = pcg(u32(slot) + 77u);
+  if (C.storm < 0.3 || rnd(h) > C.storm * 0.75) { return vec2f(0.0); }
+  let t = C.time - slot * 3.1 - 1.8 * rnd(h + 1u);
+  if (t < 0.0) { return vec2f(0.0); }
+  return vec2f((exp(-t * 7.0) + 0.5 * exp(-abs(t - 0.22) * 16.0)) * C.storm, rnd(h + 2u) - 0.5);
+}
+// Seconds from the moment a meteor comes into sight until it hits.
+const FALL = 7.0;
 
 fn sky(p: vec2f) -> vec3f {
   let up = -p.y;
@@ -69,14 +84,24 @@ fn sky(p: vec2f) -> vec3f {
   let away = length(vec2f(from_middle, up) - sun_at) / reach;
   let warm = mix(vec3f(1.0, 0.36, 0.1), vec3f(1.0, 0.86, 0.62), smoothstep(0.0, 0.5, high));
   c += vec3f(0.42, 0.12, 0.035) * dusk * exp(-5.0 * t) * (0.35 + 0.65 * exp(-pow((from_middle - sun_at.x) / view.x * 3.0, 2.0)));
-  let shine = smoothstep(-0.12, 0.05, high) * C.clear * (1.0 - 0.95 * C.storm);
-  c += warm * shine * (0.22 * exp(-away * 5.0) + 2.6 * (1.0 - smoothstep(0.062, 0.07, away)));
+  let shine = smoothstep(-0.12, 0.05, high) * C.clear * (1.0 - 0.95 * C.storm) * (1.0 - 0.85 * C.dust);
+  // In an eclipse the moon slides over the sun, and its crown of fire comes out.
+  let shadow = length((vec2f(from_middle, up) - sun_at) / reach - vec2f(0.15 * (1.0 - C.eclipse), 0.03 * (1.0 - C.eclipse)));
+  let covered = select(0.0, 1.0 - smoothstep(0.062, 0.067, shadow), C.eclipse > 0.0);
+  let ray = 0.6 + 0.4 * sin(atan2(up - sun_at.y, from_middle - sun_at.x) * 9.0 + 3.0 * sin(C.time * 0.1));
+  c += warm * shine * (0.22 * exp(-away * 5.0) * (1.0 - 0.8 * C.eclipse) + 2.6 * (1.0 - smoothstep(0.062, 0.07, away)) * (1.0 - covered));
+  c += vec3f(0.75, 0.8, 0.95) * shine * smoothstep(0.75, 1.0, C.eclipse) * ray * exp(-max(away - 0.06, 0.0) * 13.0) * (1.0 - covered) * 0.8;
   let moon_hour = fract(C.hour + 0.5);
   let moon_at = vec2f((moon_hour - 0.5) * 1.5 * view.x, -high * reach);
   let to_moon = (vec2f(from_middle, up) - moon_at) / reach;
   let disc = 1.0 - smoothstep(0.047, 0.052, length(to_moon));
-  let moonlight = smoothstep(-0.05, 0.1, -high) * C.clear * (1.0 - 0.95 * C.storm);
-  c += vec3f(0.6, 0.68, 0.8) * moonlight * (disc * (0.45 + 0.45 * cloud(to_moon * 45.0 + 30.0)) + 0.035 * exp(-length(to_moon) * 7.0));
+  let moonlight = smoothstep(-0.05, 0.1, -high) * C.clear * (1.0 - 0.95 * C.storm) * (1.0 - 0.8 * C.dust);
+  // It waxes and wanes. The dark part still shows a little of the light that the sea throws back.
+  let at_moon = to_moon / 0.05;
+  let turn = cos(C.moon * 6.2831853) * sqrt(max(1.0 - at_moon.y * at_moon.y, 0.0));
+  let lit_side = select(smoothstep(-0.06, 0.06, -turn - at_moon.x), smoothstep(-0.06, 0.06, at_moon.x - turn), C.moon < 0.5);
+  let full = 0.5 - 0.5 * cos(C.moon * 6.2831853);
+  c += vec3f(0.6, 0.68, 0.8) * moonlight * (disc * (0.03 + 0.97 * lit_side) * (0.45 + 0.45 * cloud(to_moon * 45.0 + 30.0)) + 0.045 * full * exp(-length(to_moon) * 7.0));
 
   // Stars: many at night, and always where the air ends.
   let dark = max(night * (1.0 - 0.95 * C.storm), 1.0 - thin) * smoothstep(0.02, 0.25, t) * (1.0 - disc * moonlight);
@@ -85,9 +110,21 @@ fn sky(p: vec2f) -> vec3f {
     c += dark * (vec3f(0.55, 0.65, 0.9) * points(p, 11.0, 0.45, wide * 1.3) + vec3f(1.1, 0.95, 0.75) * points(p + 5.0, 37.0, 0.4, wide * 2.0));
   }
 
-  // How icy it is around here, softly.
-  var cold = 0.0;
-  for (var i = -5; i <= 5; i++) { let l = column(p.x + f32(i) * C.world.x * 0.008); cold += f32(6 - abs(i)) / 36.0 * l.y * smoothstep(0.0, 3.0, l.x); }
+  // Now and then a shooting star.
+  let shot = floor(C.time / 9.0);
+  let star = pcg(u32(shot) + 31u);
+  let flying = (C.time - shot * 9.0) - 7.0 * rnd(star + 3u);
+  if (night > 0.2 && flying > 0.0 && flying < 0.8 && C.storm < 0.3) {
+    let from_ = vec2f((rnd(star) - 0.5) * view.x, (0.45 + 0.5 * rnd(star + 1u)) * min(reach * 1.2, air_high()));
+    let way = normalize(vec2f(select(-1.0, 1.0, rnd(star + 2u) > 0.5), -0.45));
+    let q = vec2f(from_middle, up) - from_ - way * flying * view.x * 0.3;
+    let along = dot(q, -way) / (view.x * 0.07);
+    c += vec3f(0.9, 0.95, 1.1) * night * step(0.0, along) * exp(-along * 4.0) * (1.0 - smoothstep(0.4, 1.4, abs(q.x * way.y - q.y * way.x) * C.zoom / max(C.screen.y / 900.0, 1.0))) * sin(flying / 0.8 * 3.14159);
+  }
+
+  // How icy it is around here, softly. In an ice age it snows everywhere.
+  var cold = 0.35 * max(C.climate, 0.0);
+  for (var i = -5; i <= 5; i++) { let l = column(p.x + f32(i) * C.world.x * 0.008); cold += f32(6 - abs(i)) / 36.0 * max(l.y, 0.0) * smoothstep(0.0, 3.0, l.x); }
   // Northern lights: curtains that hang over the ice at night.
   let glow = night * cold * smoothstep(0.12, 0.4, t) * (1.0 - smoothstep(0.7, 1.4, t)) * (1.0 - C.storm);
   if (glow > 0.005) {
@@ -111,8 +148,62 @@ fn sky(p: vec2f) -> vec3f {
   let veil = smoothstep(0.35, 1.0, ring(vec2f((x + 2.0 * lap) * nf, t * 7.0 + 300.0), n) * (0.45 + ring(vec2f((x + 2.0 * lap) * nf * 3.0 + t * 6.0, t * 60.0 + 400.0), n * 3))) * smoothstep(0.55, 0.75, t) * (1.0 - smoothstep(0.85, 1.1, t)) * 0.25;
   // Bright above and shaded below, and red at dawn and dusk.
   let bright = mix(vec3f(0.012, 0.018, 0.034), mix(vec3f(0.42, 0.24, 0.13), vec3f(0.36, 0.4, 0.45), blue), lit) + vec3f(0.34, 0.1, 0.05) * dusk;
+  let bolt = flash();
   let body = bright * (0.45 + 0.75 * smoothstep(0.2, 0.62, t) - 0.35 * thick) * (1.0 - 0.8 * C.storm);
   c = mix(c, max(body, vec3f(0.0)), min(thick * 0.85 + veil, 1.0));
+  if (bolt.x > 0.004) {
+    let strike = C.center.x + bolt.y * view.x * 0.85;
+    let kinks = strike + view.x * 0.05 * (cloud(vec2f(up * 9.0 / air_high(), bolt.y * 50.0 + 90.0)) - 0.5) + view.x * 0.02 * (cloud(vec2f(up * 40.0 / air_high(), bolt.y * 90.0 + 190.0)) - 0.5);
+    let off = abs(p.x - kinks) * C.zoom / max(C.screen.y / 900.0, 1.0);
+    let height = 1.0 - smoothstep(0.24, 0.36, t);
+    c += vec3f(0.75, 0.8, 1.2) * bolt.x * height * (2.2 * (1.0 - smoothstep(0.8, 2.2, off)) + 0.35 * exp(-off * 0.05));
+    c += vec3f(0.16, 0.19, 0.3) * bolt.x * (0.25 + 1.6 * thick) * exp(-abs(p.x - strike) / view.x * 3.0);
+  }
+  if (C.rain > 0.02 && t < 0.4) {
+    // Streaks that keep their size on the screen.
+    let wide = max(C.screen.y / 95.0 / C.zoom, 0.5);
+    let n2 = max(round(C.world.x / wide), 2.0);
+    let q = (p.x + 0.16 * up) / C.world.x * n2;
+    let line = u32((i32(floor(q)) % i32(n2) + i32(n2)) % i32(n2));
+    let h = pcg(line * 7919u + 5u);
+    let run = up / (wide * 14.0) + C.time * (3.2 + 1.2 * rnd(h + 1u)) + rnd(h + 2u) * 20.0;
+    let drop = smoothstep(0.62, 0.95, fract(run)) * (1.0 - smoothstep(0.95, 1.0, fract(run)));
+    c += (vec3f(0.07, 0.085, 0.1) * (0.25 + 0.75 * lit) + vec3f(0.2) * bolt.x) * f32(rnd(h) < 0.35 + 0.5 * C.rain) * drop * (1.0 - smoothstep(0.05, 0.16, abs(fract(q) - 0.5))) * C.rain * (1.0 - smoothstep(0.26, 0.4, t));
+    c = mix(c, vec3f(0.05, 0.06, 0.07) * (0.1 + 0.9 * lit), 0.35 * C.rain * (1.0 - smoothstep(0.1, 0.4, t)));
+  }
+  // A rainbow stands opposite the sun when rain and sunlight meet.
+  let bow = C.rain * (1.0 - smoothstep(0.1, 0.45, C.storm)) * smoothstep(0.05, 0.3, high) * (1.0 - smoothstep(0.55, 0.9, high));
+  if (bow > 0.02) {
+    let r = (length(vec2f(from_middle + sun_at.x, up + high * reach * 0.5)) / reach - 1.05) / 0.09;
+    let band = smoothstep(-0.55, -0.3, r) * (1.0 - smoothstep(0.3, 0.55, r));
+    c += bow * 0.16 * band * max(vec3f(1.0 - abs(r - 0.35) * 3.0, 1.0 - abs(r) * 3.0, 1.0 - abs(r + 0.35) * 3.0), vec3f(0.0));
+  }
+  // Dust of a meteor hides the sky for days.
+  c = mix(c, vec3f(0.06, 0.028, 0.014) * (0.15 + 0.85 * lit) * (0.6 + 0.8 * puffs), 0.8 * C.dust);
+  if (C.meteor >= 0.0) {
+    var aside = p.x - C.meteor_at * C.world.x;
+    aside -= C.world.x * round(aside / C.world.x);
+    let size = air_high();
+    let way = normalize(vec2f(0.55, -1.0));
+    if (C.meteor < FALL) {
+      let left = FALL - C.meteor;
+      let q = vec2f(aside, up) + way * left * size * 0.3;
+      let along = max(dot(q, -way), 0.0) / size;
+      let wide = (0.012 + 0.05 * along) * size;
+      let off = abs(q.x * way.y - q.y * way.x);
+      let tail = exp(-along * 2.4) * exp(-pow(off / wide, 2.0)) * smoothstep(-0.02, 0.0, dot(q, -way) / size);
+      c += vec3f(1.6, 0.75, 0.25) * tail * (0.7 + 0.6 * cloud(vec2f(along * 30.0 - C.meteor * 12.0, off / wide * 2.0) + 60.0));
+      c += vec3f(3.0, 2.4, 1.8) * (1.0 - smoothstep(0.012, 0.02, length(q) / size)) + vec3f(0.5, 0.25, 0.1) * exp(-length(q) / size * 9.0);
+    } else {
+      let since = C.meteor - FALL;
+      let d = length(vec2f(aside, up * 1.4)) / size;
+      c += vec3f(2.4, 1.7, 1.0) * exp(-since * 1.1) * exp(-d * 1.6);
+      // A column of steam and dust rises.
+      let tall = min(since * 0.22, 1.2);
+      let trunk = exp(-pow(aside / (size * (0.05 + 0.03 * since * exp(-since * 0.12)) * (0.6 + 0.8 * t)), 2.0)) * (1.0 - smoothstep(tall * 0.7, tall, t));
+      c = mix(c, vec3f(0.2, 0.1, 0.045) * (0.3 + 0.9 * cloud(vec2f(aside, up - since * 6.0) * 14.0 / size + 80.0) + exp(-since * 0.5)), trunk * exp(-since * 0.06) * 0.9);
+    }
+  }
 
   // Snow falls over the ice.
   if (cold > 0.02 && t < 0.5) {

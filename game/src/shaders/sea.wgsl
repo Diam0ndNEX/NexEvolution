@@ -18,7 +18,14 @@ fn above(x: u32) {
   var deep = 0u;
   while (deep < C.water_h && rock_of(ground[deep * C.water_w + x]) > 0.0) { deep++; }
   let old = sea[n + x];
-  let icy = select(0.0, 1.0, area_of(ground[x]) == AREA_ICE);
+  var icy = select(0.0, 1.0, area_of(ground[x]) == AREA_ICE);
+  if (deep > 0u && icy == 0.0) {
+    // Rock that reaches the surface is the foot of an island. It rises with every step from its shore.
+    var far = 1u;
+    let w = C.water_w;
+    while (far < 60u && rock_of(ground[(x + far) % w]) > 0.0 && rock_of(ground[(x + w - far) % w]) > 0.0) { far++; }
+    icy = -min(pow(f32(far), 0.85) * 1.1, 0.08 * C.world.y);
+  }
   let now = vec2f(f32(deep) * 2.0, select(old.pad, icy, deep > 0u));
   let next = select(now, mix(vec2f(old.heat, old.pad), now, C.ease), old.half.x > 0.0);
   sea[n + x] = Sea(vec2f(1.0), vec2f(1.0), next.x, next.y);

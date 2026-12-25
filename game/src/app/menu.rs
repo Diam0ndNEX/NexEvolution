@@ -1,13 +1,12 @@
 //! The main menu, new worlds, saved worlds and the settings.
 use super::story::{Telling, HINTS};
 use super::*;
-use crate::drops::{paint, place, Look};
+use crate::drops::{paint, Look};
 use crate::lang::{cells, german, thousands};
-use crate::map::{Wish, ABOUT, AREAS};
 use crate::share::{RATES, SIZES};
 use crate::species::{Dice, ESSENTIAL, JOBS, ORGANELLES};
 use crate::ui::palette::{palette, set_palette, Palette};
-use crate::ui::{bold, faint, icons, jost, text, Fill, BONE, LEFT, MID, RIGHT, SOFT, TROUBLE};
+use crate::ui::{faint, icons, jost, text, Fill, BONE, LEFT, MID, RIGHT, SOFT, TROUBLE};
 use egui::{pos2, vec2, Align, Align2, Pos2, Rect};
 
 /// Seconds until a new sea has grown over the old one.
@@ -15,7 +14,7 @@ const GROW: f32 = 1.3;
 
 /// A new world that has not begun yet.
 pub struct Draft {
-    world: World,
+    pub(super) world: World,
     strip: Strip,
     /// The sea that was here before.
     old: Arc<Sea>,
@@ -168,55 +167,7 @@ impl App {
             let grown = 1.0 - (1.0 - t).powi(3);
             let turn = d.turn + (1.0 - grown) * 0.35;
             k.add(paint(&d.old, &d.strip.sea, center, HALF, Look { turn, time: k.time, alpha: k.opacity(), life: 1.0, change: grown }));
-            // Each area gets a place beside the drop, on the side where it lies.
-            let spot = |i: usize| d.world.spots[i].filter(|_| d.world.has[i]).map(|p| place(center, HALF, turn, p[0], p[1]));
-            let mut found: Vec<usize> = (0..6).filter(|i| spot(*i).is_some()).collect();
-            found.sort_by(|a, b| spot(*a).unwrap().x.total_cmp(&spot(*b).unwrap().x));
-            let cut = found.iter().filter(|i| spot(**i).unwrap().x < mid).count().clamp(found.len().saturating_sub(3), 3);
-            let mut sides = [found[..cut.min(found.len())].to_vec(), found[cut.min(found.len())..].to_vec()];
-            for i in (0..6).filter(|i| spot(*i).is_none()) {
-                let to = usize::from(sides[0].len() >= 3);
-                sides[to].push(i);
-            }
-            let mut wish = None;
-            for (side, list) in sides.iter_mut().enumerate() {
-                let left = side == 0;
-                list.sort_by(|a, b| spot(*a).map_or(9999.0, |p| p.y).total_cmp(&spot(*b).map_or(9999.0, |p| p.y)));
-                for (row, i) in list.iter().copied().enumerate() {
-                    let x = if left { mid - 428.0 } else { mid + 428.0 };
-                    let y = [186.0, 394.0, 602.0][row] + low;
-                    let to = spot(i);
-                    if let Some(p) = to {
-                        let start = if left { x + 16.0 } else { x - 16.0 };
-                        let knee = if left { start + 46.0 } else { start - 46.0 };
-                        let a = faint(BONE, 0.85 * grown);
-                        k.line(vec![pos2(start, y - 16.0), pos2(knee, y - 16.0), p], 1.4, a);
-                        k.dot(p, 5.0, faint(BONE, grown));
-                    }
-                    let name = tr(AREAS[i]);
-                    let r = k.words(pos2(x, y - 16.0), if left { RIGHT } else { LEFT }, name, jost(26.0), faint(BONE, if to.is_some() { 1.0 } else { 0.5 }));
-                    k.ui.interact(r, egui::Id::unique(("about", i)), egui::Sense::hover()).on_hover_text(tr(ABOUT[i]));
-                    let choices = [(Wish::Any, tr("Random")), (Wish::Always, tr("Yes")), (Wish::Never, tr("No"))];
-                    let widths = choices.map(|c| k.wide(c.1, bold(17.0)) + 17.0 + 5.0);
-                    let mut at = if left { x - widths.iter().sum::<f32>() + 5.0 } else { x };
-                    for ((w, t), wide) in choices.into_iter().zip(widths) {
-                        if k.pill(("wish", i, t), pos2(at, y + 8.0), t, 17.0, self.map.areas[i] == w).clicked() && self.map.areas[i] != w {
-                            wish = Some((i, w));
-                        }
-                        at += wide;
-                    }
-                }
-            }
-            if let Some((i, w)) = wish {
-                self.map.areas[i] = w;
-                // Only make another sea if this one does not fit the wish.
-                let has = d.world.has[i];
-                if w == Wish::Always && !has || w == Wish::Never && has {
-                    again = true;
-                }
-                // The world must be made from the wishes that are shown.
-                again |= d.world.recipe.map != self.map;
-            }
+            again |= self.sea_choices(k, center, HALF, turn, grown);
         }
         let y = 885.0 + low;
         k.pane(Rect::from_center_size(pos2(mid, y), vec2(1500.0, 128.0)), 64.0);

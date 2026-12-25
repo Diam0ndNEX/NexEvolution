@@ -2,6 +2,7 @@
 //! NexEvolution: a living world you watch as a god.
 mod app;
 mod census;
+mod challenge;
 mod drops;
 mod film;
 mod hall;
@@ -9,8 +10,10 @@ mod god;
 mod lang;
 mod map;
 mod motion;
+mod narrator;
 mod pictures;
 mod save;
+mod share;
 mod soak;
 mod sound;
 mod species;
@@ -20,6 +23,8 @@ mod ui;
 #[cfg(test)]
 mod tests;
 mod view;
+mod voice;
+mod wallpaper;
 mod world;
 
 pub struct Options {
@@ -40,6 +45,8 @@ pub struct Options {
     start: bool,
     /// Run without a window for this many minutes of world time.
     soak: Option<f64>,
+    /// With a soak: run the sea of this challenge, and say when its goal is met.
+    challenge: Option<usize>,
     out: Option<std::path::PathBuf>,
     /// Measure the frame rate for this many seconds, then close.
     bench: Option<f64>,
@@ -56,6 +63,10 @@ pub struct Options {
     /// Save examples of the music and the water into this folder.
     sounds: Option<std::path::PathBuf>,
     size: [u32; 2],
+    /// Run the world in this folder behind the icons of the desktop.
+    wallpaper: Option<std::path::PathBuf>,
+    /// Use only this way to the card: vulkan or dx12.
+    through: Option<String>,
     /// Steps the world lives before its picture is taken.
     warm: u32,
 }
@@ -67,7 +78,7 @@ impl Options {
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -97,6 +108,10 @@ fn options() -> Options {
             "--cells" => o.cells = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.cells).clamp(1000, 200_000),
             "--seed" => o.seed = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.seed),
             "--soak" => o.soak = it.next().and_then(|v| v.parse().ok()),
+            "--challenge" => {
+                let id = it.next().unwrap_or_default();
+                o.challenge = challenge::ALL.iter().position(|c| c.id == id);
+            }
             "--timing" => o.timing = it.next().and_then(|v| v.parse().ok()),
             "--check-saves" => o.check_saves = true,
             "--tune" => o.tune = it.next().and_then(|v| v.parse().ok()),
@@ -106,6 +121,8 @@ fn options() -> Options {
                 o.tour = it.next().map(Into::into);
                 o.windowed = true;
             }
+            "--wallpaper" => o.wallpaper = it.next().map(Into::into),
+            "--through" => o.through = it.next(),
             "--only" => o.only = it.next().unwrap_or_default(),
             "--warm" => o.warm = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.warm),
             "--size" => {
@@ -133,7 +150,7 @@ pub fn report_error(e: &str) {
 fn main() {
     let o = options();
     if let Some(minutes) = o.soak {
-        match soak::run(o.recipe(), minutes, o.stride, o.out.as_deref()) {
+        match soak::run(o.challenge.map_or_else(|| o.recipe(), |n| challenge::ALL[n].recipe()), o.challenge, minutes, o.stride, o.out.as_deref()) {
             Ok(true) => {}
             Ok(false) => std::process::exit(1),
             Err(e) => {
@@ -176,5 +193,7 @@ fn main() {
         }
         return;
     }
+    // A world on the desktop comes back into the game.
+    wallpaper::end_running();
     app::run(o);
 }

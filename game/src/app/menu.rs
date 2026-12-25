@@ -1,15 +1,15 @@
 //! The main menu, new worlds, saved worlds and the settings.
+use super::story::{Telling, HINTS};
 use super::*;
 use crate::drops::{paint, place, Look};
 use crate::lang::{cells, german, thousands};
 use crate::map::{Wish, ABOUT, AREAS};
+use crate::share::{RATES, SIZES};
 use crate::species::{Dice, ESSENTIAL, JOBS, ORGANELLES};
+use crate::ui::palette::{palette, set_palette, Palette};
 use crate::ui::{bold, faint, icons, jost, text, Fill, BONE, LEFT, MID, RIGHT, SOFT, TROUBLE};
-use crate::world::MUTATION;
 use egui::{pos2, vec2, Align, Align2, Pos2, Rect};
 
-const SIZES: [u32; 4] = [20_000, 50_000, 100_000, 200_000];
-const RATES: [f32; 4] = [0.0, 0.1, MUTATION, 0.9];
 const VOLUMES: [&str; 11] = ["Off", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"];
 /// Seconds until a new sea has grown over the old one.
 const GROW: f32 = 1.3;
@@ -52,6 +52,7 @@ impl App {
         if !self.worlds.is_empty() {
             items.push((tr("Your worlds"), Some(Page::Worlds), 8));
         }
+        items.push((tr("Challenges"), Some(Page::Challenges), 0));
         items.push((tr("Settings"), Some(Page::Settings), 12));
         items.push((tr("Quit"), None, u32::MAX));
         self.menus.item = self.menus.item.min(items.len() - 1);
@@ -126,9 +127,13 @@ impl App {
 
     /// Makes a new sea from the player's wishes. The one before stays until the new one has grown over it.
     pub(super) fn draft(&mut self, turn: Option<f32>) {
+        self.menus.trial = None;
+        self.draft_of(self.recipe(), turn);
+    }
+    pub(super) fn draft_of(&mut self, recipe: Recipe, turn: Option<f32>) {
         let before = self.menus.draft.take();
         let g = self.gfx.as_ref().unwrap();
-        let world = World::new(&g.device, &g.queue, &g.life, self.recipe());
+        let world = World::new(&g.device, &g.queue, &g.life, recipe);
         let strip = Strip::new(&g.device, &g.drops, &g.view, &world);
         let turn = turn.unwrap_or_else(|| before.as_ref().map_or(0.0, |b| b.turn));
         self.menus.draft = Some(Draft { world, strip, old: before.map_or_else(|| g.plain.clone(), |b| b.strip.sea), born: Instant::now(), drawn: None, turn });
@@ -254,6 +259,7 @@ impl App {
         } else {
             k.ui.interact(word, egui::Id::unique("about made"), egui::Sense::hover()).on_hover_text(about);
         }
+        self.world_code(k);
         if self.menus.picking {
             again |= self.pick_organelles(k);
         }
@@ -311,7 +317,13 @@ impl App {
         if let Some(d) = self.menus.draft.take() {
             self.leave();
             self.enter(d.world, None);
-            self.live.as_mut().unwrap().folder = Some(save::new_folder(&self.home));
+            let folder = save::new_folder(&self.home);
+            let trial = self.menus.trial.take();
+            if let Some(n) = trial {
+                let _ = crate::challenge::mark(&folder, n, false);
+            }
+            let live = self.live.as_mut().unwrap();
+            (live.folder, live.trial) = (Some(folder), trial.map(|n| super::goals::Trial::new(n, false)));
             self.menus.seeds.clear();
             self.paused = false;
         }
@@ -332,7 +344,7 @@ impl App {
         Some(sea)
     }
 
-    pub(super) fn your_worlds(&mut self, k: &mut Kit) {
+    pub(super) fn your_worlds(&mut self, k: &mut Kit, event_loop: &ActiveEventLoop) {
         let (mid, low) = (k.size.x / 2.0, (k.size.y - LEAST.y) / 2.0);
         if k.back(tr("Your worlds")) {
             self.go(Page::Menu);
@@ -407,6 +419,12 @@ impl App {
         if k.quiet("rename", pos2(mid - 112.0, y + 184.0), RIGHT, tr("Rename"), 20.0, SOFT).clicked() {
             self.menus.naming = Some(save::name(&folder));
         }
+        let left = pos2(mid - 112.0 - k.wide(tr("Rename"), text(20.0)) - 44.0, y + 184.0);
+        if let Some(code) = self.code_of(&m.path) {
+            if k.quiet("copy code", left, RIGHT, tr("Copy code"), 20.0, SOFT).on_hover_text(tr("Whoever types this code gets the same sea with the same first cells")).clicked() {
+                self.copy_code(k, code);
+            }
+        }
         let sure = self.menus.doomed.as_ref() == Some(&folder);
         let (t, color) = if sure { (tr("Really delete?"), TROUBLE) } else { (tr("Delete"), SOFT) };
         if k.quiet("delete", pos2(mid + 112.0, y + 184.0), LEFT, t, 20.0, color).on_hover_text(tr("Removes this world and all its saved moments for good")).clicked() {
@@ -414,6 +432,16 @@ impl App {
                 self.delete_world(&folder);
             }
             self.menus.doomed = (!sure).then_some(folder);
+            return;
+        }
+        // Only Windows has a place behind the icons. The pictures of all screens show it too.
+        let right = pos2(mid + 112.0 + k.wide(tr("Delete"), text(20.0)) + 44.0, y + 184.0);
+        if (cfg!(windows) || self.options.tour.is_some())
+            && !sure
+            && k.quiet("wallpaper", right, LEFT, tr("As wallpaper"), 20.0, SOFT).on_hover_text(tr("The game closes, and this world lives on behind the icons of your desktop. Start the game to bring it back.")).clicked()
+        {
+            self.to_desktop(&folder, event_loop);
+            return;
         }
         for (step, x, icon) in [(-1, 60.0, icons::LEFT), (1, k.size.x - 60.0, icons::RIGHT)] {
             let to = n as i32 + step;
@@ -424,6 +452,14 @@ impl App {
         if let Some(t) = &self.trouble {
             k.note(pos2(mid, 70.0), t, TROUBLE);
         }
+    }
+
+    /// The code of a saved world, read once.
+    fn code_of(&mut self, moment: &Path) -> Option<String> {
+        if self.menus.code.as_ref().is_none_or(|c| c.0 != moment) {
+            self.menus.code = Some((moment.to_path_buf(), save::recipe(moment).ok().and_then(|r| crate::share::code(&r))));
+        }
+        self.menus.code.as_ref()?.1.clone()
     }
 
     fn delete_world(&mut self, folder: &Path) {
@@ -468,20 +504,26 @@ impl App {
             (tr("Screen"), vec![tr("Full screen"), tr("Window")], usize::from(!full)),
             (tr("Music"), VOLUMES.map(tr).to_vec(), self.hearing.volume[0]),
             (tr("Water sounds"), VOLUMES.map(tr).to_vec(), self.hearing.volume[1]),
+            (tr("Narrator"), vec![tr("Written"), tr("Written and spoken"), tr("Off")], self.menus.telling as usize),
+            (tr("Colors of life"), vec![tr("Each species its own"), tr("For red-green weakness"), tr("For blue-yellow weakness")], palette() as usize),
+            (tr("Hints"), vec![tr("On"), tr("Off")], usize::from(self.menus.guide.step >= HINTS)),
         ];
         for (i, (label, values, now)) in rows.into_iter().enumerate() {
             let y = 217.0 + 72.0 * i as f32;
             k.words(pos2(100.0, y), LEFT, label, text(23.0), BONE);
-            let r = Rect::from_min_max(pos2(350.0, y - 21.0), pos2(660.0, y + 21.0));
-            if let Some(n) = k.pick(["language", "alerts", "screen", "music", "water sounds"][i], r, "", values[now], now, values.len()) {
+            let r = Rect::from_min_max(pos2(350.0, y - 21.0), pos2(700.0, y + 21.0));
+            if let Some(n) = k.pick(["language", "alerts", "screen", "music", "water sounds", "narrator", "colors", "hints"][i], r, "", values[now], now, values.len()) {
                 match i {
                     0 => self.speak(n == 1),
                     1 => self.menus.alerts = [watch::Alerts::Important, watch::Alerts::All, watch::Alerts::Off][n],
                     2 => self.full_screen(Some(n == 0)),
-                    _ => {
+                    3 | 4 => {
                         self.hearing.volume[i - 3] = n;
                         self.hearing.mute = false;
                     }
+                    5 => self.menus.telling = [Telling::Written, Telling::Spoken, Telling::Off][n],
+                    6 => set_palette(Palette::ALL[n]),
+                    _ => self.next_hint(if n == 0 { 0 } else { HINTS }),
                 }
                 self.write_settings();
             }
@@ -500,8 +542,17 @@ impl App {
             self.write_settings();
         }
     }
-    fn write_settings(&self) {
-        let text = format!("alerts {}\nwindow {}\nmusic {}\nwater {}\n", self.menus.alerts as u32, u32::from(self.options.windowed), self.hearing.volume[0], self.hearing.volume[1]);
+    pub(super) fn write_settings(&self) {
+        let text = format!(
+            "alerts {}\nwindow {}\nnarrator {}\ncolors {}\nhint {}\nmusic {}\nwater {}\n",
+            self.menus.alerts as u32,
+            u32::from(self.options.windowed),
+            self.menus.telling as u32,
+            palette() as u32,
+            self.menus.guide.step,
+            self.hearing.volume[0],
+            self.hearing.volume[1]
+        );
         let _ = std::fs::create_dir_all(&self.home).and_then(|_| std::fs::write(self.home.join("settings.txt"), text));
     }
     pub(super) fn read_settings(&mut self) {
@@ -513,6 +564,11 @@ impl App {
                 ("window", "1") => self.options.windowed = true,
                 ("music", v) => self.hearing.volume[0] = v.parse().unwrap_or(7).min(10),
                 ("water", v) => self.hearing.volume[1] = v.parse().unwrap_or(7).min(10),
+                ("narrator", "1") => self.menus.telling = Telling::Spoken,
+                ("narrator", "2") => self.menus.telling = Telling::Off,
+                ("colors", "1") => set_palette(Palette::RedGreen),
+                ("colors", "2") => set_palette(Palette::BlueYellow),
+                ("hint", n) => self.menus.guide.step = n.parse().unwrap_or(0),
                 _ => {}
             }
         }

@@ -23,6 +23,8 @@ pub struct Hearing {
     room: f32,
     vent: [f32; 2],
     page: Page,
+    /// How much of the music is left while the narrator talks.
+    hush: f32,
 }
 /// The part of it that belongs to one world.
 pub struct Listener {
@@ -45,7 +47,7 @@ fn closeness(zoom: f32) -> f32 {
 
 impl Hearing {
     pub fn new(on: bool) -> Self {
-        Self { sound: Sound::new(on), volume: [7, 7], mute: false, asked: Instant::now(), room: HEARD, vent: [0.0; 2], page: Page::Menu }
+        Self { sound: Sound::new(on), volume: [7, 7], mute: false, asked: Instant::now(), room: HEARD, vent: [0.0; 2], page: Page::Menu, hush: 1.0 }
     }
 
     /// Cells that were heard become sounds.
@@ -145,6 +147,10 @@ impl App {
                 mix.volume = [0.0; 2];
             }
         }
+        // While the narrator talks, the music steps back.
+        let quiet = if crate::voice::speaking() { 0.45 } else { 1.0 };
+        h.hush += (quiet - h.hush) * (1.0 - (-dt / 0.35).exp());
+        mix.volume[0] *= h.hush;
         h.sound.set(mix);
     }
 

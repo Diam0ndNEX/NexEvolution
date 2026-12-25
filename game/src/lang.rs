@@ -1026,6 +1026,7 @@ const WORDS: &[(&str, &str)] = &[
     ("ahead on the left", "vorne links"),
     ("Something touches it", "Etwas berührt sie"),
     ("Water", "Wasser"),
+    ("Smell of plants and grazers", "Geruch von Pflanzen und Weidegängern"),
     ("Its own kind touches it", "Ihre eigene Art berührt sie"),
     ("Something swims nearby", "In der Nähe schwimmt etwas"),
     ("Warm", "Warm"),

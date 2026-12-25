@@ -61,7 +61,7 @@ fn linear(c: Color32) -> [f32; 4] {
 }
 
 /// One sense in words, with the side that it comes from right now.
-fn told(n: usize, v: f32, kind: usize) -> String {
+fn told(n: usize, v: f32, kind: usize, taste: f32) -> String {
     if !(2..10).contains(&n) {
         return signal_name(n).to_string();
     }
@@ -69,9 +69,35 @@ fn told(n: usize, v: f32, kind: usize) -> String {
     let what = match n / 2 {
         1 => tr("Light"),
         2 => tr("Food"),
-        n => kinds[smells(kind)[n - 3]],
+        3 => prey_name(taste),
+        _ => kinds[smells(kind)[1]],
     };
     format!("{what} {}", if n % 2 == 0 { direction(v, 0.0) } else { direction(0.0, v) })
+}
+
+/// How much of the prey a cell follows is animals, as `diet` in life.wgsl reads its taste.
+fn meat(taste: f32) -> f32 {
+    let t = ((taste - 0.25) / 0.5).clamp(0.0, 1.0);
+    let m = t * t * (3.0 - 2.0 * t);
+    m * (2.0 - m)
+}
+
+/// Which kind the prey it follows mostly is, and whether both plants and animals count.
+fn prey(taste: f32) -> (usize, bool) {
+    let animals = meat(taste);
+    let t = ((taste - 0.25) / 0.5).clamp(0.0, 1.0);
+    let m = t * t * (3.0 - 2.0 * t);
+    let plants = 1.0 - m * m;
+    (if animals > plants { 1 } else { 0 }, animals.min(plants) > 0.25)
+}
+
+/// What to call the smell of the prey.
+fn prey_name(taste: f32) -> &'static str {
+    match prey(taste) {
+        (_, true) => tr("Smell of plants and grazers"),
+        (0, _) => tr("Smell of plants"),
+        _ => tr("Smell of grazers"),
+    }
 }
 
 /// Which kinds a cell smells as prey and as enemies, as in `think` in life.wgsl.
@@ -100,7 +126,8 @@ impl App {
         let close = live.looked_at.as_ref()?;
         let hold = self.hold?;
         let (c, v) = (&close.cell, &s.soft);
-        let eats = smells(close.genes.kind as usize % 4);
+        let mut eats = smells(close.genes.kind as usize % 4);
+        eats[0] = prey(close.genes.taste).0;
         let m = way(s.angle);
         Some(Senses {
             mid: [g.config.width as f32 / 2.0 - hold[0] * self.zoom, g.config.height as f32 / 2.0 - hold[1] * self.zoom],
@@ -186,7 +213,9 @@ impl App {
         let (c, v) = (&close.cell, &s.soft);
         let kind = close.genes.kind as usize % 4;
         let names = [tr("Smell of plants"), tr("Smell of grazers"), tr("Smell of hunters")];
-        let eats = smells(kind);
+        let mut eats = smells(kind);
+        eats[0] = prey(close.genes.taste).0;
+        let prey_name = prey_name(close.genes.taste);
         k.words(pos2(102.0, 172.0), LEFT, tr("What reaches its brain"), jost(24.0), BONE);
         if c.rest > 0.0 {
             k.lines(pos2(102.0, 200.0), 340.0, tr("It rests in a cyst and senses nothing until food comes"), text(19.0), SOFT, egui::Align::Min);
@@ -236,7 +265,7 @@ impl App {
         let rows = [
             (Color32::from_rgb(110, 190, 215), tr("Light"), light),
             (BONE, tr("Food"), format!("{here}, {}", more(v[4], v[5]))),
-            (KINDS[eats[0]], names[eats[0]], smell(v[6], v[7])),
+            (KINDS[eats[0]], prey_name, smell(v[6], v[7])),
             (KINDS[eats[1]], names[eats[1]], smell(v[8], v[9])),
             (SOFT, tr("Touch"), touch.to_string()),
             (SOFT, tr("Water"), water.join(", ")),
@@ -267,7 +296,7 @@ impl App {
             k.words(pos2(102.0, y), LEFT, name, bold(20.0), BONE);
             let why = match reason(&close.links, v, signal, up) {
                 Some(0) => fill("Mostly because of: {}", &[&tr("Habit")]),
-                Some(n) => fill("Mostly because of: {}", &[&told(n, v[n], close.genes.kind as usize % 4)]),
+                Some(n) => fill("Mostly because of: {}", &[&told(n, v[n], close.genes.kind as usize % 4, close.genes.taste)]),
                 None => tr("For no strong reason").to_string(),
             };
             k.words(pos2(102.0, y + 24.0), LEFT, why, text(17.0), SOFT);
@@ -320,10 +349,11 @@ mod tests {
 
     #[test]
     fn reasons_name_the_side() {
-        assert_eq!(told(9, -0.5, 1), "Smell of hunters behind");
-        assert_eq!(told(2, 0.5, 0), "Light on the right");
-        assert_eq!(told(7, 0.5, 2), "Smell of grazers ahead");
-        assert_eq!(told(10, 0.5, 2), "Energy");
+        assert_eq!(told(9, -0.5, 1, 0.1), "Smell of hunters behind");
+        assert_eq!(told(2, 0.5, 0, 0.1), "Light on the right");
+        assert_eq!(told(7, 0.5, 2, 0.9), "Smell of grazers ahead");
+        assert_eq!(told(10, 0.5, 2, 0.9), "Energy");
+        assert_eq!(told(6, 0.5, 2, 0.5), "Smell of plants and grazers on the right");
     }
 
     #[test]

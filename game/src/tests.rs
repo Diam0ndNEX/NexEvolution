@@ -365,3 +365,45 @@ fn scraps_sink_at_every_speed() {
     let (slow, fast) = (middle(1), middle(8));
     assert!(slow > 4.0 && (slow - fast).abs() < slow * 0.2, "{slow} {fast} patches deeper");
 }
+
+#[test]
+fn nobody_stays_inside_ice() {
+    let s = Soak::new().unwrap();
+    let mut plan = MapPlan::default();
+    plan.areas[3] = Wish::Always;
+    let recipe = Recipe { scale: 8000, one_cell: false, start: Start::Full, map: plan, seed: 9, balance: BALANCE, mutation: MUTATION };
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
+    s.steps(&mut w, 60, 1);
+    let [wide, high] = w.water_size().map(|n| n as i32);
+    let map = generate(wide as u32, high as u32, recipe.seed, &plan);
+    let rock = |x: i32, y: i32| (map.ground[(y.clamp(0, high - 1) * wide + x.rem_euclid(wide)) as usize] >> 28 & 1) as f32;
+    // The same soft corners as `solid` in life.wgsl.
+    let solid = |p: [f32; 2]| {
+        let [x, y] = p.map(|v| v * 0.5 - 0.5);
+        let (i, j, t, u) = (x.floor() as i32, y.floor() as i32, x - x.floor(), y - y.floor());
+        let row = |j: i32| rock(i, j) * (1.0 - t) + rock(i + 1, j) * t;
+        row(j) * (1.0 - u) + row(j + 1) * u > 0.5
+    };
+    let read = |w: &mut World| -> Vec<Cell> {
+        let copy = w.export(&s.device, &s.queue, &s.pipes);
+        s.wait();
+        bytemuck::pod_collect_to_vec(&copy.read().unwrap()[..w.capacity() as usize * size_of::<Cell>()])
+    };
+    let caught = |cells: &[Cell]| cells.iter().filter(|c| c.alive == 1 && solid(c.pos)).count();
+    // Lock some cells into the ice, as older versions of the game did.
+    let mut cells = read(&mut w);
+    let ice: Vec<i32> = (0..wide).filter(|x| (0..3).all(|k| rock(x + k - 1, 0) > 0.0)).collect();
+    for (n, c) in cells.iter_mut().filter(|c| c.alive == 1).take(300).enumerate() {
+        c.pos = [ice[n % ice.len()] as f32 * 2.0 + 1.0, c.radius];
+        c.prev = c.pos;
+    }
+    assert!(caught(&cells) >= 300, "{} of 300", caught(&cells));
+    s.queue.write_buffer(&w.cells, 0, bytemuck::cast_slice(&cells));
+    s.steps(&mut w, 240, 1);
+    assert_eq!(caught(&read(&mut w)), 0);
+    // And nobody gets in, also when time runs fast.
+    s.steps(&mut w, 7200, 8);
+    let cells = read(&mut w);
+    assert!(cells.iter().filter(|c| c.alive == 1).count() > 1000);
+    assert_eq!(caught(&cells), 0);
+}

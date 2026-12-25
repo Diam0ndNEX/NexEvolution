@@ -156,7 +156,7 @@ impl App {
         let before = k.opacity();
         k.ui.set_opacity(before * seen);
         let mid = pos2(k.size.x / 2.0, k.size.y - if on_cell { 262.0 } else { LOW + 20.0 });
-        let words = k.galley(t, jost(24.0), BONE);
+        let words = k.galley(t, jost(20.0), BONE);
         let r = Rect::from_center_size(mid, vec2(words.size().x + 108.0, 62.0));
         k.solid.push(r);
         k.ui.painter().rect_filled(r, 31.0, faint(INK, 0.92));

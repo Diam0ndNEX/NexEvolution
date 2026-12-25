@@ -554,7 +554,7 @@ impl App {
 
     /// The cell's own network: what it senses on the left, and what it does with that on the right.
     pub(super) fn brain(&self, k: &mut Kit, close: &Closeup, r: Rect) {
-        let (x0, x1) = (r.left() + 168.0, r.right() - 104.0);
+        let (x0, x1) = (r.left() + 168.0, r.right() - 122.0);
         // All senses stand in one row, the later ones below the first.
         const ROWS: usize = SENSES.len() + MORE_SENSES.len();
         let gap = (r.height() / ROWS as f32).min(29.0);

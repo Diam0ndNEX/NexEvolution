@@ -44,7 +44,7 @@ const GROUPS: [(&str, Icon); 10] = [
     ("Eating", icons::GRAIN),
     ("Defence", icons::ROCK),
     ("Senses", icons::EYE),
-    ("Inside", icons::ORGANELLE),
+    ("Cell parts", icons::ORGANELLE),
     ("Hardiness", icons::HEAT),
     ("Children", icons::DIVIDE),
 ];
@@ -438,7 +438,7 @@ impl App {
         };
         k.fitted(pos2(r.left(), y), LEFT, line.trim(), 17.0, r.width() - if changed { 130.0 } else { 0.0 }, BONE);
         if changed {
-            k.plain(pos2(r.right(), y), RIGHT, fill("DNA {} → {}", &[&had, &dna]), text(16.0), if dna > had { TROUBLE } else { SOFT });
+            k.plain(pos2(r.right(), y), RIGHT, fill("DNA: {} to {}", &[&had, &dna]), text(16.0), if dna > had { TROUBLE } else { SOFT });
         }
         // The steps.
         let y = r.top() + 118.0;

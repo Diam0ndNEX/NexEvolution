@@ -22,7 +22,8 @@ const SETTLE: u32 = 14;
 impl App {
     /// Draws one picture of the walk.
     pub(super) fn tour(&mut self, mut t: Tour, alpha: f32, event_loop: &ActiveEventLoop) {
-        let german = t.step >= STEPS.len();
+        // With the word "Deutsch" in `--only`, German comes first.
+        let german = (t.step >= STEPS.len()) != self.options.only.contains("Deutsch");
         let Some(name) = STEPS.get(t.step % STEPS.len()).filter(|_| t.step < STEPS.len() * 2) else {
             event_loop.exit();
             return;

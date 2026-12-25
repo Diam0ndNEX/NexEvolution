@@ -44,6 +44,7 @@ struct Camera {
   layer: f32,                      // how deep the dark film of the last meteor lies under the seabed by now, or below 0
   slide: vec4f,                    // a landslide: where it is, how strong, and how far it reaches
   spot: array<vec4u, 4>,           // one bit for each place in the table of species
+  more: vec4f,                     // how many times deeper than a small sea it is, then room for more
 }
 // A dead cell that is falling to pieces, see food.wgsl.
 struct Scrap { pos: vec2f, radius: f32, angle: f32, color: vec3f, born: f32, seed: u32, green: f32, pad: vec2f }

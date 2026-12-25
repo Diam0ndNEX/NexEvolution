@@ -72,12 +72,48 @@ impl Form {
     }
 }
 
+/// How much sea there is for the same number of cells.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Size {
+    Small,
+    Large,
+    Huge,
+}
+impl Size {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Large, Self::Huge];
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Small => ("Small", "Everything lies close together, and light reaches most of it"),
+            Self::Large => ("Large", "Twice as much sea, with dark water below"),
+            Self::Huge => ("Huge", "Twice as wide and twice as deep. Most of it is dark, cold and nearly empty"),
+        }
+    }
+    /// How many times wider and deeper than a small sea it is.
+    pub fn side(self) -> f32 {
+        match self {
+            Self::Small => 1.0,
+            Self::Large => 1.415,
+            Self::Huge => 2.0,
+        }
+    }
+    /// Where the water of the deep begins, from 0 to 1 down. Streams hardly cross this border, so the food of the sunny
+    /// water stays there. Small seas have none.
+    pub fn deep(self) -> Option<f32> {
+        match self {
+            Self::Small => None,
+            Self::Large => Some(0.4),
+            Self::Huge => Some(0.27),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct MapPlan {
     pub areas: [Wish; 6],
     /// The landmarks, see land.rs.
     pub lands: [Wish; 8],
     pub form: Form,
+    pub size: Size,
     /// How much changes by itself, see nature.rs.
     pub wild: Wild,
     /// Made as in the first versions of the game, without landmarks.
@@ -86,20 +122,21 @@ pub struct MapPlan {
 /// One world with everything in it.
 impl Default for MapPlan {
     fn default() -> Self {
-        Self { areas: [Wish::Always; 6], lands: [Wish::Always; 8], form: Form::Grand, wild: Wild::Normal, classic: false }
+        Self { areas: [Wish::Always; 6], lands: [Wish::Always; 8], form: Form::Grand, size: Size::Huge, wild: Wild::Normal, classic: false }
     }
 }
 impl MapPlan {
     /// The seas of older worlds, codes and challenges.
     pub const fn classic(areas: [Wish; 6]) -> Self {
-        Self { areas, lands: [Wish::Never; 8], form: Form::Broad, wild: Wild::Calm, classic: true }
+        Self { areas, lands: [Wish::Never; 8], form: Form::Broad, size: Size::Small, wild: Wild::Calm, classic: true }
     }
-    /// All but the areas in 17 bits, for saved worlds and codes. Older seas have none of it.
+    /// All but the areas in 19 bits, for saved worlds and codes. Older seas have none of it, and the first ones with
+    /// landmarks were all small, so their last two bits are 0.
     pub fn pack(&self) -> u32 {
-        Wish::pack(&self.lands) | (self.form as u32) << 13 | (self.wild as u32) << 15
+        Wish::pack(&self.lands) | (self.form as u32) << 13 | (self.wild as u32) << 15 | (self.size as u32) << 17
     }
     pub fn unpack(areas: [Wish; 6], n: u32) -> Self {
-        Self { areas, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[(n >> 13 & 3) as usize], wild: Wild::ALL[(n >> 15 & 3) as usize], classic: false }
+        Self { areas, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[(n >> 13 & 3) as usize], wild: Wild::ALL[(n >> 15 & 3) as usize], size: Size::ALL[(n >> 17 & 3) as usize % 3], classic: false }
     }
 }
 
@@ -210,7 +247,10 @@ pub fn calm(ground: &[u32], w: usize) -> Vec<u32> {
 /// Light falls from above and spreads a little sideways, so caves and overhangs are dark.
 /// In the seas of today it spreads further, and deep seas swallow it on the way down.
 pub fn light_up(ground: &mut [u32], w: usize, plan: &MapPlan) {
-    let clear = if plan.form.clear() < 1.0 { plan.form.clear().powf(w as f32 / ground.len() as f32) } else { 1.0 };
+    // Light doesn't reach deeper in a deeper sea. The shaders already count what every sea swallows on the way down.
+    let side = plan.size.side();
+    let whole = plan.form.clear().powf(side) * (-1.9 * (side - 1.0)).exp();
+    let clear = if whole < 1.0 { whole.powf(w as f32 / ground.len() as f32) } else { 1.0 };
     let mut row = vec![1.0f32; w];
     for line in ground.chunks_mut(w) {
         let old = row.clone();

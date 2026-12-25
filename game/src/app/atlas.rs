@@ -193,11 +193,11 @@ impl App {
             let each = (r.width() - 8.0 * (columns - 1) as f32) / columns as f32;
             for (n, p) in all.iter().enumerate() {
                 let b = Rect::from_min_size(pos2(r.left() + (each + 8.0) * (n % columns) as f32, r.top() + (ROW + 6.0) * (n / columns) as f32), vec2(each, ROW));
-                let (a, _) = k.row(("atlas", n), b, n == chosen || Some(n) == with);
+                let (a, ink) = k.row(("atlas", n), b, n == chosen || Some(n) == with);
                 let (icon, color) = sign(p);
-                k.icon(icon, pos2(b.left() + 24.0, b.center().y), 24.0, color);
-                k.fitted(pos2(b.left() + 46.0, b.center().y - 9.0), LEFT, &title(p), 18.0, each - 58.0, BONE);
-                k.plain(pos2(b.left() + 46.0, b.center().y + 13.0), LEFT, cells(p.sum(parts).cells()), text(15.0), SOFT);
+                k.icon(icon, pos2(b.left() + 24.0, b.center().y), 24.0, if ink == BONE { color } else { ink });
+                k.fitted(pos2(b.left() + 46.0, b.center().y - 9.0), LEFT, &title(p), 18.0, each - 58.0, ink);
+                k.plain(pos2(b.left() + 46.0, b.center().y + 13.0), LEFT, cells(p.sum(parts).cells()), text(15.0), if ink == BONE { SOFT } else { faint(ink, 0.75) });
                 if a.clicked() {
                     pick = Some(n);
                 }

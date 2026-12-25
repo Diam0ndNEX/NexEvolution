@@ -171,10 +171,12 @@ impl Maker {
     // ---- landmarks ----
 
     /// A mountain from the seabed to above the surface, with one way through it.
-    fn wall(&mut self, x: f32) {
+    fn wall(&mut self, x: f32, side: f32) {
         let h = self.h as f32;
-        let top = h * (0.035 + 0.02 * self.d.roll()) + 5.0;
-        let foot = (h * (0.13 + 0.07 * self.d.roll())).min(self.w as f32 * 0.052);
+        // In a deep sea they stay slim, so that there is more water between them.
+        let thick = h / side.sqrt();
+        let top = thick * (0.035 + 0.02 * self.d.roll()) + 5.0;
+        let foot = (thick * (0.13 + 0.07 * self.d.roll())).min(self.w as f32 * 0.052);
         self.around(x, h / 2.0, foot * 1.7, h, |m, i, px, py| {
             let v = py / h;
             let lean = (m.grain(40, 0.0, py, 60.0) - 0.5) * h * 0.09;
@@ -557,8 +559,10 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     let mut m = Maker { w: w as usize, h: h as usize, seed, d, rock: vec![false; n], soft: vec![false; n], lamp: vec![false; n], zone: vec![255; n], vents: Vec::new(), cones: Vec::new(), passes: Vec::new() };
 
     // ---- which regions there are ----
+    // What needs light lies as far below the surface in a deep sea as in a small one, or nearly so.
+    let lift = plan.size.side().powf(0.75);
     let floor_of = |a: usize| match a {
-        SHALLOWS => 0.44,
+        SHALLOWS => 0.44 / lift,
         DEEP => 0.95,
         VENTS => 0.88,
         BRINE => 0.8,
@@ -613,7 +617,7 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     for r in &mut all {
         (r.floor, r.hills) = match r.land {
             GLOW => (0.42, 0.08),
-            MAZE => (0.48, 0.05),
+            MAZE => (0.48 / lift, 0.05),
             TRENCH => (0.62, 0.05),
             VOLCANO => (0.86, 0.08),
             PILLARS => (r.floor.max(0.84), 0.06),
@@ -636,7 +640,9 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     }
     let mut all = best.1;
     for r in &mut all {
-        r.wide = (0.75 + 0.6 * m.d.roll()) * if r.land == VOLCANO { 1.5 } else if r.under || matches!(r.land, GLOW | MAZE | PILLARS) { 1.25 } else { 1.0 };
+        // In a large sea, most of the room is open water over the deep.
+        let open = if r.land == 8 && !r.under && matches!(r.area, 0 | DEEP) { plan.size.side().powf(1.3) } else { 1.0 };
+        r.wide = open * (0.75 + 0.6 * m.d.roll()) * if r.land == VOLCANO { 1.5 } else if r.under || matches!(r.land, GLOW | MAZE | PILLARS) { 1.25 } else { 1.0 };
     }
     let sum: f32 = all.iter().map(|r| r.wide).sum();
     let mut from = 0.0;
@@ -794,7 +800,7 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
         let turn = (m.d.roll() * count as f32) as usize;
         for k in 0..n {
             let r = all[(turn + k * count / n) % count];
-            m.wall(r.from);
+            m.wall(r.from, plan.size.side());
             if k == 0 {
                 places.push((BASINS, [r.from / wf, 0.4]));
             }

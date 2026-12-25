@@ -42,10 +42,30 @@ const LAY_EVERY: f64 = 4.0;
 const LAY_WAIT: f32 = 0.25;
 /// Width and height of a sea in patches.
 pub fn sea_size(scale: u32, plan: &MapPlan) -> [u32; 2] {
-    let area = scale as f32 * ROOM * if plan.classic { 1.0 } else { MORE_ROOM };
+    let area = scale as f32 * ROOM * if plan.classic { 1.0 } else { MORE_ROOM * plan.size.side().powi(2) };
     // Wide like an ocean, with a seam where left meets right.
     let wide = plan.form.wide();
     [((area * wide).sqrt() / 2.0).ceil() as u32, ((area / wide).sqrt() / 2.0).ceil() as u32]
+}
+/// Patches of open, sunny water that each cell of the chosen number gets at the start of a large sea.
+const HOME: f32 = 1.5;
+/// Where the first cells of a large sea start, from 0 to 1 across: from where, and how wide. In the whole sea they would be
+/// too far apart, and most grazers would starve before they find a plant. From its sunniest part, life spreads.
+fn home(ground: &[u32], w: usize, scale: usize, deep: Option<f32>) -> [f32; 2] {
+    let Some(deep) = deep else { return [0.0, 1.0] };
+    let rows = (ground.len() / w) as f32 * deep;
+    let (mut sun, mut open) = (vec![0; w], vec![0; w]);
+    for (i, g) in ground[..rows as usize * w].iter().enumerate().filter(|(_, g)| *g & crate::map::ROCK == 0) {
+        sun[i % w] += g & 255;
+        open[i % w] += 1;
+    }
+    let part = |from: usize| (0..w / 5).map(|x| sun[(from + x) % w]).sum::<u32>();
+    let mid = (0..w).step_by(4).max_by_key(|x| part(*x)).unwrap_or(0) + w / 10;
+    let mut half = w / 16;
+    while half < w / 2 && (mid + w - half..=mid + w + half).map(|x| open[x % w]).sum::<usize>() < (scale as f32 * HOME) as usize {
+        half += 1;
+    }
+    [((mid + w - half) % w) as f32 / w as f32, (2 * half) as f32 / w as f32]
 }
 /// Uniform data must start at multiples of this.
 const SLOT: u64 = 512;
@@ -94,6 +114,9 @@ struct Params {
     magnet: f32,
     slide: [f32; 4],
     fall: [f32; 4],
+    /// The first row of the deep water. Then, as the bits of a float: how many times deeper than a small sea it is, and
+    /// where the first cells start, see `home`.
+    deep: [u32; 4],
     floats: [[f32; 4]; FLOATS],
 }
 
@@ -607,6 +630,8 @@ pub struct World {
     pub ground: wgpu::Buffer,
     /// The ground as the player has shaped it, see map.rs.
     pub land: Vec<u32>,
+    /// How many times wider and deeper than a small sea it is.
+    pub side: f32,
     /// Which of the six areas this sea has.
     pub has: [bool; 6],
     /// The landmarks of this sea, and where they lie.
@@ -674,6 +699,7 @@ impl World {
         let founders = crate::species::founders(seed, start);
         let capacity = slots(scale);
         let [water_w, water_h] = sea_size(scale, &plan);
+        let side = if plan.classic { 1.0 } else { plan.size.side() };
         let size = [water_w as f32 * 2.0, water_h as f32 * 2.0];
         let grid = size.map(|s| (s / 3.2) as u32);
         let squares = (grid[0] * grid[1]) as u64;
@@ -701,6 +727,7 @@ impl World {
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", STATS * 4, st);
         let map = crate::map::generate(water_w, water_h, seed, &plan);
+        let home = home(&map.ground, water_w as usize, scale as usize, plan.size.deep().filter(|_| !plan.classic));
         let ground = buf("ground", w * 8, st);
         queue.write_buffer(&ground, 0, bytemuck::cast_slice(&map.ground));
         queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::map::calm(&map.ground, water_w as usize)));
@@ -762,6 +789,7 @@ impl World {
             magnet: 1.0,
             slide: [0.0, 0.0, 0.0, 1.0],
             fall: [0.0, 0.0, 1.0, 0.0],
+            deep: [plan.size.deep().filter(|_| !plan.classic).map_or(u32::MAX / 2, |d| (d * water_h as f32) as u32), side.to_bits(), home[0].to_bits(), home[1].to_bits()],
             floats: [[0.0; 4]; FLOATS],
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
@@ -794,6 +822,7 @@ impl World {
             spots: crate::map::Map::spots(&map.ground, water_w),
             fields: crate::map::fields(&map.ground, water_w),
             land: map.ground,
+            side,
             has: map.has,
             places: map.places,
             nature: Nature::new(seed, &plan),

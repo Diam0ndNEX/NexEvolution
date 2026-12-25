@@ -67,9 +67,10 @@ pub fn code(r: &Recipe) -> Option<String> {
     b.put(size & 3, 2);
     b.put(rate, 2);
     if !r.map.classic {
-        b.put(r.map.pack(), 17);
-        // One bit for the largest worlds, and two for what is to come.
-        b.put(size >> 2, 3);
+        let map = r.map.pack();
+        b.put(map & 0x1ffff, 17);
+        // One bit for the largest worlds, and two for how large the sea is.
+        b.put(size >> 2 | (map >> 17) << 1, 3);
     }
     if let Some(p) = picked {
         b.put(p, 25);
@@ -104,7 +105,11 @@ pub fn decode(text: &str) -> Option<Recipe> {
     let areas = Wish::unpack(b.take(10));
     let one_cell = b.take(1) == 1;
     let (size, mutation) = (b.take(2), RATES[b.take(2) as usize]);
-    let (map, size) = if version == 0 { (MapPlan::classic(areas), size) } else { (MapPlan::unpack(areas, b.take(17)), size | b.take(3) << 2) };
+    let (map, size) = if version == 0 { (MapPlan::classic(areas), size)
+    } else {
+        let (map, more) = (b.take(17), b.take(3));
+        (MapPlan::unpack(areas, map | (more >> 1) << 17), size | (more & 1) << 2)
+    };
     let scale = *SIZES.get(size as usize)?;
     let start = match start {
         0 => Start::Early,
@@ -229,7 +234,7 @@ pub fn open_folder(folder: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{map::Form, nature::Wild};
+    use crate::{map::{Form, Size}, nature::Wild};
 
     #[test]
     fn a_code_makes_the_same_world() {
@@ -237,7 +242,7 @@ mod tests {
         let mut any = |n: u32| (d.roll() * n as f32) as u32 % n;
         for _ in 0..500 {
             let areas = std::array::from_fn(|_| Wish::ALL[any(3) as usize]);
-            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(4) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
+            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(4) as usize], size: Size::ALL[any(3) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
             let map = if any(2) == 1 { new } else { MapPlan::classic(areas) };
             let r = Recipe {
                 scale: SIZES[any(if map.classic { 4 } else { 5 }) as usize],

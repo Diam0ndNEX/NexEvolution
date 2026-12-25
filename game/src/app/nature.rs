@@ -1,7 +1,7 @@
 //! What the sea does by itself, in words: news, the history, the search and the choices for a new world.
 use super::*;
 use crate::land::{ABOUT_LANDS, LANDS};
-use crate::map::{Form, Wish, ABOUT, AREAS};
+use crate::map::{Form, Size, Wish, ABOUT, AREAS};
 use crate::nature::Wild;
 use crate::world::DAY;
 use crate::ui::{bold, faint, jost, text, BONE, GOLD, LEFT, RIGHT, SOFT};
@@ -263,6 +263,15 @@ impl App {
                 (self.map.wild, self.map.classic) = (w, false);
             }
         }
+        // How large it is, below its shape.
+        k.words(pos2(mid - 428.0, 660.0 + low), RIGHT, tr("Size of the sea"), jost(28.0), BONE);
+        for (n, s) in Size::ALL.into_iter().enumerate() {
+            let words = s.words();
+            let r = Rect::from_min_size(pos2(mid - 742.0 + 112.0 * n as f32, 684.0 + low), vec2(106.0, 42.0));
+            if k.button(("size", n), r, None, tr(words.0), !before.classic && before.size == s).on_hover_text(tr(words.1)).clicked() {
+                (self.map.size, self.map.classic) = (s, false);
+            }
+        }
         self.map != before
     }
 
@@ -325,7 +334,7 @@ impl App {
 #[cfg(test)]
 pub fn texts() -> Vec<&'static str> {
     let both = |w: (&'static str, &'static str)| [w.0, w.1];
-    LANDS.into_iter().chain(ABOUT_LANDS).chain(Form::ALL.iter().flat_map(|f| both(f.words()))).chain(Wild::ALL.iter().flat_map(|f| both(f.words()))).collect()
+    LANDS.into_iter().chain(ABOUT_LANDS).chain(Form::ALL.iter().flat_map(|f| both(f.words()))).chain(Wild::ALL.iter().flat_map(|f| both(f.words()))).chain(Size::ALL.iter().flat_map(|f| both(f.words()))).collect()
 }
 #[cfg(test)]
 mod tests {

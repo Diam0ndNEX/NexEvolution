@@ -88,6 +88,8 @@ pub struct Camera {
     pub slide: [f32; 4],
     /// One bit for each place in the table of species.
     pub spot: [u32; 16],
+    /// How many times deeper than a small sea it is, then room for more. Filled in by `View::draw`.
+    pub more: [f32; 4],
 }
 
 /// How the microscope shows the world.
@@ -400,6 +402,7 @@ impl View {
         cam.palette = crate::ui::palette::palette() as u32;
         cam.capacity = w.capacity();
         [cam.water_w, cam.water_h] = w.water_size();
+        cam.more[0] = w.side;
         cam.water_offset = w.water_offset();
         let (now, age) = (Instant::now(), w.age());
         let mut pace = self.pace.get().unwrap_or(Pace { drawn: now, age, rate: 1.0, calm: cam.time as f64 });

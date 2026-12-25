@@ -222,7 +222,7 @@ fn rock_near(p: vec2f) -> f32 {
     if (C.map == 3u) { v = C.day * e.y * caught(uv.y, 0.0) / 1.5; }
     if (C.map == 13u) { v = 0.7 * length(stream(in.p)); }
     // Where the wind reaches down, it stirs the water.
-    if (C.map == 14u) { v = 0.8 * abs(wind_over(in.p.x, C.world, C.wind, C.wind_at)) * exp(-in.p.y / wind_deep(C.world)); }
+    if (C.map == 14u) { v = 0.8 * abs(wind_over(in.p.x, C.world, C.wind, C.wind_at)) * exp(-in.p.y / wind_deep(C.world, C.more.x)); }
     c = c * 0.25 + heat_color(v) * 0.42;
     if (C.map == 13u) { c += vec3f(0.5, 0.75, 0.8) * arrows(in.p); }
   }

@@ -115,6 +115,7 @@ struct Params {
   magnet: f32,                     // how strong the magnetic field is, from 0 to 1
   slide: vec4f,                    // a landslide: where it is now, how strongly it rushes down, and how far it reaches
   fall: vec4f,                     // where a meteor just came down, how strongly it still works there, and how far
+  deep: vec4u,                     // x: the first row of the deep water, which hardly mixes with what lies above
   floats: array<vec4f, FLOATS>,    // what drifts on the sea: its middle, half its width, how deep it is, and how far it moved in this step
 }
 const FLOATS = 8u;
@@ -124,8 +125,8 @@ fn wind_over(x: f32, world: vec2f, wind: f32, at: f32) -> f32 {
   let around = 6.2831853 * x / world.x;
   return wind * (0.8 * sin(2.0 * around - 6.2831853 * at) + 0.35 * sin(3.0 * around + 6.2831853 * at));
 }
-// How deep it drags the water along.
-fn wind_deep(world: vec2f) -> f32 { return 0.1 * world.y; }
+// How deep it drags the water along. `side` is how many times deeper than a small sea this one is.
+fn wind_deep(world: vec2f, side: f32) -> f32 { return 0.1 * world.y / side; }
 // Water channels. Each patch of water holds 24 numbers. After both copies of the water comes the air, which
 // holds carbon dioxide, oxygen and nitrogen in the same order, and methane as the fourth.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;

@@ -1015,7 +1015,9 @@ pub fn find_sites(base: &[u32], w: usize, seed: u32, sites: &mut Sites) {
     }
     // Hills and cliffs of chalk, in the upper half where shells once rained down.
     let n = |i: usize, size: f32| crate::map::noise(seed ^ 0xc4a1, (i % w) as f32 / wf * (wf / size).round().max(2.0), (i / w) as f32 / size, (wf / size).round().max(2.0) as i32);
-    sites.chalk = (0..w * (h * 6 / 10)).filter(|i| base[*i] & ROCK != 0 && !taken[*i] && n(*i, hf * 0.3) + 0.2 * (n(*i, 9.0) - 0.5) > 0.58).map(|i| i as u32).collect();
+    // It gets rarer on the way down.
+    let rare = |i: usize| 0.58 + 0.5 * ((i / w) as f32 / hf - 0.35).max(0.0);
+    sites.chalk = (0..w * (h * 3 / 4)).filter(|i| base[*i] & ROCK != 0 && !taken[*i] && n(*i, hf * 0.3) + 0.2 * (n(*i, 9.0) - 0.5) > rare(*i)).map(|i| i as u32).collect();
 }
 
 /// The ground as it is at some age, and what is worked out from it.
@@ -1060,7 +1062,7 @@ pub fn flash(time: f32, storm: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::map::{generate, Form, Wish};
+    use crate::map::{generate, Form, Size, Wish};
 
     fn hash(ground: &[u32]) -> u64 {
         ground.iter().fold(0xcbf2_9ce4_8422_2325, |h, g| (h ^ *g as u64).wrapping_mul(0x100_0000_01b3))
@@ -1157,7 +1159,7 @@ mod tests {
         let mut d = Dice(5);
         for seed in 0..60 {
             let mut any = |n: usize| (d.roll() * n as f32) as usize % n;
-            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(4)], wild: Wild::Wild, classic: false };
+            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(4)], size: Size::ALL[any(3)], wild: Wild::Wild, classic: false };
             let [w, h] = crate::world::sea_size([1000, 3000, 20_000][any(3)], &plan);
             let m = generate(w, h, seed, &plan);
             for land in (0..8).filter(|l| plan.lands[*l] == Wish::Never) {

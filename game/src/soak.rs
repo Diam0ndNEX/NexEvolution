@@ -30,15 +30,26 @@ impl Soak {
             left -= now;
         }
     }
-    /// How tightly cells sit together: each has to look at everyone in the squares around it.
-    fn crowds(&self, w: &World) -> String {
-        let back = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: w.cells.size(), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    fn bytes(&self, from: &wgpu::Buffer) -> Vec<u8> {
+        let back = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: from.size(), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_buffer_to_buffer(&w.cells, 0, &back, 0, back.size());
+        enc.copy_buffer_to_buffer(from, 0, &back, 0, back.size());
         self.queue.submit([enc.finish()]);
         back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         self.wait();
-        let Ok(raw) = back.slice(..).get_mapped_range() else { return String::new() };
+        let raw = back.slice(..).get_mapped_range().map(|r| r.to_vec());
+        raw.unwrap_or_default()
+    }
+    /// What must never happen: squares that still count cells after a step, and cells whose numbers are none.
+    fn wrongs(&self, w: &World) -> String {
+        let left: Vec<_> = self.bytes(&w.counts).chunks_exact(4).map(bytemuck::pod_read_unaligned::<i32>).enumerate().filter(|(_, n)| *n != 0).collect();
+        let odd: Vec<_> = self.bytes(&w.cells).chunks_exact(size_of::<Cell>()).map(bytemuck::pod_read_unaligned::<Cell>).filter(|c| c.alive == 1 && ![c.pos[0], c.pos[1], c.radius, c.angle, c.turn, c.thrust, c.atp].iter().all(|x| x.is_finite())).collect();
+        let first = odd.first().map(|c| format!(" (place {:?}, radius {}, angle {}, turn {}, thrust {}, atp {}, age {})", c.pos, c.radius, c.angle, c.turn, c.thrust, c.atp, c.age)).unwrap_or_default();
+        format!("{} squares miscounted {:?}, {} cells with broken numbers{first}", left.len(), &left[..left.len().min(4)], odd.len())
+    }
+    /// How tightly cells sit together: each has to look at everyone in the squares around it.
+    fn crowds(&self, w: &World) -> String {
+        let raw = self.bytes(&w.cells);
         let [wide, high] = w.size.map(|s| (s / 3.2) as i32);
         let square = |p: [f32; 2]| [((p[0] / w.size[0] * wide as f32) as i32).min(wide - 1), ((p[1] / w.size[1] * high as f32) as i32).min(high - 1)];
         let mut squares = vec![0u32; (wide * high) as usize];
@@ -142,7 +153,7 @@ pub fn trace(recipe: Recipe, minutes: u32, out: &std::path::Path) -> Result<(), 
             );
             step += 1;
         }
-        lines += &format!("minute {minute}: {} cells, slowest {} with {:.2} ms in step {}, {}", s.count(&mut w).alive, slowest.0, slowest.1, slowest.2, s.crowds(&w).lines().next().unwrap_or(""));
+        lines += &format!("minute {minute}: {} cells, slowest {} with {:.2} ms in step {}, {}, {}", s.count(&mut w).alive, slowest.0, slowest.1, slowest.2, s.crowds(&w).lines().next().unwrap_or(""), s.wrongs(&w));
         lines.push('\n');
         file.seek(SeekFrom::Start(0)).and_then(|_| file.write_all(lines.as_bytes())).map_err(failed)?;
     }

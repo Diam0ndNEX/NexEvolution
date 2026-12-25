@@ -164,6 +164,8 @@ fn init_water(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // ---- 1. sort living cells into a grid ----
+// Looks at the bits, because compilers may drop comparisons that only matter for things that are no number.
+fn is_number(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u; }
 fn grid_xy(p: vec2f) -> vec2u {
   let n = vec2f(f32(P.grid_w), f32(P.grid_h));
   return vec2u(clamp(p / P.world * n, vec2f(0.0), n - 1.0));
@@ -336,8 +338,10 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       else if (c.x == P.grid_w - 1u) { from_x = 0u; to_x = 0u; }
       else { continue; }
     }
-    let e = starts[row + to_x + 1u];
-    for (var i = starts[row + from_x] + (id.x + P.tick) % skip; i < e; i += skip) {
+    // No row can hold more looks than there are in total. The limit keeps a wrong count from holding up the card for seconds.
+    let first = starts[row + from_x] + (id.x + P.tick) % skip;
+    let e = min(starts[row + to_x + 1u], first + skip * (LOOKS + 1u));
+    for (var i = first; i < e; i += skip) {
       if (i == id.x) { continue; }
       let o = sorted[i];
       let ok = o.z;
@@ -1198,7 +1202,9 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Swimming out on one side means coming in on the other.
   let lap = -P.world.x * floor(to.x / P.world.x);
   cells[id.x].prev = c.pos + vec2f(lap, 0.0);
-  cells[id.x].pos = vec2f(clamp(to.x + lap, 0.0, P.world.x - 0.001), max(to.y, c.radius));
+  let there = vec2f(clamp(to.x + lap, 0.0, P.world.x - 0.001), max(to.y, c.radius));
+  // A place that is no number would count into the wrong square, so such a cell stays where it was.
+  cells[id.x].pos = select(c.pos, there, is_number(to.x) && is_number(to.y));
   cells[id.x].angle = c.angle + turn - 6.2831853 * floor((c.angle + turn) / 6.2831853);
   cells[id.x].touched = touch;
   cells[id.x].shaken = felt.y; cells[id.x].seen = felt.z; cells[id.x].kin = clamp((felt.w - 0.1) * 1.25, 0.0, 1.0);

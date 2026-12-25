@@ -288,7 +288,33 @@ impl LifePipelines {
         let entries: Vec<_> = std::iter::once(per_step).chain((1..=14).map(|i| storage(i, false, cs))).collect();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("life"), entries: &entries });
         let module =
-            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("life"), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{}", include_str!("shaders/life.wgsl")).into()) });
+            {
+                // For finding out why some cards give up: variants that the environment variable NEX_TRY picks.
+                let mut text = format!("{COMMON}\n{}", include_str!("shaders/life.wgsl"));
+                let tries = std::env::var("NEX_TRY").unwrap_or_default();
+                let mut swap = |from: &str, to: &str| {
+                    assert!(text.contains(from), "{from}");
+                    text = text.replace(from, to);
+                };
+                if tries.contains('b') {
+                    swap("let d = vec2f(bitcast<vec2i>((me.xy & PLACE) - (o.xy & PLACE))) * unit;", "var d = my_place - vec2f(o.xy & PLACE) * unit; d.x -= P.world.x * round(d.x / P.world.x);");
+                }
+                if tries.contains('c') {
+                    swap("if (stranger && armed > 0.0 &&", "if (false && stranger && armed > 0.0 &&");
+                }
+                if tries.contains('n') {
+                    swap("is_number(to.x) && is_number(to.y)", "true");
+                }
+                let what = wgpu::ShaderModuleDescriptor { label: Some("life"), source: wgpu::ShaderSource::Wgsl(text.into()) };
+                if tries.contains('a') {
+                    // Safe because every loop in these shaders ends by itself.
+                    let mut checks = wgpu::ShaderRuntimeChecks::checked();
+                    checks.force_loop_bounding = false;
+                    unsafe { device.create_shader_module_trusted(what, checks) }
+                } else {
+                    device.create_shader_module(what)
+                }
+            };
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let make = |entry: &'static str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -409,6 +435,8 @@ pub struct World {
     params_buf: wgpu::Buffer,
     group: wgpu::BindGroup,
     pub cells: wgpu::Buffer,
+    /// How many cells sit in each square. Zero everywhere between two steps.
+    pub counts: wgpu::Buffer,
     pub water: wgpu::Buffer,
     pub species: wgpu::Buffer,
     pub ground: wgpu::Buffer,
@@ -538,6 +566,7 @@ impl World {
             params_buf,
             group,
             cells,
+            counts,
             water,
             species,
             ground,

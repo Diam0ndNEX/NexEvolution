@@ -602,6 +602,8 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
     if (green && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; atomicAdd(&stats[S_JOINED], 1u); log_it(JOINED, eater - 1u, cells[eater - 1u].seed, winner, id.x, c.seed, c.species, c.pos); }
     else if (breathes && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.04; atomicAdd(&stats[S_JOINED], 1u); log_it(JOINED, eater - 1u, cells[eater - 1u].seed, winner, id.x, c.seed, c.species, c.pos); }
   }
+  // The drawing shows the prey inside its eater.
+  cells[id.x].touched = f32(eater);
   release_slot(id.x);
 }
 
@@ -900,6 +902,19 @@ fn current(p: vec2f) -> vec2f {
   let b = vec2f(-sin(q.x * 0.37 - t) * cos(q.y * 0.41), cos(q.x * 0.37 - t) * sin(q.y * 0.41) * 0.9);
   return (a + b) * 0.9 - vec2f(0.0, 2.5) * vent_of(ground[patch_of(p)]);     // hot water rises from vents
 }
+// The way to the nearest open water, for a cell that rock or ice has closed in. Ice floats on top, so its way out is down.
+fn way_out(p: vec2f) -> vec2f {
+  let icy = area_of(ground[patch_of(p)]) == AREA_ICE;
+  for (var far = 1.0; far < 48.0; far *= 1.25) {
+    for (var i = 0; i < 8; i++) {
+      let a = f32(i) * 0.7853982;
+      let way = vec2f(sin(a), cos(a)) * far;
+      if (p.y + way.y > 0.0 && p.y + way.y < P.world.y && !solid(p + way)) { return way; }
+      if (icy) { break; }
+    }
+  }
+  return vec2f(0.0, select(-1.0, 1.0, icy));
+}
 // Which way a cell leans against rock or the seabed (xy), and how deep that presses into it (z).
 fn leaning(p: vec2f, r: f32) -> vec3f {
   if (p.y > P.world.y - 1.1 * r) { return vec3f(0.0, 1.0, 0.1); }
@@ -952,11 +967,14 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Rock is solid: slide along it, or stay.
   var to = vec2f(p.x, clamp(p.y, c.radius, P.world.y - c.radius));
   let nose = normalize(to - c.pos + 1e-5) * c.radius * 0.6;
-  if (solid(to + nose)) {
-    if (solid(c.pos)) { to = c.pos + vec2f(0.0, -3.0) * P.dt; }
+  if (solid(to + nose) || solid(to)) {
+    let caught = solid(c.pos);
+    if (caught) { let out = way_out(c.pos); to = c.pos + out * min(1.0, 12.0 * P.dt / max(length(out), 0.01)); to.y = clamp(to.y, c.radius, P.world.y - c.radius); }
     else if (!solid(vec2f(to.x + nose.x, c.pos.y))) { to.y = c.pos.y; }
     else if (!solid(vec2f(c.pos.x, to.y + nose.y))) { to.x = c.pos.x; }
     else { to = c.pos; }
+    // From open water nobody gets into rock or ice.
+    if (!caught && solid(to)) { to = c.pos; }
     // It turns away, each cell to its own side.
     turn += min(3.5 * P.dt, 0.6) * select(-1.0, 1.0, (c.seed & 1u) == 0u);
   }

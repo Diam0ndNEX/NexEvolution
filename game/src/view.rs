@@ -60,6 +60,8 @@ pub struct Camera {
     pub season: f32,
     /// The colours of life. Filled in by `View::draw`.
     pub palette: u32,
+    /// How far everything fades except the species in `spot`, from 0 to 1.
+    pub lit: f32,
     /// Whether food, bubbles and pieces of dead cells are easy to see: 1 or 0.
     pub food: u32,
     /// How finely food in the water is drawn: 1 at calm speeds, 0 in fast-forward. Filled in by `View::draw`.
@@ -69,6 +71,9 @@ pub struct Camera {
     pub clear: f32,
     /// How stormy the sky looks, from 0 to 1.
     pub storm: f32,
+    pub pad_end: u32,
+    /// One bit for each place in the table of species.
+    pub spot: [u32; 16],
 }
 
 /// How the microscope shows the world.

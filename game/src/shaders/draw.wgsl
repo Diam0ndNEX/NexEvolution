@@ -140,5 +140,5 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
     // The rim of the water catches the light.
     c += vec3f(0.03, 0.11, 0.13) * (0.15 + bright) * exp(-under * 1.6);
   }
-  return vec4f(mix(c, air, open), 1.0);
+  return vec4f(mix(c, air, open) * (1.0 - 0.5 * C.lit), 1.0);
 }

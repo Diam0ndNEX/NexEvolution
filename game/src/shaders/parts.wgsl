@@ -24,11 +24,14 @@ struct Camera {
   map: u32,                        // which heat map lies over the water, or 0. In the order of MAPS in watch.rs
   season: f32,
   palette: u32,                    // 0 shows species, 1 and 2 show kinds, see draw.wgsl
+  lit: f32,                        // how far everything fades except the species in `spot`, from 0 to 1
   food: u32,                       // 1 if food, bubbles and pieces of dead cells are easy to see
   detail: f32,                     // 1 at calm speeds, 0 in fast-forward, when nobody can see fine water
   hour: f32,                       // the time of day: 0 is midnight, 0.5 noon
   clear: f32,                      // 1 at a pace where days can be watched, and 0 when they fly past
   storm: f32,                      // from 0 to 1
+  pad_e: u32,
+  spot: array<vec4u, 4>,           // one bit for each place in the table of species
 }
 // A dead cell that is falling to pieces, see food.wgsl.
 struct Scrap { pos: vec2f, radius: f32, angle: f32, color: vec3f, born: f32, seed: u32, green: f32, pad: vec2f }

@@ -16,6 +16,7 @@ use egui::{pos2, vec2, Align, Mesh, Pos2, Rect};
 pub enum Tab {
     #[default]
     Species,
+    Library,
     Web,
     Stories,
     Compare,
@@ -174,8 +175,14 @@ impl App {
         k.solid.push(whole);
         k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.95));
         let mut x = 100.0 + k.wide(tr("Field book"), jost(36.0)) + 40.0;
-        for (tab, t) in [(Tab::Species, tr("Species")), (Tab::Web, tr("Food web")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Over time")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions")), (Tab::Pet, tr("Pet"))] {
-            let a = k.pill(("book", t), pos2(x, 48.0), t, 21.0, self.menus.book.tab == tab);
+        let tabs = [(Tab::Species, tr("Species")), (Tab::Library, tr("Library")), (Tab::Web, tr("Food web")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Over time")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions")), (Tab::Pet, tr("Pet"))];
+        // Long words of some languages need smaller letters.
+        let mut size = 21.0;
+        while size > 12.0 && x + tabs.iter().map(|t| k.wide(t.1, bold(size)) + size + 4.0).sum::<f32>() > k.size.x - 30.0 {
+            size -= 0.5;
+        }
+        for (tab, t) in tabs {
+            let a = k.pill(("book", t), pos2(x, 67.0 - size * 0.9), t, size, self.menus.book.tab == tab);
             x = a.rect.right() + 4.0;
             if a.clicked() {
                 self.menus.book.tab = tab;
@@ -184,6 +191,7 @@ impl App {
         }
         match self.menus.book.tab {
             Tab::Species => self.species_page(k),
+            Tab::Library => self.library(k),
             Tab::Web => self.food_web(k),
             Tab::Stories => self.stories(k),
             Tab::Compare => self.compare(k),

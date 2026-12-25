@@ -36,6 +36,15 @@ const S_WATCHED = 15376u; const PET = 8u; const WATCHED = 16u;
 const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u; const WEATHER = 8u; const BROKEN = 9u;
 const BORN = 12u; const FED = 13u; const JOINED = 14u; const CHILD = 15u;
 
+// What the network wants, kept in the cell itself: living and swimming need it in every step, and fetching it from
+// the signals takes much longer. Two numbers of four bytes each: how to stretch, smell, dive, and flash | grip,
+// grow, rest and divide.
+fn pack_acts(base: u32) -> vec2u {
+  let a = vec4f(signals[base + STRETCH], signals[base + SMELL], signals[base + DIVE], f32(signals[base + FLASH] > 0.6));
+  let b = vec4f(signals[base + GRIP], signals[base + GROW], signals[base + REST], signals[base + SPLIT_NOW]);
+  return vec2u(pack4x8snorm(a), pack4x8snorm(b));
+}
+
 var<private> dice: u32;
 fn roll() -> f32 { dice = pcg(dice); return f32(dice >> 8u) / 16777216.0; }
 // Turns a rate into whole atoms, right on average.
@@ -458,6 +467,7 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
     cells[id.x].thrust = 0.0; cells[id.x].turn = 0.0; cells[id.x].mouth = -1.0;
     // The wish to rest fades, so nobody sleeps for ever.
     signals[id.x * SIGNALS + REST] *= exp(-0.03 * P.dt);
+    cells[id.x].acts = pack_acts(id.x * SIGNALS);
     return;
   }
   dice = pcg(c.seed ^ (P.tick * 2654435769u));
@@ -538,9 +548,14 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
       acc[(q.y >> 8u) & 31u] += f32(bitcast<i32>(q.y) >> 16u) * (2.4 / 32767.0) * s[q.y & 63u];
     }
   }
-  for (var n = 0u; n < 16u; n++) { signals[base + n] = s[n]; }
-  for (var n = 32u; n < SIGNALS; n++) { signals[base + n] = s[n]; }
+  // Senses are only kept for gene switches and for those who watch. In long steps, each cell writes them down
+  // in every eighth step, 64 neighbours in the list at once, because writing takes long.
+  if (P.stride < 2.0 || (((id.x >> 6u) + P.tick) & 7u) == 0u) {
+    for (var n = 0u; n < 16u; n++) { signals[base + n] = s[n]; }
+    for (var n = 32u; n < SIGNALS; n++) { signals[base + n] = s[n]; }
+  }
   for (var n = 16u; n < 32u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), min(0.5 * P.stride, 1.0)); }
+  cells[id.x].acts = pack_acts(base);
   // Flagella and cilia need a moment to change their beat.
   let ready = 1.0 - exp(-8.0 * P.dt);
   cells[id.x].thrust = mix(c.thrust, clamp(signals[base + 28u], 0.0, 1.0), ready);
@@ -646,6 +661,14 @@ fn able(have: i32, share: f32, bf: f32) -> f32 {
 // How much of `n` a pool can really give.
 fn some(pool: i32, n: i32) -> i32 { return clamp(n, 0, max(pool, 0)); }
 
+// Which part a gene switch changes right now, and how many times as much of it the cell then builds.
+fn switched(w: vec4f, own: u32) -> vec2f {
+  if (w.x == 0.0) { return vec2f(-1.0, 1.0); }
+  let now = signals[own + min(u32(abs(w.x)) - 1u, SIGNALS - 1u)];
+  if ((now > w.y) != (w.x > 0.0)) { return vec2f(-1.0, 1.0); }
+  return vec2f(f32(min(u32(w.z), PARTS - 1u)), exp2(w.w));
+}
+
 @compute @workgroup_size(64)
 fn live(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
@@ -675,6 +698,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let cold = max(-c.stress, 0.0);
   let animal = sp.kind == 1u || sp.kind == 2u;
   let hunts = u32(sp.kind == 2u);
+  let act_a = unpack4x8snorm(c.acts.x);
+  let act_b = unpack4x8snorm(c.acts.y);
   let bf = f32(max(body(&c), 1));
   let atp_max = bf;
   let power = c.atp / (c.atp + 0.15 * atp_max);          // pumps and builders slow down without energy
@@ -823,7 +848,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.amino -= nt; c.phosphate -= nt; c.nucleo += nt; spent += f32(nt) * 0.3;
 
     // DNA to RNA: genes in the nucleus are copied to messengers, which wear out again.
-    var slow = clamp(1.4 - bf / sp.size, 0.0, 1.0) * clamp(1.0 + 0.6 * signals[own + GROW], 0.4, 1.6);
+    var slow = clamp(1.4 - bf / sp.size, 0.0, 1.0) * clamp(1.0 + 0.6 * act_b.y, 0.4, 1.6);
     // Animals grow slower where their own kind is crowded.
     if (animal) { slow /= 1.0 + max(look(at, select(SCENT_GRAZER, SCENT_HUNTER, sp.kind == 2u)) - bf * 0.2, 0.0) / P.crowd[hunts]; }
     let tr = some(c.nucleo, whole(dt * 0.02 * bf * able(c.org[NUCLEUS], 0.08, bf) * slow * f32(c.dna) / f32(GENOME)));
@@ -854,15 +879,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       var best = 0u;
       var most = -1.0;
       // Gene switches: more or less of some parts while a signal is strong or weak enough.
-      var wants = sp.want;
-      for (var k = 0u; k < 3u; k++) {
-        let w = sp.switches[k];
-        if (w.x == 0.0) { continue; }
-        let now = signals[own + min(u32(abs(w.x)) - 1u, SIGNALS - 1u)];
-        if ((now > w.y) == (w.x > 0.0)) { let p = min(u32(w.z), PARTS - 1u); wants[p / 4u][p % 4u] *= exp2(w.w); }
-      }
+      let a = switched(sp.switches[0], own); let b = switched(sp.switches[1], own); let d3 = switched(sp.switches[2], own);
       for (var k = 0u; k < PARTS; k++) {
-        let want = wants[k / 4u][k % 4u];
+        let want = sp.want[k / 4u][k % 4u] * select(1.0, a.y, a.x == f32(k)) * select(1.0, b.y, b.x == f32(k)) * select(1.0, d3.y, d3.x == f32(k));
         let d = want - f32(c.org[k]) / bf + roll() * 0.004;
         // New ribosomes come from the nucleolus.
         if (want > 0.0 && d > most && (k != RIBOSOMES || c.org[NUCLEOLUS] > 0 || sp.want[0].w == 0.0)) { most = d; best = k; }
@@ -912,15 +931,15 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Hunters are large, so a chase only pays off where grazers are many.
   if (sp.kind == 2u) { prey = look(at, SCENT_GRAZER) > 1.6 * P.prey_smell; }
   // The network can hold out longer, or rest before it has to.
-  let sleepy = signals[own + REST];
+  let sleepy = act_b.z;
   if (c.rest <= 0.0) {
     if (c.divide <= 0.0 && sleepy > 0.6) { c.rest = 1.0; }
     else if (!prey && sleepy > -0.6 && c.divide <= 0.0 && c.gut_c < 8 && f32(c.sugar) < bf * 0.05 && c.atp < atp_max * 0.2) { c.rest = 1.0; }
   } else if (sleepy < 0.55 && (c.atp > 0.35 * atp_max || prey)) { c.rest = 0.0; }
 
   // Flashing, changing its smell and floating or sinking on purpose cost energy too.
-  c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && signals[own + FLASH] > 0.6);
-  spent += dt * awake * bf * (0.03 * f32(c.flash > 0.5) + 0.003 * abs(signals[own + SMELL]) + 0.004 * abs(signals[own + DIVE]));
+  c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && act_a.w > 0.5);
+  spent += dt * awake * bf * (0.03 * f32(c.flash > 0.5) + 0.003 * abs(act_a.y) + 0.004 * abs(act_a.z));
 
   // Everything costs energy: staying alive, and swimming most of all.
   let strokes = f32(c.org[FLAGELLA]) * 2.0 + f32(c.org[CILIA]) * 1.2 + f32(c.org[ACTIN]) * c.grab;
@@ -948,10 +967,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
   if (c.divide > 0.0) { c.divide += dt / 5.0 * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }
-  else if (bf >= sp.size * (1.0 - 0.2 * clamp(signals[own + SPLIT_NOW], 0.0, 1.0)) && signals[own + SPLIT_NOW] > -0.6 && c.dna >= 2 * GENOME && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
+  else if (bf >= sp.size * (1.0 - 0.2 * clamp(act_b.w, 0.0, 1.0)) && act_b.w > -0.6 && c.dna >= 2 * GENOME && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
 
   let smell = select(SCENT_PLANT, select(SCENT_GRAZER, SCENT_HUNTER, hunts == 1u), animal);
-  give(at, smell, whole(pace * bf * 0.05 * P.stride * (1.0 + 0.4 * awake * signals[own + SMELL])));
+  give(at, smell, whole(pace * bf * 0.05 * P.stride * (1.0 + 0.4 * awake * act_a.y)));
   c.radius = mix(c.radius, radius_of(body(&c)) * sqrt(clamp(c.volume / bf, 0.6, 1.5)), min(0.1 * P.stride, 1.0));
   cells[id.x] = c;
 }
@@ -989,10 +1008,11 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   dice = pcg(c.seed ^ (P.tick * 374761393u));
   let b = f32(max(body(&c), 1));
   let strong = c.atp / (c.atp + 0.1 * b);
-  let own_signals = id.x * SIGNALS;
+  let act_a = unpack4x8snorm(c.acts.x);
+  let act_b = unpack4x8snorm(c.acts.y);
   let awake = 1.0 - c.rest;
   // A long body swims faster and turns worse, a round one the other way round.
-  let long = signals[own_signals + STRETCH] * awake;
+  let long = act_a.x * awake;
   // Thick water: speed follows effort at once. Small cells also jitter, as real ones do.
   let speed = 26.0 * sqrt((f32(c.org[FLAGELLA]) + 0.5 * f32(c.org[CILIA])) / b) * c.thrust * strong * (1.0 - 0.7 * min(c.divide * 4.0, 1.0)) * (1.0 + 0.15 * long) * (1.0 - clamp(-c.stress, 0.0, 0.7));
   let bend = clamp(c.turn * (0.13 + clamp(f32(c.org[CILIA]) / b, 0.0, 0.1)) * strong * P.stride * (1.0 - 0.3 * long), -1.2, 1.2);
@@ -1009,13 +1029,13 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   if (ground_at.z > 0.0) { dent(&dents, ground_at.xy, ground_at.z); }
   // Crawling: actin pushes the skin forward and holds on to rock or to other cells. A wall prevents it.
   let stiff = clamp(f32(c.org[WALL]) / b * 14.0, 0.0, 1.0);
-  let hold = clamp(max(touch / c.radius * 2.0, ground_at.z * 20.0), 0.0, 1.0) * clamp(f32(c.org[ACTIN]) / b * 25.0, 0.0, 1.0) * (1.0 - stiff) * (1.0 - c.rest) * clamp(1.0 + signals[own_signals + GRIP], 0.0, 1.0);
+  let hold = clamp(max(touch / c.radius * 2.0, ground_at.z * 20.0), 0.0, 1.0) * clamp(f32(c.org[ACTIN]) / b * 25.0, 0.0, 1.0) * (1.0 - stiff) * (1.0 - c.rest) * clamp(1.0 + act_b.x, 0.0, 1.0);
   let grab = mix(c.grab, hold, 1.0 - exp(-4.0 * P.dt));
   let crawl = 12.0 * sqrt(f32(c.org[ACTIN]) / b) * c.thrust * strong * grab;
   let jitter = (vec2f(roll(), roll()) - 0.5) * 0.05 * sqrt(P.stride) / c.radius;
   // Cysts of animals are light and drift up to where plants live, until they are near the surface.
   let rise = vec2f(0.0, -1.5) * c.rest * smoothstep(0.06, 0.2, c.pos.y / P.world.y) * f32(species[TABLE + id.x].kind == 1u || species[TABLE + id.x].kind == 2u);
-  let p = c.pos + (fwd * (speed + crawl) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, 1.5 * awake * strong * signals[own_signals + DIVE])) * P.dt + jitter + hit.xy;
+  let p = c.pos + (fwd * (speed + crawl) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, 1.5 * awake * strong * act_a.z)) * P.dt + jitter + hit.xy;
   if (c.pos.y < 4.0 || c.pos.y > P.world.y - 4.0) {
     let home = vec2f(0.0, P.world.y * 0.5 - c.pos.y);
     turn += min(4.0 * P.dt, 1.0) * (fwd.x * home.y - fwd.y * home.x) / max(abs(home.y), 1.0);

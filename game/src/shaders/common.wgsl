@@ -36,7 +36,9 @@ struct Cell {
   seen: f32,                       // how strongly others flash nearby
   kin: f32,                        // how many of its own species it touches
   later: vec2f,
-  more: array<f32, 8>,           // for later
+  more: array<f32, 4>,           // for later
+  acts: vec2u,                     // what its network wants it to do, see `pack_acts` in life.wgsl
+  more_b: vec2f,
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle

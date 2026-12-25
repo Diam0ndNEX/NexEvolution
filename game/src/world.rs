@@ -180,7 +180,10 @@ pub struct Cell {
     pub seen: f32,
     pub kin: f32,
     pub later: [f32; 2],
-    pub more: [f32; 8],
+    pub more: [f32; 4],
+    /// What its network wants it to do, short for the card.
+    pub acts: [u32; 2],
+    pub more_b: [f32; 2],
 }
 /// The network of a cell: 16 senses, 16 signals of its own and 16 more senses.
 pub const SIGNALS: usize = 48;

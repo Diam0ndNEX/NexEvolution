@@ -30,10 +30,12 @@ const S_AIR = 534u;               // carbon dioxide and oxygen in the air
 // Notes for the watching tools, see notes.rs. Behind the counts lie the seeds of the cells that the player
 // watches, then for every species how its cells died and how many were born, then the notes themselves:
 // meals of anyone, and everything that happens to watched cells.
-const S_MEALS = 1024u; const S_OWN = 1025u; const S_WATCHED = 1032u; const S_FATES = 1040u;
-const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES = 13328u; const OWN_NOTES = 64u;
+const S_MEALS = 1024u; const S_OWN = 1025u; const S_FATES = 1040u;
+const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES = 13328u; const OWN_NOTES = 256u;
+// The seeds of the watched cells. After those of the player come the pet and its children, which the card enters itself.
+const S_WATCHED = 15376u; const PET = 8u; const WATCHED = 16u;
 const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u; const ACID = 11u; const WEATHER = 8u; const BROKEN = 9u; const VENOMOUS = 10u;
-const BORN = 12u; const FED = 13u; const JOINED = 14u;
+const BORN = 12u; const FED = 13u; const JOINED = 14u; const CHILD = 15u;
 
 var<private> dice: u32;
 fn roll() -> f32 { dice = pcg(dice); return f32(dice >> 8u) / 16777216.0; }
@@ -667,9 +669,11 @@ fn spill(c: ptr<function, Cell>, at: u32) {
   give(at, OXYGEN, (*c).o2); give(at, CO2, (*c).co2 + (*c).shell); give(at, SALT, (*c).na); give(at, POTASSIUM, (*c).k); give(at, IRON, (*c).iron);
 }
 fn watched(a: u32, b: u32) -> bool {
-  let v = vec4u(atomicLoad(&stats[S_WATCHED]), atomicLoad(&stats[S_WATCHED + 1u]), atomicLoad(&stats[S_WATCHED + 2u]), atomicLoad(&stats[S_WATCHED + 3u]));
-  let w = vec4u(atomicLoad(&stats[S_WATCHED + 4u]), atomicLoad(&stats[S_WATCHED + 5u]), atomicLoad(&stats[S_WATCHED + 6u]), atomicLoad(&stats[S_WATCHED + 7u]));
-  return any(v == vec4u(a)) || any(w == vec4u(a)) || any(v == vec4u(b)) || any(w == vec4u(b));
+  for (var k = 0u; k < WATCHED; k++) {
+    let s = atomicLoad(&stats[S_WATCHED + k]);
+    if (s != 0u && (s == a || s == b)) { return true; }
+  }
+  return false;
 }
 fn write_note(at: u32, what: u32, slot: u32, seed: u32, kind: u32, other: u32, other_seed: u32, other_kind: u32, pos: vec2f) {
   atomicStore(&stats[at], what | (slot << 8u)); atomicStore(&stats[at + 1u], other);
@@ -686,6 +690,10 @@ fn log_it(what: u32, slot: u32, seed: u32, kind: u32, other: u32, other_seed: u3
     if (n < NOTES) { write_note(S_NOTES + n * 8u, what, slot, seed, kind, other, other_seed, other_kind, pos); }
   }
   if (watched(seed, other_seed)) {
+    if (what < BORN) {
+      // A dead child of the pet makes room for the next one.
+      for (var k = PET + 1u; k < WATCHED; k++) { if (atomicLoad(&stats[S_WATCHED + k]) == seed) { atomicStore(&stats[S_WATCHED + k], 0u); } }
+    }
     let n = atomicAdd(&stats[S_OWN], 1u);
     if (n < OWN_NOTES) { write_note(S_OWN_NOTES + n * 8u, what, slot, seed, kind, other, other_seed, other_kind, pos); }
   }
@@ -1489,9 +1497,22 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   atomicAdd(&stats[S_BORN], 1u);
   // A watched cell lives on as the daughter that stays in its place.
   if (watched(c.parent, c.parent)) {
-    for (var k = 0u; k < 8u; k++) { if (atomicLoad(&stats[S_WATCHED + k]) == c.parent) { atomicStore(&stats[S_WATCHED + k], c.seed); } }
+    let pet = atomicLoad(&stats[S_WATCHED + PET]) == c.parent;
+    for (var k = 0u; k < WATCHED; k++) { if (atomicLoad(&stats[S_WATCHED + k]) == c.parent) { atomicStore(&stats[S_WATCHED + k], c.seed); } }
     let n = atomicAdd(&stats[S_OWN], 1u);
     if (n < OWN_NOTES) { write_note(S_OWN_NOTES + n * 8u, BORN, id.x, c.parent, c.species, slot, c.seed, d.species, mid); }
+    if (pet) {
+      // The other daughter of the pet is followed too, if there is a free seat.
+      for (var k = PET + 1u; k < WATCHED; k++) {
+        if (atomicLoad(&stats[S_WATCHED + k]) != 0u) { continue; }
+        let n = atomicAdd(&stats[S_OWN], 1u);
+        if (n < OWN_NOTES) {
+          atomicStore(&stats[S_WATCHED + k], d.seed);
+          write_note(S_OWN_NOTES + n * 8u, CHILD, slot, d.seed, d.species, k, c.seed, c.species, mid);
+        }
+        break;
+      }
+    }
   }
   atomicAdd(&stats[S_FATES + c.species * FATES + BORN], 1u);
 }

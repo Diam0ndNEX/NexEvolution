@@ -1,6 +1,6 @@
 //! The sounds of the water: its own murmur, bubbles, cells that swallow and divide, vents and storms.
 use super::tone::{fading, sides, smooth, Echo, Filter, Noise};
-use super::{Event, Scene};
+use super::{Event, Place, Scene};
 use std::f32::consts::TAU;
 
 /// A bubble rings like a tiny bell. It rises as the bubble nears the surface.
@@ -31,12 +31,18 @@ enum Shape {
     Gulp,
     /// One half of a dividing cell. The number is where its pitch ends.
     Split(f32),
+    /// Ice that cracks far away: a tone that falls quickly.
+    Crack,
+    /// Something large in the deep, that nobody ever sees.
+    Call,
 }
 impl Shape {
     fn seconds(self) -> f32 {
         match self {
             Shape::Gulp => 0.3,
             Shape::Split(_) => 0.52,
+            Shape::Crack => 0.5,
+            Shape::Call => 3.4,
         }
     }
     /// Pitch, loudness and the hiss of water at a time in seconds.
@@ -44,6 +50,8 @@ impl Shape {
         match self {
             // The mouth closes, the throat opens.
             Shape::Gulp => [1.6 - 0.8 * smooth(0.0, 0.085, t) + 0.75 * smooth(0.085, 0.24, t), smooth(0.0, 0.03, t) * (1.0 - smooth(0.13, 0.29, t)), 1.1 * (1.0 - smooth(0.04, 0.22, t))],
+            Shape::Crack => [0.25 + 3.2 * (-t * 14.0).exp(), smooth(0.0, 0.003, t) * (-t * 11.0).exp(), 0.7 * (-t * 45.0).exp()],
+            Shape::Call => [1.0 + 0.5 * smooth(0.2, 1.4, t) - 0.62 * smooth(1.6, 3.2, t), smooth(0.0, 0.9, t) * (1.0 - smooth(2.0, 3.4, t)), 0.12 * smooth(0.3, 1.2, t) * (1.0 - smooth(1.6, 3.2, t))],
             Shape::Split(to) => {
                 let s = smooth(0.08, 0.42, t);
                 [1.0 - 0.18 * smooth(0.0, 0.12, t) + (to - 0.82) * s, 0.6 * smooth(0.0, 0.14, t) * (1.0 - smooth(0.3, 0.5, t)), 1.3 * smooth(0.03, 0.2, t) * (1.0 - smooth(0.36, 0.5, t))]
@@ -76,6 +84,14 @@ pub struct Water {
     thunder: f32,
     thunder_goal: f32,
     next_thunder: f32,
+    /// Seconds until the place makes a sound of its own.
+    next_own: f32,
+    swim: f32,
+    swim_pan: f32,
+    strokes: f32,
+    /// Where the strokes are, from 0 to 1, for two swimmers that are never quite in step.
+    beat: [f32; 2],
+    swish: [Filter; 2],
 }
 impl Water {
     pub fn new(rate: f32) -> Self {
@@ -99,6 +115,12 @@ impl Water {
             thunder: 0.0,
             thunder_goal: 0.0,
             next_thunder: 3.0,
+            next_own: 2.0,
+            swim: 0.0,
+            swim_pan: 0.0,
+            strokes: 1.0,
+            beat: [0.0, 0.4],
+            swish: Default::default(),
         }
     }
 
@@ -141,6 +163,60 @@ impl Water {
         }
     }
 
+    /// Each place has something that is heard only there.
+    fn own(&mut self, s: &Scene, n: f32) {
+        self.next_own -= n / self.rate;
+        if self.next_own > 0.0 {
+            return;
+        }
+        let pan = self.noise.hiss() * 0.8;
+        // From far above it is only a hint.
+        let loud = self.level * (0.45 + 0.55 * self.close);
+        self.next_own = match s.place {
+            Place::Shallows => {
+                // Sand and pebbles that the waves turn over.
+                for i in 0..5 + (self.noise.roll() * 8.0) as usize {
+                    let (h, w) = (self.noise.between(2200.0, 4800.0), 0.05 * i as f32 + self.noise.between(0.0, 0.05));
+                    self.bubble(h, 0.04 * loud, pan + 0.05 * i as f32, w);
+                }
+                self.noise.between(0.8, 2.4)
+            }
+            Place::Deep => {
+                let h = self.noise.between(105.0, 165.0);
+                self.curve(Shape::Call, h, 0.13 * loud, pan, 0.0);
+                if self.noise.roll() < 0.5 {
+                    // Another one answers from the other side.
+                    self.curve(Shape::Call, h * 1.19, 0.045 * loud, -pan, 4.2);
+                }
+                self.noise.between(9.0, 18.0)
+            }
+            Place::Ice => {
+                for i in 0..1 + (self.noise.roll() * 2.5) as usize {
+                    let (h, w) = (self.noise.between(420.0, 900.0), i as f32 * self.noise.between(0.12, 0.4));
+                    self.curve(Shape::Crack, h, 0.2 * loud / (1.0 + i as f32), pan, w);
+                }
+                self.noise.between(3.5, 9.0)
+            }
+            Place::Brine => {
+                // Thick water lets go of its bubbles slowly.
+                let h = self.noise.between(120.0, 190.0);
+                for i in 0..3 + (self.noise.roll() * 3.0) as usize {
+                    self.bubble(h * (1.0 + 0.13 * i as f32), 0.15 * loud, pan, 0.17 * i as f32);
+                }
+                self.noise.between(2.5, 6.0)
+            }
+            Place::Caves => {
+                // A drop, and what the walls make of it.
+                let h = self.noise.between(700.0, 1500.0);
+                for (i, l) in [1.0, 0.42, 0.2, 0.09].into_iter().enumerate() {
+                    self.bubble(h, 0.22 * l * loud, if i % 2 == 0 { pan } else { -pan }, 0.27 * i as f32);
+                }
+                self.noise.between(1.2, 4.0)
+            }
+            _ => 2.0,
+        };
+    }
+
     /// Whether something with this many turns a second happens within these samples.
     fn chance(&mut self, per_second: f32, n: f32) -> bool {
         self.noise.roll() < per_second * n / self.rate
@@ -154,6 +230,9 @@ impl Water {
         self.storm += (s.storm - self.storm) * ease * 0.4;
         self.close += (s.close - self.close) * ease;
         self.level += (s.water - self.level) * ease;
+        self.swim += (s.swim - self.swim) * ease;
+        self.swim_pan += (s.swim_pan - self.swim_pan) * ease;
+        self.strokes += (s.strokes - self.strokes) * ease;
         // From far away a vent is a whisper, up close it roars.
         let vent = self.vent * (0.25 + 0.75 * self.close);
         let top = (1.0 - s.depth).clamp(0.0, 1.0);
@@ -166,6 +245,7 @@ impl Water {
         let wave = |t: f32| 0.5 - 0.5 * (t * TAU).cos();
         let waves = [wave(self.swell[0]) * (0.4 + 0.6 * wave(self.swell[1])), wave(self.swell[1] + 0.3) * (0.4 + 0.6 * wave(self.swell[2]))];
 
+        self.own(s, n);
         // Bubbles that come and go by themselves.
         if self.chance((0.35 + 1.1 * self.close) * self.level, n) {
             let (h, pan) = (self.noise.between(500.0, 1900.0), self.noise.hiss() * 0.9);
@@ -219,6 +299,21 @@ impl Water {
             }
         }
         let dt = 1.0 / self.rate;
+        let swim = self.swim * self.close * self.level;
+        if swim > 0.002 {
+            let sides = [sides(self.swim_pan - 0.25), sides(self.swim_pan + 0.25)];
+            for i in 0..2 {
+                // Each stroke pushes the water away, then lets it flow back.
+                self.beat[i] = (self.beat[i] + self.strokes * [1.0, 0.83][i] * n * dt).fract();
+                let push = wave(self.beat[i]);
+                self.swish[i].tune(320.0 + 620.0 * push * push, 1.3, self.rate);
+                for o in wet.iter_mut() {
+                    let x = self.swish[i].run(self.noise.hiss())[1] * push * push * swim * 0.3;
+                    o[0] += x * sides[i][0];
+                    o[1] += x * sides[i][1];
+                }
+            }
+        }
         for b in &mut self.bubbles {
             for o in wet.iter_mut() {
                 if b.wait > 0.0 {

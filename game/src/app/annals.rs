@@ -49,6 +49,7 @@ fn record_value(n: usize, v: f32) -> String {
         1 => fill("Speed {}", &[&tenths(v)]),
         2 => fill("{} old", &[&clock(v as f64)]),
         3 => fill("{} swallowed", &[&cells(v as u32)]),
+        _ if v < 2.0 => tr("1 generation").into(),
         _ => fill("{} generations", &[&thousands(v as u32)]),
     }
 }

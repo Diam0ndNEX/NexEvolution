@@ -423,6 +423,8 @@ pub struct World {
     params_buf: wgpu::Buffer,
     group: wgpu::BindGroup,
     pub cells: wgpu::Buffer,
+    /// How many cells sit in each square. Zero everywhere between two steps.
+    pub counts: wgpu::Buffer,
     pub water: wgpu::Buffer,
     pub species: wgpu::Buffer,
     pub ground: wgpu::Buffer,
@@ -559,6 +561,7 @@ impl World {
             params_buf,
             group,
             cells,
+            counts,
             water,
             species,
             ground,
@@ -763,6 +766,23 @@ impl World {
     fn run<'a>(&self, pass: &mut wgpu::ComputePass, work: impl Iterator<Item = Work<'a>>) {
         for (slot, parts) in work {
             self.passes(pass, slot, parts);
+        }
+    }
+
+    /// Runs `n` long steps and waits after every part. `before` hears the name of each part before it starts, and `after`
+    /// how many milliseconds it took. For finding out which part makes a card give up.
+    pub fn traced_steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32, mut before: impl FnMut(&'static str), mut after: impl FnMut(&'static str, f64)) {
+        for _ in 0..n * 2 {
+            let work: Vec<_> = self.half(queue, p, 0, stride).collect();
+            for (slot, one) in work.iter().flat_map(|(slot, parts)| parts.iter().map(move |one| (*slot, one))) {
+                before(one.0);
+                let clock = std::time::Instant::now();
+                let mut enc = device.create_command_encoder(&Default::default());
+                self.passes(&mut enc.begin_compute_pass(&Default::default()), slot, std::slice::from_ref(one));
+                queue.submit([enc.finish()]);
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                after(one.0, clock.elapsed().as_secs_f64() * 1000.0);
+            }
         }
     }
 

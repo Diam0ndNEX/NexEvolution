@@ -6,7 +6,6 @@ const FOOD_VACUOLES = 12u; const STORAGE_VACUOLE = 13u; const CONTRACTILE = 14u;
 const CENTROSOME = 16u; const MICROTUBULES = 17u; const ACTIN = 18u; const FILAMENTS = 19u;
 const FLAGELLA = 20u; const CILIA = 21u; const EYESPOT = 22u; const PUMPS = 23u;
 const PARTS = 24u;
-const GENOME = 24;               // units of DNA in one full set of genes
 
 // Matter is counted in whole atoms, so it can be checked exactly.
 // One unit of organelle is one protein (1 carbon, 1 nitrogen) and two lipids (2 carbon).
@@ -103,6 +102,13 @@ const HEAT = 14u;                 // 1000 is the average sea
 const WAYS = 15u;                 // how the water moves here, see `ways_at` in life.wgsl
 const CHANNELS = 16u;
 const PATCH_VOLUME = 600.0;       // turns amounts in a patch into concentrations
+
+// Units of DNA in one full set of genes: every part needs its own. The same sum as `Genes::genome` in species.rs.
+fn genome_of(want: array<vec4f, 6>) -> i32 {
+  var n = 0.0;
+  for (var k = 0u; k < 6u; k++) { n += dot(vec4f(want[k] > vec4f(0.0)), vec4f(1.0)); }
+  return 4 + 2 * i32(n);
+}
 
 fn pcg(v: u32) -> u32 {
   let s = v * 747796405u + 2891336453u;

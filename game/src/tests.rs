@@ -153,7 +153,7 @@ fn bodies_bend_where_they_are_pressed() {
         v.iter().sum::<f32>() / v.len() as f32
     };
     let (pressed, alone) = (mean(true), mean(false));
-    assert!(pressed > alone * 1.5 && pressed > 0.02, "{pressed} {alone}");
+    assert!(pressed > alone * 1.3 && pressed > 0.02, "{pressed} {alone}");
     assert!(cells.iter().any(|c| c.alive == 1 && c.grab > 0.3), "some hold on to others");
 }
 

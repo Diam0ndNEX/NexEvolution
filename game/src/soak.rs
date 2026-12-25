@@ -58,7 +58,6 @@ impl Soak {
         let raw = copy.read().unwrap();
         bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()])
     }
-    #[cfg(test)]
     pub fn genes(&self, w: &mut World) -> Vec<crate::species::Genes> {
         let copy = w.export(&self.device, &self.queue, &self.pipes);
         self.wait();
@@ -200,6 +199,7 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
     let new: Vec<_> = w.tree.lines.iter().filter(|l| l.parent != crate::tree::NONE && l.notable()).collect();
     say(format!("{} new species, {} of them alive. {} found in all.", new.len(), new.iter().filter(|l| l.alive()).count(), w.tree.lines.len()));
     let cells = s.cells(&mut w);
+    let genes = s.genes(&mut w);
     let mut top: Vec<_> = w.tree.lines.iter().filter(|l| l.alive()).collect();
     top.sort_by_key(|l| std::cmp::Reverse(l.now));
     // What each species lives from, and how many cells each group has.
@@ -215,6 +215,14 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
             say(format!("{}: {} cells of {} species", g.name(), all.iter().map(|l| l.now).sum::<u32>(), all.len()));
         }
     }
+    for t in crate::types::Type::ALL {
+        let all: Vec<_> = top.iter().filter(|l| crate::types::Type::of(&l.genes) == t).collect();
+        if !all.is_empty() {
+            say(format!("{}: {} cells of {} species", t.name(), all.iter().map(|l| l.now).sum::<u32>(), all.len()));
+        }
+    }
+    let with = |part: usize| cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.want[part] > 0.0).count();
+    say(format!("{} guests moved in for good. Cells with a nucleus: {}, mitochondria: {}, chloroplasts: {}", last.joined, with(2), with(8), with(9)));
     for l in top.iter().take(12) {
         let sum = diets[l.slot as usize].iter().sum::<f32>().max(1.0);
         say(format!("{} is a {:?} and lives from {:.2?}", l.name(), group(l), diets[l.slot as usize].map(|d| d / sum)));

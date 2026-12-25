@@ -243,7 +243,7 @@ impl App {
             (tr("Energy (ATP)"), c.atp / b, 1.03, 1.46, vec2(-424.0, -196.0), RIGHT),
             (tr("Health"), c.health, 1.97, 1.54, vec2(424.0, -196.0), LEFT),
             (tr("Growth"), b / close.genes.size.max(1.0), 0.97, 0.64, vec2(-414.0, 206.0), RIGHT),
-            (tr("DNA copied"), (c.dna - 24).max(0) as f32 / 24.0, 0.03, 0.36, vec2(396.0, 206.0), LEFT),
+            (tr("DNA copied"), (c.dna - close.genes.genome()).max(0) as f32 / close.genes.genome() as f32, 0.03, 0.36, vec2(396.0, 206.0), LEFT),
         ];
         for (name, v, from, to, place, align) in values {
             let v = v.clamp(0.0, 1.0);

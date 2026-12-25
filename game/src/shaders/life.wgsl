@@ -98,7 +98,7 @@ fn build(to: ptr<function, Cell>, sp: Species) {
   let b = sp.size * (0.5 + 0.35 * roll());
   for (var k = 0u; k < PARTS; k++) { c.org[k] = i32(b * sp.want[k / 4u][k % 4u] + 0.5); }
   c.sugar = i32(b * 0.4); c.lipid = i32(b * 0.3); c.amino = i32(b * 0.12); c.ammonium = i32(b * 0.05);
-  c.phosphate = i32(b * 0.06); c.nucleo = i32(b * 0.05); c.mrna = i32(b * 0.04); c.dna = GENOME;
+  c.phosphate = i32(b * 0.06); c.nucleo = i32(b * 0.05); c.mrna = i32(b * 0.04); c.dna = genome_of(sp.want);
   c.k = i32(b * 0.4); c.na = i32(b * 0.05); c.o2 = i32(b * 0.3); c.co2 = i32(b * 0.3);
   c.atp = b * 0.6; c.volume = b; c.voltage = -50.0;
   *to = c;
@@ -338,6 +338,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
   var tearer = 0u; var tearing = 0.0;
   var member = 0u; var gang = 0.0; var heads = 0u;
   var holes = 0.0;
+  var host = 0u;
   var dents: array<vec2f, 4>;
   // In a dense crowd it is enough to look at some of the others, each standing for several.
   var others = 0u;
@@ -410,6 +411,8 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
           if (lot * gang < way.w * or) { member = (ok & 0x3ffffu) + 1u; }
         }
       }
+      // Once in a very long time a bacterium slips into a larger cell and stays. See `move_in`.
+      if (stranger && my_kind == 3u && or > 1.2 * r && other.z == 0u && rnd(ok ^ (P.tick * 2246822519u) ^ (key << 5u)) < SLIPS * P.stride) { host = (ok & 0x3ffffu) + 1u; }
       if (they_eat || i_eat) { continue; }
       // Two cells in the very same place are pushed apart by their slot numbers.
       let away = select(d / l, vec2f(select(-1.0, 1.0, (key & 0x3ffffu) > (ok & 0x3ffffu)), 0.3), l2 < 1e-6);
@@ -420,6 +423,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
   }
   if (eater == 0u) {
     if (heads > 1u && gang > 0.7 * r) { eater = member | TORN; } else if (tearer != 0u) { eater = tearer | TORN; }
+    else if (host != 0u) { eater = host | TORN; }
   }
   let to = (key & 0x3ffffu) * 2u;
   // Bodies can't share one place. Where there are more than fit side by side, they are squeezed out
@@ -774,6 +778,38 @@ fn lose_a_piece(me: u32, cell: ptr<function, Cell>, eater: u32, prey_sort: u32) 
   cells[me] = c;
 }
 
+// Gives a swallowed cell to its eater. Eating is messy: part of the prey spills into the water as scraps.
+fn hand_over(c: ptr<function, Cell>, eater: u32, sorts: u32) {
+  let all = vec3i(carbon(c), nitrogen(c), phosphorus(c));
+  let lost = all / 4;
+  let at = spot((*c).pos);
+  give(at, DEBRIS_C, lost.x); give(at, DEBRIS_N, lost.y); give(at, PHOSPHATE, lost.z);
+  spill(c, at);
+  atomicAdd(&meals[eater * 4u], all.x - lost.x);
+  atomicAdd(&meals[eater * 4u + 1u], all.y - lost.y);
+  atomicAdd(&meals[eater * 4u + 2u], all.z - lost.z);
+  atomicAdd(&meals[eater * 4u + 3u], i32(sorts));
+}
+// Whether this cell can take pieces of others at all.
+fn tears(who: u32) -> bool { let way = species[TABLE + who].eat; return max(max(way.x, way.z), way.w) > 0.05; }
+// How often a bacterium slips into a cell that it touches, per 1/30 s, and how often it then stays.
+const SLIPS = 0.00003; const STAYS = 0.0003;
+// A living guest becomes a part of its host, as mitochondria and chloroplasts once did. There is no other way to
+// get them. Those who breathe turn into mitochondria, light catchers into chloroplasts, and those who
+// live from the nitrogen of the air into nitroplasts.
+fn move_in(guest: u32, host: u32, pos: vec2f) -> bool {
+  let e = TABLE + host;
+  let g = species[TABLE + guest];
+  if (cells[host].alive == 0u) { return false; }
+  if ((g.want[2].y > 0.02 || g.skin_light > 0.1) && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; }
+  else if ((g.want[2].x > 0.02 || (g.kind == 3u && g.want[0].z == 0.0)) && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.04; }
+  else if (g.nitro > 0.1 && species[e].nitro == 0.0) { species[e].nitro = 0.3; }
+  else { return false; }
+  atomicAdd(&stats[S_JOINED], 1u);
+  log_it(JOINED, host, cells[host].seed, cells[host].species, guest, cells[guest].seed, cells[guest].species, pos);
+  return true;
+}
+
 @compute @workgroup_size(64)
 fn swallow(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
@@ -783,6 +819,10 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   if (eater == 0u) { return; }
   var c = cells[id.x];
   dice = pcg(c.seed ^ (P.tick * 83492791u));
+  if (is_torn(id.x) && !tears(eater - 1u)) {
+    if (roll() < STAYS * P.mutation && move_in(id.x, eater - 1u, c.pos)) { hand_over(&c, eater - 1u, 0u); release_slot(id.x); }
+    return;
+  }
   // Scattered prey is hard to catch: below a certain density animals hardly feed (a type III response).
   // Plants don't run, so grazers find them more easily.
   let sort = species[TABLE + id.x].kind;
@@ -792,34 +832,17 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   let escape = (1.0 - 0.4 * species[TABLE + id.x].spikes) * (1.0 - 0.5 * species[TABLE + id.x].glow * f32(c.flash > 0.4)) * (1.0 - 0.6 * species[TABLE + id.x].arms.w * f32(c.spark > 0.4) * (1.0 - c.rest));
   if (roll() > P.grip[u32(animal)] * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
   if (is_torn(id.x)) { lose_a_piece(id.x, &c, eater - 1u, select(select(0u, sort, animal), 3u, cells[eater - 1u].species == c.species)); return; }
-  // Eating is messy: part of the prey spills into the water as scraps.
-  let all_c = carbon(&c); let all_n = nitrogen(&c); let all_p = phosphorus(&c);
-  let spill_c = all_c / 4; let spill_n = all_n / 4;
-  let at = spot(c.pos);
-  give(at, DEBRIS_C, spill_c); give(at, DEBRIS_N, spill_n);
-  give(at, PHOSPHATE, all_p / 4);
-  spill(&c, at);
-  atomicAdd(&meals[(eater - 1u) * 4u], all_c - spill_c);
-  atomicAdd(&meals[(eater - 1u) * 4u + 1u], all_n - spill_n);
-  atomicAdd(&meals[(eater - 1u) * 4u + 2u], all_p - all_p / 4);
   atomicAdd(&stats[S_EATEN], 1u);
   let winner = cells[eater - 1u].species;
   // What sort of prey it was, counted in one byte each.
   let prey_sort = select(select(0u, sort, animal), 3u, winner == c.species);
   // Spikes hurt the eater, which the bits above that say.
-  atomicAdd(&meals[(eater - 1u) * 4u + 3u], i32((1u << (7u * prey_sort)) + (u32(round(3.0 * species[TABLE + id.x].spikes)) << 28u)));
+  hand_over(&c, eater - 1u, (1u << (7u * prey_sort)) + (u32(round(3.0 * species[TABLE + id.x].spikes)) << 28u));
   atomicAdd(&stats[S_FATES + winner * FATES + FED], 1u);
   log_it(EATEN, id.x, c.seed, c.species, eater - 1u, cells[eater - 1u].seed, winner, c.pos);
   // Very rarely a swallowed cell stays alive inside and becomes part of its eater, as mitochondria
   // and chloroplasts once did.
-  if (roll() < 0.002 * P.mutation) {
-    let e = TABLE + eater - 1u;
-    let g = species[TABLE + id.x];
-    let breathes = g.want[2].x > 0.02 || g.kind == 3u;
-    let green = g.want[2].y > 0.02 || g.skin_light > 0.1;
-    if (green && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; atomicAdd(&stats[S_JOINED], 1u); log_it(JOINED, eater - 1u, cells[eater - 1u].seed, winner, id.x, c.seed, c.species, c.pos); }
-    else if (breathes && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.04; atomicAdd(&stats[S_JOINED], 1u); log_it(JOINED, eater - 1u, cells[eater - 1u].seed, winner, id.x, c.seed, c.species, c.pos); }
-  }
+  if (roll() < 0.002 * P.mutation) { move_in(id.x, eater - 1u, c.pos); }
   release_slot(id.x);
 }
 
@@ -1050,7 +1073,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.health -= dt * 0.02 * burnt;   // cause of death: sunburn
   c.health -= dt * (0.25 * max(heat - 0.1, 0.0) + 0.1 * max(cold - 0.15, 0.0));   // cause of death: heat or cold
   // Harsh light and peroxide break DNA. Mending it costs energy, and what stays broken is copied wrongly.
-  c.harm += dt * (0.025 * burnt + 0.4 * max(poison - 0.025, 0.0));
+  // More genes mean more that can break. A nucleus keeps most harm away, so only cells with one can carry many.
+  let genome = genome_of(sp.want);
+  let at_risk = f32(genome) / 24.0 * (1.0 - 0.7 * min(f32(c.org[NUCLEUS]) / (0.06 * bf), 1.0));
+  c.harm += dt * at_risk * (0.025 * burnt + 0.4 * max(poison - 0.025, 0.0));
   let mend = min(c.harm, dt * pace * power * (0.004 + 0.05 * sp.repair));
   c.harm = min(c.harm - mend, 2.0);
   spent += mend * bf * 0.3 + dt * pace * bf * (0.001 * sp.repair + 0.002 * sp.helper);
@@ -1115,7 +1141,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     var slow = clamp(1.4 - bf / sp.size, 0.0, 1.0) * clamp(1.0 + 0.6 * signals[own + GROW], 0.4, 1.6);
     // Animals grow slower where their own kind is crowded.
     if (animal) { slow /= 1.0 + max(mix(look(at, SCENT_GRAZER), look(at, SCENT_HUNTER), meat) - bf * 0.2, 0.0) / mix(P.crowd.x, P.crowd.y, meat); }
-    let tr = some(c.nucleo, whole(dt * 0.02 * bf * able(c.org[NUCLEUS], 0.08, bf) * slow * f32(c.dna) / f32(GENOME)));
+    let tr = some(c.nucleo, whole(dt * 0.02 * bf * able(c.org[NUCLEUS], 0.08, bf) * slow * f32(c.dna) / f32(genome)));
     c.nucleo -= tr;
     c.mrna += tr; spent += f32(tr) * 0.3;
     // RNA to protein: ribosomes string amino acids together.
@@ -1159,10 +1185,11 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       c.org[best] += go; c.packed -= go; c.lipid -= go * 2; spent += f32(go) * 0.4;
     }
     // Before dividing, the whole DNA is copied.
-    if (bf > 0.8 * sp.size && c.dna < 2 * GENOME) {
-      let copy = min(some(c.nucleo, whole(dt * 7.0)), 2 * GENOME - c.dna);
+    if (bf > 0.8 * sp.size && c.dna < 2 * genome) {
+      let copy = min(some(c.nucleo, whole(dt * 3.5)), 2 * genome - c.dna);
       c.nucleo -= copy;
       c.dna += copy; spent += f32(copy);
+      c.harm += 0.012 * f32(copy) * max(at_risk - 0.8, 0.0);
     }
   }
   let out_mrna = some(c.mrna, whole(dt * 0.08 * f32(c.mrna) * pace));
@@ -1235,7 +1262,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
   if (c.divide > 0.0) { c.divide += dt / 5.0 * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }
-  else if (bf >= sp.size * (1.0 - 0.2 * clamp(signals[own + SPLIT_NOW], 0.0, 1.0)) && signals[own + SPLIT_NOW] > -0.6 && c.dna >= 2 * GENOME && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
+  else if (bf >= sp.size * (1.0 - 0.2 * clamp(signals[own + SPLIT_NOW], 0.0, 1.0)) && signals[own + SPLIT_NOW] > -0.6 && c.dna >= 2 * genome && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
 
   let smell = pace * bf * 0.05 * P.stride * (1.0 + 0.4 * awake * signals[own + SMELL]);
   give(at, select(SCENT_PLANT, SCENT_GRAZER, animal), whole(smell * (1.0 - meat)));
@@ -1422,7 +1449,8 @@ fn reshape(g: ptr<function, Species>) {
   if (k < 4u) { (*g).form[k] = clamp((*g).form[k] + by, 0.0, 1.0); }
   else if (k < 8u) { (*g).coat[k - 4u] = clamp((*g).coat[k - 4u] + by, 0.0, 1.0); }
   else if (k < 9u) { (*g).rear = clamp((*g).rear + by, 0.0, 1.0); }
-  else if (k < 10u) { (*g).nitro = clamp((*g).nitro + by, 0.0, 1.0); }
+  // Bacteria can invent enzymes for the nitrogen of the air. Cells with a nucleus need a guest that has them.
+  else if (k < 10u) { if ((*g).nitro > 0.0 || (*g).want[0].z == 0.0) { (*g).nitro = clamp((*g).nitro + by, 0.0, 1.0); } }
   else { (*g).spikes = clamp((*g).spikes + by, 0.0, 1.0); }
 }
 // Other ways to eat, walls, enzymes, membranes.
@@ -1436,6 +1464,45 @@ fn retool(g: ptr<function, Species>) {
   else if (k < 16u) { (*g).skin[n] = clamp((*g).skin[n] + by, 0.0, 1.0); }
   else if (k < 17u) { (*g).ether = clamp((*g).ether + by, 0.0, 1.0); }
   else { (*g).outside = clamp((*g).outside + by, 0.0, 1.0); }
+}
+// A new part, unless it can only come from a guest. If it needs another part first, that one comes first.
+fn invent(g: ptr<function, Species>, part: u32) {
+  var k = part;
+  if (k == MITOCHONDRIA || k == CHLOROPLASTS) { return; }
+  if ((k == NUCLEOLUS || k == ROUGH_ER) && (*g).want[0].z == 0.0) { k = NUCLEUS; }
+  if (k == CENTROSOME && (*g).want[4].y == 0.0) { k = MICROTUBULES; }
+  if ((*g).want[k / 4u][k % 4u] == 0.0) { (*g).want[k / 4u][k % 4u] = 0.012; }
+}
+// Cells without a nucleus take up genes from others around them, alive or not related at all, as bacteria do.
+fn pick_up(g: ptr<function, Species>, who: u32) {
+  let from_ = species[TABLE + who];
+  let k = u32(roll() * 28.0) % 28u;
+  let n = k % 4u;
+  if (k < 4u) { (*g).eat[n] = max((*g).eat[n], from_.eat[n]); }
+  else if (k < 8u) { (*g).cut[n] = max((*g).cut[n], from_.cut[n]); }
+  else if (k < 12u) { (*g).skin[n] = max((*g).skin[n], from_.skin[n]); }
+  else if (k < 16u) { (*g).arms[n] = max((*g).arms[n], from_.arms[n]); }
+  else if (k == 16u) { (*g).skin_light = max((*g).skin_light, from_.skin_light); }
+  else if (k == 17u) { (*g).skin_vent = max((*g).skin_vent, from_.skin_vent); }
+  else if (k == 18u) { if (from_.want[0].z == 0.0) { (*g).nitro = max((*g).nitro, from_.nitro); } }
+  else if (k == 19u) { (*g).outside = max((*g).outside, from_.outside); }
+  else if (k == 20u) { (*g).helper = max((*g).helper, from_.helper); }
+  else if (k == 21u) { (*g).repair = max((*g).repair, from_.repair); }
+  else {
+    // Small parts that no other part has to carry.
+    var small = array<u32, 6>(WALL, PROTEASOMES, PUMPS, FLAGELLA, STORAGE_VACUOLE, FILAMENTS);
+    let part = small[k - 22u];
+    if (from_.want[part / 4u][part % 4u] > 0.0) { invent(g, part); }
+  }
+  settle(g);
+}
+// Someone near this place, by lot, or `me` if nobody is there.
+fn neighbour(me: u32, pos: vec2f) -> u32 {
+  let at = grid_of(pos);
+  let from_ = starts[at]; let to = starts[at + 1u];
+  if (to <= from_) { return me; }
+  let who = sorted[from_ + u32(roll() * f32(to - from_)) % (to - from_)].z & 0x3ffffu;
+  return select(me, who, cells[who].alive == 1u);
 }
 fn mutate(g: ptr<function, Species>) {
   if (roll() < 0.15) { rewire(g); return; }
@@ -1454,7 +1521,7 @@ fn mutate(g: ptr<function, Species>) {
     (*g).taste = clamp((*g).taste + (roll() - 0.5) * 0.5, 0.0, 1.0);
   } else if (what < 0.86) {
     // A copied gene that drifted apart makes something new.
-    if (had == 0.0) { (*g).want[k / 4u][k % 4u] = 0.012; }
+    invent(g, k);
   } else if (what < 0.91) {
     if (had < 0.02) { (*g).want[k / 4u][k % 4u] = 0.0; }
   } else if (what < 0.955) {
@@ -1466,6 +1533,13 @@ fn mutate(g: ptr<function, Species>) {
   }
   // The colour drifts. In plants it is that of the chloroplasts, and now and then it changes more.
   (*g).hue = fract((*g).hue + (roll() - 0.5) * select(0.02, 0.12, (*g).want[2].y > 0.01 && roll() < 0.3) + 1.0);
+  settle(g);
+}
+// Makes a set of genes whole again after a change.
+fn settle(g: ptr<function, Species>) {
+  // The nucleolus lies in the nucleus, and the rough ER grows out of its skin. Spindles need tracks.
+  if ((*g).want[0].z == 0.0) { (*g).want[0].w = 0.0; (*g).want[1].y = 0.0; }
+  if ((*g).want[4].y == 0.0) { (*g).want[4].x = 0.0; }
   // No cell lives without a membrane and ribosomes. All shares together make one body.
   (*g).want[0].x = max((*g).want[0].x, 0.05);
   (*g).want[1].x = max((*g).want[1].x, 0.04);
@@ -1599,6 +1673,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   var g = species[TABLE + id.x];
   // Broken DNA is copied wrongly, so cells that divide before they have mended it make more mistakes.
   if (roll() < P.mutation * (1.0 + 3.0 * d.harm)) { mutate(&g); mutate(&g); }
+  if (g.want[0].z == 0.0 && roll() < P.mutation) { let who = neighbour(id.x, mid); if (who != id.x) { pick_up(&g, who); } }
   species[TABLE + slot] = g;
   d.species = sort_out(&g, c.species);
   cells[id.x] = c;
@@ -1651,12 +1726,12 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   spill(&c, at);
   let b = f32(max(body(&c), 1));
   let old = c.age > species[TABLE + id.x].life;
-  atomicAdd(&stats[select(select(S_STARVED, S_OLD, old), S_EATEN, is_torn(id.x))], 1u);
+  let killer = select(0u, eater_of(id.x), is_torn(id.x) && tears(max(eater_of(id.x), 1u) - 1u));
+  atomicAdd(&stats[select(select(S_STARVED, S_OLD, old), S_EATEN, killer != 0u)], 1u);
   // The likeliest cause, from the state it was in.
   var cause = CROWDED;
-  let killer = select(0u, eater_of(id.x), is_torn(id.x));
-  if (killer != 0u) { cause = EATEN; }
-  else if (c.health < -0.5) { cause = REMOVED; }
+  if (c.health < -0.5) { cause = REMOVED; }
+  else if (killer != 0u) { cause = EATEN; }
   else if (old) { cause = OLD_AGE; }
   else if (c.venom > 0.2) { cause = VENOMOUS; }
   else if (c.atp <= 0.0) { cause = STARVED; }

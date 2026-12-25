@@ -239,6 +239,10 @@ impl Genes {
         }
         self
     }
+    /// Units of DNA in one full set of its genes. The same sum as `genome_of` in common.wgsl.
+    pub fn genome(&self) -> i32 {
+        4 + 2 * self.want.iter().filter(|w| **w > 0.0).count() as i32
+    }
     /// The shares of each kind in its cell wall.
     pub fn wall_kinds(&self) -> [f32; 4] {
         let all: f32 = self.walls.iter().sum();

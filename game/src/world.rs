@@ -240,6 +240,8 @@ pub struct Stats {
     pub starved: u32,
     pub eaten: u32,
     pub old: u32,
+    /// Guests that moved in for good.
+    pub joined: u32,
     pub nearest: Option<u32>,
 }
 
@@ -973,6 +975,7 @@ impl World {
             starved: v[S_BORN + 1],
             eaten: v[S_BORN + 2],
             old: v[S_BORN + 3],
+            joined: v[S_BORN + 4],
             nearest: (v[4] != u32::MAX).then_some(v[4] & 0x3ffff),
         })
     }

@@ -113,10 +113,22 @@ fn share(genes: &mut Genes, n: usize, v: f32) {
 
 impl App {
     /// Sends a wish to the world. Some bring in new matter, so the count begins anew.
-    fn act(&mut self, act: Act) {
+    pub(super) fn act(&mut self, act: Act) {
         let (Some(g), Some(live)) = (&self.gfx, &mut self.live) else { return };
         if matches!(act, Act::Copy { .. } | Act::Place { .. }) {
             live.recount = 2;
+        }
+        // The story of the cell knows who meddled with it.
+        let deed = match &act {
+            Act::Heal(Cells::One(w)) => Some((w.seed, crate::tale::HEALED)),
+            Act::Edit(w, _) => Some((w.seed, crate::tale::EDITED)),
+            _ => None,
+        };
+        if let Some((seed, what)) = deed {
+            let age = live.world.age();
+            if let Some(n) = live.world.tale.lives.iter().position(|l| !l.over && l.seed == seed) {
+                live.world.tale.note(n, age, what);
+            }
         }
         live.world.act(&g.device, &g.queue, &g.life, act);
     }
@@ -204,8 +216,10 @@ impl App {
     /// Everything that can be done with the cell in the middle.
     pub(super) fn deeds(&mut self, k: &mut Kit) {
         let y = k.size.y - 118.0;
-        let list: [(&str, Icon, &str, &str); 6] = [
+        let marked = self.is_marked();
+        let list: [(&str, Icon, &str, &str); 7] = [
             ("follow", icons::FOLLOW, tr("Follow"), tr("Back in the world, the camera stays with this cell")),
+            ("mark", icons::MARK, tr("Mark"), tr("Keep it at hand: marked cells wait at the right side of the world")),
             ("heal", icons::CARE, tr("Heal"), tr("Full health and energy, without poison. Old cells become young again")),
             ("breed", icons::BREED, tr("Divide"), tr("It divides right away, whether it is ready or not")),
             ("copy", icons::COPY, tr("Copy"), tr("Put copies of it anywhere in the water, with all it has learned")),
@@ -213,12 +227,13 @@ impl App {
             ("remove", icons::REMOVE, tr("Remove"), tr("It dies, and its matter goes back into the water")),
         ];
         let gap = 118.0;
-        let mut x = k.size.x / 2.0 - gap * 2.5;
+        let mut x = k.size.x / 2.0 - gap * 3.0;
         for (id, icon, name, about) in list {
-            let pressed = k.act(id, pos2(x, y), icon, name, false).on_hover_text(about).clicked();
+            let pressed = k.act(id, pos2(x, y), icon, name, id == "mark" && marked).on_hover_text(about).clicked();
             x += gap;
             let (true, Some(who)) = (pressed, self.who()) else { continue };
             match id {
+                "mark" => self.mark_here(),
                 "heal" => {
                     self.act(Act::Heal(Cells::One(who)));
                     self.tell(tr("Healed"), BONE);

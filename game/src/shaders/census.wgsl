@@ -1,0 +1,92 @@
+// Looks at the cells for the watching tools: how each species is on average, where it lives, and which cells
+// are worth a visit. It only reads the world and runs between steps, about once a second.
+struct Ask {
+  capacity: u32, phase: u32, wish: u32, rare: u32,       // wish: the species whose places are drawn in detail
+  world: vec2f, luck: u32, pad: u32,
+}
+@group(0) @binding(0) var<uniform> A: Ask;
+@group(0) @binding(1) var<storage, read> cells: array<Cell>;
+@group(0) @binding(2) var<storage, read> species: array<Species>;
+@group(0) @binding(3) var<storage, read> signals: array<f32>;
+@group(0) @binding(4) var<storage, read_write> out: array<atomic<u32>>;
+
+// Every fourth cell is looked at in one go, so that no picture has to wait for all of them.
+const PHASES = 4u;
+// For each species: how many, then sums of its traits, then where they are. The same numbers are in census.rs.
+const EACH = 12u; const RANGE = 9u;
+const PICKS = 6144u;                   // TABLE * EACH
+const NPICKS = 12u;
+const FOUND = 6156u;                   // 8 numbers for each pick
+const MAP = 6252u;
+const MAP_W = 96u; const MAP_H = 36u;
+
+@compute @workgroup_size(256)
+fn clear(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < arrayLength(&out)) { atomicStore(&out[id.x], 0u); }
+}
+fn vote(n: u32, score: f32, i: u32) {
+  if (score > 0.0) { atomicMax(&out[PICKS + n], (u32(clamp(score, 0.0, 16382.0) + 1.0) << 18u) | i); }
+}
+@compute @workgroup_size(64)
+fn look(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x * PHASES + A.phase;
+  if (i >= A.capacity) { return; }
+  if (cells[i].alive == 0u) { return; }
+  let c = cells[i];
+  let g = species[TABLE + i];
+  var body = 0;
+  for (var k = 0u; k < PARTS; k++) { body += c.org[k]; }
+  let b = f32(max(body, 1));
+  let speed = 26.0 * sqrt((f32(c.org[FLAGELLA]) + 0.5 * f32(c.org[CILIA])) / b);
+  let armour = (1.4 * min(f32(c.org[MEMBRANE]), 0.3 * b) + 3.2 * min(f32(c.org[WALL]), 0.3 * b) + 1.2 * f32(c.org[FILAMENTS])) / b;
+  let deep = clamp(c.pos.y / A.world.y, 0.0, 1.0);
+  let at = c.species * EACH;
+  atomicAdd(&out[at], 1u);
+  atomicAdd(&out[at + 1u], u32(g.size));
+  atomicAdd(&out[at + 2u], u32(speed * 100.0));
+  atomicAdd(&out[at + 3u], u32(armour * 1000.0));
+  atomicAdd(&out[at + 4u], u32(deep * 1000.0));
+  atomicAdd(&out[at + 5u], u32((g.want[2].y + g.skin_light) * 10000.0));
+  atomicAdd(&out[at + 6u], u32(g.want[5].z * 10000.0));                      // eyespots
+  atomicAdd(&out[at + 7u], u32(clamp(c.atp / b, 0.0, 1.0) * 1000.0));
+  atomicAdd(&out[at + 8u], min(c.generation, 16000u));
+  let field = vec2u(clamp(c.pos / A.world, vec2f(0.0), vec2f(0.9999)) * vec2f(16.0, 6.0));
+  let bit = field.y * 16u + field.x;
+  atomicOr(&out[at + RANGE + bit / 32u], 1u << (bit % 32u));
+  if (c.species == A.wish) {
+    let f = vec2u(clamp(c.pos / A.world, vec2f(0.0), vec2f(0.9999)) * vec2f(f32(MAP_W), f32(MAP_H)));
+    atomicAdd(&out[MAP + f.y * MAP_W + f.x], 1u);
+  }
+
+  // The most remarkable cells. Those for the camera are drawn by lot, so that it goes to new places.
+  let lot = 1.0 + 3000.0 * rnd(c.seed ^ A.luck);
+  let awake = c.rest <= 0.0;
+  let eats = g.kind == 1u || g.kind == 2u;
+  let s = i * 48u;
+  vote(0u, b, i);
+  vote(1u, speed * 400.0, i);
+  vote(2u, c.age, i);
+  vote(3u, c.meals, i);
+  vote(4u, f32(c.generation), i);
+  vote(5u, select(0.0, lot, c.divide > 0.02 && c.divide < 0.4), i);
+  vote(6u, select(0.0, lot * (1.0 + 2.0 * f32(g.kind == 2u)), eats && awake && c.thrust > 0.4 && signals[s + 7u] > 0.35 && c.mouth > 0.0), i);
+  vote(7u, select(0.0, lot, awake && c.thrust > 0.3 && signals[s + 9u] > 0.35), i);
+  vote(8u, select(0.0, lot, c.species == A.rare), i);
+  vote(9u, select(0.0, lot, c.species == A.wish), i);
+  vote(10u, select(0.0, lot, c.rest > 0.0), i);
+  vote(11u, armour * 5000.0, i);
+}
+// Writes down who was picked, as long as they are still there.
+@compute @workgroup_size(NPICKS)
+fn find(@builtin(global_invocation_id) id: vec3u) {
+  let v = atomicLoad(&out[PICKS + id.x]);
+  let i = v & 0x3ffffu;
+  if (v == 0u || i >= A.capacity) { return; }
+  if (cells[i].alive == 0u) { return; }
+  let c = cells[i];
+  let at = FOUND + id.x * 8u;
+  atomicStore(&out[at], i); atomicStore(&out[at + 1u], c.seed); atomicStore(&out[at + 2u], c.species);
+  atomicStore(&out[at + 3u], bitcast<u32>(c.pos.x)); atomicStore(&out[at + 4u], bitcast<u32>(c.pos.y));
+  atomicStore(&out[at + 5u], bitcast<u32>(c.radius)); atomicStore(&out[at + 6u], (v >> 18u) - 1u);
+  atomicStore(&out[at + 7u], 1u);
+}

@@ -6,7 +6,13 @@ pub mod palette;
 use crate::save::Count;
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Galley, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Vec2};
 use icons::Icon;
-use std::{f32::consts::TAU, sync::Arc};
+use std::{
+    f32::consts::TAU,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+};
 
 pub const INK: Color32 = Color32::from_rgb(7, 20, 32);
 pub const BONE: Color32 = Color32::from_rgb(246, 239, 224);
@@ -16,6 +22,28 @@ pub const TROUBLE: Color32 = Color32::from_rgb(255, 138, 92);
 pub static KINDS: palette::Kinds = palette::Kinds;
 /// The smallest size of the screen in points.
 pub const LEAST: Vec2 = vec2(1600.0, 1000.0);
+/// How large the menus can be, as shares of the largest size that still fits on every screen.
+pub const SIZES: [f32; 3] = [0.74, 0.84, 1.0];
+static SIZE: AtomicUsize = AtomicUsize::new(1);
+/// The chosen size of the menus, as a place in `SIZES`.
+pub fn size() -> usize {
+    SIZE.load(Ordering::Relaxed)
+}
+pub fn set_size(n: usize) {
+    SIZE.store(n.min(SIZES.len() - 1), Ordering::Relaxed);
+}
+/// How many pixels a point takes on a screen of this size. Small windows need every pixel for the words.
+pub fn point(wide: f32, high: f32) -> f32 {
+    let whole = (wide / LEAST.x).min(high / LEAST.y).max(0.25);
+    (whole * SIZES[size()]).max(whole.min(1.0))
+}
+/// Pale water, for the edges and the ground of panels and buttons.
+pub fn pale(alpha: f32) -> Color32 {
+    faint(Color32::from_rgb(178, 228, 228), alpha)
+}
+pub const GOLD: Color32 = Color32::from_rgb(255, 216, 79);
+pub const GOOD: Color32 = Color32::from_rgb(63, 240, 192);
+pub const BLUE: Color32 = Color32::from_rgb(111, 195, 255);
 
 pub const MID: Align2 = Align2::CENTER_CENTER;
 pub const LEFT: Align2 = Align2::LEFT_CENTER;
@@ -206,13 +234,6 @@ impl<'a> Kit<'a> {
             }
         }
     }
-    /// How full something is, as a small ring.
-    pub fn gauge(&self, at: Pos2, r: f32, v: f32) {
-        self.ring(at, r, r * 0.47, faint(BONE, 0.22));
-        if v > 0.0 {
-            self.arc(at, r, -TAU / 4.0, -TAU / 4.0 + TAU * v.min(1.0), r * 0.47, BONE);
-        }
-    }
 
     // ---- shades behind words ----
     /// A dark area whose corners have different strengths: left top, right top, right bottom, left bottom.
@@ -342,12 +363,8 @@ impl<'a> Kit<'a> {
         let r = Rect::from_min_size(at, vec2(wide, size * 1.8));
         let a = self.press(id, r);
         let warm = self.warmth(&a, 1.0);
-        if on {
-            self.ui.painter().rect_filled(r, r.height() / 2.0, BONE);
-            self.plain(r.center(), MID, t, bold(size), INK);
-        } else {
-            self.words(r.center(), MID, t, text(size), mix(SOFT, Color32::WHITE, warm));
-        }
+        self.ui.painter().rect_filled(r, r.height() / 2.0, if on { BONE } else { pale(0.08 + 0.12 * warm) });
+        self.plain(r.center(), MID, t, text(size), if on { INK } else { mix(BONE, Color32::WHITE, warm) });
         a
     }
     /// A long bright button.
@@ -365,16 +382,18 @@ impl<'a> Kit<'a> {
         let r = align.anchor_size(at, vec2(wide, size * 1.3));
         let a = self.press(id, r.expand2(vec2(10.0, 8.0)));
         let warm = self.warmth(&a, 1.0);
-        self.words(r.center(), MID, t, text(size), mix(color, Color32::WHITE, warm));
+        self.ui.painter().rect_filled(r.expand2(vec2(10.0, 3.0)), r.height() / 2.0 + 3.0, pale(0.08 + 0.12 * warm));
+        self.plain(r.center(), MID, t, text(size), mix(color, Color32::WHITE, warm));
         a
     }
     /// The name of a screen at the top left, which leads back.
     pub fn back(&mut self, t: &str) -> bool {
-        let wide = self.wide(t, jost(36.0));
-        let a = self.press("back", Rect::from_min_size(pos2(46.0, 40.0), vec2(wide + 64.0, 56.0)));
+        let wide = self.wide(t, jost(34.0));
+        let a = self.press("back", Rect::from_min_size(pos2(40.0, 40.0), vec2(wide + 72.0, 56.0)));
         let warm = self.warmth(&a, 1.0);
-        self.icon(icons::BACK, pos2(71.0 - 5.0 * warm, 69.0), 30.0, BONE);
-        self.words(pos2(100.0, 68.0), LEFT, t, jost(36.0), BONE);
+        self.dot(pos2(66.0, 68.0), 26.0, pale(0.1 + 0.14 * warm));
+        self.icon(icons::BACK, pos2(65.0 - 2.0 * warm, 68.0), 26.0, BONE);
+        self.words(pos2(106.0, 67.0), LEFT, t, jost(34.0), BONE);
         a.clicked()
     }
     /// Chooses one of a few values with an arrow on each side. Returns the new choice.
@@ -405,6 +424,208 @@ impl<'a> Kit<'a> {
         let r = Rect::from_center_size(at, g.size() + vec2(44.0, 16.0));
         self.ui.painter().rect_filled(r, r.height() / 2.0, faint(INK, 0.9));
         self.ui.painter().galley(r.center() - g.size() / 2.0, g, color);
+    }
+
+    // ---- panels and what lies on them ----
+    /// A dark pane of water with a double edge. Nothing behind it can be clicked.
+    pub fn panel(&mut self, r: Rect, round: f32) {
+        self.solid.push(r);
+        // It also keeps the mouse from things of the menus that lie below.
+        self.ui.interact(r, egui::Id::unique(("panel", r.min.x as i32, r.min.y as i32)), Sense::hover());
+        self.pane(r, round);
+    }
+    /// The look of a panel, for a page that is all menu.
+    pub fn pane(&self, r: Rect, round: f32) {
+        let p = self.ui.painter();
+        for (grow, a) in [(9.0, 0.10), (5.0, 0.14), (2.0, 0.2)] {
+            p.rect_filled(r.expand(grow).translate(vec2(0.0, 4.0)), round + grow, faint(INK, a));
+        }
+        p.rect_filled(r, round, faint(Color32::from_rgb(7, 22, 34), 0.9));
+        p.rect_stroke(r, round, Stroke::new(1.5, pale(0.3)), StrokeKind::Inside);
+        p.rect_stroke(r.shrink(5.0), (round - 5.0).max(0.0), Stroke::new(1.0, pale(0.1)), StrokeKind::Inside);
+    }
+    /// A soft ground under a part of a panel.
+    pub fn plate(&self, r: Rect, round: f32) {
+        self.ui.painter().rect_filled(r, round, pale(0.09));
+    }
+    /// The ground of a button: bright when it is chosen.
+    fn ground(&mut self, id: impl std::hash::Hash + std::fmt::Debug, r: Rect, round: f32, on: bool, rest: f32) -> (Response, Color32) {
+        let a = self.press(id, r);
+        let warm = self.warmth(&a, 1.0);
+        let r = r.shrink(if a.is_pointer_button_down_on() { 1.5 } else { 0.0 });
+        let color = if on { BONE } else { pale(rest + (0.24 - rest) * warm) };
+        if on || rest + warm > 0.0 {
+            // A round button is drawn as a circle: a square with such round corners gets a seam at its side.
+            if (r.width() - r.height()).abs() < 0.1 && round * 2.0 >= r.width() {
+                self.dot(r.center(), r.width() / 2.0, color);
+            } else {
+                self.ui.painter().rect_filled(r, round, color);
+            }
+        }
+        (a, if on { INK } else { BONE })
+    }
+    /// How wide a button with this word and picture has to be.
+    pub fn need(&self, icon: bool, t: &str) -> f32 {
+        self.wide(t, text(18.0)) + if icon { 58.0 } else { 28.0 }
+    }
+    /// A button with a word, and maybe a picture before it.
+    pub fn button(&mut self, id: impl std::hash::Hash + std::fmt::Debug, r: Rect, icon: Option<Icon>, t: &str, on: bool) -> Response {
+        let (a, color) = self.ground(id, r, r.height().min(44.0) / 2.0, on, 0.1);
+        let mut size = 18.0;
+        let room = r.width() - if icon.is_some() { 48.0 } else { 16.0 };
+        while self.wide(t, text(size)) > room && size > 11.0 {
+            size -= 0.5;
+        }
+        let all = self.wide(t, text(size)) + if icon.is_some() { 30.0 } else { 0.0 };
+        let mut x = r.center().x - all / 2.0;
+        if let Some(i) = icon {
+            self.icon(i, pos2(x + 11.0, r.center().y), 21.0, color);
+            x += 30.0;
+        }
+        self.plain(pos2(x, r.center().y), LEFT, t, text(size), color);
+        a
+    }
+    /// A round button with only a picture.
+    pub fn small(&mut self, id: impl std::hash::Hash + std::fmt::Debug, at: Pos2, r: f32, icon: Icon, on: bool, name: &str) -> Response {
+        let (a, color) = self.ground(id, Rect::from_center_size(at, Vec2::splat(r * 2.0)), r, on, 0.1);
+        self.icon(icon, at, r * 1.05, color);
+        if name.is_empty() { a } else { a.on_hover_text(name) }
+    }
+    /// A square with a picture and its word below. `tint` colours the picture.
+    pub fn tile(&mut self, id: impl std::hash::Hash + std::fmt::Debug, r: Rect, icon: Icon, t: &str, on: bool, tint: Option<Color32>) -> Response {
+        let (a, color) = self.ground(id, r, 17.0, on, 0.08);
+        self.icon(icon, pos2(r.center().x, r.center().y - 11.0), 25.0, if on { INK } else { tint.unwrap_or(color) });
+        self.fitted(pos2(r.center().x, r.bottom() - 16.0), MID, t, 16.0, r.width() - 8.0, color);
+        a
+    }
+    /// Words that get smaller until they fit.
+    pub fn fitted(&self, at: Pos2, align: Align2, t: &str, size: f32, room: f32, color: Color32) -> Rect {
+        let mut size = size;
+        while self.wide(t, text(size)) > room && size > 10.0 {
+            size -= 0.5;
+        }
+        self.plain(at, align, t, text(size), color)
+    }
+    /// The ground of a line in a list. What it says is drawn over it.
+    pub fn row(&mut self, id: impl std::hash::Hash + std::fmt::Debug, r: Rect, on: bool) -> (Response, Color32) {
+        self.ground(id, r, 15.0, on, 0.0)
+    }
+    /// A line in a list with a picture, a word and something about it.
+    pub fn entry(&mut self, id: impl std::hash::Hash + std::fmt::Debug, r: Rect, icon: Option<Icon>, t: &str, about: &str, tint: Option<Color32>) -> Response {
+        let (a, color) = self.row(id, r, false);
+        let mut x = r.left() + 13.0;
+        if let Some(i) = icon {
+            self.icon(i, pos2(x + 13.0, r.center().y), 25.0, tint.unwrap_or(color));
+            x += 40.0;
+        }
+        let room = r.right() - x - 10.0;
+        if about.is_empty() {
+            self.fitted(pos2(x, r.center().y), LEFT, t, 18.0, room, color);
+        } else {
+            self.fitted(pos2(x, r.center().y - 10.0), LEFT, t, 18.0, room, color);
+            self.fitted(pos2(x, r.center().y + 11.0), LEFT, about, 16.5, room, SOFT);
+        }
+        a
+    }
+    /// Small words over a part of a panel.
+    pub fn head(&self, at: Pos2, t: &str) {
+        self.plain(at, LEFT, t, text(16.0), SOFT);
+    }
+    /// Words to choose from, in rows that break where the room ends. Returns the new choice and where they end.
+    pub fn choices(&mut self, id: &str, at: Pos2, room: f32, names: &[&str], now: Option<usize>) -> (Option<usize>, f32) {
+        let (mut p, mut new) = (at, None);
+        for (n, t) in names.iter().enumerate() {
+            let wide = self.need(false, t).min(room);
+            if p.x + wide > at.x + room + 0.5 && p.x > at.x {
+                p = pos2(at.x, p.y + 45.0);
+            }
+            if self.button((id, n), Rect::from_min_size(p, vec2(wide, 39.0)), None, t, now == Some(n)).clicked() {
+                new = Some(n);
+            }
+            p.x += wide + 6.0;
+        }
+        (new, p.y + 39.0)
+    }
+    /// A bar that shows how much there is of something.
+    pub fn meter(&self, r: Rect, v: f32, color: Color32) {
+        let round = r.height() / 2.0;
+        self.ui.painter().rect_filled(r, round, pale(0.16));
+        let wide = r.width() * v.clamp(0.0, 1.0);
+        if wide > 0.5 {
+            self.ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(wide.max(r.height()), r.height())), round, color);
+        }
+    }
+    /// A line to drag. Returns the new value while it is held.
+    pub fn slide(&mut self, id: impl std::hash::Hash + std::fmt::Debug, r: Rect, v: f32, was: Option<f32>) -> Option<f32> {
+        let bar = Rect::from_center_size(r.center(), vec2(r.width(), 6.0));
+        self.solid.push(r);
+        let a = self.ui.interact(r.expand2(vec2(8.0, 0.0)), egui::Id::unique(id), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        let warm = self.warmth(&a, 1.0);
+        self.meter(bar, v, BONE);
+        if let Some(w) = was {
+            let x = bar.left() + bar.width() * w.clamp(0.0, 1.0);
+            self.line(vec![pos2(x, bar.top() - 5.0), pos2(x, bar.bottom() + 5.0)], 3.0, GOLD);
+        }
+        let p = pos2(bar.left() + bar.width() * v.clamp(0.0, 1.0), bar.center().y);
+        self.dot(p, 9.0 + 2.0 * warm, BONE);
+        self.ring(p, 9.0 + 2.0 * warm, 1.5, INK);
+        let m = self.mouse()?;
+        (a.is_pointer_button_down_on() || a.dragged()).then(|| ((m.x - bar.left()) / bar.width()).clamp(0.0, 1.0))
+    }
+    /// A line with a switch at its right end.
+    pub fn switch(&mut self, id: impl std::hash::Hash + std::fmt::Debug, r: Rect, t: &str, on: bool) -> Response {
+        let (a, color) = self.row(id, r, false);
+        let k = Rect::from_center_size(pos2(r.right() - 36.0, r.center().y), vec2(46.0, 26.0));
+        self.fitted(pos2(r.left() + 13.0, r.center().y), LEFT, t, 18.0, r.width() - 84.0, color);
+        let t = self.ui.ctx().animate_bool_with_time(a.id.with("on"), on, 0.14);
+        self.ui.painter().rect_filled(k, 13.0, mix(pale(0.2), BONE, t));
+        self.dot(pos2(k.left() + 13.0 + 20.0 * t, k.center().y), 9.0, mix(BONE, INK, t));
+        a
+    }
+    /// A field to type into. Returns whether what stands in it changed.
+    pub fn field(&mut self, id: &str, r: Rect, t: &mut String, hint: &str, size: f32, wanted: bool) -> Response {
+        self.solid.push(r);
+        self.ui.painter().rect_filled(r, r.height() / 2.0, pale(0.1));
+        let inner = r.shrink2(vec2(r.height() * 0.4, 0.0));
+        let edit = egui::TextEdit::singleline(t).id(egui::Id::unique(id)).font(text(size)).text_color(BONE).char_limit(80).align(egui::Align2::LEFT_CENTER).hint_text(egui::RichText::new(hint).color(SOFT)).frame(egui::Frame::NONE).desired_width(inner.width());
+        let a = self.ui.put(inner, edit);
+        if wanted && !a.has_focus() {
+            a.request_focus();
+        }
+        a
+    }
+    /// A list that can be longer than its place. `draw` gets the top of the list and returns where it ends.
+    pub fn scroll(&mut self, id: impl std::hash::Hash + std::fmt::Debug, area: Rect, draw: impl FnOnce(&mut Kit, Rect) -> f32) {
+        let time = self.time;
+        self.ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+            egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
+                let r = Rect::from_min_size(ui.next_widget_position(), vec2(area.width() - 14.0, 0.0));
+                let size = ui.ctx().content_rect().size();
+                let low = draw(&mut Kit { ui, size, time, solid: Vec::new() }, r);
+                ui.allocate_rect(Rect::from_min_max(r.min, pos2(r.right(), low)), Sense::hover());
+            });
+        });
+    }
+    /// Shortens words until they fit.
+    pub fn cut(&self, t: &str, font: FontId, wide: f32) -> String {
+        if self.wide(t, font.clone()) <= wide {
+            return t.into();
+        }
+        let mut c: Vec<char> = t.chars().collect();
+        while c.len() > 1 && self.wide(c.iter().collect::<String>() + "…", font.clone()) > wide {
+            c.pop();
+        }
+        c.into_iter().collect::<String>().trim_end().to_string() + "…"
+    }
+    /// A line through values, stretched to fill its place.
+    pub fn graph(&self, r: Rect, values: &[f32], color: Color32) {
+        if values.len() < 2 {
+            return;
+        }
+        let (low, high) = values.iter().fold((f32::MAX, f32::MIN), |m, v| (m.0.min(*v), m.1.max(*v)));
+        let span = (high - low).max(high.abs() * 0.05).max(1e-6);
+        let points = values.iter().enumerate().map(|(n, v)| pos2(r.left() + r.width() * n as f32 / (values.len() - 1) as f32, r.bottom() - (v - low) / span * r.height())).collect();
+        self.line(points, 2.0, color);
     }
 
     /// The four kinds of life as layers, like sediment on a seabed. The picture spans the ages `from` to `to`.

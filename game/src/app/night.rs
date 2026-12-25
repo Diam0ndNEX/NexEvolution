@@ -101,13 +101,6 @@ impl App {
         self.live.as_ref().and_then(|l| l.world.tale.whole.last()).map_or(0.0, |s| s.traits[7])
     }
 
-    /// The button beside the speeds.
-    pub(super) fn night_button(&mut self, k: &mut Kit, at: egui::Pos2) {
-        if k.knob("overnight", at, 22.0, icons::MOON, Fill::Hollow, tr("Overnight run: the world runs at full speed while you sleep, and shows you a film in the morning")).clicked() {
-            self.go(Page::Night);
-        }
-    }
-
     pub(super) fn begin_night(&mut self, hours: u32) {
         let generation = self.generation();
         self.stop_recording();

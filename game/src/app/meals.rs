@@ -38,3 +38,21 @@ pub fn eating(live: &Live, close: &Closeup) -> Option<String> {
     };
     Some(words.into())
 }
+
+/// What a cell does at this moment, in a few words.
+pub fn doing(live: &Live, close: &Closeup) -> String {
+    let c = &close.cell;
+    if c.rest > 0.0 {
+        tr("Resting in a cyst until food comes").into()
+    } else if c.divide > 0.0 {
+        tr("Dividing").into()
+    } else if c.atp <= c.body().max(1) as f32 * 0.02 {
+        tr("Starving").into()
+    } else if let Some(food) = eating(live, close) {
+        food
+    } else if c.thrust > 0.4 {
+        tr("Swimming").into()
+    } else {
+        tr("Drifting").into()
+    }
+}

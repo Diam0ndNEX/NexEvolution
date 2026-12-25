@@ -180,13 +180,13 @@ impl App {
         let mut x = 100.0 + k.wide(tr("Field book"), jost(36.0)) + 40.0;
         let tabs = [(Tab::Species, tr("Species")), (Tab::Library, tr("Library")), (Tab::Web, tr("Food web")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Over time")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions")), (Tab::Pet, tr("Pet"))];
         // Long words of some languages need smaller letters.
-        let mut size = 21.0;
-        while size > 12.0 && x + tabs.iter().map(|t| k.wide(t.1, bold(size)) + size + 4.0).sum::<f32>() > k.size.x - 30.0 {
+        let mut size = 19.0;
+        while size > 12.0 && x + tabs.iter().map(|t| k.wide(t.1, bold(size)) + size + 7.0).sum::<f32>() > k.size.x - 30.0 {
             size -= 0.5;
         }
         for (tab, t) in tabs {
             let a = k.pill(("book", t), pos2(x, 67.0 - size * 0.9), t, size, self.menus.book.tab == tab);
-            x = a.rect.right() + 4.0;
+            x = a.rect.right() + 7.0;
             if a.clicked() {
                 self.menus.book.tab = tab;
                 self.menus.book.name = None;
@@ -227,7 +227,7 @@ impl App {
         let mut x = 90.0;
         for (is, t) in [(false, tr("Alive")), (true, tr("Died out"))] {
             let a = k.pill(("list", is), pos2(x, 118.0), t, 19.0, gone == is);
-            x = a.rect.right() + 4.0;
+            x = a.rect.right() + 7.0;
             if a.clicked() {
                 side = Some(is);
             }
@@ -237,7 +237,7 @@ impl App {
             let mut x = 90.0;
             for (is, t) in [(false, tr("Most cells")), (true, tr("Most cysts"))] {
                 let a = k.pill(("order", is), pos2(x, 160.0), t, 16.0, by_cysts == is);
-                x = a.rect.right() + 4.0;
+                x = a.rect.right() + 7.0;
                 if a.clicked() {
                     order = is;
                 }

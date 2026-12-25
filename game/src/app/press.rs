@@ -59,18 +59,6 @@ impl App {
         self.menus.issue = Some((p.paper.issue as i32 + step).clamp(0, last as i32) as u32);
     }
 
-    /// The button in the world. A dot shows that a new issue is out.
-    pub(super) fn paper_button(&mut self, k: &mut Kit) {
-        let at = pos2(630.0, k.size.y - 168.0);
-        if k.act("paper", at, icons::PAPER, tr("Newspaper"), false).on_hover_text(tr("What everyone down there is talking about (N)")).clicked() {
-            self.open_paper();
-        }
-        let new = self.live.as_ref().map_or(0, |l| paper::newest(l.world.age()) + 1);
-        if new > self.menus.read {
-            k.dot(at + vec2(23.0, -23.0), 8.0, INK);
-            k.dot(at + vec2(23.0, -23.0), 5.5, BONE);
-        }
-    }
 
     /// Has the wanted issue written, if it isn't there yet. An open paper does not change while it is read.
     fn print_issue(&mut self) {

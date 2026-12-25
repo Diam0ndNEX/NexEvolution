@@ -3,17 +3,20 @@ use super::*;
 use crate::groups::{self, Group};
 use crate::types::Type;
 use crate::lang::{german, tenths, thousands};
-use crate::species::{JOBS, LESSONS, ORGANELLES};
-use crate::ui::{bold, faint, icons, italic, jost, text, way, BONE, KINDS, LEFT, RIGHT, SOFT, TROUBLE};
+use super::sea::EDGE;
+use crate::parts::VERSIONS;
+use crate::species::{Genes, JOBS, LESSONS, ORGANELLES};
+use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, pale, text, way, BLUE, BONE, GOLD, GOOD, KINDS, LEFT, MID, RIGHT, SOFT, TROUBLE};
 use crate::world::{Cell, PATCH_VOLUME, SALTS_IN_WATER};
-use egui::{pos2, vec2, Pos2, Rect};
+use egui::{pos2, vec2, Align, Pos2, Rect};
 use std::f32::consts::PI;
 
-/// How large the cell is on the screen, in points.
-pub const RADIUS: f32 = 335.0;
-/// How far down its middle lies on a screen of this height.
-pub fn middle(high: f32) -> f32 {
-    high * 0.455
+/// How wide the panel beside the cell is.
+pub const PANEL: f32 = 548.0;
+/// Where the cell lies on a screen of this size, and how large it is.
+pub fn place(size: egui::Vec2) -> (Pos2, f32) {
+    let wide = size.x - PANEL - 2.0 * EDGE;
+    (pos2(wide / 2.0, 96.0 + (size.y - 96.0 - 190.0) / 2.0), (wide * 0.27).min((size.y - 286.0) * 0.33))
 }
 
 /// Which organelle each kind of part belongs to, in the order of parts.wgsl.
@@ -32,14 +35,81 @@ const SPREAD: [(usize, f32, f32, f32); 9] = [
 ];
 const PUMPS: (usize, f32, f32, f32) = (23, 0.12, 0.97, 13.0);
 
-/// Where the names around the cell stand. They only move when the cell has turned a lot.
+/// The parts of a cell in groups, for the list of its body.
+pub const GROUPS: [(&str, &[usize]); 6] = [
+    ("Skin and shape", &[0, 1, 18, 19, 17]),
+    ("Energy", &[8, 9, 23]),
+    ("Genes and proteins", &[2, 3, 4, 5, 7, 16]),
+    ("Food and stores", &[12, 10, 6, 13]),
+    ("Water and waste", &[14, 11, 15]),
+    ("Moving and sensing", &[20, 21, 22]),
+];
+/// What stands for each organelle in lists.
+fn part_icon(o: usize) -> Icon {
+    match o {
+        0 => icons::ONE_CELL,
+        1 | 19 => icons::ROCK,
+        2 | 3 | 16 => icons::GENES,
+        4 | 5 | 7 => icons::GROUP,
+        8 => icons::HEAT,
+        9 => icons::SUN,
+        10 | 12 => icons::GRAIN,
+        6 | 13 => icons::DROP,
+        11 | 15 => icons::CLEAN,
+        14 => icons::OXYGEN,
+        17 | 18 => icons::STRIP,
+        20 | 21 => icons::WIND,
+        22 => icons::EYE,
+        _ => icons::POWERS,
+    }
+}
+/// One thing that goes on inside a cell: its name, its picture, and the part and the words of each step.
+type Flow = (&'static str, Icon, Vec<(usize, &'static str)>);
+/// What the cell with these genes does all the time.
+fn flows(c: &Cell, g: &Genes) -> Vec<Flow> {
+    let has = |o: usize| c.org[o] > 0;
+    let pick = |list: &[(usize, &'static str)]| list.iter().filter(|s| s.0 >= 24 || has(s.0)).copied().collect::<Vec<_>>();
+    let burn = if has(8) { (8, tr("Mitochondria burn sugar with oxygen and make ATP")) } else { (0, tr("The skin itself makes energy: it lets charged particles flow back in")) };
+    let mut energy = vec![burn];
+    energy.extend(pick(&[(23, tr("Pumps push sodium out, which charges the skin again")), (20, tr("The tail takes its share with every beat")), (4, tr("The rest mostly goes into building proteins"))]));
+    let food = if has(9) {
+        pick(&[(0, tr("Light and carbon dioxide come in")), (9, tr("Chloroplasts turn them into sugar and oxygen")), (13, tr("What is left over is stored for the night")), (8, tr("Mitochondria burn it when it is dark"))])
+    } else if has(12) {
+        pick(&[(0, tr("The skin closes around a bite")), (12, tr("It ends up in a food vacuole")), (10, tr("Lysosomes pour in enzymes, and it falls apart")), (8, tr("Mitochondria burn the sugar from it")), (13, tr("The storage vacuole keeps what is left"))])
+    } else if g.skin_light > 0.0 {
+        pick(&[(0, tr("Light falls on the skin, which catches it itself")), (4, tr("Enzymes build sugar from it and from carbon dioxide")), (13, tr("The storage vacuole keeps what is left"))])
+    } else {
+        pick(&[(0, tr("Sugar slips in through the skin")), (4, tr("Enzymes that float everywhere take it apart")), (13, tr("The storage vacuole keeps what is left"))])
+    };
+    let protein = if has(2) {
+        pick(&[(2, tr("The nucleus copies a gene into RNA")), (4, tr("Ribosomes read it and line up amino acids")), (5, tr("The rough ER folds the chain into shape")), (7, tr("The Golgi sorts it and packs it up")), (17, tr("A vesicle carries it along the tracks")), (0, tr("It is built into the skin"))])
+    } else {
+        pick(&[(24, tr("The loose DNA is copied into RNA")), (4, tr("Ribosomes start reading before the copy is finished")), (0, tr("The new protein drifts to its place"))])
+    };
+    let mut waste = pick(&[(15, tr("Proteasomes shred damaged proteins")), (11, tr("Peroxisomes destroy harmful peroxide")), (10, tr("Lysosomes digest worn-out parts"))]);
+    waste.push((0, tr("What nobody can use leaves the cell")));
+    let mut water = vec![(0, tr("Water seeps in, because it is saltier inside"))];
+    if has(14) {
+        water.extend([(14, tr("The water pump fills up")), (14, tr("It squeezes the water out before the cell bursts"))]);
+    } else {
+        water.push(if has(1) { (1, tr("It has no pump. The wall holds against the pressure")) } else { (0, tr("It has neither pump nor wall, so it must not take in too much")) });
+    }
+    vec![(tr("Energy"), icons::HEAT, energy), (tr("Food"), icons::GRAIN, food), (tr("Proteins"), icons::GENES, protein), (tr("Waste"), icons::CLEAN, waste), (tr("Water"), icons::DROP, water)]
+}
+/// Seconds that each step of these stays.
+const STEP: f32 = 3.2;
+
+/// What is open on the page of a cell.
 #[derive(Default)]
-pub struct Labels {
-    /// Organelle, whether it stands on the left, and its row.
-    list: Vec<(usize, bool, usize)>,
-    angle: f32,
-    /// What the cell was made of when they were laid out.
-    made: Vec<usize>,
+pub struct Body {
+    /// Which of the flows is shown, and since when.
+    flow: Option<(usize, f32)>,
+}
+impl Body {
+    /// Shows one of the flows from its second step on.
+    pub fn show(&mut self, n: usize) {
+        self.flow = Some((n, 0.0));
+    }
 }
 
 /// What the first 16 signals of a cell stand for, in the order of life.wgsl.
@@ -85,15 +155,9 @@ impl App {
             }
             return;
         };
-        let (wide, high) = (k.size.x, k.size.y);
+        let (middle, full) = place(k.size);
         // The neighbours step back, so the words stay easy to read.
-        k.around(pos2(wide / 2.0, middle(high)), RADIUS * 1.12, RADIUS * 1.5, 0.8);
-        k.shade(Rect::from_min_size(Pos2::ZERO, vec2(540.0, high)), [0.9, 0.0, 0.0, 0.9]);
-        k.shade(Rect::from_min_size(pos2(wide - 580.0, 0.0), vec2(580.0, high)), [0.0, 0.9, 0.9, 0.0]);
-        k.shade(Rect::from_min_max(pos2(0.0, high - 210.0), pos2(wide, high)), [0.0, 0.0, 0.94, 0.94]);
-        let live = self.live.as_ref().unwrap();
-        let end = live.history.last().map_or(1.0, |h| h[0] as f64);
-        k.layers(Rect::from_min_max(pos2(0.0, high - 34.0), pos2(wide, high)), &live.history, 0.0, end, 0.75);
+        k.around(middle, full * 1.25, full * 2.1, 0.82);
         let c = &close.cell;
         // Where the cell is on the screen, from the same numbers as the picture.
         let g = self.gfx.as_ref().unwrap();
@@ -101,92 +165,132 @@ impl App {
         let scale = self.zoom / g.point();
         let at = k.mid() - vec2(hold[0], hold[1]) * scale;
         let radius = c.radius * scale;
-        // The names wait until the camera has arrived.
+        // What lies on the cell waits until the camera has arrived.
+        let there = 1.0 - ((at - middle).length() / 60.0 + (radius / full - 1.0).abs() * 6.0).clamp(0.0, 1.0);
         let seen = k.opacity();
-        let there = 1.0 - ((at - pos2(wide / 2.0, middle(high))).length() / 60.0 + (radius / RADIUS - 1.0).abs() * 6.0).clamp(0.0, 1.0);
-        k.ui.set_opacity(seen * there);
-        match self.menus.tab {
-            0 => self.life(k, &close),
-            1 => self.organelles(k, c, at, radius),
-            3 => self.genes(k, &close),
-            4 => self.story(k, &close),
-            _ => chemistry(k, &close),
-        }
-        k.ui.set_opacity(seen);
-
-        let line = self.live.as_ref().and_then(|l| l.world.tree.lines.iter().find(|l| l.slot == c.species)).map_or("?", |l| l.name()).to_string();
-        // A pet has a name of its own.
-        let pet = self.is_pet().then(|| live_name(self.live.as_ref())).flatten();
-        let line = pet.unwrap_or(line);
-        let kind = close.genes.kind as usize % 4;
-        let name = k.wide(&line, italic(50.0));
-        let back = k.press("back", Rect::from_min_size(pos2(46.0, 36.0), vec2(name + 64.0, 64.0)));
-        k.icon(icons::BACK, pos2(71.0, 70.0), 30.0, BONE);
-        k.words(pos2(100.0, 68.0), LEFT, &line, italic(50.0), BONE);
-        k.dot(pos2(108.0, 119.0), 6.0, KINDS[kind]);
-        k.words(pos2(124.0, 119.0), LEFT, fill("{}, generation {}, {} old", &[&tr(Group::of(&groups::remembered(c.food), &close.genes).name()), &thousands(c.generation), &clock(c.age as f64)]), text(20.0), BONE);
-        let b = c.body().max(1) as f32;
-        let food = super::meals::eating(self.live.as_ref().unwrap(), &close);
-        let doing = if c.rest > 0.0 {
-            tr("Resting in a cyst until food comes")
-        } else if c.divide > 0.0 {
-            tr("Dividing")
-        } else if c.atp <= b * 0.02 {
-            tr("Starving")
-        } else if let Some(food) = &food {
-            food
-        } else if c.thrust > 0.4 {
-            tr("Swimming")
-        } else {
-            tr("Drifting")
-        };
-        let r = k.words(pos2(102.0, 147.0), LEFT, format!("{doing}  \u{b7}  "), text(19.0), SOFT);
-        // What type of cell it is. The reasons show when the mouse rests on it.
-        let r = k.words(pos2(r.right(), 147.0), LEFT, tr(Type::of(&close.genes).name()), text(19.0), BONE);
-        k.ui.interact(r.expand(4.0), egui::Id::unique("type of cell"), egui::Sense::hover()).on_hover_text(Type::why(&close.genes).join("\n"));
-        // Further left than the name, so that long words don't reach the ring.
-        let mut x = 60.0;
-        k.glow(pos2(290.0, 190.0), vec2(480.0, 84.0), faint(INK, 0.95), Color32::TRANSPARENT);
-        for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry"), tr("Genes"), tr("Story")].into_iter().enumerate() {
-            let on = self.menus.tab == n;
-            let w = k.wide(t, jost(18.5));
-            let a = k.press(("tab", n), Rect::from_min_size(pos2(x - 8.0, 170.0), vec2(w + 16.0, 44.0)));
-            k.words(pos2(x, 190.0), LEFT, t, jost(18.5), if on || a.hovered() { BONE } else { SOFT });
-            if on {
-                k.line(vec![pos2(x, 209.0), pos2(x + w, 209.0)], 2.0, BONE);
-            }
-            if a.clicked() {
+        self.cell_name(k, &close);
+        let r = Rect::from_min_max(pos2(k.size.x - EDGE - PANEL, EDGE), pos2(k.size.x - EDGE, k.size.y - EDGE));
+        k.panel(r, 25.0);
+        let tabs = [(icons::CARE, tr("Life")), (icons::ORGANELLE, tr("Body")), (icons::POWERS, tr("Brain")), (icons::GENES, tr("Change"))];
+        let each = (r.width() - 40.0 - 18.0) / 4.0;
+        for (n, (icon, t)) in tabs.into_iter().enumerate() {
+            if k.button(("tab", n), Rect::from_min_size(r.min + vec2(20.0 + (each + 6.0) * n as f32, 18.0), vec2(each, 44.0)), Some(icon), t, self.menus.tab == n).clicked() {
                 self.menus.tab = n;
             }
-            x += w + 14.0;
         }
-        if self.menus.tab != 3 {
-            self.deeds(k);
+        let area = Rect::from_min_max(r.min + vec2(20.0, 76.0), r.max - vec2(20.0, 16.0));
+        match self.menus.tab {
+            0 => self.life(k, &close, area),
+            1 => self.body(k, &close, area),
+            2 => {
+                k.plain(area.min + vec2(2.0, 18.0), LEFT, tr("How it decides"), jost(25.0), BONE);
+                let y = k.lines(area.min + vec2(2.0, 38.0), area.width() - 10.0, tr("Senses on the left, decisions on the right. Bright lines are the strongest messages at this moment."), text(17.0), SOFT, Align::Min).bottom();
+                let b = Rect::from_min_size(pos2(area.left(), area.bottom() - 46.0), vec2(area.width(), 46.0));
+                if k.button("senses", b, Some(icons::EYE), tr("See the sea as it does"), true).clicked() {
+                    self.toggle_senses();
+                }
+                self.brain(k, &close, Rect::from_min_max(pos2(area.left(), y + 22.0), pos2(area.right(), b.top() - 16.0)));
+            }
+            _ => self.change(k, &close, area),
         }
-        if back.clicked() {
-            self.go(Page::World);
+        k.ui.set_opacity(seen * there);
+        if there > 0.0 {
+            match self.menus.tab {
+                1 => self.show_flow(k, &close, at, radius),
+                3 => self.pulls(k, &close, at, radius),
+                _ => {}
+            }
         }
+        k.ui.set_opacity(seen);
+        self.cell_deeds(k);
+        self.time_bar(k, EDGE + (k.size.x - PANEL - 3.0 * EDGE) / 2.0);
         if there > 0.9 && self.menus.tab != 3 {
             self.lesson(k, &close.cell, at, radius);
         }
     }
 
-    /// What has happened to it since the player looked at it.
-    fn story(&mut self, k: &mut Kit, close: &Closeup) {
-        let live = self.live.as_ref().unwrap();
-        let tale = &live.world.tale;
-        let Some(l) = tale.lives.iter().rev().find(|l| l.slot == close.slot && !l.over) else { return };
-        k.words(pos2(102.0, 256.0), LEFT, super::book::summary(l), text(19.0), SOFT);
-        super::book::tell_story(k, &live.world.tree, l, pos2(94.0, 300.0), k.size.y - 240.0);
-        let line = l.line as usize;
-        if k.quiet("its species", pos2(k.size.x - 48.0, 78.0), RIGHT, tr("Its species in the field book"), 20.0, BONE).clicked() {
-            self.open_species(line);
+    /// Who it is, at the top left, with the way back.
+    pub(super) fn cell_name(&mut self, k: &mut Kit, close: &Closeup) {
+        let c = &close.cell;
+        let line = self.live.as_ref().and_then(|l| l.world.tree.lines.iter().position(|l| l.slot == c.species));
+        let species = line.map_or("?", |n| self.live.as_ref().unwrap().world.tree.lines[n].name()).to_string();
+        // A pet has a name of its own.
+        let pet = self.is_pet().then(|| live_name(self.live.as_ref())).flatten();
+        let kind = close.genes.kind as usize % 4;
+        let group = tr(Group::of(&groups::remembered(c.food), &close.genes).name());
+        let about = fill("{}, generation {}, {} old", &[&group, &thousands(c.generation), &clock(c.age as f64)]);
+        let font = if pet.is_some() { jost(30.0) } else { italic(30.0) };
+        let name = pet.unwrap_or(species);
+        let wide = k.wide(&name, font.clone()).max(k.wide(&about, text(17.0)) + 18.0);
+        let r = Rect::from_min_size(pos2(EDGE, EDGE), vec2(wide + 112.0, 78.0));
+        k.panel(r, 39.0);
+        if k.small("back", pos2(r.left() + 39.0, r.center().y), 26.0, icons::BACK, false, tr("Back to the sea (Esc)")).clicked() {
+            if self.menus.sense.take().is_none() {
+                self.go(Page::World);
+            }
+        }
+        let title = k.press("its species", Rect::from_min_max(pos2(r.left() + 74.0, r.top() + 8.0), pos2(r.right() - 24.0, r.bottom() - 8.0))).on_hover_text(tr("Its species in the field book"));
+        k.plain(pos2(r.left() + 80.0, r.center().y - 13.0), LEFT, name, font, BONE);
+        k.dot(pos2(r.left() + 86.0, r.center().y + 18.0), 5.0, KINDS[kind]);
+        k.plain(pos2(r.left() + 98.0, r.center().y + 18.0), LEFT, about, text(17.0), SOFT);
+        if let (true, Some(n)) = (title.clicked(), line) {
+            self.open_species(n);
         }
     }
 
+    /// Everything that can be done with the cell, in a row below it.
+    fn cell_deeds(&mut self, k: &mut Kit) {
+        let (marked, pet) = (self.is_marked(), self.is_pet());
+        let list: [(&str, Icon, &str, &str); 10] = [
+            ("senses", icons::EYE, tr("Senses"), tr("See the world only as this cell senses it, and watch how it decides")),
+            ("follow", icons::FOLLOW, tr("Follow"), tr("Back in the world, the camera stays with this cell")),
+            ("feed", icons::GRAIN, tr("Feed"), tr("Puts sugar and scraps right in front of it")),
+            ("heal", icons::CARE, tr("Heal"), tr("Full health and energy, without poison. Old cells become young again")),
+            ("divide", icons::DIVIDE, tr("Divide"), tr("It divides right away, whether it is ready or not")),
+            ("mark", icons::MARK, tr("Mark"), tr("Keep it at hand: marked cells wait beside the small map")),
+            ("adopt", icons::PET, if pet { tr("Your pet") } else { tr("Adopt") }, tr("Give it a name, get told what happens to it, and follow its children")),
+            ("copy", icons::COPY, tr("Copy"), tr("Put copies of it anywhere in the water, with all it has learned")),
+            ("keep", icons::SAVE, tr("Save genes"), tr("Keep its genes in the gene bank, for every world")),
+            ("remove", icons::REMOVE, tr("Remove"), tr("It dies, and its matter goes back into the water")),
+        ];
+        let room = k.size.x - PANEL - 3.0 * EDGE;
+        let each = ((room - 16.0) / 10.0).min(98.0);
+        let wide = each * 10.0 + 16.0;
+        let r = Rect::from_min_size(pos2(EDGE + (room - wide) / 2.0, k.size.y - EDGE - 62.0 - 12.0 - 84.0), vec2(wide, 84.0));
+        k.panel(r, 25.0);
+        let mut pressed = "";
+        for (n, (id, icon, name, about)) in list.into_iter().enumerate() {
+            let b = Rect::from_min_size(r.min + vec2(8.0 + each * n as f32 + 2.0, 7.0), vec2(each - 4.0, 70.0));
+            let (a, color) = k.row(("deed", id), b, id == "mark" && marked || id == "adopt" && pet);
+            k.icon(icon, pos2(b.center().x, b.center().y - 11.0), 25.0, color);
+            k.fitted(pos2(b.center().x, b.bottom() - 15.0), MID, name, 16.0, b.width() - 6.0, color);
+            if a.on_hover_text(about).clicked() {
+                pressed = id;
+            }
+        }
+        match pressed {
+            "senses" => self.toggle_senses(),
+            "follow" => {
+                self.follow = true;
+                self.before = self.before.max(45.0);
+                self.go(Page::World);
+            }
+            p => self.do_to_cell(p),
+        }
+    }
+
+    /// Pause and the speeds, where there is no bar with the history.
+    pub(super) fn time_bar(&mut self, k: &mut Kit, x: f32) {
+        let wide = self.speeds_wide(k) + 74.0;
+        let r = Rect::from_min_size(pos2(x - wide / 2.0, k.size.y - EDGE - 62.0), vec2(wide, 62.0));
+        k.panel(r, 31.0);
+        self.pause_knob(k, pos2(r.left() + 34.0, r.center().y), 23.0);
+        self.speed_row(k, pos2(r.left() + 64.0, r.top() + 9.0));
+    }
+
     /// Every place of every organelle that this cell has, with its size on the screen.
-    fn spots(&self, c: &Cell, at: Pos2, radius: f32) -> Vec<Vec<(Pos2, f32)>> {
-        let on = |p: [f32; 2]| at + vec2(p[0], p[1]) * radius;
+    pub(super) fn spots(&self, c: &Cell, at: Pos2, radius: f32) -> Vec<Vec<(Pos2, f32)>> {
+        let on = |p: [f32; 2]| at + bend(c, vec2(p[0], p[1])) * radius;
         let mut spots: Vec<Vec<(Pos2, f32)>> = vec![Vec::new(); 24];
         let parts = self.live.as_ref().map(|l| &l.parts[..]).unwrap_or_default();
         for p in parts.iter().filter(|p| p.fade > 0.3) {
@@ -201,7 +305,7 @@ impl App {
             }
         }
         for (o, a, r, size) in SPREAD.into_iter().chain([PUMPS]) {
-            spots[o].push((at + way(a + c.angle) * r * radius, size));
+            spots[o].push((at + bend(c, way(a + c.angle) * r) * radius, size));
         }
         spots
     }
@@ -239,49 +343,225 @@ impl App {
         k.ui.painter().galley_with_override_text_color(pos2(r.left() + 20.0, y + job.size().y + 10.0), more, SOFT);
     }
 
-    fn life(&self, k: &mut Kit, close: &Closeup) {
+    /// How it is right now, and what has happened to it since the player looked at it.
+    fn life(&mut self, k: &mut Kit, close: &Closeup, area: Rect) {
         let c = &close.cell;
+        let live = self.live.as_ref().unwrap();
         let b = c.body().max(1) as f32;
-        let at = pos2(k.size.x / 2.0, middle(k.size.y));
-        const R: f32 = 430.0;
-        // Four arcs around the body, each filling away from the side where its number stands.
-        let values = [
-            (tr("Energy (ATP)"), c.atp / b, 1.03, 1.46, vec2(-424.0, -196.0), RIGHT),
-            (tr("Health"), c.health, 1.97, 1.54, vec2(424.0, -196.0), LEFT),
-            (tr("Growth"), b / close.genes.size.max(1.0), 0.97, 0.64, vec2(-414.0, 206.0), RIGHT),
-            (tr("DNA copied"), (c.dna - close.genes.genome()).max(0) as f32 / close.genes.genome() as f32, 0.03, 0.36, vec2(396.0, 206.0), LEFT),
-        ];
-        for (name, v, from, to, place, align) in values {
-            let v = v.clamp(0.0, 1.0);
-            k.arc(at, R, from * PI, to * PI, 9.0, faint(BONE, 0.2));
-            if v > 0.004 {
-                k.arc(at, R, from * PI, (from + (to - from) * v) * PI, 9.0, BONE);
+        let doing = super::meals::doing(live, close);
+        let because = super::sense::because(close);
+        let mut story = None;
+        k.scroll("cell life", Rect::from_min_max(area.min, area.max + vec2(12.0, 0.0)), |k, r| {
+            let mut y = r.top();
+            let card = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 78.0));
+            k.plate(card, 17.0);
+            k.fitted(card.min + vec2(18.0, 27.0), LEFT, &doing, 22.0, card.width() - 36.0, BONE);
+            k.fitted(card.min + vec2(18.0, 54.0), LEFT, &because, 17.0, card.width() - 36.0, SOFT);
+            y += 96.0;
+            // Four bars, two in a row.
+            let half = (r.width() - 10.0) / 2.0;
+            let growth = b / close.genes.size.max(1.0);
+            let dna = (c.dna - close.genes.genome()).max(0) as f32 / close.genes.genome() as f32;
+            for (n, (name, v, color)) in [(tr("Energy (ATP)"), c.atp / b, GOLD), (tr("Health"), c.health, GOOD), (tr("Growth"), growth, BLUE), (tr("DNA copied"), dna, BONE)].into_iter().enumerate() {
+                let card = Rect::from_min_size(pos2(r.left() + (half + 10.0) * (n % 2) as f32, y + 82.0 * (n / 2) as f32), vec2(half, 74.0));
+                k.plate(card, 17.0);
+                k.plain(card.min + vec2(16.0, 24.0), LEFT, name, text(17.0), SOFT);
+                k.plain(card.right_top() + vec2(-16.0, 26.0), RIGHT, percent(v.clamp(0.0, 1.0)), jost(26.0), BONE);
+                k.meter(Rect::from_min_max(pos2(card.left() + 16.0, card.bottom() - 22.0), pos2(card.right() - 16.0, card.bottom() - 14.0)), v, color);
             }
-            k.words(at + place, align, percent(v), jost(40.0), BONE);
-            k.words(at + place + vec2(0.0, 37.0), align, name, text(20.0), BONE);
+            y += 82.0 * 2.0 + 10.0;
+            let voltage = format!("{:.0} mV", c.voltage).replace('-', "\u{2212}");
+            let warm = format!("{:.0}°", close.water[14] as f32 / 50.0);
+            let rows = [
+                (tr("Water inside"), percent(c.volume / b), tr("Too little and it shrivels, too much and it bursts")),
+                (tr("Voltage"), voltage, tr("The charge across its skin, which drives many of its pumps")),
+                (tr("Peroxide"), fine_percent(c.peroxide / b), tr("A waste of breathing that damages everything it touches")),
+                (tr("Broken DNA"), percent(c.harm.min(1.0)), tr("From harsh light, heat and copying. It has to be mended before the cell divides")),
+                (tr("Venom inside"), percent(c.venom.min(1.0)), tr("Poison of others that got into it")),
+                (tr("Warmth around it"), warm, tr("How warm the water is where it swims")),
+                (tr("Cells swallowed"), thousands(c.meals.max(0.0) as u32), tr("In its whole life")),
+                (tr("Viruses"), if close.genes.ill[2] > 0.0 { tr("knows one").into() } else { tr("knows none").into() }, if close.genes.ill[2] > 0.0 { tr("It has cut up a virus before and knows one like it at once.") } else { tr("It does not know any virus yet.") }),
+            ];
+            for (n, (name, v, about)) in rows.into_iter().enumerate() {
+                let r = Rect::from_min_size(pos2(r.left(), y + 30.0 * n as f32), vec2(r.width(), 30.0));
+                k.ui.interact(r, egui::Id::unique(("vital", n)), egui::Sense::hover()).on_hover_text(about);
+                k.plain(pos2(r.left() + 4.0, r.center().y), LEFT, name, text(18.0), SOFT);
+                k.plain(pos2(r.right() - 6.0, r.center().y), RIGHT, v, text(18.0), BONE);
+            }
+            y += 30.0 * 8.0 + 20.0;
+            // Its story.
+            let tale = &live.world.tale;
+            k.plain(pos2(r.left() + 2.0, y + 12.0), LEFT, tr("Its story so far"), jost(23.0), BONE);
+            y += 34.0;
+            let Some(n) = tale.lives.iter().rposition(|l| l.slot == close.slot && !l.over) else {
+                return k.lines(pos2(r.left() + 2.0, y), r.width(), tr("Its story begins now."), text(18.0), SOFT, Align::Min).bottom();
+            };
+            let l = &tale.lives[n];
+            k.plain(pos2(r.left() + 2.0, y + 8.0), LEFT, super::book::summary(l), text(17.0), SOFT);
+            y += 32.0;
+            for m in l.moments.iter().rev().take(24) {
+                let other = m.who.and_then(|w| live.world.tree.lines.get(w as usize)).map(|w| KINDS[w.genes.kind as usize % 4]);
+                k.dot(pos2(r.left() + 10.0, y + 11.0), 5.0, other.unwrap_or(BONE));
+                k.plain(pos2(r.left() + 28.0, y + 11.0), LEFT, clock(m.age), text(17.0), SOFT);
+                let t = super::book::tell_moment(&live.world.tree, m);
+                y = k.lines(pos2(r.left() + 104.0, y), r.width() - 108.0, t, text(17.0), BONE, Align::Min).bottom().max(y + 21.0) + 8.0;
+            }
+            if l.moments.is_empty() {
+                y = k.lines(pos2(r.left() + 2.0, y), r.width(), tr("Nothing has happened to it since you looked at it."), text(17.0), SOFT, Align::Min).bottom() + 10.0;
+            }
+            if k.button("whole story", Rect::from_min_size(pos2(r.left(), y + 6.0), vec2(r.width(), 42.0)), Some(icons::BOOK), tr("Its story in the field book"), false).clicked() {
+                story = Some(n);
+            }
+            y + 56.0
+        });
+        if let Some(n) = story {
+            self.open_story(n);
         }
-        let right = k.size.x - 48.0;
-        let voltage = format!("{:.0} mV", c.voltage).replace('-', "\u{2212}");
-        for (n, (name, v)) in [(tr("Water inside"), percent(c.volume / b)), (tr("Voltage"), voltage), (tr("Peroxide"), fine_percent(c.peroxide / b)), (tr("Broken DNA"), percent(c.harm.min(1.0))), (tr("Venom inside"), percent(c.venom.min(1.0)))].into_iter().enumerate() {
-            let y = 52.0 + 29.0 * n as f32;
-            k.words(pos2(right - 222.0, y), LEFT, name, text(19.0), BONE);
-            k.words(pos2(right, y), RIGHT, v, bold(19.0), BONE);
+    }
+
+    /// What it is made of, what goes on inside, and all its substances.
+    fn body(&mut self, k: &mut Kit, close: &Closeup, area: Rect) {
+        let (c, g) = (&close.cell, &close.genes);
+        let all = flows(c, g);
+        let (mut flow, now) = (self.menus.body.flow, k.time);
+        let (mut chosen, mut change) = (self.menus.organelle, None);
+        k.scroll("cell body", Rect::from_min_max(area.min, area.max + vec2(12.0, 0.0)), |k, r| {
+            // What type of cell it is, and why.
+            let why = Type::why(g).join(" ");
+            let words = k.ui.painter().layout(why, text(17.0), SOFT, r.width() - 36.0);
+            let card = Rect::from_min_size(r.min, vec2(r.width(), words.size().y + 58.0));
+            k.plate(card, 17.0);
+            k.plain(card.min + vec2(18.0, 24.0), LEFT, tr(Type::of(g).name()), jost(22.0), BONE);
+            k.ui.painter().galley(card.min + vec2(18.0, 42.0), words, SOFT);
+            let mut y = card.bottom() + 20.0;
+            // What goes on inside.
+            k.plain(pos2(r.left() + 2.0, y + 8.0), LEFT, tr("Watch it work"), jost(22.0), BONE);
+            y += 28.0;
+            let each = (r.width() - 24.0) / 5.0;
+            for (n, (name, icon, _)) in all.iter().enumerate() {
+                let on = flow.is_some_and(|f| f.0 == n);
+                if k.tile(("flow", n), Rect::from_min_size(pos2(r.left() + (each + 6.0) * n as f32, y), vec2(each, 66.0)), *icon, name, on, None).clicked() {
+                    flow = (!on).then_some((n, now));
+                }
+            }
+            y += 76.0;
+            if let Some((n, since)) = flow {
+                let steps = &all[n.min(all.len() - 1)].2;
+                let at = ((now - since) / STEP) as usize % steps.len();
+                for (i, (_, t)) in steps.iter().enumerate() {
+                    let words = k.ui.painter().layout(t.to_string(), text(17.0), BONE, r.width() - 56.0);
+                    let row = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), words.size().y + 14.0));
+                    let (a, _) = k.row(("step", i), row, false);
+                    if i == at {
+                        k.plate(row, 15.0);
+                    }
+                    k.dot(pos2(row.left() + 20.0, row.center().y), 12.0, if i == at { GOLD } else { pale(0.16) });
+                    k.plain(pos2(row.left() + 20.0, row.center().y), MID, (i + 1).to_string(), bold(15.0), if i == at { INK } else { BONE });
+                    k.ui.painter().galley_with_override_text_color(pos2(row.left() + 42.0, y + 7.0), words, if i == at { BONE } else { SOFT });
+                    if a.clicked() {
+                        flow = Some((n, now - STEP * i as f32));
+                    }
+                    y = row.bottom() + 2.0;
+                }
+                y += 8.0;
+            }
+            y += 10.0;
+            // Its parts, with how much of each there is.
+            let have = (0..24).filter(|o| c.org[*o] > 0).count();
+            k.plain(pos2(r.left() + 2.0, y + 8.0), LEFT, tr("Its parts"), jost(22.0), BONE);
+            k.plain(pos2(r.right() - 4.0, y + 8.0), RIGHT, fill("{} of 24", &[&have]), text(17.0), SOFT);
+            y += 28.0;
+            let most = c.org.iter().copied().max().unwrap_or(1).max(1) as f32;
+            for (name, parts) in GROUPS {
+                k.head(pos2(r.left() + 2.0, y + 8.0), tr(name));
+                y += 22.0;
+                let each = (r.width() - 12.0) / 3.0;
+                for (n, o) in parts.iter().copied().enumerate() {
+                    let b = Rect::from_min_size(pos2(r.left() + (each + 6.0) * (n % 3) as f32, y + 60.0 * (n / 3) as f32), vec2(each, 54.0));
+                    let there = c.org[o] > 0;
+                    let (a, color) = k.row(("part", o), b, chosen == o);
+                    if chosen != o {
+                        k.plate(b, 15.0);
+                    }
+                    let color = if there { color } else { faint(color, 0.4) };
+                    k.icon(part_icon(o), pos2(b.left() + 20.0, b.top() + 21.0), 21.0, color);
+                    k.fitted(pos2(b.left() + 36.0, b.top() + 21.0), LEFT, tr(ORGANELLES[o]), 16.0, each - 44.0, color);
+                    k.meter(Rect::from_min_max(pos2(b.left() + 12.0, b.bottom() - 14.0), pos2(b.right() - 12.0, b.bottom() - 9.0)), (c.org[o].max(0) as f32 / most).sqrt(), if chosen == o { faint(INK, 0.7) } else { GOOD });
+                    if a.clicked() {
+                        chosen = o;
+                    }
+                }
+                y += 60.0 * parts.len().div_ceil(3) as f32 + 6.0;
+                // The words about the chosen part stand right below its group.
+                if parts.contains(&chosen) {
+                    y = part_card(k, c, g, chosen, pos2(r.left(), y), r.width(), &mut change) + 12.0;
+                }
+            }
+            chemistry(k, close, pos2(r.left(), y + 8.0), r.width())
+        });
+        self.menus.organelle = chosen;
+        self.menus.body.flow = flow;
+        if let Some(group) = change {
+            (self.menus.tab, self.menus.change.group) = (3, group);
         }
-        self.brain(k, close, false);
+    }
+
+    /// The way of a substance through the cell, from part to part.
+    fn show_flow(&mut self, k: &mut Kit, close: &Closeup, at: Pos2, radius: f32) {
+        let spots = self.spots(&close.cell, at, radius);
+        let ring = |k: &Kit, o: usize, color: Color32, strong: f32| {
+            // The skin is everywhere around.
+            if o < 2 {
+                k.line((0..=96).map(|n| at + bend(&close.cell, way(n as f32 * std::f32::consts::TAU / 96.0) * 1.02) * radius).collect(), 3.0, faint(color, strong));
+            }
+            for (p, size) in spots.get(o).into_iter().flatten().take(if o < 2 { 0 } else { 12 }) {
+                k.ring(*p, size + 5.0, 2.6, faint(color, strong));
+            }
+        };
+        let Some((n, since)) = self.menus.body.flow else {
+            return ring(k, self.menus.organelle, BONE, 0.9);
+        };
+        let all = flows(&close.cell, &close.genes);
+        let steps = &all[n.min(all.len() - 1)].2;
+        let t = (k.time - since) / STEP;
+        let now = t as usize % steps.len();
+        // One place of each part stands for all: the one nearest to where the step before ended.
+        let mut from = at + way(-0.9) * radius;
+        let mut line = Vec::new();
+        for (o, _) in steps {
+            let p = match *o {
+                0 | 1 => at + bend(&close.cell, way(-0.9 + line.len() as f32 * 1.1)) * radius,
+                24 => at,
+                o => spots[o].iter().map(|s| s.0).min_by(|a, b| a.distance(from).total_cmp(&b.distance(from))).unwrap_or(at),
+            };
+            line.push(p);
+            from = p;
+        }
+        for (i, w) in line.windows(2).enumerate() {
+            if w[0].distance(w[1]) > 4.0 {
+                k.flow(w, if i + 1 == now { 4.5 } else { 2.0 }, faint(GOLD, if i + 1 == now { 1.0 } else { 0.4 }));
+            }
+        }
+        for (i, p) in line.iter().enumerate() {
+            k.dot(*p, if i == now { 15.0 } else { 11.0 }, if i == now { GOLD } else { faint(INK, 0.85) });
+            k.ring(*p, if i == now { 15.0 } else { 11.0 }, 1.5, if i == now { INK } else { GOLD });
+            k.plain(*p, MID, (i + 1).to_string(), bold(15.0), if i == now { INK } else { BONE });
+        }
+        ring(k, steps[now].0, GOLD, 0.8);
+        let below = at + vec2(0.0, radius * 1.3 + 14.0);
+        k.note(pos2(below.x, below.y.min(k.size.y - 214.0)), steps[now].1, BONE);
     }
 
     /// The cell's own network: what it senses on the left, and what it does with that on the right.
-    /// `large` is for the screen where there is more room for it.
-    pub(super) fn brain(&self, k: &mut Kit, close: &Closeup, large: bool) {
-        let right = k.size.x;
-        let (x0, x1) = (right - if large { 300.0 } else { 206.0 }, right - 132.0);
-        let top = middle(k.size.y) - if large { 190.0 } else { 150.0 };
-        let (gap, far) = if large { (18.0, 31.0) } else { (15.6, 27.0) };
+    pub(super) fn brain(&self, k: &mut Kit, close: &Closeup, r: Rect) {
+        let (x0, x1) = (r.left() + 168.0, r.right() - 122.0);
         // All senses stand in one row, the later ones below the first.
         const ROWS: usize = SENSES.len() + MORE_SENSES.len();
+        let gap = (r.height() / ROWS as f32).min(29.0);
+        let far = gap * (ROWS - 1) as f32 / 15.0;
+        let top = r.top() + gap / 2.0;
+        let small = (gap * 0.8).clamp(13.0, 17.0);
         let sense = |n: usize| if n < 16 { n } else { n - 16 };
-        k.words(pos2(right - 48.0, top - 84.0), RIGHT, tr("How it decides"), jost(26.0), BONE);
-        k.words(pos2(right - 48.0, top - 57.0), RIGHT, tr("Senses in, decisions out"), text(17.0), SOFT);
         let s = &close.signals;
         // The strongest messages at this moment flow, the others are thin threads.
         let force = |l: &(usize, usize, f32)| (l.2 * s[l.0]).abs();
@@ -307,141 +587,115 @@ impl App {
         }
         for n in 0..16 + ROWS {
             let (p, v) = (dot(n), s[n]);
-            let r = if (16..32).contains(&n) { 8.0 } else { 6.5 };
+            let r = if (16..32).contains(&n) { 8.5 } else { 7.0 };
             k.dot(p, r, Color32::from_rgb(11, 31, 44));
             k.ring(p, r, 1.0, faint(BONE, 0.35));
             k.dot(p, r * v.abs().sqrt().min(1.0), if v < 0.0 { TROUBLE } else { BONE });
             if !(16..32).contains(&n) {
-                k.words(p - vec2(13.0, 0.0), RIGHT, signal_name(n), text(13.5), faint(SOFT, 0.45 + 0.55 * v.abs().min(1.0)));
+                k.plain(p - vec2(15.0, 0.0), RIGHT, signal_name(n), text(small), faint(SOFT, 0.55 + 0.45 * v.abs().min(1.0)));
             }
         }
-        for n in 20..32 {
-            k.words(dot(n) + vec2(15.0, 0.0), LEFT, signal_name(n), bold(16.0), faint(BONE, 0.55 + 0.45 * s[n].abs().min(1.0)));
+        for n in 16..32 {
+            k.plain(dot(n) + vec2(16.0, 0.0), LEFT, signal_name(n), bold(17.0), faint(BONE, 0.6 + 0.4 * s[n].abs().min(1.0)));
         }
     }
+}
 
-    fn organelles(&mut self, k: &mut Kit, c: &Cell, at: Pos2, radius: f32) {
-        let spots = self.spots(c, at, radius);
-        let made: Vec<usize> = (0..24).filter(|o| c.org[*o] > 0 && !spots[*o].is_empty()).collect();
-        let turned = {
-            let d = (c.angle - self.menus.labels.angle).rem_euclid(2.0 * PI);
-            d.min(2.0 * PI - d) > 0.7
-        };
-        if made != self.menus.labels.made || turned {
-            // Half of the names go left and half go right, in the order in which their lines leave the cell.
-            let mut all: Vec<usize> = made.clone();
-            let edge = |o: usize, left: bool| spots[o].iter().map(|s| s.0).min_by(|a, b| if left { a.x.total_cmp(&b.x) } else { b.x.total_cmp(&a.x) }).unwrap();
-            all.sort_by(|a, b| edge(*a, true).x.total_cmp(&edge(*b, true).x));
-            let mut list = Vec::new();
-            for (left, side) in [(true, &all[..all.len() / 2]), (false, &all[all.len() / 2..])] {
-                let mut side = side.to_vec();
-                side.sort_by(|a, b| edge(*a, left).y.total_cmp(&edge(*b, left).y));
-                list.extend(side.into_iter().enumerate().map(|(row, o)| (o, left, row)));
-            }
-            self.menus.labels = Labels { list, angle: c.angle, made };
-        }
-        let list = self.menus.labels.list.clone();
-        if !list.iter().any(|l| l.0 == self.menus.organelle) {
-            self.menus.organelle = list.iter().map(|l| l.0).find(|o| *o == 8).or(list.first().map(|l| l.0)).unwrap_or(0);
-        }
-        let most = c.org.iter().copied().max().unwrap_or(1).max(1) as f32;
-        for (o, left, row) in list.iter().copied() {
-            let rows = list.iter().filter(|l| l.1 == left).count() as f32;
-            // The left side begins below the name of the cell.
-            let (top, low) = if left { (270.0, 850.0) } else { (90.0, 850.0) };
-            let gap = ((low - top) / rows).min(52.0);
-            let start = if left { top + 20.0 } else { (top + low - gap * rows) / 2.0 };
-            let y = start + gap * (row as f32 + 0.5) + (k.size.y - LEAST.y) * 0.4;
-            let id = egui::Id::unique(("label", o));
-            let y = k.ui.ctx().animate_value_with_time(id.with("y"), y, 0.5);
-            let x = if left { k.size.x / 2.0 - 470.0 } else { k.size.x / 2.0 + 490.0 };
-            let side = if left { -1.0 } else { 1.0 };
-            let align = if left { RIGHT } else { LEFT };
-            let hot = self.menus.organelle == o;
-            let strong = k.ui.ctx().animate_bool_with_time(id.with("hot"), hot, 0.15);
-            let color = faint(BONE, 0.8 + 0.2 * strong);
-            let count = thousands(c.org[o].max(0) as u32);
-            let name = tr(ORGANELLES[o]);
-            let wide = k.wide(name, text(20.0)) + k.wide(&count, text(20.0)) + 46.0;
-            let r = Rect::from_center_size(pos2(x + side * wide / 2.0, y), vec2(wide + 16.0, gap.min(42.0)));
-            if k.press(("organelle", o), r).hovered() {
-                self.menus.organelle = o;
-            }
-            k.gauge(pos2(x + side * 11.0, y), 8.5, c.org[o] as f32 / most);
-            let n = k.words(pos2(x + side * 33.0, y), align, name, text(20.0), color);
-            let end = if left { n.left() } else { n.right() };
-            k.words(pos2(end + side * 11.0, y), align, count, text(20.0), faint(SOFT, 0.8 + 0.2 * strong));
-            // The nearest one of its places gets the line, and all of them a ring while it is chosen.
-            let Some((p, size)) = spots[o].iter().copied().min_by(|a, b| (a.0.x * -side).total_cmp(&(b.0.x * -side))) else { continue };
-            let from = pos2(x - side * 12.0, y);
-            let knee = from - vec2(side * 24.0, 0.0);
-            let stop = p + (knee - p).normalized() * (size + 5.0) * strong;
-            k.line(vec![from, knee, stop], 1.2 + 1.2 * strong, faint(BONE, 0.5 + 0.5 * strong));
-            if hot {
-                for (p, size) in &spots[o] {
-                    k.ring(*p, size + 5.0, 2.8, faint(BONE, strong));
-                }
-            } else {
-                k.dot(p, 3.5, BONE);
-            }
-        }
-        k.note(pos2(k.size.x / 2.0, k.size.y - 186.0), tr(JOBS[self.menus.organelle]), BONE);
+/// What one part does, what is known about it in real cells, and which version of it this cell has.
+fn part_card(k: &mut Kit, c: &Cell, g: &Genes, o: usize, at: Pos2, wide: f32, change: &mut Option<usize>) -> f32 {
+    let there = c.org[o] > 0;
+    let own: Vec<_> = VERSIONS.iter().filter(|v| v.part == o && (v.of)(g) > 0.05).collect();
+    let mut lines: Vec<(String, f32, Color32)> = vec![(tr(JOBS[o]).into(), 18.0, BONE), (tr(LESSONS[o]).into(), 16.5, SOFT)];
+    lines.extend(own.iter().map(|v| (format!("{}: {}", tr(v.name), tr(v.about)), 16.5, GOLD)));
+    let laid: Vec<_> = lines.into_iter().map(|(t, size, color)| (k.ui.painter().layout(t, text(size), color, wide - 36.0), color)).collect();
+    let high = 48.0 + laid.iter().map(|l| l.0.size().y + 8.0).sum::<f32>() + 52.0;
+    let r = Rect::from_min_size(at, vec2(wide, high));
+    k.plate(r, 17.0);
+    k.plain(r.min + vec2(18.0, 26.0), LEFT, tr(ORGANELLES[o]), jost(22.0), BONE);
+    let state = if there { thousands(c.org[o] as u32) } else { tr("It has none").into() };
+    k.plain(r.right_top() + vec2(-18.0, 26.0), RIGHT, state, text(17.0), SOFT);
+    let mut y = r.top() + 46.0;
+    for (l, color) in laid {
+        let high = l.size().y;
+        k.ui.painter().galley(pos2(r.left() + 18.0, y), l, color);
+        y += high + 8.0;
     }
+    let t = tr("Change it");
+    if k.button("change part", Rect::from_min_size(pos2(r.left() + 16.0, r.bottom() - 48.0), vec2(k.need(true, t), 36.0)), Some(icons::GENES), t, false).clicked() {
+        *change = super::change::names().find(|n| n.0 == ORGANELLES[o]).map(|n| n.1);
+    }
+    r.bottom()
+}
+
+/// Where a place in a round cell really lies, since the cell's soft body is bent. The same as `soften` in parts.wgsl, the other way round.
+fn bend(c: &Cell, p: egui::Vec2) -> egui::Vec2 {
+    let (r, a) = (p.length(), p.angle() - c.angle);
+    // A cell that pinches in two becomes round first.
+    let pinch = ((c.divide - 0.42) / 0.58).clamp(0.0, 1.0);
+    let soft = 1.0 - pinch * pinch * (3.0 - 2.0 * pinch);
+    let half = |v: u32| (v as u16 as i16).max(-32767) as f32 / 32767.0;
+    let h: f32 = c.soft.iter().enumerate().map(|(n, v)| half(*v) * (a * (n + 2) as f32).cos() + half(*v >> 16) * (a * (n + 2) as f32).sin()).sum();
+    let k = r.min(1.0);
+    p * (1.0 + (h * soft).clamp(-0.45, 0.45) * k * k * (3.0 - 2.0 * k))
 }
 
 /// Stands for the water around the cell.
 const SEA: Color32 = Color32::from_rgb(92, 160, 190);
 
-fn chemistry(k: &mut Kit, close: &Closeup) {
+/// All substances in the cell. Returns where the list ends.
+fn chemistry(k: &mut Kit, close: &Closeup, at: Pos2, wide: f32) -> f32 {
     let c = &close.cell;
-    let low = (k.size.y - LEAST.y) * 0.4;
-    let size = |v: i32| 5.0 + (v.max(0) as f32).sqrt().min(22.0) * 0.95;
     let number = |v: i32| thousands(v.max(0) as u32);
+    k.plain(at + vec2(2.0, 8.0), LEFT, tr("Chemistry"), jost(22.0), BONE);
+    let half = (wide - 24.0) / 2.0;
     // One thing turning into the next, from top to bottom.
-    let chain = |k: &Kit, x: f32, y: f32, step: f32, color: Color32, left: bool, list: &[(&str, i32, Option<String>)]| {
+    let chain = |k: &Kit, x: f32, y: f32, color: Color32, title: &str, list: &[(&str, i32, Option<String>)]| {
+        const EACH: f32 = 36.0;
+        k.head(pos2(x + 2.0, y), title);
+        let spot = |n: usize| pos2(x + 16.0, y + 28.0 + EACH * n as f32);
         for n in 1..list.len() {
-            k.flow(&[pos2(x, y + step * (n - 1) as f32), pos2(x, y + step * n as f32)], 2.0, faint(color, 0.75));
+            k.flow(&[spot(n - 1), spot(n)], 1.8, faint(color, 0.75));
         }
         for (n, (name, v, own)) in list.iter().enumerate() {
-            let p = pos2(x, y + step * n as f32);
-            k.dot(p, size(*v), color);
-            let (tx, align) = if left { (x - 40.0, RIGHT) } else { (x + 40.0, LEFT) };
-            k.words(pos2(tx, p.y - 9.0), align, *name, text(21.0), BONE);
-            k.words(pos2(tx, p.y + 14.0), align, own.clone().unwrap_or_else(|| number(*v)), text(17.0), SOFT);
+            let p = spot(n);
+            k.dot(p, 4.0 + (*v.max(&0) as f32).sqrt().min(20.0) * 0.42, color);
+            k.plain(p + vec2(22.0, 0.0), LEFT, *name, text(17.0), BONE);
+            k.plain(pos2(x + half, p.y), RIGHT, own.clone().unwrap_or_else(|| number(*v)), text(17.0), SOFT);
         }
+        y + 28.0 + EACH * list.len() as f32
     };
     let plant = c.org[9] > 0 || close.genes.skin_light > 0.0;
-    let x = k.size.x / 2.0 - 500.0;
-    k.words(pos2(x + 22.0, 316.0 + low), RIGHT, tr("Fuel"), jost(26.0), BONE);
     let first = if plant { (tr("Light"), (c.light * 300.0) as i32, Some(percent(c.light.min(1.0)))) } else { (tr("Food"), c.gut_c, None) };
-    chain(k, x, 372.0 + low, 88.0, KINDS[1], true, &[first, (tr("Sugar"), c.sugar, None), (tr("Pyruvate"), c.pyruvate, None), (tr("Energy (ATP)"), c.atp as i32, None)]);
-    for (n, (name, v)) in [(tr("Starch"), c.starch), (tr("Fat"), c.lipid), (tr("Lactate"), c.lactate), (tr("Phosphate"), c.phosphate), (tr("Ammonium"), c.ammonium), (tr("Iron"), c.iron), (tr("Damaged proteins"), c.waste)].into_iter().enumerate() {
-        let y = 714.0 + low + 30.0 * n as f32;
-        let r = k.words(pos2(x + 22.0, y), RIGHT, number(v), bold(19.0), BONE);
-        k.words(pos2(r.left().min(x - 14.0) - 10.0, y), RIGHT, name, text(19.0), SOFT);
+    let y = at.y + 42.0;
+    let right = at.x + half + 24.0;
+    let a = chain(k, at.x, y, KINDS[1], tr("Fuel"), &[first, (tr("Sugar"), c.sugar, None), (tr("Pyruvate"), c.pyruvate, None), (tr("Energy (ATP)"), c.atp as i32, None)]);
+    let b = chain(k, right, y, KINDS[2], tr("DNA to protein"), &[(tr("Nucleotides"), c.nucleo, None), (tr("RNA"), c.mrna, None), (tr("Amino acids"), c.amino, None), (tr("New proteins"), c.raw, None), (tr("Folded"), c.folded, None), (tr("In vesicles"), c.packed, None)]);
+    let mut left = a + 4.0;
+    for (name, v) in [(tr("Starch"), c.starch), (tr("Fat"), c.lipid), (tr("Lactate"), c.lactate), (tr("Phosphate"), c.phosphate), (tr("Ammonium"), c.ammonium), (tr("Iron"), c.iron), (tr("Damaged proteins"), c.waste)] {
+        k.plain(pos2(at.x + 2.0, left), LEFT, name, text(17.0), SOFT);
+        k.plain(pos2(at.x + half, left), RIGHT, number(v), text(17.0), BONE);
+        left += 26.0;
     }
-    let x = k.size.x / 2.0 + 502.0;
-    k.words(pos2(x - 22.0, 64.0 + low), LEFT, tr("DNA to protein"), jost(26.0), BONE);
-    chain(k, x, 118.0 + low, 74.0, KINDS[2], false, &[(tr("Nucleotides"), c.nucleo, None), (tr("RNA"), c.mrna, None), (tr("Amino acids"), c.amino, None), (tr("New proteins"), c.raw, None), (tr("Folded"), c.folded, None), (tr("In vesicles"), c.packed, None)]);
     // How much of each there is in one unit of the cell's water, and of the water around it.
-    let y = 572.0 + low;
-    k.words(pos2(x - 22.0, y), LEFT, tr("Salts and gases"), jost(26.0), BONE);
+    let y = b + 8.0;
+    k.head(pos2(right + 2.0, y), tr("Salts and gases"));
     let inside = [c.na, c.k, c.o2, c.co2].map(|v| v.max(0) as f32 / c.volume.max(1.0));
     let outside = SALTS_IN_WATER.map(|n| close.water[n].max(0) as f32 / PATCH_VOLUME);
     let most = inside.iter().chain(&outside).copied().fold(0.01, f32::max);
     let names = [tr("Sodium"), tr("Potassium"), tr("Oxygen"), "CO\u{2082}"];
     for n in 0..4 {
-        let y = y + 48.0 + 46.0 * n as f32;
-        k.words(pos2(x - 22.0, y), LEFT, names[n], text(20.0), BONE);
-        for (dy, v, color) in [(-9.0, inside[n], BONE), (3.0, outside[n], SEA)] {
-            let r = Rect::from_min_size(pos2(x + 88.0, y + dy), vec2((v / most * 150.0).max(3.0), 8.0));
-            k.ui.painter().rect_filled(r, 4.0, color);
+        let y = y + 26.0 + 30.0 * n as f32;
+        k.plain(pos2(right + 2.0, y), LEFT, names[n], text(17.0), BONE);
+        for (dy, v, color) in [(-7.0, inside[n], BONE), (2.0, outside[n], SEA)] {
+            let r = Rect::from_min_size(pos2(right + 88.0, y + dy), vec2((v / most * (half - 92.0)).max(3.0), 6.0));
+            k.ui.painter().rect_filled(r, 3.0, color);
         }
     }
-    let y = y + 48.0 + 46.0 * 4.0 + 4.0;
-    let mut at = x - 22.0;
+    let y = y + 26.0 + 30.0 * 4.0;
+    let mut x = right + 2.0;
     for (t, color) in [(tr("In the cell"), BONE), (tr("In the water"), SEA)] {
-        k.ui.painter().rect_filled(Rect::from_min_size(pos2(at, y - 4.0), vec2(22.0, 8.0)), 4.0, color);
-        at = k.words(pos2(at + 30.0, y), LEFT, t, text(17.0), SOFT).right() + 20.0;
+        k.ui.painter().rect_filled(Rect::from_min_size(pos2(x, y - 3.0), vec2(16.0, 6.0)), 3.0, color);
+        x = k.plain(pos2(x + 22.0, y), LEFT, t, text(15.5), SOFT).right() + 14.0;
     }
+    left.max(y) + 24.0
 }

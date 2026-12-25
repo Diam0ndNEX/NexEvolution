@@ -37,6 +37,8 @@ pub enum Act {
     Remove(Cells),
     /// New genes. The cell rebuilds itself after them by and by, as its old parts wear out.
     Edit(Who, Genes),
+    /// The same for every living cell of its species.
+    Reform(Who, Genes),
     /// Puts copies of a cell within `radius` of a place, with its genes and everything it has learned.
     Copy { who: Who, at: [f32; 2], radius: f32, count: u32 },
     /// Puts new cells with these genes within `radius` of a place. `parent` is the line in the tree
@@ -57,6 +59,7 @@ impl World {
             tray[3] = [radius.max(0.0).to_bits(), count.min(MOST)];
         };
         let who = |tray: &mut [[u32; 2]], w: Who| (tray[0][1], tray[1]) = (w.slot, [w.seed, w.species]);
+        let whole = matches!(act, Act::Reform(..));
         let (op, new) = match act {
             Act::Heal(c) | Act::Breed(c) | Act::Remove(c) => {
                 match c {
@@ -68,11 +71,14 @@ impl World {
                 }
                 (if matches!(act, Act::Heal(_)) { 1 } else if matches!(act, Act::Breed(_)) { 2 } else { 3 }, false)
             }
-            Act::Edit(w, genes) => {
+            Act::Edit(w, genes) | Act::Reform(w, genes) => {
                 let genes = genes.tidy();
                 let parent = self.tree.lines.iter().position(|l| l.slot == w.species);
                 let species = self.settle(queue, &genes, parent);
                 who(&mut tray, Who { species: species.unwrap_or(w.species), ..w });
+                if whole {
+                    (tray[0][1], tray[1][0]) = (u32::MAX - 1, w.species);
+                }
                 write_genes(&mut tray, &genes);
                 (4, false)
             }

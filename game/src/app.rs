@@ -4,8 +4,10 @@ mod bets;
 pub mod book;
 mod camera;
 pub mod cell;
+pub mod change;
 mod cinema;
 mod desk;
+mod find;
 mod goals;
 mod hear;
 mod library;
@@ -15,6 +17,7 @@ mod menu;
 mod night;
 mod past;
 mod pet;
+pub mod sea;
 mod sense;
 mod portrait;
 mod powers;
@@ -52,7 +55,7 @@ use winit::{
     dpi::PhysicalPosition,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{KeyCode, PhysicalKey},
+    keyboard::{Key, KeyCode, PhysicalKey},
     window::{Fullscreen, Window, WindowId},
 };
 
@@ -285,8 +288,6 @@ struct Menus {
     seeds: Vec<u32>,
     /// The list of organelles to pick from is open.
     picking: bool,
-    /// Which side of the gene page is open: body, shape, abilities, eating or skin.
-    side: usize,
     /// Pictures of saved moments.
     seas: HashMap<PathBuf, Arc<Sea>>,
     /// Which of the saved worlds is in the middle.
@@ -303,7 +304,7 @@ struct Menus {
     /// Life, organelles or chemistry.
     tab: usize,
     organelle: usize,
-    labels: cell::Labels,
+    body: cell::Body,
     /// The middle of the open tool wheel.
     wheel: Option<egui::Pos2>,
     /// What the mouse does to cells, instead of choosing one.
@@ -311,11 +312,16 @@ struct Menus {
     ripples: Vec<powers::Ripple>,
     /// The seed of a cell and the genes that the player wants for it.
     wish: Option<(u32, crate::species::Genes)>,
+    change: change::Change,
     /// The gene bank, once it was read.
     kept: Option<Vec<crate::share::Kept>>,
-    /// The heat map over the water, or 0 for none, and whether the list of them is open.
+    /// The heat map over the water, or 0 for none.
     map: usize,
-    maps: bool,
+    hud: sea::Hud,
+    /// The next cell page opens with the senses of the cell.
+    start_senses: bool,
+    /// The part that is chosen when the next cell page opens.
+    start_part: Option<usize>,
     /// The water stays clear: food, bubbles and pieces of dead cells are hardly drawn.
     clear: bool,
     /// Everything but the world is hidden.
@@ -329,8 +335,6 @@ struct Menus {
     photo: bool,
     book: book::Book,
     library: library::Library,
-    /// The menu of the camera is open.
-    camera: bool,
     lens: crate::view::Lens,
     documentary: Option<camera::Documentary>,
     recording: Option<camera::Recording>,
@@ -439,7 +443,7 @@ impl Gfx {
     }
     /// How many pixels a point of the menus takes, so that they fill screens of every size.
     fn point(&self) -> f32 {
-        (self.config.width as f32 / LEAST.x).min(self.config.height as f32 / LEAST.y).max(0.25)
+        crate::ui::point(self.config.width as f32, self.config.height as f32)
     }
     fn resize(&mut self, w: u32, h: u32) {
         self.config.width = w;
@@ -520,7 +524,7 @@ impl App {
         }
         self.next = Some(page);
         self.menus.wheel = None;
-        self.menus.camera = false;
+        self.menus.hud.over = None;
     }
     /// How visible the words of the screen are.
     fn fade(&mut self) -> f32 {
@@ -548,6 +552,9 @@ impl App {
         self.menus.bare = false;
         self.menus.wish = None;
         self.menus.sense = None;
+        if page == Page::Cell && std::mem::take(&mut self.menus.start_senses) {
+            self.toggle_senses();
+        }
         if page != Page::World {
             self.menus.brush = None;
         }
@@ -565,16 +572,15 @@ impl App {
                 self.menus.trial = None;
                 self.menus.records = crate::challenge::records(&self.home);
             }
-            Page::Past => {
-                self.moments = self.live.as_ref().and_then(|l| l.folder.as_ref()).map(|f| save::moments(f)).unwrap_or_default();
-                self.moments.sort_by(|a, b| a.age.total_cmp(&b.age));
+            Page::Past | Page::World => {
+                self.find_moments();
                 self.menus.moment = None;
             }
             Page::Bank => self.menus.kept = None,
             Page::Cell => {
                 self.before = self.goal;
-                self.menus.labels = Default::default();
-                self.menus.organelle = 8;
+                self.menus.body = Default::default();
+                self.menus.organelle = self.menus.start_part.take().unwrap_or(8);
             }
             _ => {}
         }
@@ -583,13 +589,18 @@ impl App {
             self.mark = None;
             self.recap = None;
         }
-        if page != Page::Past && page != Page::Worlds {
+        if !matches!(page, Page::Past | Page::World | Page::Worlds) {
             self.menus.seas.clear();
         }
         if page == Page::Worlds {
             self.menus.world = 0;
             self.menus.slide = 0.0;
         }
+    }
+    /// Reads which moments of this world are saved.
+    fn find_moments(&mut self) {
+        self.moments = self.live.as_ref().and_then(|l| l.folder.as_ref()).map(|f| save::moments(f)).unwrap_or_default();
+        self.moments.sort_by(|a, b| a.age.total_cmp(&b.age));
     }
     fn tell(&mut self, text: impl Into<String>, color: Color32) {
         self.menus.note = Some((Instant::now(), text.into(), color));
@@ -650,6 +661,10 @@ impl App {
         self.follow = alone;
         self.hold = None;
         self.menus.news.clear();
+        let drawer = self.menus.hud.drawer;
+        self.menus.hud = sea::Hud { drawer, ..Default::default() };
+        self.menus.moment = None;
+        self.find_moments();
         self.menus.library.forget();
         self.menus.narrator = Default::default();
         self.menus.told = self.live.as_ref().map_or(0, |l| l.world.tree.events.len());
@@ -713,6 +728,11 @@ impl App {
             self.finish_saving();
             if self.page.menu() {
                 self.worlds = save::worlds(&self.home);
+            } else if self.page == Page::World {
+                // The chosen moment keeps its place when an older one was dropped.
+                let chosen = self.menus.moment.and_then(|n| self.moments.get(n)).map(|m| m.path.clone());
+                self.find_moments();
+                self.menus.moment = chosen.and_then(|p| self.moments.iter().position(|m| m.path == p));
             }
         }
         let Some(live) = &self.live else { return };
@@ -918,7 +938,9 @@ impl App {
                 if live.selected.is_none() {
                     live.looked_at = None;
                 }
-                self.follow = live.selected.is_some() && self.follow;
+                // From close by, the camera goes with the cell that was chosen.
+                let near = self.gfx.as_ref().is_some_and(|g| self.zoom > 9.0 * g.point());
+                self.follow = live.selected.is_some() && (self.follow || near);
             }
             if s.tick >= live.history_next {
                 live.history_next = s.tick + live.history_every;
@@ -962,9 +984,20 @@ impl App {
         } else {
             self.menus.library.refresh(&mut live.world, false);
         }
-        if let Some((slot, seed)) = live.selected.filter(|s| s.0 != u32::MAX) {
-            live.world.ask_cell(&g.device, &g.queue, slot, live.looked_at.as_ref().map_or([0.0; 2], |l| l.cell.pos));
+        // The open ring asks for the water at its place, whether a cell is chosen or not.
+        let probe = self.menus.hud.probe.as_mut().filter(|_| self.menus.wheel.is_some());
+        let some = live.selected.filter(|s| s.0 != u32::MAX);
+        if let (Some(p), None) = (&probe, some) {
+            live.world.ask_cell(&g.device, &g.queue, 0, p.0);
+            if let (Some(p), Some(close)) = (self.menus.hud.probe.as_mut(), live.world.cell()) {
+                p.1 = Some(close.water);
+            }
+        } else if let Some((slot, seed)) = some {
+            live.world.ask_cell(&g.device, &g.queue, slot, probe.as_ref().map_or_else(|| live.looked_at.as_ref().map_or([0.0; 2], |l| l.cell.pos), |p| p.0));
             if let Some(close) = live.world.cell() {
+                if let (Some(p), true) = (self.menus.hud.probe.as_mut(), self.menus.wheel.is_some()) {
+                    p.1 = Some(close.water);
+                }
                 let c = &close.cell;
                 if close.slot == slot {
                     let mut ended = c.alive == 0;
@@ -1101,10 +1134,11 @@ impl App {
             let c = &l.cell;
             let mut want = [0.0; 2];
             if self.page == Page::Cell {
-                // The cell fills the middle, a little higher than the exact middle of the screen.
-                let wide = if self.menus.sense.is_some() { sense::RADIUS } else { cell::RADIUS };
+                // The cell lies beside the panel.
+                let screen = egui::vec2(g.config.width as f32, g.config.height as f32) / point;
+                let (at, wide) = if self.menus.sense.is_some() { sense::place(screen) } else { cell::place(screen) };
                 self.goal = wide * point / c.radius.max(0.1);
-                want[1] = (g.config.height as f32 / point / 2.0 - cell::middle(g.config.height as f32 / point)) * point / self.zoom;
+                want = [(screen.x / 2.0 - at.x) * point / self.zoom, (screen.y / 2.0 - at.y) * point / self.zoom];
             }
             let hold = self.hold.get_or_insert_with(|| {
                 let d = self.center[0] - c.pos[0];
@@ -1197,7 +1231,7 @@ impl App {
         for p in self.menus.portraits.iter_mut().flatten() {
             p.draw(g, &mut enc, time);
         }
-        if self.page == Page::Book {
+        if matches!(self.page, Page::Book | Page::World | Page::Cell | Page::Bank) {
             self.menus.library.gallery.draw(g, time);
         }
         let mut staged = false;
@@ -1328,20 +1362,38 @@ impl App {
         self.notes(k);
     }
 
+    /// The place in the world under the mouse.
+    fn under_mouse(&self) -> Option<[f32; 2]> {
+        let (live, g) = (self.live.as_ref()?, self.gfx.as_ref()?);
+        Some([
+            (self.center[0] + (self.cursor.x as f32 - g.config.width as f32 / 2.0) / self.zoom).rem_euclid(live.world.size[0]),
+            self.center[1] + (self.cursor.y as f32 - g.config.height as f32 / 2.0) / self.zoom,
+        ])
+    }
+
     /// One step back, as the Escape key does.
     fn back(&mut self) {
+        if self.menus.hud.over.take().is_some() || self.page == Page::World && self.menus.moment.take().is_some() {
+            return;
+        }
         if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.book.name.take().is_some() || self.menus.library.naming.take().is_some() || self.menus.naming.take().is_some() || self.menus.typed.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
             return;
         }
         if self.menus.documentary.is_some() {
             return self.stop_documentary();
         }
-        if self.menus.sense.take().is_some() || std::mem::take(&mut self.menus.camera) || std::mem::take(&mut self.menus.bare) {
+        if self.menus.sense.take().is_some() || std::mem::take(&mut self.menus.bare) {
             return;
         }
         match self.page {
             Page::World if self.menus.library.spot.take().is_some() => {}
-            Page::World => self.open_menu(),
+            Page::World if self.menus.hud.drawer.take().is_some() => {}
+            Page::World if self.live.as_ref().is_some_and(|l| l.selected.is_some()) => {
+                let l = self.live.as_mut().unwrap();
+                (l.selected, l.looked_at) = (None, None);
+                self.follow = false;
+            }
+            Page::World => self.toggle_over(sea::Over::Menu),
             // Only the button ends a night, not a cat on the keyboard.
             Page::Night if self.menus.vigil.is_some() => {}
             Page::Morning => {
@@ -1437,6 +1489,14 @@ impl ApplicationHandler for App {
             WindowEvent::DroppedFile(path) => self.dropped(&path),
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => g.resize(s.width, s.height),
+            // These two lie elsewhere on other keyboards, so what is printed on the key counts.
+            WindowEvent::KeyboardInput { event: k, .. } if k.state == ElementState::Pressed && !k.repeat && !typing && world && matches!(k.logical_key.as_ref(), Key::Character("/" | "z" | "Z")) => {
+                if k.logical_key == Key::Character("/".into()) {
+                    self.toggle_over(sea::Over::Find);
+                } else {
+                    self.take_back();
+                }
+            }
             WindowEvent::KeyboardInput { event: k, .. } if k.state == ElementState::Pressed && !k.repeat => match k.physical_key {
                 PhysicalKey::Code(KeyCode::Escape) => self.back(),
                 PhysicalKey::Code(KeyCode::F11) => self.full_screen(None),
@@ -1449,9 +1509,17 @@ impl ApplicationHandler for App {
                 // At night, the keys do nothing.
                 _ if self.page == Page::Night => {}
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
+                PhysicalKey::Code(KeyCode::Digit1) if self.page == Page::World => self.open_drawer(sea::Drawer::Powers),
+                PhysicalKey::Code(KeyCode::Digit2) if self.page == Page::World => self.open_drawer(sea::Drawer::Life),
+                PhysicalKey::Code(KeyCode::Digit3) if self.page == Page::World => self.open_drawer(sea::Drawer::Story),
+                PhysicalKey::Code(KeyCode::Digit4) if self.page == Page::World => self.open_drawer(sea::Drawer::View),
+                PhysicalKey::Code(KeyCode::Digit5) if self.page == Page::World => self.open_drawer(sea::Drawer::Camera),
+                PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) if self.page == Page::World => self.do_to_cell("inside"),
+                PhysicalKey::Code(KeyCode::KeyG) if world => self.do_to_cell("change"),
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
                 PhysicalKey::Code(KeyCode::KeyB) => self.mark_here(),
                 PhysicalKey::Code(KeyCode::KeyV) if self.page == Page::Cell => self.toggle_senses(),
+                PhysicalKey::Code(KeyCode::KeyV) if self.page == Page::World => self.enter_senses(),
                 PhysicalKey::Code(KeyCode::KeyL) if world => self.next_lens(),
                 PhysicalKey::Code(KeyCode::KeyR) if self.page == Page::World => self.record(None),
                 PhysicalKey::Code(KeyCode::KeyC) if self.page == Page::World => match self.menus.documentary {
@@ -1470,9 +1538,17 @@ impl ApplicationHandler for App {
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
                 _ => {}
             },
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } if free && self.page == Page::World && self.menus.brush.is_some() => self.paint_life(),
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } if world => {
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } if free && self.page == Page::World && self.menus.brush.is_some() => {
+                if self.menus.brush.as_ref().is_some_and(|b| matches!(b.hand, powers::Hand::Sea(_))) {
+                    self.remember_land();
+                }
+                self.paint_life();
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } if world && self.page == Page::World && (free || self.menus.wheel.is_some()) => {
                 self.menus.wheel = if self.menus.wheel.is_some() { None } else { Some(mouse) };
+                let at = self.under_mouse();
+                self.menus.hud.probe = at.map(|a| (a, None));
+                self.menus.hud.over = None;
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 let down = state == ElementState::Pressed;
@@ -1480,12 +1556,10 @@ impl ApplicationHandler for App {
                     b.held = None;
                 }
                 if self.dragging && !down && self.moved < 5.0 && world && self.menus.sense.is_none() {
-                    let wide = self.live.as_ref().map_or(1.0, |l| l.world.size[0]);
-                    self.menus.enter = self.page == Page::World;
-                    self.click = Some([
-                        (self.center[0] + (self.cursor.x as f32 - screen[0] / 2.0) / self.zoom).rem_euclid(wide),
-                        self.center[1] + (self.cursor.y as f32 - screen[1] / 2.0) / self.zoom,
-                    ]);
+                    // The second click of two looks into the cell.
+                    let twice = self.menus.hud.clicked.replace(Instant::now()).is_some_and(|t| t.elapsed().as_secs_f32() < 0.4);
+                    self.menus.enter = self.page == Page::World && twice;
+                    self.click = self.under_mouse();
                 }
                 self.dragging = down && free;
                 self.moved = 0.0;

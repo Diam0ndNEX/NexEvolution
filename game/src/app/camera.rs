@@ -79,7 +79,7 @@ impl App {
         if self.live.is_none() {
             return;
         }
-        self.menus.camera = false;
+        self.menus.hud.drawer = None;
         self.menus.brush = None;
         self.menus.documentary = Some(Documentary { turn: 0, scene: None, until: Instant::now(), leaving: true, began: Instant::now(), seen: VecDeque::new(), rare: VecDeque::new(), speed: self.speed });
         // Hunts are too quick for the eye at higher speeds.
@@ -336,7 +336,7 @@ impl App {
         });
         let lapse = lapse.map(|hours| (hours * 3600.0 / (LONGEST * RATE) as f64, live.world.age(), self.speed));
         self.menus.recording = Some(Recording { screen: Screen::new(&g.device, &g.view, size[0], size[1]), texture, size, to: Some(to), waiting, writer, began: Instant::now(), last: None, lapse, page: false });
-        self.menus.camera = false;
+        self.menus.hud.drawer = None;
         if lapse.is_some() {
             self.speed = TURBO;
             self.paused = false;
@@ -438,59 +438,52 @@ impl App {
 
     // ---- the menu of the camera ----
 
-    pub(super) fn camera_menu(&mut self, k: &mut Kit) {
-        let high = k.size.y;
-        if k.act("camera", pos2(524.0, high - 168.0), icons::FILM, tr("Camera"), self.menus.camera).on_hover_text(tr("Documentary, films, pictures and microscopes")).clicked() {
-            self.menus.camera = !self.menus.camera;
-        }
-        if !self.menus.camera {
-            return;
-        }
-        let r = Rect::from_min_max(pos2(400.0, high - 700.0), pos2(880.0, high - 222.0));
-        k.solid.push(r);
-        k.ui.painter().rect_filled(r, 26.0, faint(INK, 0.94));
-        let x = r.left() + 30.0;
-        let title = |k: &Kit, at: egui::Pos2, t: &str, about: &str| {
-            k.plain(at, LEFT, t, jost(23.0), BONE);
-            k.lines(at + vec2(0.0, 15.0), 420.0, about, text(17.0), SOFT, Align::Min).bottom() + 10.0
-        };
-        let mut y = r.top() + 38.0;
-        let row = title(k, pos2(x, y), tr("Documentary"), tr("The camera finds hunts, births and rare cells by itself"));
-        let play = k.pill("documentary", pos2(x - 4.0, row), tr("Start (C)"), 18.0, true).clicked();
-        y = row + 57.0;
-        let row = title(k, pos2(x, y), tr("Film"), tr("Saves a video of what you see, without the menus, up to a minute long"));
-        let clip = k.pill("clip", pos2(x - 4.0, row), tr("Film (R)"), 18.0, true);
-        let photo = k.pill("photo", pos2(clip.rect.right() + 10.0, row), tr("Picture (P)"), 18.0, false).clicked();
-        y = row + 57.0;
-        let row = title(k, pos2(x, y), tr("Time-lapse"), tr("The world runs in turbo, and one minute of video shows this much of its time:"));
-        let mut lapse = None;
-        let mut px = x - 4.0;
-        for h in LAPSES {
-            let t = if h == 1.0 { tr("1 hour").to_string() } else { fill("{} hours", &[&h]) };
-            let a = k.pill(("lapse", h as u32), pos2(px, row), &t, 18.0, false);
-            px = a.rect.right() + 8.0;
-            if a.clicked() {
-                lapse = Some(h);
+    /// Films, pictures and what a player leaves running.
+    pub(super) fn camera_drawer(&mut self, k: &mut Kit, area: Rect) {
+        let mut pressed = ("", 0.0);
+        let filming = self.menus.recording.is_some();
+        k.scroll("camera", area, |k, r| {
+            let mut y = r.top();
+            let list = [
+                ("documentary", icons::FILM, tr("Documentary"), tr("The camera finds hunts, births and rare cells by itself")),
+                ("clip", icons::CAMERA, if filming { tr("Stop filming") } else { tr("Film") }, tr("Saves a video without the menus, up to a minute")),
+                ("photo", icons::PICTURE, tr("Picture"), tr("Saves what you see, without the menus")),
+                ("strip", icons::STRIP, tr("Evolution film"), tr("A species morphs from the first cell to today")),
+                ("night", icons::MOON, tr("Overnight run"), tr("Full speed while you sleep, and a film in the morning")),
+            ];
+            for (id, icon, t, about) in list {
+                if k.entry(("camera", id), Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 72.0)), Some(icon), t, about, None).clicked() {
+                    pressed = (id, 0.0);
+                }
+                y += 76.0;
             }
-        }
-        y = row + 57.0;
-        k.plain(pos2(x, y), LEFT, tr("Microscope (L)"), jost(23.0), BONE);
-        let mut px = x - 4.0;
-        for l in LENSES {
-            let a = k.pill(("lens", l as u32), pos2(px, y + 20.0), lens_name(l), 18.0, self.menus.lens == l);
-            px = a.rect.right() + 2.0;
-            if a.clicked() {
-                self.menus.lens = l;
+            y += 18.0;
+            k.head(pos2(r.left() + 2.0, y), tr("Time-lapse"));
+            y = k.lines(pos2(r.left() + 2.0, y + 14.0), r.width() - 8.0, tr("The world runs in turbo, and one minute of video shows this much of its time:"), text(17.0), SOFT, Align::Min).bottom() + 10.0;
+            let names = LAPSES.map(|h| if h == 1.0 { tr("1 hour").to_string() } else { fill("{} hours", &[&h]) });
+            let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+            let (new, low) = k.choices("lapse", pos2(r.left(), y), r.width(), &names, None);
+            if let Some(n) = new {
+                pressed = ("lapse", LAPSES[n]);
             }
+            low
+        });
+        match pressed.0 {
+            "documentary" => self.start_documentary(),
+            "clip" => self.record(None),
+            "photo" => self.menus.photo = true,
+            "strip" => match self.richest() {
+                Some(n) => self.open_film(n),
+                None => self.tell(tr("Nobody is alive to film"), SOFT),
+            },
+            "night" => self.go(Page::Night),
+            "lapse" => self.record(Some(pressed.1)),
+            _ => {}
         }
-        if play {
-            self.start_documentary();
-        } else if clip.clicked() {
-            self.record(None);
-        } else if photo {
-            self.menus.photo = true;
-        } else if lapse.is_some() {
-            self.record(lapse);
-        }
+    }
+    /// The largest living species that came from another one, or the largest of all.
+    fn richest(&self) -> Option<usize> {
+        let tree = &self.live.as_ref()?.world.tree;
+        (0..tree.lines.len()).filter(|n| tree.lines[*n].now > 0).max_by_key(|n| (tree.real_parent(*n).is_some(), tree.lines[*n].now))
     }
 }

@@ -65,7 +65,7 @@ pub struct Library {
     pub lit: f32,
     pub mask: [u32; 16],
     /// The camera looks for a cell of this species.
-    going: Option<usize>,
+    pub going: Option<usize>,
     cards: Vec<Card>,
     /// Goes up with every new look at the world.
     stamp: u64,
@@ -275,7 +275,7 @@ impl App {
         let mut x = 90.0;
         for (room, t) in [(Room::Search, tr("Search")), (Room::Parts, tr("Parts")), (Room::Album, tr("Album"))] {
             let a = k.pill(("library", t), pos2(x, 112.0), t, 19.0, l.room == room);
-            x = a.rect.right() + 4.0;
+            x = a.rect.right() + 7.0;
             if a.clicked() {
                 l.room = room;
                 l.naming = None;

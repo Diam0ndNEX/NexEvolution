@@ -40,8 +40,8 @@ pub enum Act {
     /// Puts copies of a cell within `radius` of a place, with its genes and everything it has learned.
     Copy { who: Who, at: [f32; 2], radius: f32, count: u32 },
     /// Puts new cells with these genes within `radius` of a place. `parent` is the line in the tree
-    /// of life that they come from, if they do.
-    Place { genes: Genes, parent: Option<usize>, at: [f32; 2], radius: f32, count: u32 },
+    /// of life that they come from, if they do. Without a `brain`, they get the instincts of their kind.
+    Place { genes: Genes, brain: Vec<u32>, parent: Option<usize>, at: [f32; 2], radius: f32, count: u32 },
 }
 /// Most cells that one act can add.
 pub const MOST: u32 = 200;
@@ -81,13 +81,17 @@ impl World {
                 place(&mut tray, at, radius, count);
                 (5, true)
             }
-            Act::Place { genes, parent, at, radius, count } => {
+            Act::Place { genes, brain, parent, at, radius, count } => {
                 let genes = genes.tidy();
                 let Some(species) = self.settle(queue, &genes, parent) else { return };
                 tray[1][1] = species;
                 place(&mut tray, at, radius, count);
                 write_genes(&mut tray, &genes);
-                tray[TRAY_HEAD..].copy_from_slice(&instincts(genes.kind));
+                if brain.len() == LINKS {
+                    tray[TRAY_HEAD..].iter_mut().zip(&brain).for_each(|(t, b)| *t = [*b, 0]);
+                } else {
+                    tray[TRAY_HEAD..].copy_from_slice(&instincts(genes.kind));
+                }
                 (6, true)
             }
         };

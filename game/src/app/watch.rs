@@ -97,6 +97,7 @@ impl App {
         self.corner(k);
         self.counts(k);
         self.told(k);
+        self.goal(k);
         // The story of the world so far, as layers on the seabed. It opens the history.
         let live = self.live.as_ref().unwrap();
         let ground = Rect::from_min_max(pos2(0.0, high - 66.0), pos2(wide, high));
@@ -110,6 +111,11 @@ impl App {
         if k.act("tree", pos2(206.0, high - 168.0), icons::TREE, tr("Family tree"), false).clicked() {
             to = Some(Page::Tree);
         }
+        if k.act("book", pos2(418.0, high - 168.0), icons::BOOK, tr("Field book"), false).on_hover_text(tr("Every species, who eats whom, and the lives you followed")).clicked() {
+            to = Some(Page::Book);
+        }
+        self.camera_menu(k);
+        self.marks(k);
         self.maps(k);
         self.speeds(k);
         if k.act("menu", pos2(wide - 104.0, high - 168.0), icons::MENU, tr("Menu"), false).clicked() {
@@ -409,6 +415,9 @@ impl App {
 
     /// Short notes at the top, over every screen.
     pub(super) fn notes(&mut self, k: &mut Kit) {
+        if self.menus.clean {
+            return;
+        }
         let Some((at, t, color)) = &self.menus.note else { return };
         let left = 5.0 - at.elapsed().as_secs_f32();
         if left <= 0.0 {
@@ -417,7 +426,9 @@ impl App {
         }
         let seen = k.opacity();
         k.ui.set_opacity(left.min(1.0));
-        k.note(pos2(k.size.x / 2.0, 48.0), t, *color);
+        // The field book has its tabs up there.
+        let y = if self.page == Page::Book { k.size.y - 48.0 } else { 48.0 };
+        k.note(pos2(k.size.x / 2.0, y), t, *color);
         k.ui.set_opacity(seen);
     }
 
@@ -475,6 +486,7 @@ impl App {
         k.solid.push(whole);
         k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.93));
         let tree = &live.world.tree;
+        let mut chosen = None;
         let age = live.world.age().max(1.0);
         // The largest ones, if there are too many, together with everyone they came from.
         let mut show: Vec<usize> = (0..tree.lines.len()).filter(|n| tree.lines[*n].notable()).collect();
@@ -515,7 +527,10 @@ impl App {
                     if !ui.is_rect_visible(area.expand2(vec2(0.0, if *above == usize::MAX { 0.0 } else { (row - above) as f32 * ROW }))) {
                         continue;
                     }
-                    let a = ui.interact(area, egui::Id::unique(("line", *n)), egui::Sense::hover());
+                    let a = ui.interact(area, egui::Id::unique(("line", *n)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if a.clicked() {
+                        chosen = Some(*n);
+                    }
                     let paint = ui.painter();
                     let color = KINDS[l.genes.kind as usize % 4];
                     let color = if l.alive() || a.hovered() { color } else { faint(color, 0.45) };
@@ -541,12 +556,18 @@ impl App {
                             ui.label(fill("Died out at {}", &[&clock(l.ended)]));
                         }
                         ui.label(fill("At most {} cells at once", &[&thousands(l.peak)]));
+                        if let Some(e) = live.world.tale.folks.get(*n).and_then(|f| f.end.as_ref()) {
+                            ui.set_max_width(380.0);
+                            ui.label(super::book::why(tree, *n, e));
+                        }
                     });
                 }
             });
         });
         if k.back(tr("Family tree")) {
             self.go(Page::World);
+        } else if let Some(n) = chosen {
+            self.open_species(n);
         }
     }
 }

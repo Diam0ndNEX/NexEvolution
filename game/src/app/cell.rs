@@ -44,6 +44,20 @@ pub struct Labels {
 pub const SENSES: [&str; 16] = [
     "Always on", "Light", "Light to one side", "Light ahead", "Food to one side", "Food ahead", "Prey to one side", "Prey ahead", "Enemy to one side", "Enemy ahead", "Energy", "Touch", "Sugar", "Food here", "Inner clock", "Chance",
 ];
+/// The senses in signals 32 to 42.
+pub const MORE_SENSES: [&str; 11] = ["Warmth", "Salt", "Sourness", "Oxygen", "Movement nearby", "Up to one side", "Up ahead", "Own kind", "Flashes", "Broken DNA", "Stress"];
+/// What signals 21 to 31 make a cell do.
+pub const DEEDS: [&str; 11] = ["Stretch", "Smell", "Flash", "Sink", "Grip", "Grow", "Rest", "Swim", "Turn", "Eat", "Divide"];
+
+/// The name of a signal: a sense, something the cell does, or a thought of its own.
+pub(super) fn signal_name(n: usize) -> &'static str {
+    match n {
+        0..16 => tr(SENSES[n]),
+        21..32 => tr(DEEDS[n - 21]),
+        32..43 => tr(MORE_SENSES[n - 32]),
+        _ => tr("Own signal"),
+    }
+}
 
 pub(super) fn percent(v: f32) -> String {
     format!("{:.0}{}", v * 100.0, sign())
@@ -161,8 +175,8 @@ impl App {
         }
         let right = k.size.x - 48.0;
         let voltage = format!("{:.0} mV", c.voltage).replace('-', "\u{2212}");
-        for (n, (name, v)) in [(tr("Water inside"), percent(c.volume / b)), (tr("Voltage"), voltage), (tr("Peroxide"), fine_percent(c.peroxide / b))].into_iter().enumerate() {
-            let y = 78.0 + 32.0 * n as f32;
+        for (n, (name, v)) in [(tr("Water inside"), percent(c.volume / b)), (tr("Voltage"), voltage), (tr("Peroxide"), fine_percent(c.peroxide / b)), (tr("Broken DNA"), percent(c.harm.min(1.0)))].into_iter().enumerate() {
+            let y = 66.0 + 30.0 * n as f32;
             k.words(pos2(right - 222.0, y), LEFT, name, text(19.0), BONE);
             k.words(pos2(right, y), RIGHT, v, bold(19.0), BONE);
         }
@@ -173,17 +187,19 @@ impl App {
     fn brain(&self, k: &mut Kit, close: &Closeup) {
         let right = k.size.x;
         let (x0, x1) = (right - 206.0, right - 132.0);
-        let top = middle(k.size.y) - 135.0;
-        let y = |n: usize| top + n as f32 * 20.5;
-        k.words(pos2(right - 48.0, top - 112.0), RIGHT, tr("How it decides"), jost(26.0), BONE);
-        k.words(pos2(right - 48.0, top - 84.0), RIGHT, tr("Senses in, decisions out"), text(17.0), SOFT);
+        let top = middle(k.size.y) - 150.0;
+        // All senses stand in one row, the later ones below the first.
+        const ROWS: usize = SENSES.len() + MORE_SENSES.len();
+        let sense = |n: usize| if n < 16 { n } else { n - 16 };
+        k.words(pos2(right - 48.0, top - 84.0), RIGHT, tr("How it decides"), jost(26.0), BONE);
+        k.words(pos2(right - 48.0, top - 57.0), RIGHT, tr("Senses in, decisions out"), text(17.0), SOFT);
         let s = &close.signals;
         // The strongest messages at this moment flow, the others are thin threads.
         let force = |l: &(usize, usize, f32)| (l.2 * s[l.0]).abs();
-        let mut links: Vec<_> = close.links.iter().filter(|l| l.0 < 16 && l.1 >= 16).copied().collect();
+        let mut links: Vec<_> = close.links.iter().filter(|l| !(16..32).contains(&l.0) && l.1 >= 16).copied().collect();
         links.sort_by(|a, b| force(a).total_cmp(&force(b)));
         let strong = links.len().saturating_sub(9);
-        let dot = |n: usize| if n < 16 { pos2(x0, y(n)) } else { pos2(x1, y(n - 16)) };
+        let dot = |n: usize| if (16..32).contains(&n) { pos2(x1, top + (n - 16) as f32 * 27.0) } else { pos2(x0, top + sense(n) as f32 * 15.6) };
         for (i, l) in links.iter().enumerate() {
             let (a, b) = (dot(l.0), dot(l.1));
             let f = force(l);
@@ -200,18 +216,18 @@ impl App {
                 k.line(points, 1.0, faint(color, 0.13));
             }
         }
-        let names = SENSES.map(tr);
-        for n in 0..32 {
+        for n in 0..16 + ROWS {
             let (p, v) = (dot(n), s[n]);
-            k.dot(p, 8.0, Color32::from_rgb(11, 31, 44));
-            k.ring(p, 8.0, 1.0, faint(BONE, 0.35));
-            k.dot(p, 8.0 * v.abs().sqrt().min(1.0), if v < 0.0 { TROUBLE } else { BONE });
-            if n < 16 {
-                k.words(p - vec2(16.0, 0.0), RIGHT, names[n], text(15.0), faint(SOFT, 0.45 + 0.55 * v.abs().min(1.0)));
+            let r = if (16..32).contains(&n) { 8.0 } else { 6.5 };
+            k.dot(p, r, Color32::from_rgb(11, 31, 44));
+            k.ring(p, r, 1.0, faint(BONE, 0.35));
+            k.dot(p, r * v.abs().sqrt().min(1.0), if v < 0.0 { TROUBLE } else { BONE });
+            if !(16..32).contains(&n) {
+                k.words(p - vec2(13.0, 0.0), RIGHT, signal_name(n), text(13.5), faint(SOFT, 0.45 + 0.55 * v.abs().min(1.0)));
             }
         }
-        for (n, t) in [(28, tr("Swim")), (29, tr("Turn")), (30, tr("Eat"))] {
-            k.words(dot(n) + vec2(16.0, 0.0), LEFT, t, bold(18.0), BONE);
+        for n in 21..32 {
+            k.words(dot(n) + vec2(15.0, 0.0), LEFT, signal_name(n), bold(16.0), faint(BONE, 0.55 + 0.45 * s[n].abs().min(1.0)));
         }
     }
 

@@ -29,6 +29,14 @@ struct Cell {
   soft: array<u32, 4>,
   grab: f32,                       // how well it holds on to rock or other cells, for crawling
   spare: f32,
+  harm: f32,                       // breaks in its DNA that are not repaired yet
+  stress: f32,                     // above 0 it is too hot for its proteins, below 0 too cold for its membrane
+  flash: f32,                      // how brightly it flashes
+  shaken: f32,                     // how strongly others swim nearby
+  seen: f32,                       // how strongly others flash nearby
+  kin: f32,                        // how many of its own species it touches
+  later: vec2f,
+  more: array<f32, 8>,           // for later
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
@@ -37,6 +45,15 @@ struct Species {
   skin_vent: f32,                  // lives from the chemicals of hot vents
   taste: f32,                      // what an eater hunts: plants below a half, grazers above
   home: f32,                       // in the table: slot of the parent species, or -1
+  // Gene switches: which signal (its number + 1, below 0 when a low signal switches it on), from which strength on,
+  // which organelle, and how much more or less of it the cell then builds, in doublings. 0 is no switch.
+  switches: array<vec4f, 3>,
+  warm: f32,                       // the warmth it is made for: 1 is the average sea
+  helper: f32,                     // proteins that keep others in shape in heat and cold
+  repair: f32,                     // effort for mending DNA
+  gene: f32,
+  arms: vec4f,
+  room: array<vec4f, 3>,           // for later genes
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;

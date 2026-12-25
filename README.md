@@ -48,9 +48,12 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Energy comes from light and from hot vents, and is lost as cells live.
 - A day lasts 3 minutes and a year 12 days. Nights are dark and summers are warmer, so chemistry runs faster. On average the sea gets as much light and warmth as without them. `Sky` in `world.rs` works both out.
 - Red light fades within the shallows and blue light reaches deep, so purple and red plants do better further down and green ones near the surface.
-- Harsh light just under the surface burns cells by day and causes more copying mistakes. A cell wall or a cyst protects.
+- Harsh light just under the surface burns cells by day and breaks their DNA. A cell wall or a cyst protects.
 - Dead matter sinks as it dissolves, which feeds the deep.
-- Each cell decides through its own network of 32 chemical signals and 128 links.
+- Each cell decides through its own network of 27 senses, 16 signals of its own and 128 links. Besides swimming, turning and eating it can stretch, change its smell, flash, sink or float, grip, grow, rest and divide on its own decision.
+- Genes can be switched: a cell builds more or less of one organelle while a signal is high or low. Every cell has room for three such switches, and they evolve.
+- Every kind of life is made for some warmth. Too much heat unfolds its proteins, too much cold stiffens its membrane, and helper proteins widen the range.
+- Harsh light and peroxide break DNA. Repair costs energy, and a cell that divides before it is done makes more copying mistakes.
 - Hungry cells rest in a cyst until food returns.
 - Every cell has its own genes: how much of each organelle it builds, its size, diet, colour and control network. Copying mistakes change them at division, and there is no goal or score.
 - A cell whose genes drift too far from its species starts a new one. The family tree shows them all.

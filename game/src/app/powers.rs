@@ -1,9 +1,9 @@
 //! What the player can do to life: brushes for many cells, the genes of one cell, and the gene bank.
 use super::*;
 use crate::god::{Act, Cells, Who, MOST};
-use super::cell::{fine_percent, percent};
+use super::cell::{fine_percent, percent, signal_name};
 use crate::lang::{cells, thousands};
-use crate::species::{distance, Genes, ORGANELLES, PARTS, SPLIT};
+use crate::species::{distance, Genes, Reactions, ORGANELLES, PARTS, PLAIN, SPLIT};
 use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, text, way, BONE, KINDS, LEFT, RIGHT, SOFT};
 use egui::{pos2, vec2, Mesh, Rect};
 use std::f32::consts::TAU;
@@ -64,7 +64,7 @@ const BANK: &str = "genes.txt";
 fn write_bank(home: &Path, all: &[Kept]) -> std::io::Result<()> {
     let line = |k: &Kept| {
         let g = &k.genes;
-        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]);
+        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.gene]).chain(g.arms).chain(g.room);
         std::iter::once(k.name.clone()).chain(numbers.map(|v| v.to_string())).collect::<Vec<_>>().join("\t")
     };
     std::fs::create_dir_all(home)?;
@@ -79,7 +79,15 @@ fn read_bank(home: &Path) -> Vec<Kept> {
         let name = parts.next()?.to_string();
         let v: Vec<f32> = parts.map_while(|p| p.trim().parse().ok()).collect();
         let [size, hue, life, skin_light, skin_vent, taste] = *v.get(PARTS..)?.first_chunk()?;
-        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0 };
+        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches: PLAIN.switches, warm: PLAIN.warm, helper: PLAIN.helper, repair: PLAIN.repair, gene: PLAIN.gene, arms: PLAIN.arms, room: PLAIN.room };
+        // Genes that were kept before cells had switches end here.
+        let genes = match v.get(PARTS + 6..).and_then(|v| v.first_chunk::<32>()) {
+            Some(more) => {
+                let r: Reactions = bytemuck::cast(*more);
+                Genes { switches: r.switches, warm: r.warm, helper: r.helper, repair: r.repair, gene: r.gene, arms: r.arms, room: r.room, ..genes }
+            }
+            None => genes,
+        };
         Some(Kept { name, genes: genes.tidy() })
     };
     std::fs::read_to_string(home.join(BANK)).unwrap_or_default().lines().filter_map(read).collect()
@@ -323,6 +331,33 @@ impl App {
         }
         if let Some(t) = row(k, right, y(5), tr("Vent skin"), percent(g.skin_vent), g.skin_vent, 105, false) {
             g.skin_vent = t;
+        }
+        let y = |n: usize| 256.0 + low + 39.0 * (14 + n) as f32;
+        // The sea is about 20 degrees warm on average.
+        if let Some(t) = row(k, left, y(0), tr("Likes warmth"), format!("{:.0} °C", g.warm * 20.0), scale(g.warm, 0.4, 2.0), 106, false) {
+            g.warm = back(t, 0.4, 2.0);
+        }
+        if let Some(t) = row(k, left, y(1), tr("Helper proteins"), percent(g.helper), g.helper, 107, false) {
+            g.helper = t;
+        }
+        if let Some(t) = row(k, left, y(2), tr("DNA repair"), percent(g.repair), g.repair, 108, false) {
+            g.repair = t;
+        }
+        // What its gene switches do, in words.
+        k.words(pos2(right + 146.0, 838.0 + low), RIGHT, tr("Gene switches"), jost(24.0), BONE);
+        let on: Vec<_> = g.switches.iter().filter(|s| s.signal != 0.0 && s.change.abs() > 0.05).collect();
+        if on.is_empty() {
+            k.words(pos2(right + 158.0, 839.0 + low), LEFT, tr("none yet"), text(17.0), SOFT);
+        }
+        for (n, s) in on.into_iter().enumerate() {
+            let (signal, part) = (signal_name(s.signal.abs() as usize - 1), tr(ORGANELLES[(s.part as usize).min(PARTS - 1)]));
+            let line = match (s.signal > 0.0, s.change > 0.0) {
+                (true, true) => fill("{} high: more {}", &[&signal, &part]),
+                (true, false) => fill("{} high: less {}", &[&signal, &part]),
+                (false, true) => fill("{} low: more {}", &[&signal, &part]),
+                (false, false) => fill("{} low: less {}", &[&signal, &part]),
+            };
+            k.words(pos2(k.size.x - 48.0, 872.0 + low + 27.0 * n as f32), RIGHT, &line, text(17.0), SOFT);
         }
         let changed = changed || g != before;
         if changed {

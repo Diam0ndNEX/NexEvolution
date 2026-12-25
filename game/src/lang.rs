@@ -356,6 +356,32 @@ const WORDS: &[(&str, &str)] = &[
     ("Food here", "Nahrung hier"),
     ("Inner clock", "Innere Uhr"),
     ("Chance", "Zufall"),
+    ("Salt", "Salz"),
+    ("Sourness", "Säure"),
+    ("Movement nearby", "Bewegung in der Nähe"),
+    ("Up to one side", "Oben seitlich"),
+    ("Up ahead", "Oben vorne"),
+    ("Own kind", "Eigene Art"),
+    ("Flashes", "Blitze"),
+    ("Broken DNA", "Kaputte DNA"),
+    ("Stress", "Stress"),
+    ("Own signal", "Eigenes Signal"),
+    ("Stretch", "Strecken"),
+    ("Smell", "Duften"),
+    ("Flash", "Blitzen"),
+    ("Sink", "Sinken"),
+    ("Grip", "Festhalten"),
+    ("Grow", "Wachsen"),
+    ("Rest", "Ruhen"),
+    ("Likes warmth", "Mag Wärme"),
+    ("Helper proteins", "Helferproteine"),
+    ("DNA repair", "DNA-Reparatur"),
+    ("Gene switches", "Genschalter"),
+    ("none yet", "noch keine"),
+    ("{} high: more {}", "{} hoch: mehr {}"),
+    ("{} high: less {}", "{} hoch: weniger {}"),
+    ("{} low: more {}", "{} niedrig: mehr {}"),
+    ("{} low: less {}", "{} niedrig: weniger {}"),
     ("Damaged proteins", "Defekte Proteine"),
     ("In the cell", "In der Zelle"),
     ("In the water", "Im Wasser"),
@@ -377,7 +403,7 @@ const WORDS: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use crate::{
-        app::cell::SENSES,
+        app::cell::{DEEDS, MORE_SENSES, SENSES},
         map::{ABOUT, AREAS},
         species::{Kind, JOBS, ORGANELLES},
     };
@@ -413,7 +439,7 @@ mod tests {
         assert!(wanted.len() > 40, "only {} texts found", wanted.len());
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&AREAS).chain(&ABOUT));
         wanted.extend(Kind::ALL.map(Kind::name));
-        wanted.extend(SENSES);
+        wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&DEEDS));
         wanted.extend(crate::app::watch::MAPS);
         for t in wanted {
             assert!(known.contains_key(t), "no German for: {t}");

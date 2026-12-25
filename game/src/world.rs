@@ -1,7 +1,7 @@
 //! The living world on the graphics card.
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
-use crate::species::{Genes, Start, LINKS, PARTS, TABLE};
+use crate::species::{Genes, Start, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::mpsc};
@@ -14,7 +14,7 @@ const STATS: u64 = 1024;
 const S_SPECIES: usize = 16;
 const S_BORN: usize = 528;
 const S_STRAYS: usize = 536;
-const STRAYS: usize = 8;
+const STRAYS: usize = 7;
 /// The most steps that go to the card at once.
 pub const BATCH: u32 = 64;
 /// Settings for each half of a step: its own, and those for the extra turn of the water.
@@ -169,7 +169,22 @@ pub struct Cell {
     pub soft: [u32; 4],
     pub grab: f32,
     pub spare: f32,
+    /// Breaks in its DNA that are not repaired yet.
+    pub harm: f32,
+    /// Above 0 it is too hot, below 0 too cold.
+    pub stress: f32,
+    pub flash: f32,
+    pub shaken: f32,
+    pub seen: f32,
+    pub kin: f32,
+    pub later: [f32; 2],
+    pub more: [f32; 8],
 }
+/// The network of a cell: 16 senses, 16 signals of its own and 16 more senses.
+pub const SIGNALS: usize = 48;
+/// Bytes at the end of a cell that saves of version 2 don't have, and how many signals those kept.
+pub const NEW_IN_3: usize = 64;
+pub const OLDER_SIGNALS: usize = 32;
 /// Bytes at the end of a cell that the first saved worlds don't have.
 pub const NEWER_CELL: usize = 24;
 impl Cell {
@@ -355,7 +370,7 @@ impl Export {
         let mut raw = self.buf.slice(..).get_mapped_range().ok()?[..].to_vec();
         self.buf.unmap();
         // Empty slots hold leftovers of dead cells. Cleared, they take almost no room on disk.
-        let (cell, signals, links) = (size_of::<Cell>(), 32 * 4, LINKS * 8);
+        let (cell, signals, links) = (size_of::<Cell>(), SIGNALS * 4, LINKS * 8);
         for i in 0..self.capacity {
             let alive = i * cell + offset_of!(Cell, alive);
             if raw[alive..alive + 4] == [0; 4] {
@@ -366,6 +381,11 @@ impl Export {
         }
         Some(raw)
     }
+}
+
+/// Puts the same bytes behind every `size` bytes, for things that have grown since they were saved.
+pub fn widen(raw: &[u8], size: usize, more: &[u8]) -> Vec<u8> {
+    raw.chunks_exact(size).flat_map(|c| [c, more].concat()).collect()
 }
 
 pub struct World {
@@ -431,7 +451,7 @@ impl World {
         let counts = buf("grid counts", squares * 4, st);
         let starts = buf("grid starts", (squares + 1 + l1 + l2) * 4, st);
         let sorted = buf("sorted", n * 16, st);
-        let signals = buf("signals", n * 32 * 4, st);
+        let signals = buf("signals", n * SIGNALS as u64 * 4, st);
         // The links, then a short copy of each, see `short` in life.wgsl.
         let links = buf("links", n * LINKS as u64 * 12, st);
         let water = buf("water", w * CHANNELS * 4 * 2, st);
@@ -496,7 +516,7 @@ impl World {
         queue.submit([enc.finish()]);
         Self {
             stats_back: Readback::new(device, STATS * 4),
-            cell_back: Readback::new(device, size_of::<Cell>() as u64 + 32 * 4 + size_of::<Genes>() as u64 + LINKS as u64 * 8 + CHANNELS * 4),
+            cell_back: Readback::new(device, size_of::<Cell>() as u64 + SIGNALS as u64 * 4 + size_of::<Genes>() as u64 + LINKS as u64 * 8 + CHANNELS * 4),
             params,
             params_buf,
             group,
@@ -754,16 +774,20 @@ impl World {
         let parts = w.parts();
         let whole = parts.iter().map(|p| p.2).sum::<u64>() as usize;
         let mut older = Vec::new();
+        let count = w.params.capacity as usize;
+        // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
+        let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_3, OLDER_SIGNALS * 4);
+        let (cell3, inner3) = (size_of::<Cell>(), SIGNALS * 4);
+        let genes = (TABLE + count) * size_of::<Genes>();
+        let between = whole - count * (cell3 + inner3) - genes;
+        let whole2 = count * (cell2 + inner2) + between + (TABLE + count) * OLDER_GENES;
         if tree.lines.is_empty() {
             // Saved before cells had genes of their own: everyone gets those of their species.
-            let cells = w.params.capacity as usize * size_of::<Cell>();
-            let count = w.params.capacity as usize;
-            let genes = w.species.size() as usize;
-            if raw.len() + count * NEWER_CELL + genes + 16 != whole {
+            if raw.len() + count * NEWER_CELL + (TABLE + count) * OLDER_GENES + 16 != whole2 {
                 return None;
             }
             // Bodies had no shape of their own yet.
-            let old = size_of::<Cell>() - NEWER_CELL;
+            let old = cell2 - NEWER_CELL;
             for c in raw[..count * old].chunks_exact(old) {
                 older.extend_from_slice(c);
                 older.extend([0; NEWER_CELL]);
@@ -775,13 +799,26 @@ impl World {
             for (t, l) in table.iter_mut().zip(lines) {
                 *t = l.genes;
             }
-            older.extend_from_slice(bytemuck::cast_slice(&table));
-            let kinds: Vec<u32> = older[..cells].chunks_exact(size_of::<Cell>()).map(|c| bytemuck::pod_read_unaligned::<Cell>(c).species).collect();
+            let short = |g: &Genes| bytemuck::bytes_of(g)[..OLDER_GENES].to_vec();
+            older.extend(table.iter().flat_map(short));
+            let kinds: Vec<u32> = older[..count * cell2].chunks_exact(cell2).map(|c| u32::from_le_bytes(c[offset_of!(Cell, species)..][..4].try_into().unwrap())).collect();
             for species in kinds {
-                older.extend_from_slice(bytemuck::bytes_of(&lines.get(species as usize)?.genes));
+                older.extend(short(&lines.get(species as usize)?.genes));
             }
         } else {
             w.tree = tree;
+        }
+        if older.len().max(raw.len()) == whole2 && whole2 != whole {
+            let raw = if older.is_empty() { raw } else { &older };
+            let mut new = Vec::with_capacity(whole);
+            let (cells, rest) = raw.split_at(count * cell2);
+            let (inner, rest) = rest.split_at(count * inner2);
+            let (same, genes) = rest.split_at(between);
+            new.extend(widen(cells, cell2, &[0; NEW_IN_3]));
+            new.extend(widen(inner, inner2, &[0; (SIGNALS - OLDER_SIGNALS) * 4]));
+            new.extend_from_slice(same);
+            new.extend(widen(genes, OLDER_GENES, bytemuck::bytes_of(&PLAIN)));
+            older = new;
         }
         let raw = if older.is_empty() { raw } else { &older };
         if raw.len() != whole {
@@ -873,27 +910,28 @@ impl World {
         let size = size_of::<Cell>() as u64;
         let mut enc = device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&self.cells, slot as u64 * size, &self.cell_back.buf, 0, size);
-        enc.copy_buffer_to_buffer(&self.signals, slot as u64 * 128, &self.cell_back.buf, size, 128);
+        let inner = SIGNALS as u64 * 4;
+        enc.copy_buffer_to_buffer(&self.signals, slot as u64 * inner, &self.cell_back.buf, size, inner);
         let genes = size_of::<Genes>() as u64;
-        enc.copy_buffer_to_buffer(&self.species, (TABLE as u64 + slot as u64) * genes, &self.cell_back.buf, size + 128, genes);
+        enc.copy_buffer_to_buffer(&self.species, (TABLE as u64 + slot as u64) * genes, &self.cell_back.buf, size + inner, genes);
         let links = LINKS as u64 * 8;
-        enc.copy_buffer_to_buffer(&self.links, slot as u64 * links, &self.cell_back.buf, size + 128 + genes, links);
+        enc.copy_buffer_to_buffer(&self.links, slot as u64 * links, &self.cell_back.buf, size + inner + genes, links);
         let [w, h] = self.water_size();
         let patch = (at[1].max(0.0) as u32 / 2).min(h - 1) * w + (at[0].max(0.0) as u32 / 2).min(w - 1);
-        enc.copy_buffer_to_buffer(&self.water, (self.water_offset() + patch) as u64 * CHANNELS * 4, &self.cell_back.buf, size + 128 + genes + links, CHANNELS * 4);
+        enc.copy_buffer_to_buffer(&self.water, (self.water_offset() + patch) as u64 * CHANNELS * 4, &self.cell_back.buf, size + inner + genes + links, CHANNELS * 4);
         queue.submit([enc.finish()]);
         self.cell_back.start(slot);
     }
     pub fn cell(&mut self) -> Option<Closeup> {
         let raw = self.cell_back.finish()?;
         let (cell, rest) = raw.split_at(size_of::<Cell>());
-        let (signals, rest) = rest.split_at(128);
+        let (signals, rest) = rest.split_at(SIGNALS * 4);
         let (genes, rest) = rest.split_at(size_of::<Genes>());
         let (links, water) = rest.split_at(LINKS * 8);
         let links = links.chunks_exact(8).map(|l| {
             let [x, y]: [u32; 2] = bytemuck::pod_read_unaligned(l);
             let part = |v: u32| v as u16 as i16 as f32 / 32767.0;
-            ((x & 31) as usize, (x >> 8 & 31) as usize, part(x >> 16) * 2.0 + part(y) * 0.3)
+            ((x & 63) as usize, (x >> 8 & 31) as usize, part(x >> 16) * 2.0 + part(y) * 0.3)
         });
         Some(Closeup {
             slot: self.cell_back.tag,

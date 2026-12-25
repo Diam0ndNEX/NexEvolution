@@ -1,7 +1,7 @@
 //! Worlds on disk. Every world has a folder with the moments it can be rewound to.
 use crate::{
     map::{MapPlan, Wish},
-    species::Start,
+    species::{Reactions, Start, OLDER_GENES, PLAIN},
     tree::{Event, Line, Tree},
     world::{Balance, Export, Recipe, MUTATION},
 };
@@ -15,8 +15,8 @@ use std::{
 
 const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Goes up whenever a change to the game would make older saves behave wrongly.
-/// Version 1, without genes and family tree, can still be read.
-const VERSION: u32 = 2;
+/// Version 1, without genes and family tree, and version 2, with fewer senses and no gene switches, can still be read.
+const VERSION: u32 = 3;
 /// How many moments a world keeps.
 const KEEP: usize = 12;
 /// The file with the name that the player gave a world.
@@ -285,7 +285,17 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
     }
     let history: Vec<Count> = list(&mut f, h.history)?;
     let events: Vec<Event> = list(&mut f, h.events)?;
-    let lines: Vec<Line> = list(&mut f, more.lines)?;
+    let lines: Vec<Line> = if h.version > 2 {
+        list(&mut f, more.lines)?
+    } else {
+        // Species had no gene switches yet.
+        let size = size_of::<Line>() - size_of::<Reactions>();
+        let mut old = Vec::new();
+        f.by_ref().take(more.lines as u64 * size as u64).read_to_end(&mut old)?;
+        let upto = std::mem::offset_of!(Line, genes) + OLDER_GENES;
+        let new: Vec<u8> = old.chunks_exact(size).flat_map(|l| [&l[..upto], bytemuck::bytes_of(&PLAIN), &l[upto..]].concat()).collect();
+        bytemuck::pod_collect_to_vec(&new)
+    };
     let mut bytes = Vec::new();
     let mut raw = Vec::new();
     while (raw.len() as u64) < h.raw {

@@ -3,9 +3,9 @@ use crate::{
     god::{Act, Cells, Who},
     map::{generate, MapPlan, Wish},
     soak::Soak,
-    species::{Genes, Start, ESSENTIAL, LINKS, TABLE},
+    species::{Genes, Start, ESSENTIAL, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{Cell, Recipe, Sky, World, BALANCE, DAY, MUTATION, NEWER_CELL, YEAR},
+    world::{Cell, Recipe, Sky, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -55,6 +55,37 @@ fn a_saved_world_goes_on_as_before() {
     assert!(World::restore(&s.device, &s.queue, &s.pipes, w.recipe, 0.0, 0, w.tree.clone(), &raw[4..]).is_none());
 }
 
+/// A saved world as version 2 kept it, with `less` bytes missing from every cell.
+fn shrunk(w: &World, raw: &[u8], less: usize) -> Vec<u8> {
+    let (n, size) = (w.capacity() as usize, size_of::<Cell>());
+    let (cells, rest) = raw.split_at(n * size);
+    let (signals, rest) = rest.split_at(n * SIGNALS * 4);
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
+    let mut old: Vec<u8> = cells.chunks(size).flat_map(|c| c[..size - less].to_vec()).collect();
+    old.extend(signals.chunks(SIGNALS * 4).flat_map(|c| c[..OLDER_SIGNALS * 4].to_vec()));
+    old.extend_from_slice(same);
+    old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| c[..OLDER_GENES].to_vec()));
+    old
+}
+
+#[test]
+fn worlds_saved_before_gene_switches_open() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 300, 1);
+    let a = s.count(&mut w);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    let old = shrunk(&w, &raw, NEW_IN_3);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((a.matter(), a.alive, a.kinds, a.species), (b.matter(), b.alive, b.kinds, b.species));
+    s.steps(&mut back, 300, 1);
+    let c = s.count(&mut back);
+    assert!(c.matter() == a.matter() && c.alive > a.alive / 2);
+}
+
 #[test]
 fn worlds_saved_before_evolution_open() {
     let s = Soak::new().unwrap();
@@ -64,12 +95,10 @@ fn worlds_saved_before_evolution_open() {
     let copy = w.export(&s.device, &s.queue, &s.pipes);
     s.wait();
     let raw = copy.read().unwrap();
-    // Those worlds had smaller cells, fewer counters at the end and no genes for each cell.
-    let (n, size) = (w.capacity() as usize, size_of::<Cell>());
-    let genes = (TABLE + n) * size_of::<Genes>();
-    let mut old: Vec<u8> = raw[..n * size].chunks(size).flat_map(|c| c[..size - NEWER_CELL].to_vec()).collect();
-    old.extend_from_slice(&raw[n * size..raw.len() - genes - 16]);
-    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), Tree::default(), &old).unwrap();
+    // Those worlds had smaller cells, fewer signals and counters, and no genes for each cell.
+    let old = shrunk(&w, &raw, NEW_IN_3 + NEWER_CELL);
+    let old = &old[..old.len() - (TABLE + w.capacity() as usize) * OLDER_GENES - 16];
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), Tree::default(), old).unwrap();
     let b = s.count(&mut back);
     assert_eq!((a.matter(), a.alive, a.species), (b.matter(), b.alive, b.species));
 }
@@ -162,7 +191,7 @@ fn a_cell_can_be_picked_and_read() {
     w.ask_cell(&s.device, &s.queue, slot, at);
     s.wait();
     let Closeup { slot: from, cell: c, signals, .. } = w.cell().unwrap();
-    assert_eq!((from, c.alive, signals.len()), (slot, 1, 32));
+    assert_eq!((from, c.alive, signals.len()), (slot, 1, SIGNALS));
     assert!(c.body() > 50 && (c.pos[0] - at[0]).abs() < 1.0);
 }
 
@@ -250,7 +279,7 @@ fn scraps_sink_at_every_speed() {
         let copy = w.export(&s.device, &s.queue, &s.pipes);
         s.wait();
         let raw = copy.read().unwrap();
-        let from = w.capacity() as usize * (size_of::<Cell>() + 32 * 4 + LINKS * 8);
+        let from = w.capacity() as usize * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8);
         let water: Vec<[i32; 12]> = bytemuck::pod_collect_to_vec(&raw[from..from + (wide * high) as usize * 48]);
         let (mut sum, mut all) = (0.0, 0.0);
         for (i, p) in water.iter().enumerate() {

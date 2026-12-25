@@ -51,7 +51,7 @@ impl Soak {
     fn crowds(&self, w: &World) -> String {
         let raw = self.bytes(&w.cells);
         let [wide, high] = w.size.map(|s| (s / 3.2) as i32);
-        let square = |p: [f32; 2]| [((p[0] / w.size[0] * wide as f32) as i32).min(wide - 1), ((p[1] / w.size[1] * high as f32) as i32).min(high - 1)];
+        let square = |p: [f32; 2]| [((p[0] / 3.2) as i32).min(wide - 1), ((p[1] / 3.2) as i32).min(high - 1)];
         let mut squares = vec![0u32; (wide * high) as usize];
         let places: Vec<_> = raw.chunks_exact(size_of::<Cell>()).map(bytemuck::pod_read_unaligned::<Cell>).filter(|c| c.alive == 1).map(|c| square(c.pos)).collect();
         for [x, y] in &places {

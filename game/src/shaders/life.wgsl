@@ -166,10 +166,9 @@ fn init_water(@builtin(global_invocation_id) id: vec3u) {
 // ---- 1. sort living cells into a grid ----
 // Looks at the bits, because compilers may drop comparisons that only matter for things that are no number.
 fn is_number(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u; }
-fn grid_xy(p: vec2f) -> vec2u {
-  let n = vec2f(f32(P.grid_w), f32(P.grid_h));
-  return vec2u(clamp(p / P.world * n, vec2f(0.0), n - 1.0));
-}
+// The square that a place lies in. It takes a single multiplication, because cards may round longer sums differently in
+// each shader. Then a cell is counted in one square and put into another, and the counts drift off.
+fn grid_xy(p: vec2f) -> vec2u { return min(vec2u(max(p * (1.0 / SQUARE), vec2f(0.0))), vec2u(P.grid_w, P.grid_h) - 1u); }
 fn grid_of(p: vec2f) -> u32 { let c = grid_xy(p); return c.y * P.grid_w + c.x; }
 fn squares() -> u32 { return P.grid_w * P.grid_h; }
 fn l1_base() -> u32 { return squares() + 1u; }

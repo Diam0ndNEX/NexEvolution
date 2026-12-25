@@ -1,9 +1,10 @@
 //! The narrator: short lines about what is happening in a world. It speaks seldom, and never says the same thing twice in a row.
 use crate::{
+    groups::Group,
     lang::{fill, thousands, tr},
     save::Count,
     tree::{self, Tree},
-    world::{Closeup, Stats},
+    world::{Closeup, Stats, DAY},
 };
 use std::collections::VecDeque;
 
@@ -18,6 +19,8 @@ pub struct Glance<'a> {
     pub vents: bool,
     /// The cell that the player follows or looks into.
     pub cell: Option<&'a Closeup>,
+    /// The age at which each way of life was first seen, in the order of `Group::ALL`.
+    pub ways: &'a [Option<f64>],
 }
 
 pub struct Line {
@@ -33,6 +36,7 @@ enum Topic {
     Welcome,
     End,
     Joined,
+    Way(usize),
     KindGone(usize),
     Gone,
     New,
@@ -52,7 +56,7 @@ impl Topic {
     fn rest(self) -> f64 {
         match self {
             Topic::Fact | Topic::New | Topic::Gone => 75.0,
-            Topic::Welcome | Topic::Joined | Topic::Most(_) => f64::INFINITY,
+            Topic::Welcome | Topic::Joined | Topic::Way(_) | Topic::Most(_) => f64::INFINITY,
             Topic::End => 600.0,
             Topic::Lead => 900.0,
             _ => 300.0,
@@ -60,7 +64,7 @@ impl Topic {
     }
     /// Things that may cut into the quiet between two lines.
     fn urgent(self) -> bool {
-        matches!(self, Topic::Welcome | Topic::End | Topic::Joined | Topic::KindGone(_) | Topic::Cell(_))
+        matches!(self, Topic::Welcome | Topic::End | Topic::Joined | Topic::Way(_) | Topic::KindGone(_) | Topic::Cell(_))
     }
 }
 
@@ -154,12 +158,18 @@ impl Narrator {
             debug_assert_eq!(e.species, tree::NONE);
             out.push((Topic::Joined, tr("One cell swallowed another and did not digest it. Now the two live as one.").into()));
         }
+        // Those of the first day were there all along.
+        for (way, first) in Group::ALL.iter().zip(g.ways) {
+            if first.is_some_and(|t| t > DAY && g.age - t < 120.0) {
+                out.push((Topic::Way(*way as usize), fill("For the first time, this sea has a new way of life: {}.", &[&tr(way.name())])));
+            }
+        }
         for k in 0..4 {
             if before.kinds[k] > 0 && s.kinds[k] == 0 {
                 let t = [
-                    tr("The last plant has died. There is nothing left to graze on."),
-                    tr("The last grazer has died. The plants have the light to themselves."),
-                    tr("The last hunter has died. The grazers have nothing left to fear."),
+                    tr("The last plant has died. Grazers will have to find other food."),
+                    tr("The last grazer has died. Whoever hunted them must look elsewhere."),
+                    tr("The last hunter has died. The sea has become a little safer."),
                     tr("The last simple cell has died."),
                 ][k];
                 out.push((Topic::KindGone(k), t.into()));
@@ -273,7 +283,7 @@ mod tests {
         Stats { kinds, alive: kinds.iter().sum(), ..Default::default() }
     }
     fn glance<'a>(stats: &'a Stats, tree: &'a Tree, history: &'a [Count]) -> Glance<'a> {
-        Glance { age: 10.0, stats, tree, history, mutation: 0.3, vents: false, cell: None }
+        Glance { age: 10.0, stats, tree, history, mutation: 0.3, vents: false, cell: None, ways: &[] }
     }
 
     #[test]
@@ -299,6 +309,24 @@ mod tests {
         }
         assert!((3..6).contains(&facts.len()), "{facts:?}");
         assert!(facts.windows(2).all(|w| w[0] != w[1]));
+    }
+
+    #[test]
+    fn a_new_way_of_life_is_told_once() {
+        let tree = Tree::default();
+        let s = stats([400, 100, 20, 0]);
+        let mut ways = vec![None; Group::ALL.len()];
+        ways[Group::Grazer as usize] = Some(30.0);
+        let mut n = Narrator::default();
+        let at = |ways: &[Option<f64>], n: &mut Narrator, t: f64| {
+            let mut g = glance(&s, &tree, &[]);
+            (g.age, g.ways) = (1000.0 + t, ways);
+            n.look(t, &g).then(|| n.line.as_ref().unwrap().text.clone())
+        };
+        at(&ways, &mut n, 0.0);
+        ways[Group::Omnivore as usize] = Some(1020.0);
+        let told: Vec<String> = (1..400).filter_map(|t| at(&ways, &mut n, t as f64)).filter(|t| t.contains("way of life")).collect();
+        assert_eq!(told, ["For the first time, this sea has a new way of life: Omnivore."]);
     }
 
     #[test]

@@ -306,6 +306,8 @@ pub async fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu:
 
 pub struct LifePipelines {
     layout: wgpu::BindGroupLayout,
+    extent_layout: wgpu::BindGroupLayout,
+    extent: wgpu::ComputePipeline,
     init: Vec<wgpu::ComputePipeline>,
     first: Vec<(&'static str, wgpu::ComputePipeline)>,
     second: Vec<(&'static str, wgpu::ComputePipeline)>,
@@ -335,6 +337,12 @@ impl LifePipelines {
             })
         };
         let named = |n: &[&'static str]| n.iter().map(|e| (*e, make(e))).collect::<Vec<_>>();
+        // How far the cells reach, see extent.wgsl. It writes the numbers that other passes are started with,
+        // so it has a group of its own.
+        let extent_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("extent"), entries: &[storage(0, true, cs), storage(1, false, cs)] });
+        let extent_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("extent"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/extent.wgsl").into()) });
+        let extent_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&extent_layout)], immediate_size: 0 });
+        let extent = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("extent"), layout: Some(&extent_pl), module: &extent_module, entry_point: Some("extent_of"), compilation_options: Default::default(), cache: None });
         Self {
             init: vec![make("init_cells"), make("init_water"), make("shorten_all")],
             first: named(&["grid_count", "sum1", "sum2", "scan2", "scan1", "scan0", "scatter", "contacts", "flow"]),
@@ -343,6 +351,8 @@ impl LifePipelines {
             count: named(&["stats_clear", "stats_cells", "stats_water"]),
             god: named(&["touch_cells", "add_cells", "pour"]),
             layout,
+            extent_layout,
+            extent,
         }
     }
 }
@@ -457,6 +467,20 @@ fn add_slots(raw: &[u8], had: usize, now: usize) -> Vec<u8> {
     out
 }
 
+/// Tells the card how many slots a step has to look at, as extent.wgsl lays it out.
+fn set_reach(queue: &wgpu::Queue, reach: &wgpu::Buffer, high: u32, capacity: u32) {
+    queue.write_buffer(reach, 0, bytemuck::cast_slice(&[high.div_ceil(64), 1, 1, high.div_ceil(256), 1, 1, high, capacity]));
+}
+
+/// The most slots a saved world has had in use. Slots that never were still lie at the bottom of the stack of
+/// empty ones, the highest first.
+fn high_of(stack: &[u8]) -> u32 {
+    let n: Vec<i32> = bytemuck::pod_collect_to_vec(stack);
+    let capacity = n.len() - 1;
+    let untouched = (0..n[0].clamp(0, capacity as i32) as usize).take_while(|k| n[1 + k] == (capacity - 1 - k) as i32).count();
+    (capacity - untouched) as u32
+}
+
 /// Puts the same bytes behind every `size` bytes, for things that have grown since they were saved.
 pub fn widen(raw: &[u8], size: usize, more: &[u8]) -> Vec<u8> {
     raw.chunks_exact(size).flat_map(|c| [c, more].concat()).collect()
@@ -467,6 +491,10 @@ pub struct World {
     params: Params,
     params_buf: wgpu::Buffer,
     group: wgpu::BindGroup,
+    /// How many slots a step has to look at, and the group that finds it out. See extent.wgsl.
+    pub(crate) reach: wgpu::Buffer,
+    reach_group: wgpu::BindGroup,
+    extent: wgpu::ComputePipeline,
     pub cells: wgpu::Buffer,
     /// How many cells sit in each square. Zero everywhere between two steps.
     pub counts: wgpu::Buffer,
@@ -572,6 +600,10 @@ impl World {
         let rest = [&cells, &push, &counts, &starts, &sorted, &signals, &links, &water, &meals, &free, &stats, &species, &founder_links, &ground];
         entries.extend(rest.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32 + 1, resource: b.as_entire_binding() }));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("life"), layout: &p.layout, entries: &entries });
+        let reach = device.create_buffer(&wgpu::BufferDescriptor { label: Some("reach"), size: 32, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let reach_group = bind(device, &p.extent_layout, &[&free, &reach]);
+        let founded = if one_cell { 1 } else { scale * 2 / 5 };
+        set_reach(queue, &reach, founded, capacity);
         let sky = Sky::at(0.0);
         let params = Params {
             capacity,
@@ -584,7 +616,7 @@ impl World {
             time: 0.0,
             world: size,
             pick: [-1e6; 2],
-            founders: if one_cell { 1 } else { scale * 2 / 5 },
+            founders: founded,
             species: founders.len() as u32,
             seed,
             drift: DRIFT,
@@ -617,6 +649,9 @@ impl World {
             params,
             params_buf,
             group,
+            reach,
+            reach_group,
+            extent: p.extent.clone(),
             cells,
             counts,
             water,
@@ -708,18 +743,38 @@ impl World {
         let water = (self.params.water_w * self.params.water_h).div_ceil(256);
         pass.set_bind_group(0, &self.group, &[slot * SLOT as u32]);
         for (name, pipe) in passes {
+            // These only go as far as cells have ever been.
+            let from = match *name {
+                "grid_count" | "scatter" | "contacts" => Some(12),
+                "decide" | "swallow" | "live" | "swim" | "divide" | "die" => Some(0),
+                _ => None,
+            };
             let groups = match *name {
                 "sum1" | "scan0" => l1.div_ceil(64),
                 "sum2" | "scan1" => l2.div_ceil(64),
                 "scan2" | "add_cells" => 1,
                 "stats_clear" => 5,
                 "flow" | "stats_water" | "pour" => water,
-                "grid_count" | "scatter" | "contacts" => self.params.capacity.div_ceil(256),
                 _ => self.params.capacity.div_ceil(64),
             };
             pass.set_pipeline(pipe);
-            pass.dispatch_workgroups(groups, 1, 1);
+            match from {
+                Some(from) => pass.dispatch_workgroups_indirect(&self.reach, from),
+                None => pass.dispatch_workgroups(groups, 1, 1),
+            }
+            // Births and new cells may reach further than before. This has to be seen before cells die and
+            // hand their slots back.
+            if matches!(*name, "divide" | "add_cells") {
+                self.measure(pass);
+                pass.set_bind_group(0, &self.group, &[slot * SLOT as u32]);
+            }
         }
+    }
+    /// Looks how far the cells reach now, after some may have been born.
+    fn measure(&self, pass: &mut wgpu::ComputePass) {
+        pass.set_bind_group(0, &self.reach_group, &[]);
+        pass.set_pipeline(&self.extent);
+        pass.dispatch_workgroups(1, 1, 1);
     }
 
     /// Runs `n` long steps one part at a time, and adds how many milliseconds the card took
@@ -1005,6 +1060,8 @@ impl World {
             queue.write_buffer(to, start, &raw[at..at + size as usize]);
             at += size as usize;
         }
+        let free = parts[..4].iter().map(|p| p.2).sum::<u64>() as usize;
+        set_reach(queue, &w.reach, high_of(&raw[free..][..parts[4].2 as usize]), w.params.capacity);
         w.land = bytemuck::pod_collect_to_vec(&raw[at - patches * 4..]);
         w.lay_ground(queue, true);
         w.age = age;

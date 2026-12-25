@@ -1,4 +1,5 @@
 //! The field book: a page for every species, the food web, and the life stories of watched cells.
+use std::f32::consts::TAU;
 use super::cell::fine_percent;
 use super::*;
 use crate::census::MAP_SIZE;
@@ -137,6 +138,18 @@ pub fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
         _ => tr("Died").into(),
     }
 }
+
+/// The colors of the diet bar, in the order of `SOURCES`.
+const SOURCE_COLORS: [Color32; 8] = [
+    Color32::from_rgb(240, 214, 110),
+    Color32::from_rgb(232, 138, 76),
+    Color32::from_rgb(205, 195, 235),
+    Color32::from_rgb(160, 140, 120),
+    Color32::from_rgb(92, 214, 150),
+    Color32::from_rgb(92, 170, 236),
+    Color32::from_rgb(232, 96, 170),
+    Color32::from_rgb(228, 84, 84),
+];
 
 impl App {
     /// Opens the page of a species.
@@ -412,10 +425,22 @@ impl App {
         if !diet.is_empty() {
             k.words(pos2(right, y), LEFT, tr("What it lives from"), jost(24.0), BONE);
             y += 30.0;
+            // One bar for all of it, and below it the largest sources by name.
+            let all: f32 = folk.diet.iter().sum();
+            let mut x = right;
+            for (source, share) in folk.diet.iter().enumerate() {
+                let wide = 400.0 * share / all;
+                if wide > 0.0 {
+                    k.line(vec![pos2(x, y), pos2(x + wide, y)], 12.0, SOURCE_COLORS[source]);
+                    x += wide;
+                }
+            }
+            y += 24.0;
             for (source, share) in diet.into_iter().take(4) {
-                k.words(pos2(right, y), LEFT, tr(SOURCES[source]), text(18.0), SOFT);
+                k.dot(pos2(right + 6.0, y), 5.0, SOURCE_COLORS[source]);
+                k.words(pos2(right + 20.0, y), LEFT, tr(SOURCES[source]), text(18.0), SOFT);
                 k.words(pos2(end, y), RIGHT, whole_percent(share), bold(18.0), BONE);
-                y += 26.0;
+                y += 24.0;
             }
             y += 14.0;
         }
@@ -567,6 +592,18 @@ impl App {
         for (eater, prey, w) in &links {
             let ((a, ra), (b, rb)) = (spots[prey], spots[eater]);
             let on = hot.is_none_or(|h| h == *eater || h == *prey);
+            if eater == prey {
+                // Who eats its own kind gets a loop on its side.
+                let mid = a + vec2(-ra, -ra) * 0.8;
+                let points: Vec<Pos2> = (0..=24).map(|i| mid + vec2((i as f32 / 24.0 * TAU).cos(), (i as f32 / 24.0 * TAU).sin()) * (10.0 + ra * 0.3)).collect();
+                let color = KINDS[tree.lines[*prey as usize].genes.kind as usize % 4];
+                let share = (w / most).sqrt();
+                k.line(points.clone(), 1.0 + 5.0 * share, faint(color, if on { 0.12 + 0.12 * share } else { 0.04 }));
+                if on {
+                    k.flow(&points, 1.4 + 2.2 * share, faint(color, 0.35 + 0.6 * share));
+                }
+                continue;
+            }
             let share = (w / most).sqrt();
             let d = (b - a).normalized();
             // Bent a little, so lines between the same rows stay apart.
@@ -597,7 +634,8 @@ impl App {
                 _ => (vec2(0.0, r + 18.0), vec2(0.0, r + 38.0), MID),
             };
             k.words(*p + name, side, l.name(), italic(18.0), faint(BONE, bright));
-            k.words(*p + count, side, thousands(l.now), bold(16.0), faint(SOFT, bright));
+            let group = tale.group(tree, *n as usize).name();
+            k.words(*p + count, side, format!("{}, {}", thousands(l.now), tr(group)), bold(16.0), faint(SOFT, bright));
             if a.clicked() {
                 go = Some(*n as usize);
             }

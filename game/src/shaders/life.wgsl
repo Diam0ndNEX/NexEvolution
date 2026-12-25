@@ -1758,10 +1758,12 @@ fn invent(g: ptr<function, Species>, part: u32) {
   if (k == CENTROSOME && (*g).want[4].y == 0.0) { k = MICROTUBULES; }
   if ((*g).want[k / 4u][k % 4u] == 0.0) { (*g).want[k / 4u][k % 4u] = 0.012; }
   // Swallowing only pays with both a food vacuole and enzymes in it, so they come together: the enzymes were there
-  // before, to recycle the cell's own parts. Without actin to grip it couldn't hold anyone, and it has to be bigger than its prey.
+  // before, to recycle the cell's own parts, and among them is the one that opens the mesh of bacteria. The bite has to be
+  // stronger than the skin of simple cells, so it takes actin to grip, too, and a body that is bigger than its prey.
   if (k == FOOD_VACUOLES || k == LYSOSOMES) {
-    if ((*g).want[2].z == 0.0 || (*g).want[3].x == 0.0) { (*g).size = min((*g).size * 1.35, 1150.0); }
-    (*g).want[2].z = max((*g).want[2].z, 0.05); (*g).want[3].x = max((*g).want[3].x, 0.05); (*g).want[4].z = max((*g).want[4].z, 0.06);
+    if ((*g).want[2].z == 0.0 || (*g).want[3].x == 0.0) { (*g).size = min((*g).size * 1.5, 1150.0); }
+    (*g).want[2].z = max((*g).want[2].z, 0.08); (*g).want[3].x = max((*g).want[3].x, 0.08); (*g).want[4].z = max((*g).want[4].z, 0.08);
+    (*g).cut.y = max((*g).cut.y, 0.7);
   }
 }
 // Cells without a nucleus take up genes from others around them, alive or not related at all, as bacteria do.

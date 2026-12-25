@@ -9,6 +9,7 @@ mod desk;
 mod goals;
 mod hear;
 mod marks;
+mod meals;
 mod menu;
 mod night;
 mod past;
@@ -303,6 +304,8 @@ struct Menus {
     /// The heat map over the water, or 0 for none, and whether the list of them is open.
     map: usize,
     maps: bool,
+    /// The water stays clear: food, bubbles and pieces of dead cells are hardly drawn.
+    clear: bool,
     /// Everything but the world is hidden.
     bare: bool,
     news: Vec<watch::News>,
@@ -1113,6 +1116,7 @@ impl App {
                 selected: live.selected.filter(|_| ring).map_or(u32::MAX, |s| s.0),
                 focus: held.unwrap_or(u32::MAX),
                 map: self.menus.map as u32,
+                food: u32::from(!self.menus.clear),
                 ..bytemuck::Zeroable::zeroed()
             },
             held.is_some() && self.hold.is_some(),
@@ -1421,6 +1425,11 @@ impl ApplicationHandler for App {
                     None => self.start_documentary(),
                 },
                 PhysicalKey::Code(KeyCode::KeyH) => self.menus.map = (self.menus.map + 1) % watch::MAPS.len(),
+                PhysicalKey::Code(KeyCode::KeyE) => {
+                    self.menus.clear = !self.menus.clear;
+                    self.tell(if self.menus.clear { tr("The sea is clear") } else { tr("Food in the water is easy to see") }, crate::ui::BONE);
+                    self.write_settings();
+                }
                 PhysicalKey::Code(KeyCode::KeyN) if matches!(self.page, Page::World | Page::Paper) => self.open_paper(),
                 PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,

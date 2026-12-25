@@ -277,6 +277,11 @@ impl App {
                     self.menus.maps = false;
                 }
             }
+            // The last place in the list: food itself, with or without a map.
+            if k.pill("food", pos2(218.0, top + 34.0 * 4.0), tr("Visible food"), 18.0, !self.menus.clear).clicked() {
+                self.menus.clear = !self.menus.clear;
+                self.write_settings();
+            }
         }
     }
 

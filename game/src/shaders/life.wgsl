@@ -3,7 +3,7 @@
 @group(0) @binding(2) var<storage, read_write> push: array<vec4f>;      // two per cell: push xy, touch, eater slot + 1; then dents
 @group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> starts: array<u32>;
-@group(0) @binding(5) var<storage, read_write> sorted: array<vec4f>;    // xy, slot|kind|radius bits, bite|defence|weapon bits
+@group(0) @binding(5) var<storage, read_write> sorted: array<vec4u>;    // what neighbours need to know of a cell, see `scatter`
 @group(0) @binding(6) var<storage, read_write> signals: array<f32>;     // 32 per cell
 @group(0) @binding(7) var<storage, read_write> links: array<vec2u>;     // 128 per cell: from|to|strength, learned
 @group(0) @binding(8) var<storage, read_write> water: array<atomic<i32>>;
@@ -257,14 +257,24 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   let defence = 1.5 * c.rest + (1.4 * min(f32(c.org[MEMBRANE]), 0.3 * b) + 3.2 * min(f32(c.org[WALL]), 0.3 * b) + 1.2 * f32(c.org[FILAMENTS]) + 1.5 * f32(c.shell)) / b + 0.12
     // Long bodies and arms are hard to get into a mouth.
     + 0.05 * species[g_at].form.x + 0.08 * species[g_at].form.y + 0.35 * species[g_at].spikes;
-  let key = id.x | (species[TABLE + id.x].kind << 18u) | (u32(clamp(c.thrust * (1.0 - c.rest), 0.0, 1.0) * 3.0) << 20u) | (u32(species[TABLE + id.x].cannibal > 0.5) << 22u) | (u32(c.flash > 0.5) << 23u) | (u32(clamp(c.radius * 100.0, 0.0, 255.0)) << 24u);
-  sorted[at] = vec4f(c.pos, bitcast<f32>(key), bitcast<f32>(pack4x8unorm(vec4f(power * likes.x / 4.0, power * likes.y / 4.0, defence / 4.0, 0.1 + 0.7 * min(weapon, 1.0)))));
+  // Neighbours need all of this, and looking it up in the cells themselves would be slow. The place counts in parts of
+  // the world, so that distances work across the seam. Its last bits are free: speed, cannibal and flash go with x, and half
+  // of the weapon with y. Then slot, kind, the other half of the weapon and radius. Then bites, defence and species.
+  let place = vec2u(clamp(c.pos / P.world, vec2f(0.0), vec2f(0.9999999)) * 4294967296.0) & PLACE;
+  let signs = u32(clamp(c.thrust * (1.0 - c.rest), 0.0, 1.0) * 3.0) | (u32(species[g_at].cannibal > 0.5) << 2u) | (u32(c.flash > 0.5) << 3u);
+  let armed = u32(min(weapon, 1.0) * 255.0 + 0.5);
+  let key = id.x | (species[g_at].kind << 18u) | ((armed >> 4u) << 20u) | (u32(clamp(c.radius * 100.0, 0.0, 255.0)) << 24u);
+  let more = vec3u(clamp(vec3f(power * likes, defence) / 4.0, vec3f(0.0), vec3f(1.0)) * vec3f(255.0, 127.0, 255.0) + 0.5);
+  sorted[at] = vec4u(place.x | signs, place.y | (armed & 15u), key, more.x | (more.y << 8u) | (more.z << 15u) | (c.species << 23u));
 }
 
 // ---- 2. contacts, and who swallows whom ----
+const PLACE = vec2u(0xfffffff0u);
+// Bite for plants, bite for animals and defence of a cell in `sorted`.
+fn strength_of(more: u32) -> vec3f { return vec3f(f32(more & 255u), f32((more >> 8u) & 127u) * 255.0 / 127.0, f32((more >> 15u) & 255u)) * (4.0 / 255.0); }
 // Anyone can become prey: size, bite and skin decide. Only cannibals swallow their own species. `bite` is that of the eater for
 // plants and for animals.
-fn bites(bite: vec4f, size: f32, prey: u32, prey_size: f32, defence: f32) -> bool {
+fn bites(bite: vec3f, size: f32, prey: u32, prey_size: f32, defence: f32) -> bool {
   return select(bite.x, bite.y, prey == 1u || prey == 2u) > defence && size > prey_size * 1.1;
 }
 fn times(a: vec2f, b: vec2f) -> vec2f { return vec2f(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
@@ -292,16 +302,16 @@ const SQUARE = 3.2;                // the side of a grid square, as in world.rs
 fn contacts(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity || id.x >= starts[squares()]) { return; }
   let me = sorted[id.x];
-  let key = bitcast<u32>(me.z);
+  let key = me.z;
+  let unit = P.world / 4294967296.0;
+  let my_place = vec2f(me.xy & PLACE) * unit;
   let r = f32(key >> 24u) / 100.0;
-  // Bite for plants and for animals, defence and weapon. Whole numbers, because some drivers get packed floats wrong.
-  let mine = vec4f(4.0, 4.0, 4.0, 1.0) * unpack4x8unorm(bitcast<u32>(me.w));
-  let c = grid_xy(me.xy);
+  let mine = strength_of(me.w);
+  let c = grid_xy(my_place);
   let y0 = max(c.y, 1u) - 1u;
   let y1 = min(c.y + 1u, P.grid_h - 1u);
   var f = vec2f(0.0);
   var touch = 0.0; var shaken = 0.0; var seen = 0.0; var kin = 0.0; var hurt = 0.0;
-  let kind_of_mine = cells[key & 0x3ffffu].species;
   var eater = 0u;
   var strongest = 0.0;
   var dents: array<vec2f, 4>;
@@ -326,30 +336,30 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
     for (var i = starts[row + from_x] + (id.x + P.tick) % skip; i < e; i += skip) {
       if (i == id.x) { continue; }
       let o = sorted[i];
-      let ok = bitcast<u32>(o.z);
+      let ok = o.z;
       let or = f32(ok >> 24u) / 100.0;
-      var d = me.xy - o.xy;
-      d.x -= P.world.x * round(d.x / P.world.x);
+      let d = vec2f(bitcast<vec2i>((me.xy & PLACE) - (o.xy & PLACE))) * unit;
       let l2 = dot(d, d);
       bodies += or * or * many;
       from_them += d * or * or * many;
       // Swimmers shake the water, and flashes light it up.
-      shaken += many * or * f32((ok >> 20u) & 3u) / 3.0 / (1.0 + l2);
-      seen += many * f32((ok >> 23u) & 1u) / (1.0 + 0.2 * l2);
+      let near = many / (1.0 + l2);
+      shaken += near * or * f32(o.x & 3u) / 3.0;
+      seen += near * 4.0 * f32((o.x >> 3u) & 1u);
       let reach = r + or;
       // Darts and leaking venom reach a little further than the body.
-      let armed = f32(bitcast<u32>(o.w) >> 24u) / 255.0;
-      if (armed > 0.105 && l2 < (reach + DARTS) * (reach + DARTS)) {
-        if (cells[ok & 0x3ffffu].species != kind_of_mine) { hurt += many * (armed - 0.1) / 0.7 * clamp((reach + DARTS - sqrt(l2)) / DARTS, 0.0, 1.0); }
+      let armed = f32((o.y & 15u) | ((ok >> 16u) & 0xf0u)) / 255.0;
+      let stranger = o.w >> 23u != me.w >> 23u;
+      if (stranger && armed > 0.0 && l2 < (reach + DARTS) * (reach + DARTS)) {
+        hurt += many * armed * clamp((reach + DARTS - sqrt(l2)) / DARTS, 0.0, 1.0);
       }
       if (l2 >= reach * reach) { continue; }
       let l = sqrt(max(l2, 1e-8));
-      let theirs = vec4f(4.0, 4.0, 4.0, 1.0) * unpack4x8unorm(bitcast<u32>(o.w));
-      let stranger = cells[ok & 0x3ffffu].species != kind_of_mine;
+      let theirs = strength_of(o.w);
       let my_kind = (key >> 18u) & 3u;
       let their_kind = (ok >> 18u) & 3u;
-      let they_eat = (stranger || ((ok >> 22u) & 1u) == 1u) && bites(theirs, or, my_kind, r, mine.z);
-      let i_eat = (stranger || ((key >> 22u) & 1u) == 1u) && bites(mine, r, their_kind, or, theirs.z);
+      let they_eat = (stranger || ((o.x >> 2u) & 1u) == 1u) && bites(theirs, or, my_kind, r, mine.z);
+      let i_eat = (stranger || ((me.x >> 2u) & 1u) == 1u) && bites(mine, r, their_kind, or, theirs.z);
       touch += (reach - l) * many;
       if (!stranger) { kin += many; }
       // Soft bodies flatten where they meet. The flat side lies where both outlines cross.

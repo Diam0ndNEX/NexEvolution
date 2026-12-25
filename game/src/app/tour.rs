@@ -339,8 +339,8 @@ impl App {
             "overnight" => self.show(Page::Night),
             "asleep" => {
                 self.begin_night(8);
-                // A very short night.
-                for _ in 0..24 {
+                // A very short night, but long enough for a film in the morning.
+                for _ in 0..36 {
                     let (g, l) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
                     l.world.steps(&g.device, &g.queue, &g.life, 5, 8.0);
                     let _ = g.device.poll(wgpu::PollType::wait_indefinitely());

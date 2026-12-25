@@ -56,8 +56,17 @@ fn heat_color(v: f32) -> vec3f {
 }
 fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
-  let uv = in.p / C.world;
-  if (uv.y < 0.0) { return vec4f(vec3f(0.004, 0.012, 0.022) * exp(uv.y * 14.0) + vec3f(0.0012, 0.002, 0.005), 1.0); }
+  var uv = in.p / C.world;
+  // Above the surface: sky, and in front of it waves and whatever floats on the water.
+  var air = vec3f(0.0); var open = 0.0; var under = 1000.0; var land = vec2f(0.0);
+  if (uv.y < 0.0) {
+    land = column(in.p.x);
+    under = shore(in.p.x, land) + in.p.y;
+    open = 1.0 - smoothstep(-0.7, 0.7, under * C.zoom);
+    if (open > 0.0) { air = sky(in.p) * select(1.0, 0.3, C.map > 0u); }
+    if (open >= 1.0) { return vec4f(air, 1.0); }
+    uv.y = 0.0;
+  }
   if (uv.y > 1.0) { return vec4f(0.004, 0.0035, 0.004, 1.0); }
   let f = uv * vec2f(f32(C.water_w), f32(C.water_h)) - 0.5;
   let i = vec2i(floor(f));
@@ -120,10 +129,16 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
     let vein = smoothstep(0.07, 0.0, abs(cloud(in.p * vec2f(0.16, 0.3) + 7.0) - 0.5));
     let glint = smoothstep(0.93, 1.0, speck) * smoothstep(0.5, 0.1, length(fract(in.p * 1.5) - 0.5)) * smoothstep(5.0, 12.0, C.zoom);
     stone += (vec3f(0.03, 0.022, 0.004) + vec3f(-0.022, 0.016, 0.012) * cloud(in.p * 0.07)) * (vein + 3.0 * glint) * (0.5 + sun) * rich;
-    if (icy) { stone = vec3f(0.07, 0.16, 0.2) * (0.8 + 0.3 * grain); }
+    if (icy) { stone = vec3f(0.07, 0.16, 0.2) * (0.8 + 0.3 * grain) * (0.25 + 0.75 * min(bright, 1.0)); }
     let edge = 1.0 - smoothstep(0.5, 0.78, e.x);
     stone += select(vec3f(0.006, 0.03, 0.03), vec3f(0.08, 0.16, 0.18), icy) * edge * (0.25 + sun);
+    // Snow lies on the ice.
+    let snow = land.y * (1.0 - smoothstep(0.3, 0.55, under / (under - in.p.y + 0.01) + 0.15 * lumps));
+    stone = mix(stone, vec3f(0.3, 0.36, 0.42) * (0.1 + 0.62 * bright) * (0.85 + 0.3 * lumps), snow);
     c = mix(c, stone, smoothstep(0.485, 0.515, e.x));
+  } else {
+    // The rim of the water catches the light.
+    c += vec3f(0.03, 0.11, 0.13) * (0.15 + bright) * exp(-under * 1.6);
   }
-  return vec4f(c * (1.0 - 0.5 * C.lit), 1.0);
+  return vec4f(mix(c, air, open) * (1.0 - 0.5 * C.lit), 1.0);
 }

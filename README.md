@@ -124,6 +124,8 @@ To take pictures without a window (single cells, a division, and a living world 
 cargo run --release -p nexevolution -- --pictures shots --only grazer --size 1920x1200
 ```
 
+`--only sky` shows the sky through a day, over ice and open water, with and without oxygen.
+
 `--only cost --cells 160000` measures how long the card takes to draw a full world at each zoom instead.
 
 To save short examples of the music and the water as sound files:
@@ -144,6 +146,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 
 - Smaller than 3 pixels: a glowing dot. Up to 15 pixels: a lit body with a soft light for each large part. Above that: every part.
 - `cull.wgsl` sorts cells into these three lists. For near cells it also arranges the parts so that they don't overlap, and notes which parts reach which tile of the cell, so each pixel only draws what is there.
+- `sky.wgsl` draws the air above the sea, as high as 0.3 times its depth. It is only a picture: cells can't leave the water. The ice is as thick as the map says, and a part of it rises above the surface. The sky turns from an orange haze to blue with the oxygen in the air, and `storm` in `Camera` darkens it.
 - `cells.wgsl` holds the look. Parts have the same colours in every species, and the body has the colour of its species.
 
 ## How the sound is made

@@ -5,7 +5,7 @@ mod past;
 mod powers;
 mod stage;
 mod tour;
-mod watch;
+pub mod watch;
 
 use crate::drops::{Drops, Sea, Shot, Strip};
 use crate::lang::{fill, set_german, tr};
@@ -260,6 +260,9 @@ struct Menus {
     wish: Option<(u32, crate::species::Genes)>,
     /// The gene bank, once it was read.
     kept: Option<Vec<powers::Kept>>,
+    /// The heat map over the water, or 0 for none, and whether the list of them is open.
+    map: usize,
+    maps: bool,
     /// Everything but the world is hidden.
     bare: bool,
     news: Vec<watch::News>,
@@ -943,6 +946,7 @@ impl App {
                 time: (live.world.age() % 100_000.0) as f32 + if self.paused { 0.0 } else { self.since_step.min(0.1) as f32 },
                 selected: live.selected.filter(|_| ring).map_or(u32::MAX, |s| s.0),
                 focus: held.unwrap_or(u32::MAX),
+                map: self.menus.map as u32,
                 ..bytemuck::Zeroable::zeroed()
             },
             held.is_some() && self.hold.is_some(),
@@ -1171,6 +1175,7 @@ impl ApplicationHandler for App {
                 _ if self.page.menu() => {}
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
+                PhysicalKey::Code(KeyCode::KeyH) => self.menus.map = (self.menus.map + 1) % watch::MAPS.len(),
                 PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
                 _ => {}

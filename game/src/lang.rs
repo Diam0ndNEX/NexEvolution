@@ -125,7 +125,20 @@ const WORDS: &[(&str, &str)] = &[
     ("Grazer", "Weidegänger"),
     ("Hunter", "Jäger"),
     ("Simple cell", "Einfache Zellen"),
+    // Heat maps
+    ("Heat maps", "Heatmaps"),
+    ("No map", "Keine Karte"),
+    ("Warmth", "Wärme"),
+    ("Nitrogen", "Stickstoff"),
+    ("Little", "Wenig"),
+    ("Much", "Viel"),
     // Time bar
+    ("Day {}, {}", "Tag {}, {}"),
+    ("Night {}, {}", "Nacht {}, {}"),
+    ("spring", "Frühling"),
+    ("summer", "Sommer"),
+    ("autumn", "Herbst"),
+    ("winter", "Winter"),
     ("Play", "Weiter"),
     ("Pause", "Pause"),
     ("Turbo", "Turbo"),
@@ -401,13 +414,14 @@ mod tests {
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&AREAS).chain(&ABOUT));
         wanted.extend(Kind::ALL.map(Kind::name));
         wanted.extend(SENSES);
+        wanted.extend(crate::app::watch::MAPS);
         for t in wanted {
             assert!(known.contains_key(t), "no German for: {t}");
         }
         // And nothing in the table is left over from older versions.
         for (en, _) in WORDS {
             let shown = en.replace('\u{2082}', "\\u{2082}");
-            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || Kind::ALL.iter().any(|k| k.name() == *en);
+            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || Kind::ALL.iter().any(|k| k.name() == *en) || crate::app::watch::MAPS.contains(en);
             assert!(there, "no longer used: {en}");
         }
     }

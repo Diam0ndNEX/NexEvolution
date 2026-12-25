@@ -62,7 +62,7 @@ impl Soak {
         let copy = w.export(&self.device, &self.queue, &self.pipes);
         self.wait();
         let raw = copy.read().unwrap();
-        bytemuck::pod_collect_to_vec(&raw[raw.len() - w.capacity() as usize * size_of::<crate::species::Genes>()..])
+        bytemuck::pod_collect_to_vec(&raw[w.genes_in_export()])
     }
     pub fn count(&self, w: &mut World) -> Stats {
         assert!(w.ask_stats(&self.device, &self.queue, &self.pipes, None));

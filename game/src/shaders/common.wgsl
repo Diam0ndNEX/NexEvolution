@@ -39,7 +39,7 @@ struct Cell {
   shell: i32,                      // chalk: carbon dioxide turned to stone
   anchor_x: f32, anchor_y: f32,    // where its stalk holds on to rock or the seabed, or 0
   iron: i32,                       // iron, which chloroplasts need
-  more: vec2f,                     // for later
+  acts: vec2u,                     // what its network wants it to do, see `pack_acts` in life.wgsl
   // What it lived from lately, one byte each: light, vents, dissolved sugar, scraps | plants, plant eaters, hunters, its own species.
   food_a: u32, food_b: u32,
 }

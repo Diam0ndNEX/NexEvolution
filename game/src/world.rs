@@ -197,7 +197,8 @@ pub struct Cell {
     pub anchor: [f32; 2],
     /// Iron, which chloroplasts need.
     pub iron: i32,
-    pub more: [f32; 2],
+    /// What its network wants it to do, short for the card.
+    pub acts: [u32; 2],
     /// What it lived from lately, see `groups::remembered`.
     pub food: [u32; 2],
 }
@@ -792,6 +793,12 @@ impl World {
         let all = |b| (b, 0, wgpu::Buffer::size(b));
         // The stats count births and deaths, and the last parts are the air and the ground.
         [all(&self.cells), all(&self.signals), (&self.links, 0, self.links.size() / 3 * 2), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species), (&self.water, water * 2, AIR), (&self.ground, 0, self.ground.size() / 2)]
+    }
+
+    /// Where the genes of all single cells lie in an export.
+    pub fn genes_in_export(&self) -> std::ops::Range<usize> {
+        let end = self.parts()[..7].iter().map(|p| p.2).sum::<u64>() as usize;
+        end - self.params.capacity as usize * size_of::<Genes>()..end
     }
 
     /// Copies the world as it is now, to be saved.

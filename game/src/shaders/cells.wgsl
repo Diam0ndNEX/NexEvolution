@@ -122,6 +122,7 @@ struct Body {
   @location(4) @interpolate(flat) b: vec4f,                       // chloroplasts, mitochondria, lysosomes, their size
   @location(5) @interpolate(flat) c: vec4f,                       // radius in pixels, light, rest, wall
   @location(6) @interpolate(flat) soft_a: vec4f, @location(7) @interpolate(flat) soft_b: vec4f,
+  @location(8) @interpolate(flat) prey: vec4f,                    // its colour, and the size of its bubble
 }
 fn body_vs(v: u32, id: u32, slot: u32) -> Body {
   var units = 1;
@@ -138,7 +139,7 @@ fn body_vs(v: u32, id: u32, slot: u32) -> Body {
   return Body(clip(p), q, vec2u(id, slot), body_color(TABLE + id),
     vec4f(shown[id].energy, nucleus_of(cells[id].org[NUCLEUS], b), t, b),
     vec4f(f32(cells[id].org[CHLOROPLASTS]) / unit, f32(cells[id].org[MITOCHONDRIA]) / unit, f32(cells[id].org[LYSOSOMES]) / (unit * 0.9), 1.22 * sqrt(0.42 * unit / b)),
-    vec4f(r * C.zoom, cells[id].light, cells[id].rest, clamp(f32(cells[id].org[WALL]) / b * 14.0, 0.0, 1.0)), soft_a, soft_b);
+    vec4f(r * C.zoom, cells[id].light, cells[id].rest, clamp(f32(cells[id].org[WALL]) / b * 14.0, 0.0, 1.0)), soft_a, soft_b, prey_of(id, b));
 }
 @vertex fn mid_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Body { return body_vs(v, in_list(n, 1u), 0u); }
 @vertex fn near_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Body { return body_vs(v, in_list(n, 2u), n); }
@@ -194,6 +195,10 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
     o = mix(o, VIOLET * (0.24 + 0.3 * smoothstep(0.4, 0.95, e)) + vec3f(0.5, 0.15, 0.5) * exp(-e * e * 7.0) * 0.7, body * 0.9);
   } else {
     o += VIOLET * exp(-dot(u, u) * 14.0) * 0.4;
+  }
+  if (in.prey.w > 0.0) {
+    let e = length(u - way(0.95) * 0.5) / in.prey.w;
+    o = mix(o, in.prey.rgb * (0.35 + 0.6 * smoothstep(0.35, 0.85, e)) + CRUMB * 0.12, (1.0 - smoothstep(0.85, 1.15, e)) * 0.9);
   }
   let chalk = clamp(5.0 * f32(cells[in.id.x].shell) / in.a.w, 0.0, 1.0);
   o = mix(o, vec3f(0.62, 0.6, 0.52) * g, chalk * (1.0 - smoothstep(0.08, 0.16, deep)) * 0.8);
@@ -518,7 +523,7 @@ fn eyespot(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
   return Ink(c, cup * 0.97, around(r, vec3f(0.9, 0.08, 0.01) * 0.34, 3.0));
 }
 
-fn paint(part: Part, p0: vec2f) -> Ink {
+fn paint(part: Part, p0: vec2f, bite: Bite) -> Ink {
   let q = transpose(rot(part.angle)) * (p0 - part.at) / part.size;
   let r = length(q);
   let p = px / part.size;
@@ -532,7 +537,7 @@ fn paint(part: Part, p0: vec2f) -> Ink {
     case K_SMOOTH: { if (r < 1.0) { ink = smooth_er(q, r, p, part); } }
     case K_SPINDLE: { ink = spindle(p0, part); }
     case K_STORE: { ink = store(q, r, p, part); }
-    case K_FOOD: { ink = food(q, r, p, part); }
+    case K_FOOD: { if (bite.full > 0.0) { ink = prey(q, r, p, part, bite.color, bite.green > 0.02); } else { ink = food(q, r, p, part); } }
     case K_GOLGI: { if (r < 1.5) { ink = golgi(q, r, p, part); } }
     case K_NUCLEUS: { ink = nucleus(q, r, p, part); }
     case K_LOOSE_DNA: { if (r < 1.0) { ink = loose_dna(q, r, p, part); } }
@@ -684,6 +689,8 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   let tile = vec2u(clamp(floor((in.p + room) / (2.0 * room) * f32(TILES)), vec2f(0.0), vec2f(f32(TILES) - 1.0)));
   var some = tiles[in.id.y * TILES * TILES + tile.y * TILES + tile.x];
   let shade = 0.5 + 0.5 * g;
+  var bite: Bite;
+  if (in.prey.w > 0.0) { bite = bites[id]; }
   var solid = 0.0;
   for (var w = 0u; w < 3u; w++) {
     var bits = some[w];
@@ -691,7 +698,7 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
       let i = firstTrailingBit(bits);
       bits &= bits - 1u;
       let part = parts[in.id.y * PER_CELL + w * 32u + i];
-      let ink = paint(part, in.p);
+      let ink = paint(part, in.p, bite);
       let a = ink.a * part.fade;
       o = o * (1.0 - a) + ink.c * a * shade + ink.glow * part.fade * shade * (1.0 - a);
       solid = max(solid, a);

@@ -150,7 +150,7 @@ fn percent(v: f32) -> String {
     super::cell::percent(v)
 }
 fn part_of(section: Section) -> bool {
-    matches!(section, Section::Part | Section::Guard | Section::Movement)
+    matches!(section, Section::Part | Section::Variant | Section::Guard | Section::Movement)
 }
 fn shelf_name(s: &Shelf, n: usize) -> String {
     if n == 0 {
@@ -641,7 +641,7 @@ impl App {
             // What it is like. Each word can be added to the search.
             y = title(k, y, tr("What it is like"));
             let mut flow = Flow::new(r, y);
-            for (i, t) in traits().iter().enumerate().filter(|(i, t)| bits.has(*i) && !matches!(t.section, Section::Part | Section::Food | Section::Life)) {
+            for (i, t) in traits().iter().enumerate().filter(|(i, t)| bits.has(*i) && !matches!(t.section, Section::Part | Section::Variant | Section::Food | Section::Life)) {
                 let on = l.search.picked.contains(&(i, true));
                 if flow.chip(k, ("like", i), tr(t.name), None, if on { Look::On } else { Look::Plain }).on_hover_text(tr("Find others like that")).clicked() {
                     l.search.picked.retain(|p| p.0 != i);
@@ -723,7 +723,7 @@ impl App {
         let mut part = l.part;
         scroll(k, "parts", area, |k, r| {
             let mut y = r.top();
-            for section in [Section::Part, Section::Guard, Section::Movement] {
+            for section in [Section::Part, Section::Variant, Section::Guard, Section::Movement] {
                 k.words(pos2(r.left() + 6.0, y + 14.0), LEFT, tr(section.name()), jost(21.0), BONE);
                 y += 34.0;
                 for n in all.iter().copied().filter(|n| traits()[*n].section == section) {

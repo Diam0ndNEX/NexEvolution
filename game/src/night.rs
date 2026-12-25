@@ -8,7 +8,10 @@ use crate::{
     world::Stats,
 };
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 const FILE: &str = "night.json";
 /// When there are more pictures than this, every second one goes and new ones come half as often.
@@ -89,7 +92,13 @@ impl Night {
         std::fs::read(folder.join(FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(|n: &Self| n.to > n.from && !n.sights.is_empty())
     }
     pub fn write(&self, folder: &Path) -> std::io::Result<()> {
+        // Each picture is saved beside the game, so two of them can get here at once, and in any order.
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         std::fs::create_dir_all(folder)?;
+        if Self::read(folder).is_some_and(|n| (n.from - self.from).abs() < 0.001 && (n.over > 0, n.next) > (self.over > 0, self.next)) {
+            return Ok(());
+        }
         // First beside it, so that a crash never leaves half of it.
         let part = folder.join("night.tmp");
         std::fs::write(&part, serde_json::to_vec(self)?)?;
@@ -177,13 +186,18 @@ pub enum Scene {
     Sea,
     /// One of `Fates::changes`.
     Change(usize),
+    /// What the pet did.
+    Pet,
     News,
     End,
 }
 /// All scenes with their lengths in seconds.
-pub fn script(sights: usize, f: &Fates) -> Vec<(Scene, f32)> {
+pub fn script(sights: usize, f: &Fates, pet: bool) -> Vec<(Scene, f32)> {
     let mut s = vec![(Scene::Title, 5.0), (Scene::Sea, (sights as f32 * 0.55).clamp(8.0, 20.0))];
     s.extend((0..f.changes.len()).map(|n| (Scene::Change(n), 8.0)));
+    if pet {
+        s.push((Scene::Pet, 8.0));
+    }
     if f.counts != [0; 2] {
         s.push((Scene::News, 8.0));
     }
@@ -254,6 +268,17 @@ mod tests {
         std::fs::write(Night::picture(&folder, 3), "x").unwrap();
         std::fs::write(folder.join("000001.png"), "x").unwrap();
         assert_eq!(Night::read(&folder).unwrap(), n);
+        // Many pictures at once, and the end of the night among them.
+        let mut end = n.clone();
+        end.end();
+        std::thread::scope(|s| {
+            for k in 0..40 {
+                let one = if k == 20 { end.clone() } else { Night { next: k, ..n.clone() } };
+                let folder = &folder;
+                s.spawn(move || one.write(folder).unwrap());
+            }
+        });
+        assert_eq!(Night::read(&folder).unwrap(), end, "the end of the night stays");
         Night::forget(&folder);
         assert!(Night::read(&folder).is_none() && std::fs::read_dir(&folder).unwrap().count() == 1);
         std::fs::remove_dir_all(&folder).unwrap();
@@ -273,7 +298,8 @@ mod tests {
         assert_eq!(f.changes.iter().map(|c| (c.line, c.old, c.steps)).collect::<Vec<_>>(), [(3, 0, 2), (5, 1, 1), (4, 0, 2)]);
         assert_eq!((f.born, f.gone, f.counts), (vec![3, 4, 5], vec![0], [4, 2]), "what came after the night doesn't count");
         let f = fates(&tree, &n);
-        let s = script(30, &f);
+        assert!(script(30, &f, true).iter().any(|s| s.0 == Scene::Pet));
+        let s = script(30, &f, false);
         let long: f32 = s.iter().map(|s| s.1).sum();
         assert!((40.0..70.0).contains(&long), "{long}");
         assert_eq!((at(&s, 0.0).0, at(&s, 6.0).0, at(&s, long + 5.0)), (Scene::Title, Scene::Sea, (Scene::End, 1.0, [7.0, 0.0])));

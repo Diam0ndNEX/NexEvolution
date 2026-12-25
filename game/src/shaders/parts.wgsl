@@ -25,9 +25,18 @@ struct Camera {
   season: f32,
   palette: u32,                    // 0 shows species, 1 and 2 show kinds, see draw.wgsl
   lit: f32,                        // how far everything fades except the species in `spot`, from 0 to 1
-  pad_e: u32, pad_f: u32,
+  food: u32,                       // 1 if food, bubbles and pieces of dead cells are easy to see
+  detail: f32,                     // 1 at calm speeds, 0 in fast-forward, when nobody can see fine water
   spot: array<vec4u, 4>,           // one bit for each place in the table of species
 }
+// A dead cell that is falling to pieces, see food.wgsl.
+struct Scrap { pos: vec2f, radius: f32, angle: f32, color: vec3f, born: f32, seed: u32, green: f32, pad: vec2f }
+const SCRAPS = 2048u;
+const SCRAP_LIFE = 11.0;
+// The last prey of a cell: whose stomach it is in, and how much food was in there at that moment.
+struct Bite { color: vec3f, green: f32, eater: u32, full: f32, pad: vec2f }
+// How large the bubble with prey is. A body of so many units holds three times as much carbon.
+fn bite_size(gut: i32, body: f32) -> f32 { return clamp(sqrt(f32(max(gut, 0)) / (body * 3.4)), 0.09, 0.34); }
 // Where and how a cell is drawn. It glides after the real cell, so that shaking, sudden turns and the
 // leaps of fast-forward become smooth motion. The world itself knows nothing about it.
 struct Shown {

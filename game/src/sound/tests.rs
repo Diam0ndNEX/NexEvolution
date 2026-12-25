@@ -198,8 +198,8 @@ fn ears_hear_what_the_world_counts() {
     assert!(born > 50);
     assert!(swum > 0.0);
     assert!(found[2] <= born && found[2] * 10 >= born * 9);
-    // Two meals between two looks sound like one.
-    assert!(found[1] <= eaten && found[1] * 10 + 10 >= eaten * 7);
+    // Two meals between two looks sound like one, and pieces that are bitten off sound like meals, too.
+    assert!(found[1] <= eaten * 2 && found[1] * 10 + 10 >= eaten * 7);
     // Each part of the sea is known by its ground.
     let mut known = 0;
     for (n, at) in w.spots.iter().enumerate().filter_map(|(n, s)| s.map(|s| (n, s))) {

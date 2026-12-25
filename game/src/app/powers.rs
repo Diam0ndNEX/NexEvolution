@@ -4,6 +4,7 @@ use crate::sound::Tap;
 use crate::god::{Act, Cells, Who, MOST};
 use super::cell::{fine_percent, percent, signal_name};
 use crate::groups::Group;
+use crate::parts::{COPIES, VERSIONS};
 use crate::lang::{cells, thousands};
 use crate::shape::Shape;
 use crate::share::{self, read_bank, write_bank, Kept};
@@ -254,7 +255,8 @@ impl App {
         let y = k.size.y - 118.0;
         let marked = self.is_marked();
         let pet = self.is_pet();
-        let list: [(&str, Icon, &str, &str); 8] = [
+        let list: [(&str, Icon, &str, &str); 9] = [
+            ("senses", icons::LOOK, tr("Its senses"), tr("See the world only as this cell senses it, and watch how it decides")),
             ("follow", icons::FOLLOW, tr("Follow"), tr("Back in the world, the camera stays with this cell")),
             ("mark", icons::MARK, tr("Mark"), tr("Keep it at hand: marked cells wait at the right side of the world")),
             ("adopt", icons::PET, if pet { tr("Your pet") } else { tr("Adopt") }, tr("Give it a name, get told what happens to it, and follow its children")),
@@ -265,12 +267,13 @@ impl App {
             ("remove", icons::REMOVE, tr("Remove"), tr("It dies, and its matter goes back into the water")),
         ];
         let gap = 118.0;
-        let mut x = k.size.x / 2.0 - gap * 3.5;
+        let mut x = k.size.x / 2.0 - gap * 4.0;
         for (id, icon, name, about) in list {
             let pressed = k.act(id, pos2(x, y), icon, name, id == "mark" && marked || id == "adopt" && pet).on_hover_text(about).clicked();
             x += gap;
             let (true, Some(who)) = (pressed, self.who()) else { continue };
             match id {
+                "senses" => self.toggle_senses(),
                 "mark" => self.mark_here(),
                 "adopt" if pet => self.open_pet(),
                 "adopt" => self.adopt_here(),
@@ -386,21 +389,26 @@ impl App {
         let (left, right) = (48.0, k.size.x - 48.0 - 362.0);
         let scale = |v: f32, a: f32, b: f32| (v / a).ln() / (b / a).ln();
         let back = |t: f32, a: f32, b: f32| a * (b / a).powf(t);
-        // The right side has three pages: what the body is made of, how it is built, and what it can do.
+        // The right side has seven pages: what the body is made of, how it is built, what it can do, how it eats, its skin
+        // and wall, and two rows below them the second versions of its parts.
         let side = self.menus.side;
         let mut x = right + 4.0;
-        for (n, t) in [tr("Body"), tr("Shape"), tr("Abilities")].into_iter().enumerate() {
+        for (n, t) in [tr("Body"), tr("Shape"), tr("Abilities"), tr("Eating"), tr("Skin"), tr("Copies"), tr("Diet")].into_iter().enumerate() {
+            if n == 5 {
+                x = right + 4.0;
+            }
+            let row = if n < 5 { 24.0 } else { 58.0 };
             let on = side == n;
-            let w = k.wide(t, jost(22.5));
-            let a = k.press(("genes of", n), Rect::from_min_size(pos2(x - 8.0, 22.0 + low), vec2(w + 16.0, 44.0)));
-            k.words(pos2(x, 42.0 + low), LEFT, t, jost(22.5), if on || a.hovered() { BONE } else { SOFT });
+            let w = k.wide(t, jost(19.0));
+            let a = k.press(("genes of", n), Rect::from_min_size(pos2(x - 8.0, row - 17.0 + low), vec2(w + 16.0, 34.0)));
+            k.words(pos2(x, row + low), LEFT, t, jost(19.0), if on || a.hovered() { BONE } else { SOFT });
             if on {
-                k.line(vec![pos2(x, 61.0 + low), pos2(x + w, 61.0 + low)], 2.0, BONE);
+                k.line(vec![pos2(x, row + 15.0 + low), pos2(x + w, row + 15.0 + low)], 2.0, BONE);
             }
             if a.clicked() {
                 self.menus.side = n;
             }
-            x += w + 22.0;
+            x += w + 14.0;
         }
         for (n, name) in ORGANELLES.iter().enumerate().filter(|(n, _)| *n < 14 || side == 0) {
             let (x, y) = if n < 14 { (left, 256.0 + 39.0 * n as f32) } else { (right, 138.0 + 38.0 * (n - 14) as f32) };
@@ -479,6 +487,57 @@ impl App {
                     (false, false) => fill("{} low: less {}", &[&signal, &part]),
                 };
                 k.words(pos2(k.size.x - 48.0, 688.0 + low + 27.0 * n as f32), RIGHT, &line, text(17.0), SOFT);
+            }
+        } else if side == 3 {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Ways to eat"), jost(24.0), BONE);
+            let [pierce, burst, nibble, pack] = &mut g.eat;
+            several(k, 172.0, 140, &mut [
+                ("Pierces", "Drills a hole into others and sucks them out, even larger ones", pierce),
+                ("Bursts others", "Its poison makes holes in others nearby, and it drinks what leaks out", burst),
+                ("Bites off pieces", "Takes bites out of others that are too large to swallow", nibble),
+                ("Hunts in groups", "Together, several of them bring down much larger prey", pack),
+                ("Digests outside", "Sends its enzymes out to dissolve scraps, as fungi do", &mut g.outside),
+            ]);
+            k.words(pos2(right + 146.0, 402.0 + low), RIGHT, tr("Cuts through"), jost(24.0), BONE);
+            let [cellulose, mesh, chitin, glass] = &mut g.cut;
+            let about = "Enzymes that open such walls. Without them, a wall keeps most eaters out";
+            several(k, 448.0, 150, &mut [("Cellulose", about, cellulose), ("Bacterial mesh", about, mesh), ("Chitin", about, chitin), ("Glass", about, glass)]);
+        } else if side == 4 {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Skin"), jost(24.0), BONE);
+            let about = |n: usize| (VERSIONS[n].name, VERSIONS[n].about);
+            let with = |n: usize, v| (about(n).0, about(n).1, v);
+            let had = g.wall_kinds();
+            let [soft, stiff, double, slime] = &mut g.skin;
+            several(k, 172.0, 160, &mut [with(0, soft), with(1, stiff), with(2, double), with(3, slime), with(4, &mut g.ether)]);
+            k.words(pos2(right + 146.0, 402.0 + low), RIGHT, tr("What its wall is made of"), jost(24.0), BONE);
+            // More of one kind means less of the others.
+            let mut kinds = had;
+            let [cellulose, mesh, chitin, glass] = &mut kinds;
+            several(k, 448.0, 170, &mut [with(5, cellulose), with(6, mesh), with(7, chitin), with(8, glass)]);
+            if let Some(n) = (0..4).find(|n| kinds[*n] != had[*n]) {
+                let rest: f32 = (0..4).filter(|o| *o != n).map(|o| had[o]).sum();
+                let room = 1.0 - kinds[n];
+                g.walls = std::array::from_fn(|o| if o == n { kinds[n] } else if rest > 0.001 { had[o] / rest * room } else { room / 3.0 });
+            }
+            if g.want[1] <= 0.0 {
+                k.lines(pos2(right, 606.0 + low), 362.0, tr("It has no wall yet. Give it one with the slider on the left.").to_string(), text(17.0), SOFT, egui::Align::Min);
+            }
+        } else if side >= 5 {
+            // Copied genes: what they changed into, and how much of the new version there is.
+            let mut copies = |k: &mut Kit, top: f32, title: &'static str, list: &[usize]| {
+                k.words(pos2(right + 146.0, top - 40.0 + low), RIGHT, tr(title), jost(24.0), BONE);
+                for (row, n) in list.iter().enumerate() {
+                    let v = &VERSIONS[COPIES + n];
+                    let value = if *n < 28 { &mut g.kinds[*n] } else { &mut g.leftover };
+                    several(k, top + 38.0 * row as f32, 180 + n, &mut [(v.name, v.about, value)]);
+                }
+            };
+            if side == 5 {
+                copies(k, 160.0, "Second versions of parts", &[0, 1, 2, 3, 26, 27, 4, 5, 6, 7, 8, 9, 10, 11]);
+            } else {
+                copies(k, 160.0, "Second ways to feed", &[16, 17, 18, 19, 12, 13, 14, 15, 28]);
+                copies(k, 546.0, "Life and mind", &[20, 21, 22, 23, 24, 25]);
+                several(k, 774.0, 210, &mut [("Own smell", "Relatives smell alike and find each other by it. Prey that smells like its hunter often gets away", &mut g.odor)]);
             }
         } else {
             k.words(pos2(right + 146.0, 94.0 + low), RIGHT, tr("Share of the body"), jost(24.0), BONE);

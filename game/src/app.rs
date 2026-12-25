@@ -10,10 +10,12 @@ mod goals;
 mod hear;
 mod library;
 mod marks;
+mod meals;
 mod menu;
 mod night;
 mod past;
 mod pet;
+mod sense;
 mod portrait;
 mod powers;
 mod press;
@@ -26,6 +28,7 @@ use crate::census::{self, Census, CensusPipelines};
 use crate::drops::{Drops, Sea, Shot, Strip};
 use crate::lang::{fill, set_german, tr};
 use crate::map::MapPlan;
+use crate::types::complex;
 use crate::save::{self, Count, Moment, Saved, Story};
 use crate::species::{Kind, Start};
 use crate::tree::{self, Tree};
@@ -260,6 +263,8 @@ struct App {
     /// Writes a world to disk beside the game.
     writer: Option<JoinHandle<std::io::Result<()>>>,
     worlds: Vec<Saved>,
+    /// How many saved worlds only a newer version of the game can open.
+    newer: usize,
     moments: Vec<Moment>,
     mutation: f32,
     mark: Option<Mark>,
@@ -278,7 +283,7 @@ struct Menus {
     seeds: Vec<u32>,
     /// The list of organelles to pick from is open.
     picking: bool,
-    /// Which side of the gene page is open: body, shape or abilities.
+    /// Which side of the gene page is open: body, shape, abilities, eating or skin.
     side: usize,
     /// Pictures of saved moments.
     seas: HashMap<PathBuf, Arc<Sea>>,
@@ -309,6 +314,8 @@ struct Menus {
     /// The heat map over the water, or 0 for none, and whether the list of them is open.
     map: usize,
     maps: bool,
+    /// The water stays clear: food, bubbles and pieces of dead cells are hardly drawn.
+    clear: bool,
     /// Everything but the world is hidden.
     bare: bool,
     news: Vec<watch::News>,
@@ -355,6 +362,8 @@ struct Menus {
     pet_told: Option<Instant>,
     /// The seed of the pet when it was last looked for and not found, and when.
     pet_lost: Option<(u32, Instant)>,
+    /// The world is shown as the chosen cell senses it.
+    sense: Option<sense::Sense>,
     narrator: crate::narrator::Narrator,
     /// When the narrator looks at the world again.
     listen_at: f64,
@@ -463,6 +472,9 @@ fn tell(tree: &Tree, e: &tree::Event) -> String {
         (tree::SPECIES_GONE, Some(l)) => fill("At {}: {} died out ({})", &[&at, &l.name(), &tr(crate::groups::Group::likely(&l.genes).name())]),
         (tree::SPECIES_NEW, Some(l)) => {
             let from = tree.real_parent(e.species as usize).map_or("?", |p| tree.lines[p].name());
+            if tree.real_parent(e.species as usize).is_some_and(|p| complex(&l.genes) && !complex(&tree.lines[p].genes)) {
+                return fill("At {}: {} evolved from {} and is the first of its family with a nucleus", &[&at, &l.name(), &from]);
+            }
             fill("At {}: {} evolved from {}", &[&at, &l.name(), &from])
         }
         (tree::JOINED, _) => fill("At {}: a swallowed cell lived on inside its eater", &[&at]),
@@ -533,6 +545,7 @@ impl App {
         self.menus.typed = None;
         self.menus.bare = false;
         self.menus.wish = None;
+        self.menus.sense = None;
         if page != Page::World {
             self.menus.brush = None;
         }
@@ -540,7 +553,10 @@ impl App {
             self.goal = self.before;
         }
         match page {
-            Page::Menu | Page::Worlds => self.worlds = save::worlds(&self.home),
+            Page::Menu | Page::Worlds => {
+                self.worlds = save::worlds(&self.home);
+                self.newer = save::from_newer(&self.home);
+            }
             Page::New => self.draft(None),
             Page::Challenges => {
                 self.menus.draft = None;
@@ -1084,7 +1100,8 @@ impl App {
             let mut want = [0.0; 2];
             if self.page == Page::Cell {
                 // The cell fills the middle, a little higher than the exact middle of the screen.
-                self.goal = cell::RADIUS * point / c.radius.max(0.1);
+                let wide = if self.menus.sense.is_some() { sense::RADIUS } else { cell::RADIUS };
+                self.goal = wide * point / c.radius.max(0.1);
                 want[1] = (g.config.height as f32 / point / 2.0 - cell::middle(g.config.height as f32 / point)) * point / self.zoom;
             }
             let hold = self.hold.get_or_insert_with(|| {
@@ -1124,6 +1141,7 @@ impl App {
                 map: self.menus.map as u32,
                 lit: self.menus.library.lit,
                 spot: self.menus.library.mask,
+                food: u32::from(!self.menus.clear),
                 ..bytemuck::Zeroable::zeroed()
             },
             held.is_some() && self.hold.is_some(),
@@ -1152,6 +1170,7 @@ impl App {
             self.solid = k.solid;
         });
         let cam = self.camera(alpha);
+        let sensed = self.sensed();
         let scene = self.page.scene();
         let g = self.gfx.as_mut().unwrap();
         g.egui_state.handle_platform_output(&g.window, out.platform_output);
@@ -1161,6 +1180,7 @@ impl App {
         if let (Some(l), true, Some((cam, lock))) = (&mut self.live, scene == Scene::World && !self.page.hides(), cam) {
             l.view.slow.set(if self.speed == 1 && !self.paused { self.slow } else { 1.0 });
             l.view.lens.set(self.menus.lens);
+            l.view.senses.set(sensed);
             l.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &l.world, cam, lock, view);
             asked = self.page == Page::Cell && lock && l.view.ask(&mut enc);
             // The drop in the corner needs no more than a few pictures a second.
@@ -1283,6 +1303,7 @@ impl App {
                 self.documentary(k);
                 self.filming(k);
             }
+            Page::Cell if self.menus.sense.is_some() => self.see_as(k),
             Page::Cell => self.look_inside(k),
             Page::Past => self.past(k),
             Page::Tree => self.family_tree(k),
@@ -1311,7 +1332,7 @@ impl App {
         if self.menus.documentary.is_some() {
             return self.stop_documentary();
         }
-        if std::mem::take(&mut self.menus.camera) || std::mem::take(&mut self.menus.bare) {
+        if self.menus.sense.take().is_some() || std::mem::take(&mut self.menus.camera) || std::mem::take(&mut self.menus.bare) {
             return;
         }
         match self.page {
@@ -1426,6 +1447,7 @@ impl ApplicationHandler for App {
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
                 PhysicalKey::Code(KeyCode::KeyB) => self.mark_here(),
+                PhysicalKey::Code(KeyCode::KeyV) if self.page == Page::Cell => self.toggle_senses(),
                 PhysicalKey::Code(KeyCode::KeyL) if world => self.next_lens(),
                 PhysicalKey::Code(KeyCode::KeyR) if self.page == Page::World => self.record(None),
                 PhysicalKey::Code(KeyCode::KeyC) if self.page == Page::World => match self.menus.documentary {
@@ -1433,6 +1455,11 @@ impl ApplicationHandler for App {
                     None => self.start_documentary(),
                 },
                 PhysicalKey::Code(KeyCode::KeyH) => self.menus.map = (self.menus.map + 1) % watch::MAPS.len(),
+                PhysicalKey::Code(KeyCode::KeyE) => {
+                    self.menus.clear = !self.menus.clear;
+                    self.tell(if self.menus.clear { tr("The sea is clear") } else { tr("Food in the water is easy to see") }, crate::ui::BONE);
+                    self.write_settings();
+                }
                 PhysicalKey::Code(KeyCode::KeyN) if matches!(self.page, Page::World | Page::Paper) => self.open_paper(),
                 PhysicalKey::Code(KeyCode::KeyS) if self.page == Page::World || self.page == Page::Book => self.open_library(),
                 PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
@@ -1448,7 +1475,7 @@ impl ApplicationHandler for App {
                 if let Some(b) = &mut self.menus.brush {
                     b.held = None;
                 }
-                if self.dragging && !down && self.moved < 5.0 && world {
+                if self.dragging && !down && self.moved < 5.0 && world && self.menus.sense.is_none() {
                     let wide = self.live.as_ref().map_or(1.0, |l| l.world.size[0]);
                     self.menus.enter = self.page == Page::World;
                     self.click = Some([
@@ -1478,7 +1505,7 @@ impl ApplicationHandler for App {
                 };
                 if self.page == Page::Cell {
                     // Zooming out leads back to the world.
-                    if d < 0.0 {
+                    if d < 0.0 && self.menus.sense.take().is_none() {
                         self.go(Page::World);
                     }
                     return;
@@ -1583,6 +1610,7 @@ pub fn run(options: Options) {
         home,
         writer: None,
         worlds: Vec::new(),
+        newer: 0,
         moments: Vec::new(),
         mark: None,
         recap: None,

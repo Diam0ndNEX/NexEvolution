@@ -2,14 +2,24 @@
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::species::{Genes, Start, GENES_3, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
-use crate::tale::{Life, Tale, PET, SEATS, S_MEALS, S_WATCHED};
+use crate::tale::{Life, Tale, PET, SEATS, S_CYSTS, S_MEALS, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::mpsc};
 
 pub const COMMON: &str = include_str!("shaders/common.wgsl");
 pub const STEPS_PER_SECOND: f64 = 30.0;
-const MAX_CELLS: u32 = 1 << 18;
+/// Neighbours find each other by numbers of 18 bits.
+const MAX_CELLS: u32 = (1 << 18) - 64;
+/// How many cells fit into the memory of a world for `scale` cells. Food ends their growth before that:
+/// at about `scale` full cells, or twice as many simple ones, which are small.
+pub fn slots(scale: u32) -> u32 {
+    (scale * 5 / 2).clamp(1024, MAX_CELLS).next_multiple_of(64)
+}
+/// The same in worlds that were saved when memory was tight, and stopped growing.
+pub fn older_slots(scale: u32) -> u32 {
+    (scale + scale / 4).clamp(1024, 1 << 18).next_multiple_of(64)
+}
 /// Counts that come back from the card, laid out as at the top of life.wgsl.
 const STATS: u64 = crate::tale::S_END as u64;
 const S_SPECIES: usize = 16;
@@ -28,7 +38,7 @@ const SLOT: u64 = 256;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and one spare number.
 const AIR: u64 = 16;
 /// Numbers in each patch of water.
-pub const CHANNELS: u64 = 16;
+pub const CHANNELS: u64 = 19;
 /// The same in saves before version 4.
 const OLDER_CHANNELS: usize = 12;
 
@@ -197,7 +207,8 @@ pub struct Cell {
     pub anchor: [f32; 2],
     /// Iron, which chloroplasts need.
     pub iron: i32,
-    pub more: [f32; 2],
+    /// What its network wants it to do, short for the card.
+    pub acts: [u32; 2],
     /// What it lived from lately, see `groups::remembered`.
     pub food: [u32; 2],
 }
@@ -232,6 +243,8 @@ pub struct Stats {
     pub free_nitrogen: u32,
     /// Hungry cells waiting in cysts.
     pub resting: u32,
+    /// The same for each species, by its slot in the table on the card.
+    pub cysts: Vec<u32>,
     /// Plants, grazers, hunters and simple cells.
     pub kinds: [u32; 4],
     /// Species with at least one living cell.
@@ -240,6 +253,8 @@ pub struct Stats {
     pub starved: u32,
     pub eaten: u32,
     pub old: u32,
+    /// Guests that moved in for good.
+    pub joined: u32,
     pub nearest: Option<u32>,
 }
 
@@ -283,6 +298,8 @@ pub async fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu:
 
 pub struct LifePipelines {
     layout: wgpu::BindGroupLayout,
+    extent_layout: wgpu::BindGroupLayout,
+    extent: wgpu::ComputePipeline,
     init: Vec<wgpu::ComputePipeline>,
     first: Vec<(&'static str, wgpu::ComputePipeline)>,
     second: Vec<(&'static str, wgpu::ComputePipeline)>,
@@ -312,6 +329,12 @@ impl LifePipelines {
             })
         };
         let named = |n: &[&'static str]| n.iter().map(|e| (*e, make(e))).collect::<Vec<_>>();
+        // How far the cells reach, see extent.wgsl. It writes the numbers that other passes are started with,
+        // so it has a group of its own.
+        let extent_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("extent"), entries: &[storage(0, true, cs), storage(1, false, cs)] });
+        let extent_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("extent"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/extent.wgsl").into()) });
+        let extent_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&extent_layout)], immediate_size: 0 });
+        let extent = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("extent"), layout: Some(&extent_pl), module: &extent_module, entry_point: Some("extent_of"), compilation_options: Default::default(), cache: None });
         Self {
             init: vec![make("init_cells"), make("init_water"), make("shorten_all")],
             first: named(&["grid_count", "sum1", "sum2", "scan2", "scan1", "scan0", "scatter", "contacts", "flow"]),
@@ -320,6 +343,8 @@ impl LifePipelines {
             count: named(&["stats_clear", "stats_cells", "stats_water"]),
             god: named(&["touch_cells", "add_cells", "pour"]),
             layout,
+            extent_layout,
+            extent,
         }
     }
 }
@@ -409,6 +434,45 @@ impl Export {
     }
 }
 
+/// Puts more empty slots behind the cells of a world saved in version 3.
+fn add_slots(raw: &[u8], had: usize, now: usize) -> Vec<u8> {
+    let more = now - had;
+    let mut out = Vec::with_capacity(raw.len() / had * now);
+    let mut rest = raw;
+    for size in [size_of::<Cell>(), SIGNALS * 4, LINKS * 8] {
+        let (part, after) = rest.split_at(had * size);
+        out.extend_from_slice(part);
+        out.resize(out.len() + more * size, 0);
+        rest = after;
+    }
+    // The water, then the stack of empty slots. New ones go to its bottom, to be used last.
+    let genes = (TABLE + had) * GENES_3;
+    let (water, after) = rest.split_at(rest.len() - genes - 32 - (had + 1) * 4);
+    out.extend_from_slice(water);
+    let (stack, after) = after.split_at((had + 1) * 4);
+    let free = i32::from_le_bytes(stack[..4].try_into().unwrap());
+    out.extend((free.max(0) + more as i32).to_le_bytes());
+    out.extend((had..now).rev().flat_map(|n| (n as i32).to_le_bytes()));
+    out.extend_from_slice(&stack[4..]);
+    out.extend_from_slice(after);
+    out.resize(out.len() + more * GENES_3, 0);
+    out
+}
+
+/// Tells the card how many slots a step has to look at, as extent.wgsl lays it out.
+fn set_reach(queue: &wgpu::Queue, reach: &wgpu::Buffer, high: u32, capacity: u32) {
+    queue.write_buffer(reach, 0, bytemuck::cast_slice(&[high.div_ceil(64), 1, 1, high.div_ceil(256), 1, 1, high, capacity]));
+}
+
+/// The most slots a saved world has had in use. Slots that never were still lie at the bottom of the stack of
+/// empty ones, the highest first.
+fn high_of(stack: &[u8]) -> u32 {
+    let n: Vec<i32> = bytemuck::pod_collect_to_vec(stack);
+    let capacity = n.len() - 1;
+    let untouched = (0..n[0].clamp(0, capacity as i32) as usize).take_while(|k| n[1 + k] == (capacity - 1 - k) as i32).count();
+    (capacity - untouched) as u32
+}
+
 /// Puts the same bytes behind every `size` bytes, for things that have grown since they were saved.
 pub fn widen(raw: &[u8], size: usize, more: &[u8]) -> Vec<u8> {
     raw.chunks_exact(size).flat_map(|c| [c, more].concat()).collect()
@@ -419,7 +483,13 @@ pub struct World {
     params: Params,
     params_buf: wgpu::Buffer,
     group: wgpu::BindGroup,
+    /// How many slots a step has to look at, and the group that finds it out. See extent.wgsl.
+    pub(crate) reach: wgpu::Buffer,
+    reach_group: wgpu::BindGroup,
+    extent: wgpu::ComputePipeline,
     pub cells: wgpu::Buffer,
+    /// How many cells sit in each square. Zero everywhere between two steps.
+    pub counts: wgpu::Buffer,
     pub water: wgpu::Buffer,
     pub species: wgpu::Buffer,
     pub ground: wgpu::Buffer,
@@ -449,6 +519,18 @@ pub struct World {
 }
 
 impl Stats {
+    /// How many cells of this species rest in cysts.
+    pub fn cysts_of(&self, l: &Line) -> u32 {
+        self.cysts.get(l.slot as usize).copied().unwrap_or(0).min(l.now)
+    }
+    /// The same for plants, grazers, hunters and simple cells, going by what their species is.
+    pub fn cysts_by_kind(&self, tree: &Tree) -> [u32; 4] {
+        let mut sums = [0; 4];
+        for l in tree.lines.iter().filter(|l| l.now > 0) {
+            sums[l.genes.kind as usize % 4] += self.cysts_of(l);
+        }
+        sums
+    }
     /// Everything that can never change: carbon, nitrogen, phosphorus, sodium, potassium, the two gases together, and iron.
     pub fn matter(&self) -> [u32; 7] {
         [self.carbon, self.nitrogen, self.phosphorus, self.sodium, self.potassium, self.gases, self.iron]
@@ -459,7 +541,7 @@ impl World {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe) -> Self {
         let Recipe { scale, one_cell, start, map: plan, seed, balance, mutation } = recipe;
         let founders = crate::species::founders(seed, start);
-        let capacity = (scale + scale / 4).clamp(1024, MAX_CELLS).next_multiple_of(64);
+        let capacity = slots(scale);
         let area = scale as f32 * 13.0;
         // Wide like an ocean, with a seam where left meets right.
         let water_w = ((area * WIDE).sqrt() / 2.0).ceil() as u32;
@@ -482,7 +564,7 @@ impl World {
         let push = buf("contacts", n * 32, st);
         let counts = buf("grid counts", squares * 4, st);
         let starts = buf("grid starts", (squares + 1 + l1 + l2) * 4, st);
-        let sorted = buf("sorted", n * 16, st);
+        let sorted = buf("sorted", n * 32, st);
         let signals = buf("signals", n * SIGNALS as u64 * 4, st);
         // The links, then a short copy of each, see `short` in life.wgsl.
         let links = buf("links", n * LINKS as u64 * 12, st);
@@ -512,6 +594,10 @@ impl World {
         let rest = [&cells, &push, &counts, &starts, &sorted, &signals, &links, &water, &meals, &free, &stats, &species, &founder_links, &ground];
         entries.extend(rest.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32 + 1, resource: b.as_entire_binding() }));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("life"), layout: &p.layout, entries: &entries });
+        let reach = device.create_buffer(&wgpu::BufferDescriptor { label: Some("reach"), size: 32, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let reach_group = bind(device, &p.extent_layout, &[&free, &reach]);
+        let founded = if one_cell { 1 } else { scale * 2 / 5 };
+        set_reach(queue, &reach, founded, capacity);
         let sky = Sky::at(0.0);
         let params = Params {
             capacity,
@@ -524,7 +610,7 @@ impl World {
             time: 0.0,
             world: size,
             pick: [-1e6; 2],
-            founders: if one_cell { 1 } else { scale * 2 / 5 },
+            founders: founded,
             species: founders.len() as u32,
             seed,
             drift: DRIFT,
@@ -557,7 +643,11 @@ impl World {
             params,
             params_buf,
             group,
+            reach,
+            reach_group,
+            extent: p.extent.clone(),
             cells,
+            counts,
             water,
             species,
             ground,
@@ -648,18 +738,38 @@ impl World {
         let water = (self.params.water_w * self.params.water_h).div_ceil(256);
         pass.set_bind_group(0, &self.group, &[slot * SLOT as u32]);
         for (name, pipe) in passes {
+            // These only go as far as cells have ever been.
+            let from = match *name {
+                "grid_count" | "scatter" | "contacts" => Some(12),
+                "decide" | "swallow" | "live" | "swim" | "divide" | "die" => Some(0),
+                _ => None,
+            };
             let groups = match *name {
                 "sum1" | "scan0" => l1.div_ceil(64),
                 "sum2" | "scan1" => l2.div_ceil(64),
                 "scan2" | "add_cells" => 1,
-                "stats_clear" => 3,
+                "stats_clear" => 5,
                 "flow" | "stats_water" | "pour" => water,
-                "grid_count" | "scatter" | "contacts" => self.params.capacity.div_ceil(256),
                 _ => self.params.capacity.div_ceil(64),
             };
             pass.set_pipeline(pipe);
-            pass.dispatch_workgroups(groups, 1, 1);
+            match from {
+                Some(from) => pass.dispatch_workgroups_indirect(&self.reach, from),
+                None => pass.dispatch_workgroups(groups, 1, 1),
+            }
+            // Births and new cells may reach further than before. This has to be seen before cells die and
+            // hand their slots back.
+            if matches!(*name, "divide" | "add_cells") {
+                self.measure(pass);
+                pass.set_bind_group(0, &self.group, &[slot * SLOT as u32]);
+            }
         }
+    }
+    /// Looks how far the cells reach now, after some may have been born.
+    fn measure(&self, pass: &mut wgpu::ComputePass) {
+        pass.set_bind_group(0, &self.reach_group, &[]);
+        pass.set_pipeline(&self.extent);
+        pass.dispatch_workgroups(1, 1, 1);
     }
 
     /// Runs `n` long steps one part at a time, and adds how many milliseconds the card took
@@ -766,6 +876,23 @@ impl World {
         }
     }
 
+    /// Runs `n` long steps and waits after every part. `before` hears the name of each part before it starts, and `after`
+    /// how many milliseconds it took. For finding out which part makes a card give up.
+    pub fn traced_steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32, mut before: impl FnMut(&'static str), mut after: impl FnMut(&'static str, f64)) {
+        for _ in 0..n * 2 {
+            let work: Vec<_> = self.half(queue, p, 0, stride).collect();
+            for (slot, one) in work.iter().flat_map(|(slot, parts)| parts.iter().map(move |one| (*slot, one))) {
+                before(one.0);
+                let clock = std::time::Instant::now();
+                let mut enc = device.create_command_encoder(&Default::default());
+                self.passes(&mut enc.begin_compute_pass(&Default::default()), slot, std::slice::from_ref(one));
+                queue.submit([enc.finish()]);
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                after(one.0, clock.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+    }
+
     /// Sends up to `BATCH` whole steps to the card in one go. With a `stride` above 1 each step
     /// covers more time, which is how the world runs very fast.
     pub fn steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32) {
@@ -793,6 +920,12 @@ impl World {
         let all = |b| (b, 0, wgpu::Buffer::size(b));
         // The stats count births and deaths, and the last parts are the air and the ground.
         [all(&self.cells), all(&self.signals), (&self.links, 0, self.links.size() / 3 * 2), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species), (&self.water, water * 2, AIR), (&self.ground, 0, self.ground.size() / 2)]
+    }
+
+    /// Where the genes of all single cells lie in an export.
+    pub fn genes_in_export(&self) -> std::ops::Range<usize> {
+        let end = self.parts()[..7].iter().map(|p| p.2).sum::<u64>() as usize;
+        end - self.params.capacity as usize * size_of::<Genes>()..end
     }
 
     /// Copies the world as it is now, to be saved.
@@ -828,9 +961,20 @@ impl World {
         let whole4 = parts.iter().map(|p| p.2).sum::<u64>() as usize;
         // Before version 4 the water held fewer substances, and there was no air above it.
         let patches = (w.params.water_w * w.params.water_h) as usize;
-        let count = w.params.capacity as usize;
+        let now = w.params.capacity as usize;
         let more_genes = size_of::<Genes>() - GENES_3;
-        let whole = whole4 - AIR as usize - patches * 4 - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4 - (TABLE + count) * more_genes;
+        let all = whole4 - AIR as usize - patches * 4 - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4 - (TABLE + now) * more_genes;
+        // Bytes that each slot took in version 3: its cell, signals and links, a place in the stack of empty slots, and genes.
+        let slot = size_of::<Cell>() + SIGNALS * 4 + LINKS * 8 + 4 + GENES_3;
+        let fits = |count: usize| {
+            let whole = all - now * slot + count * slot;
+            let less = count * (NEW_IN_3 + (SIGNALS - OLDER_SIGNALS) * 4) + (TABLE + count) * (GENES_3 - OLDER_GENES);
+            let first = whole - less - (count * NEWER_CELL + (TABLE + count) * OLDER_GENES + 16);
+            [whole, whole - less, first].contains(&raw.len())
+        };
+        // How many slots it had when it was saved.
+        let count = if raw.len() == whole4 { now } else { [now, older_slots(recipe.scale) as usize].into_iter().find(|n| fits(*n))? };
+        let whole = all - now * slot + count * slot;
         let mut older = Vec::new();
         // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
         let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_3, OLDER_SIGNALS * 4);
@@ -879,14 +1023,24 @@ impl World {
         }
         if older.len().max(raw.len()) == whole {
             let raw = if older.is_empty() { raw } else { &older };
+            let grown;
+            let raw = if count < now {
+                grown = add_slots(raw, count, now);
+                &grown
+            } else {
+                raw
+            };
+            let (count, genes) = (now, (TABLE + now) * GENES_3);
             let before = count * (cell3 + inner3 + LINKS * 8);
             let (cells, rest) = raw.split_at(before);
             let (water, rest) = rest.split_at(patches * OLDER_CHANNELS * 4);
-            // No sulfide yet, some iron, and average warmth. The rest settles within seconds.
-            let more: [i32; 4] = [0, 8, 1000, 0xcc00_0000u32 as i32];
+            // No sulfide yet, some iron, average warmth, and nothing fermented or fibrous. The rest settles within seconds.
+            let more: [i32; 7] = [0, 8, 1000, 0, 0, 0, 0xcc00_0000u32 as i32];
             let (same, all) = rest.split_at(rest.len() - genes);
+            let mut all: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(all, GENES_3, &vec![0; more_genes]));
+            all.iter_mut().for_each(|g| *g = g.with_enzymes());
             let air = [112, 100, 100, 0].map(|n| n * patches as i32);
-            older = [cells, &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, &widen(all, GENES_3, &vec![0; more_genes]), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
+            older = [cells, &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, bytemuck::cast_slice(&all), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
         }
         let raw = if older.is_empty() { raw } else { &older };
         if raw.len() != whole4 {
@@ -898,6 +1052,8 @@ impl World {
             queue.write_buffer(to, start, &raw[at..at + size as usize]);
             at += size as usize;
         }
+        let free = parts[..4].iter().map(|p| p.2).sum::<u64>() as usize;
+        set_reach(queue, &w.reach, high_of(&raw[free..][..parts[4].2 as usize]), w.params.capacity);
         w.land = bytemuck::pod_collect_to_vec(&raw[at - patches * 4..]);
         w.lay_ground(queue, true);
         w.age = age;
@@ -968,12 +1124,14 @@ impl World {
             air: [v[S_BORN + 6], v[S_BORN + 7]],
             free_nitrogen: v[6],
             resting: v[7],
+            cysts: v[S_CYSTS..S_CYSTS + TABLE].to_vec(),
             kinds: [v[11], v[12], v[13], v[14]],
             species: counts.iter().filter(|n| **n > 0).count() as u32,
             born: v[S_BORN],
             starved: v[S_BORN + 1],
             eaten: v[S_BORN + 2],
             old: v[S_BORN + 3],
+            joined: v[S_BORN + 4],
             nearest: (v[4] != u32::MAX).then_some(v[4] & 0x3ffff),
         })
     }

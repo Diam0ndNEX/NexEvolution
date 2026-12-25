@@ -7,6 +7,8 @@ use crate::map::AREAS;
 use crate::species::{Genes, JOBS, ORGANELLES};
 use crate::tale::{self, Folk, Tale, TRAITS};
 use crate::tree::{Line, Tree, NONE};
+use crate::parts::{self, VERSIONS};
+use crate::types::Type;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -22,10 +24,11 @@ pub enum Section {
     Guard,
     Build,
     Part,
+    Variant,
     Tag,
 }
 impl Section {
-    pub const ALL: [Section; 9] = [Section::Life, Section::Cell, Section::Food, Section::Movement, Section::Home, Section::Guard, Section::Build, Section::Part, Section::Tag];
+    pub const ALL: [Section; 10] = [Section::Life, Section::Cell, Section::Food, Section::Movement, Section::Home, Section::Guard, Section::Build, Section::Part, Section::Variant, Section::Tag];
     pub fn name(self) -> &'static str {
         match self {
             Section::Life => "Way of life",
@@ -36,6 +39,7 @@ impl Section {
             Section::Guard => "Weapons and defences",
             Section::Build => "Size and build",
             Section::Part => "Organelles",
+            Section::Variant => "Kinds of parts",
             Section::Tag => "Stands out",
         }
     }
@@ -51,6 +55,10 @@ enum Test {
     Area(usize),
     /// It builds this organelle.
     Part(usize),
+    /// It is a cell of this type.
+    Type(Type),
+    /// It has this one of the `VERSIONS` of a part.
+    Version(usize),
     /// Something that the genes alone decide.
     Genes(fn(&Genes) -> bool),
     Seen(fn(&Sight) -> bool),
@@ -71,12 +79,18 @@ const LEAST: f32 = 0.004;
 impl Trait {
     /// Whether genes alone tell who has it, so that it can be followed through the tree of life.
     pub fn inherited(&self) -> bool {
-        matches!(self.test, Test::Part(_) | Test::Genes(_))
+        matches!(self.test, Test::Part(_) | Test::Type(_) | Test::Version(_) | Test::Genes(_))
     }
     pub fn in_genes(&self, g: &Genes) -> bool {
         match self.test {
             Test::Part(n) => g.want[n] > LEAST,
             Test::Genes(f) => f(g),
+            Test::Type(t) => Type::of(g) == t,
+            Test::Version(n) => {
+                // Nitroplasts live on their own. Every other kind needs the part that it is a kind of.
+                let v = &VERSIONS[n];
+                (v.part == parts::WHOLE || v.name == "Nitroplasts" || g.want[v.part] > LEAST) && (v.of)(g) > SOME
+            }
             _ => false,
         }
     }
@@ -141,6 +155,16 @@ pub fn traits() -> &'static [Trait] {
         for (name, words, test) in KINDS_OF_CELL {
             add(Cell, name, "", words, true, Test::Genes(test));
         }
+        for t in Type::ALL {
+            let words = match t {
+                Type::GreenFlagellate => "euglena",
+                Type::PlantCell => "pflanzenzelle",
+                Type::AnimalLike => "animal tierzelle",
+                Type::Fungus => "fungus fungi pilz pilze",
+                _ => "",
+            };
+            add(Cell, t.name(), "", words, true, Test::Type(t));
+        }
         const EAT: [&str; 8] = ["sun sunlight sonne sonnenlicht green grun photosynthesis fotosynthese", "sulfur schwefel", "", "carrion aas remains reste", "herbivore pflanzenfresser vegetarian", "carnivore fleischfresser", "", ""];
         for (n, s) in SOURCES.into_iter().enumerate() {
             add(Food, s, "", EAT[n], false, Test::Source(n));
@@ -170,6 +194,9 @@ pub fn traits() -> &'static [Trait] {
         for (n, o) in ORGANELLES.into_iter().enumerate() {
             add(Part, o, JOBS[n], PARTS.iter().find(|p| p.0 == n).map_or("", |p| p.1), false, Test::Part(n));
         }
+        for (n, v) in VERSIONS.iter().enumerate() {
+            add(Variant, v.name, v.about, "", v.name == "Nitroplasts", Test::Version(n));
+        }
         for (name, words, album, test) in TAGS {
             add(Tag, name, "", words, album, Test::Seen(test));
         }
@@ -182,15 +209,9 @@ type Watched = fn(&Sight) -> bool;
 fn nucleus(g: &Genes) -> bool {
     g.want[2] > LEAST
 }
-fn green(g: &Genes) -> bool {
-    g.want[9] > LEAST
-}
-const KINDS_OF_CELL: [(&str, &str, Genetic); 5] = [
+const KINDS_OF_CELL: [(&str, &str, Genetic); 2] = [
     ("Without a nucleus", "prokaryote prokaryot prokaryotic prokaryotisch bacteria bakterien kernlos", |g| !nucleus(g)),
     ("With a nucleus", "eukaryote eukaryot eukaryotic eukaryotisch", nucleus),
-    ("Plant cell", "", |g| nucleus(g) && green(g) && g.want[1] > 0.02),
-    ("Animal cell", "", |g| nucleus(g) && !green(g) && g.want[1] <= 0.02),
-    ("Green cell without a wall", "euglena", |g| nucleus(g) && green(g) && g.want[1] <= 0.02),
 ];
 const MOVES: [(&str, &str, Watched); 3] = [
     ("Fast", "quick schnell fast flink", |s| s.speed() > 1.0 && s.speed() >= s.all.speed[2]),
@@ -212,7 +233,7 @@ const PLACES: [(&str, &str, Watched); 5] = [
     ("Nearly everywhere", "everywhere uberall", |s| s.fields >= 48),
     ("In one small place", "", |s| (1..=4).contains(&s.fields)),
 ];
-const GUARDS: [Gear; 9] = [
+const GUARDS: [Gear; 8] = [
     ("Spikes", "Hard to swallow, and they hurt whoever does. They slow the cell down", "spike spiky spines stachel stachelig", true, |g| g.spikes > SOME),
     ("Darts", "Shot at strangers that touch it, and at attackers", "dart pfeil", true, |g| g.arms[0] > SOME),
     ("Venom", "Leaks out and hurts strangers nearby. Darts carry more of it", "venomous poison poisonous toxic giftig", true, |g| g.arms[1] > SOME),
@@ -221,7 +242,6 @@ const GUARDS: [Gear; 9] = [
     ("Snap muscles", "Shorten the body in a blink, to jerk away from an attacker", "muscles muskeln", true, |g| g.arms[3] > SOME),
     ("Alarm light", "Flashes when attacked, which startles the attacker", "flash flashes blitz leuchtet", true, |g| g.glow > SOME),
     ("Sunscreen", "Dark pigment against harsh light. It also catches some useful light", "pigment", false, |g| g.coat[2] > SOME),
-    ("Nitroplasts", "Turn nitrogen from the air into ammonium, which is food for building proteins. That costs much energy", "nitrogen stickstoff", true, |g| g.nitro > SOME),
 ];
 const BUILDS: [(&str, &str, Watched); 4] = [
     ("Large", "big gross", |s| s.size() >= s.all.size[2]),
@@ -564,7 +584,7 @@ const SIMILAR: f32 = 0.5;
 const FAR: usize = 4;
 pub fn doubles(tree: &Tree, cards: &[Card], n: usize) -> Vec<Double> {
     let own = ancestors(tree, n);
-    let known: Vec<usize> = traits().iter().enumerate().filter(|(_, t)| t.inherited() && matches!(t.section, Section::Part | Section::Guard | Section::Movement)).map(|t| t.0).collect();
+    let known: Vec<usize> = traits().iter().enumerate().filter(|(_, t)| t.inherited() && matches!(t.section, Section::Part | Section::Variant | Section::Guard | Section::Movement)).map(|t| t.0).collect();
     let has = |t: usize, l: usize| traits()[t].in_genes(&tree.lines[l].genes);
     let mut v: Vec<(f32, Double)> = Vec::new();
     for c in cards.iter().filter(|c| c.line != n) {
@@ -682,6 +702,7 @@ pub fn collect(tale: &mut Tale, tree: &Tree, cards: &[Card], age: f64) {
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
+
     use crate::species::{founders, Start};
     use crate::tale::{Sample, FATES};
 
@@ -787,6 +808,15 @@ mod tests {
     }
 
     #[test]
+    fn no_two_traits_share_a_name() {
+        // Collections and the album are saved by name.
+        let mut names: Vec<_> = traits().iter().map(|t| t.name).collect();
+        let all = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), all);
+    }
+    #[test]
     fn family_and_doubles() {
         let (mut tree, mut tale) = world();
         let a = child(&mut tree, &mut tale, 2, "A", |g| g.spikes = 0.6);
@@ -819,7 +849,9 @@ mod tests {
         let cards = catalog(&tree, &tale, &[0; 96], 1000.0);
         collect(&mut tale, &tree, &cards, 1000.0);
         let has = |tale: &Tale, w: &str| tale.album.iter().any(|f| f.what == w);
-        assert!(has(&tale, "Plant cell") && has(&tale, "Animal cell") && !has(&tale, "Hunter"), "nobody has eaten yet");
+        let first = Type::of(&tree.lines[0].genes).name();
+        let last = Type::of(&tree.lines[3].genes).name();
+        assert!(first != last && has(&tale, first) && has(&tale, last) && !has(&tale, "Hunter"), "nobody has eaten yet");
         tale.folks[3].diet = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
         let cards = catalog(&tree, &tale, &[0; 96], 1100.0);
         let before = tale.album.len();

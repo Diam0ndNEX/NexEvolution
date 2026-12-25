@@ -23,6 +23,7 @@ cargo run --release -p nexevolution
 | Scroll with a brush | Change the size of the ring |
 | F | Follow the chosen cell |
 | H | Go through the heat maps |
+| E | Show the food in the water, or keep the sea clear |
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |
@@ -42,15 +43,17 @@ The game is in English and German. A world saves itself every two minutes and wh
 
 The powers are on the tool wheel and on the page of each cell: heal, divide, copy, remove, and change its genes. A cell with new genes rebuilds itself as its old parts wear out, and a big change starts a new species. Added cells bring their own matter, so the count of atoms starts anew from there. The gene bank keeps saved genes for all worlds, in `genes.txt` beside the saves, and can bring back every species of a world, also after all life died.
 
+Food is easy to see: sugar as soft green clouds, dead matter as golden crumbs that sink, oxygen as bubbles rising from plants, dead cells falling to pieces, and prey inside its eater until it is digested. E keeps the sea clear.
+
 The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the smell of plants, grazers or hunters.
 
-A narrator tells what happens in short lines, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
+A narrator tells what happens in short lines, such as a new way of life appearing for the first time, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
 
 Each world has a newspaper, "The Daily Cell". A new issue comes out every season (9 minutes of world time) and tells the biggest events as a funny front page: who died out, who moved in, who ate whom. The arrows lead to older issues, a click on a story opens the species in the field book, and an issue can be saved as a picture.
 
 The field book has a library of all species, living and extinct. Click what a species should have (a click with the right button picks what it should not have), or type it, as in "green hunters with spikes" or "fast grazers without a nucleus". Favorites and your own collections are saved with the world. "Show in the world" lets the matching cells shine in the sea while all others fade, and leads you to them. Each species also shows its close family, and doubles that found the same solution without being related. "Parts" tells who came up with each organelle or weapon and how it spread, and the album has a place for every way of life and type of cell, dark until it first evolves.
 
-The moon beside the speeds starts an overnight run: the world runs at full speed while you sleep, behind a dark, silent screen, until you wake up or for 4 to 10 hours. The PC stays awake as long as it is plugged in, and a laptop has to stay open. In the morning, a film of about half a minute shows the sea through the night, how the largest families changed, who is new and who died out. It can be saved as a video, and seen again from the same page until the next night.
+The moon beside the speeds starts an overnight run: the world runs at full speed while you sleep, behind a dark, silent screen, until you wake up or for 4 to 10 hours. The PC stays awake as long as it is plugged in, and a laptop has to stay open. In the morning, a film of about half a minute shows the sea through the night, how the largest families changed, what your pet did, who is new and who died out. It can be saved as a video, and seen again from the same page until the next night.
 
 Every new world has a code of 12 letters and numbers at the top right (17 if you picked the organelles yourself). Someone who types it gets the same map and the same first cells. The gene bank saves a cell as a small `.nexcell` file in `Documents\NexEvolution`. To use a cell from someone else, put its file there or drop it onto the window.
 
@@ -73,7 +76,7 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Red light fades within the shallows and blue light reaches deep, so purple and red plants do better further down and green ones near the surface.
 - Harsh light just under the surface burns cells by day and breaks their DNA. A cell wall or a cyst protects.
 - Dead matter sinks as it dissolves, which feeds the deep.
-- Each cell decides through its own network of 27 senses, 16 signals of its own and 128 links. Besides swimming, turning and eating it can stretch, change its smell, flash, sink or float, grip, grow, rest and divide on its own decision.
+- Each cell decides through its own network of 29 senses, 16 signals of its own and 128 links. Besides swimming, turning and eating it can stretch, change its smell, flash, sink or float, grip, grow, rest and divide on its own decision.
 - Genes can be switched: a cell builds more or less of one organelle while a signal is high or low. Every cell has room for three such switches, and they evolve.
 - Every kind of life is made for some warmth. Too much heat unfolds its proteins, too much cold stiffens its membrane, and helper proteins widen the range.
 - Cells can evolve darts, venom, antidote, snap muscles and an alarm light. Darts cost protein, venom numbs whoever bites, and a jolt of calcium sets all of them off.
@@ -85,7 +88,13 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Hungry cells rest in a cyst until food returns.
 - Every cell has its own genes: how much of each organelle it builds, its size, diet, colour and control network. Copying mistakes change them at division, and there is no goal or score.
 - A cell whose genes drift too far from its species starts a new one. The family tree shows them all.
-- Very rarely a swallowed cell lives on inside its eater, as mitochondria and chloroplasts once did.
+- Mitochondria and chloroplasts only come from a living guest that was swallowed or crept in (`move_in` in life.wgsl), never from a mutation. All other parts can evolve step by step.
+- More parts need more DNA, which costs matter and time to copy. Cells without a nucleus stay small and fast, and pick up genes from their neighbors. A nucleus protects the DNA and makes room for more parts.
+- Besides swallowing, cells can pierce others, burst them with poison, bite off pieces, hunt in groups or digest scraps outside their body. Walls are made of cellulose, bacterial mesh, chitin or glass, and each needs its own enzymes. Membranes can be soft, stiff, double or slimy.
+- New things begin with a gene that is copied by mistake (`vary` in life.wgsl): the cell then owns two versions of a part, and the copy changes. `parts.rs` lists all versions, such as whip and wave tails, a cup eye, armor, several nuclei, thrifty mitochondria, or breathing nitrate.
+- Cells that ferment leave acids and alcohol behind, which harm them in large amounts and feed others. Dead walls leave tough fibers that only some can digest.
+- Black vents are hot and full of sulfide. White ones are mild, and the rock under them makes simple food for microbes. Water and the smallest cells get into crumbly rock, where nobody big can follow. Rock full of minerals breaks down dead matter faster.
+- Each species has its own smell (`odor`). Relatives can find each other by it, and prey that smells like its hunter often gets away.
 
 ## Check it
 
@@ -159,6 +168,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - `library.rs` has everything that species can be searched by, as one list of traits (`traits()`). The search, the categories, the tags, the parts and the album all follow it, so a new trait needs only an entry there and its German text in `lang.rs`; ways of life, foods, areas and organelles come from their own tables. `app/library.rs` has the pages. The light in the sea is `spot` and `lit` in the camera (`parts.wgsl`), one bit for each species.
 - `app/cinema.rs` has the evolution film and the poster of a species. Both are drawn a second time without buttons when they are saved (`print_pages` in `app/camera.rs`). While a film is saved, its clock follows the pictures, so a slow computer only takes longer.
 - `app/pet.rs` is the pet: a cell that the player has adopted. The card itself enters its children behind the watched cells (`CHILD` in `life.wgsl`), so that none is missed at high speed.
+- `app/sense.rs` shows the world as one cell senses it (V on a cell's page). The picture is the pass `senses` in `post.wgsl`, and it only gets what reaches the brain.
 - `app/bets.rs` is the page of predictions. `Bet` in `tale.rs` counts the families and decides who won.
 - The notes are saved next to each saved moment as `.tale`. Without that file a world still opens, only its stories are gone.
 

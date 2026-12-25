@@ -45,6 +45,9 @@ impl App {
         let running = self.live.as_ref().and_then(|l| Some((l.folder.clone()?, l.world.age(), l.now.as_ref().map_or(0, |n| n.alive))));
         let last = running.or_else(|| self.worlds.first().and_then(|w| w.moments.last().map(|m| (w.folder.clone(), m.age, m.alive))));
         let mut items: Vec<Item> = Vec::new();
+        if self.worlds.is_empty() {
+            self.newer_worlds(k);
+        }
         if last.is_some() {
             items.push((tr("Continue"), None, 9));
         }
@@ -219,7 +222,7 @@ impl App {
         let start = k.drop("start", pos2(mid + 84.0, y), 74.0, Fill::Solid, None, tr("Start")).clicked();
         let row = |x: f32, wide: f32| Rect::from_center_size(pos2(x, y), vec2(wide, 78.0));
         let size = SIZES.iter().position(|s| *s == self.cells).unwrap_or(2);
-        if let Some(n) = k.pick("size", row(mid - 610.0, 260.0), tr("Room for"), &cells(self.cells), size, SIZES.len()) {
+        if let Some(n) = k.pick("size", row(mid - 610.0, 260.0), tr("Food for about"), &cells(self.cells), size, SIZES.len()) {
             self.cells = SIZES[n];
             again = true;
         }
@@ -344,11 +347,20 @@ impl App {
         Some(sea)
     }
 
+    /// Says that worlds from a newer version of the game are not lost.
+    fn newer_worlds(&self, k: &mut Kit) {
+        if self.newer > 0 {
+            let t = if self.newer == 1 { tr("1 more world was made by a newer version of the game. It is safe, and will show up here after an update.").into() } else { fill("{} more worlds were made by a newer version of the game. They are safe, and will show up here after an update.", &[&self.newer]) };
+            k.words(pos2(k.size.x / 2.0, k.size.y - 26.0), MID, t, text(18.0), SOFT);
+        }
+    }
+
     pub(super) fn your_worlds(&mut self, k: &mut Kit, event_loop: &ActiveEventLoop) {
         let (mid, low) = (k.size.x / 2.0, (k.size.y - LEAST.y) / 2.0);
         if k.back(tr("Your worlds")) {
             self.go(Page::Menu);
         }
+        self.newer_worlds(k);
         if self.worlds.is_empty() {
             self.go(Page::Menu);
             return;
@@ -507,13 +519,14 @@ impl App {
             (tr("Sounds"), VOLUMES.map(tr).to_vec(), self.hearing.volume[1]),
             (tr("Narrator"), vec![tr("Written"), tr("Written and spoken"), tr("Off")], self.menus.telling as usize),
             (tr("Colors of life"), vec![tr("Each species its own"), tr("For red-green weakness"), tr("For blue-yellow weakness")], palette() as usize),
+            (tr("Food in the water"), vec![tr("Easy to see"), tr("Clear sea")], usize::from(self.menus.clear)),
             (tr("Hints"), vec![tr("On"), tr("Off")], usize::from(self.menus.guide.step >= HINTS)),
         ];
         for (i, (label, values, now)) in rows.into_iter().enumerate() {
             let y = 217.0 + 72.0 * i as f32;
             k.words(pos2(100.0, y), LEFT, label, text(23.0), BONE);
             let r = Rect::from_min_max(pos2(350.0, y - 21.0), pos2(700.0, y + 21.0));
-            if let Some(n) = k.pick(["language", "alerts", "screen", "music", "water sounds", "narrator", "colors", "hints"][i], r, "", values[now], now, values.len()) {
+            if let Some(n) = k.pick(["language", "alerts", "screen", "music", "water sounds", "narrator", "colors", "food", "hints"][i], r, "", values[now], now, values.len()) {
                 match i {
                     0 => self.speak(n == 1),
                     1 => self.menus.alerts = [watch::Alerts::Important, watch::Alerts::All, watch::Alerts::Off][n],
@@ -524,6 +537,7 @@ impl App {
                     }
                     5 => self.menus.telling = [Telling::Written, Telling::Spoken, Telling::Off][n],
                     6 => set_palette(Palette::ALL[n]),
+                    7 => self.menus.clear = n == 1,
                     _ => self.next_hint(if n == 0 { 0 } else { HINTS }),
                 }
                 self.write_settings();
@@ -545,14 +559,15 @@ impl App {
     }
     pub(super) fn write_settings(&self) {
         let text = format!(
-            "alerts {}\nwindow {}\nnarrator {}\ncolors {}\nhint {}\nmusic {}\nwater {}\n",
+            "alerts {}\nwindow {}\nnarrator {}\ncolors {}\nhint {}\nmusic {}\nwater {}\nclear {}\n",
             self.menus.alerts as u32,
             u32::from(self.options.windowed),
             self.menus.telling as u32,
             palette() as u32,
             self.menus.guide.step,
             self.hearing.volume[0],
-            self.hearing.volume[1]
+            self.hearing.volume[1],
+            u32::from(self.menus.clear)
         );
         let _ = std::fs::create_dir_all(&self.home).and_then(|_| std::fs::write(self.home.join("settings.txt"), text));
     }
@@ -569,6 +584,7 @@ impl App {
                 ("narrator", "2") => self.menus.telling = Telling::Off,
                 ("colors", "1") => set_palette(Palette::RedGreen),
                 ("colors", "2") => set_palette(Palette::BlueYellow),
+                ("clear", v) => self.menus.clear = v == "1",
                 ("hint", n) => self.menus.guide.step = n.parse().unwrap_or(0),
                 _ => {}
             }

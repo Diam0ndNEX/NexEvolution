@@ -15,34 +15,6 @@ fn clip(p: vec2f) -> vec4f {
   let q = (p - C.center) * C.zoom * 2.0 / C.screen;
   return vec4f(q.x, -q.y, 0.0, 1.0);
 }
-fn hue(h: f32) -> vec3f {
-  let c = 0.5 + 0.5 * cos(6.2831853 * (vec3f(0.0, 0.33, 0.67) + h));
-  return c * c * 1.3 + 0.02;
-}
-// The colours of plants, grazers, hunters and simple cells, as in palette.rs but in linear light,
-// and a little stronger for the first palette, since the glow washes colours out.
-fn kind_color(kind: u32) -> vec3f {
-  if (C.palette == 1u) {
-    switch kind {
-      case 0u: { return vec3f(0.610, 0.913, 1.000); }
-      case 1u: { return vec3f(0.98, 0.62, 0.0); }
-      case 2u: { return vec3f(0.62, 0.02, 0.0); }
-      default: { return vec3f(0.01, 0.16, 1.0); }
-    }
-  }
-  switch kind {
-    case 0u: { return vec3f(0.050, 0.871, 0.527); }
-    case 1u: { return vec3f(1.000, 0.687, 0.078); }
-    case 2u: { return vec3f(1.000, 0.122, 0.527); }
-    default: { return vec3f(0.275, 0.238, 1.000); }
-  }
-}
-// The colour of a body. With a palette for colour-blind eyes it shows the kind, and species differ only a little in brightness.
-fn body_color(s: u32) -> vec3f {
-  if (C.palette == 0u) { return hue(species[s].hue); }
-  return kind_color(species[s].kind) * (0.86 + 0.24 * fract(species[s].hue * 7.0));
-}
-
 // ---- water ----
 // Soft clouds from 0 to 1.
 fn cloud(p: vec2f) -> f32 {
@@ -64,6 +36,11 @@ fn patch_id(x: i32, y: i32) -> u32 {
 fn ground_at(x: i32, y: i32) -> vec4f {
   let g = ground[patch_id(x, y)];
   return vec4f(rock_of(g), max(shade_of(g), rock_of(g) * 0.35), vent_of(g), f32(area_of(g) == AREA_BRINE));
+}
+// How crumbly the ground of a patch is, and how rich in minerals.
+fn kind_at(x: i32, y: i32) -> vec2f {
+  let g = ground[patch_id(x, y)];
+  return vec2f(f32(crumbly(g)), f32(mineral(g)));
 }
 // How much sugar and dead matter show in a patch, from 0 to 1.
 fn patch_at(x: i32, y: i32) -> vec2f {
@@ -94,14 +71,17 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
   let slant = uv.x * 6.2831853 * 5.0 + uv.y * 3.5;
   let rays = pow(0.5 + 0.5 * sin(slant + C.time * 0.12), 6.0) + 0.6 * pow(0.5 + 0.5 * sin(slant * 2.0 - C.time * 0.09), 8.0);
   c += vec3f(0.006, 0.02, 0.024) * rays * sun * sun / max(bright, 1.0);
-  c += vec3f(0.02, 0.015, 0.003) * w.y;
-  c += vec3f(0.0, 0.014, 0.012) * w.x;
+  if (C.food == 0u) {
+    c += vec3f(0.02, 0.015, 0.003) * w.y;
+    c += vec3f(0.0, 0.014, 0.012) * w.x;
+  }
   let e = mix(mix(ground_at(i.x, i.y), ground_at(i.x + 1, i.y), t.x), mix(ground_at(i.x, i.y + 1), ground_at(i.x + 1, i.y + 1), t.x), t.y);
   c *= 0.25 + 0.75 * e.y;
   // Hot vents shimmer, and brine lies like a second, heavier sea.
   let rising = vec2f(in.p.x * 0.3, in.p.y * 0.13 + C.time * 0.7);
   let shimmer = 0.35 + 0.9 * cloud(rising + cloud(rising * 2.1)) * (0.6 + 0.6 * cloud(rising * 3.0));
-  c += vec3f(0.16, 0.045, 0.012) * e.z * shimmer;
+  let here = ground[patch_id(i32(round(f.x)), i32(round(f.y)))];
+  c += select(vec3f(0.16, 0.045, 0.012), vec3f(0.075, 0.09, 0.1), white(here)) * e.z * shimmer;
   c = mix(c, vec3f(0.012, 0.045, 0.04) + 0.012 * sin(in.p.y * 2.0 + sin(in.p.x * 0.6 + C.time * 0.4)) * smoothstep(2.0, 6.0, C.zoom), smoothstep(0.45, 0.55, e.w) * 0.75);
   if (C.map > 0u) {
     var v = mix(mix(heat_at(i.x, i.y), heat_at(i.x + 1, i.y), t.x), mix(heat_at(i.x, i.y + 1), heat_at(i.x + 1, i.y + 1), t.x), t.y);
@@ -110,7 +90,8 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
   }
   // Scraps of dead matter drift as faint specks when you look closely.
   let near = smoothstep(6.0, 16.0, C.zoom);
-  if (near > 0.0) {
+  if (C.food == 1u) { if (e.x < 0.52) { c += food_light(in.p, w); } }
+  else if (near > 0.0) {
     let g = in.p * 1.6 + vec2f(sin(C.time * 0.1 + in.p.y * 0.2), cos(C.time * 0.08 + in.p.x * 0.2)) * 0.25;
     let id = vec2u(vec2i(floor(g)) + 4096);
     let h = pcg(id.x * 7919u + id.y);
@@ -129,6 +110,16 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
     var stone = vec3f(0.0075, 0.0085, 0.012) * (0.55 + 0.25 * grain + 0.7 * lumps + 0.15 * speck) * (0.6 + 1.0 * sun);
     // Bright sand covers the shallows.
     stone = mix(stone, vec3f(0.05, 0.038, 0.02) * (0.6 + 0.5 * lumps + 0.3 * speck), 0.55 * sun * (1.0 - smoothstep(0.4, 0.62, uv.y + 0.08 * lumps)));
+    // Crumbly rock is lighter and full of holes, and minerals glint in green and gold. The kinds run into each other.
+    let kinds = mix(mix(kind_at(i.x, i.y), kind_at(i.x + 1, i.y), t.x), mix(kind_at(i.x, i.y + 1), kind_at(i.x + 1, i.y + 1), t.x), t.y);
+    let soft = smoothstep(0.35, 0.65, kinds.x + 0.3 * (lumps - 0.5));
+    // From afar the holes melt into one shade.
+    let hole = mix(0.35, smoothstep(0.5, 0.6, cloud(in.p * 0.8 + 40.0)), smoothstep(3.0, 9.0, C.zoom));
+    stone = mix(stone, mix(stone * 1.7 + vec3f(0.005, 0.0035, 0.001), vec3f(0.0015, 0.004, 0.007), hole), soft);
+    let rich = smoothstep(0.35, 0.65, kinds.y + 0.3 * (lumps - 0.5));
+    let vein = smoothstep(0.07, 0.0, abs(cloud(in.p * vec2f(0.16, 0.3) + 7.0) - 0.5));
+    let glint = smoothstep(0.93, 1.0, speck) * smoothstep(0.5, 0.1, length(fract(in.p * 1.5) - 0.5)) * smoothstep(5.0, 12.0, C.zoom);
+    stone += (vec3f(0.03, 0.022, 0.004) + vec3f(-0.022, 0.016, 0.012) * cloud(in.p * 0.07)) * (vein + 3.0 * glint) * (0.5 + sun) * rich;
     if (icy) { stone = vec3f(0.07, 0.16, 0.2) * (0.8 + 0.3 * grain); }
     let edge = 1.0 - smoothstep(0.5, 0.78, e.x);
     stone += select(vec3f(0.006, 0.03, 0.03), vec3f(0.08, 0.16, 0.18), icy) * edge * (0.25 + sun);

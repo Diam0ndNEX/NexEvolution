@@ -179,6 +179,16 @@ pub fn worlds(home: &Path) -> Vec<Saved> {
     all
 }
 
+/// How many worlds can't be shown because a newer version of the game made them.
+pub fn from_newer(home: &Path) -> usize {
+    let newer = |p: &Path| {
+        let mut h = Head::zeroed();
+        fs::File::open(p).and_then(|mut f| f.read_exact(bytemuck::bytes_of_mut(&mut h))).is_ok() && h.magic == MAGIC && h.version > VERSION
+    };
+    let made = |folder: &Path| fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "nex")).any(|p| newer(&p));
+    fs::read_dir(home.join("worlds")).into_iter().flatten().flatten().map(|e| e.path()).filter(|w| moments(w).is_empty() && made(w)).count()
+}
+
 /// Which moment to give up when there are too many. The first and the last always stay, and
 /// recent moments stay closer together than old ones.
 fn least_useful(when: &[u64], now: u64, keep: usize) -> Option<usize> {
@@ -338,7 +348,9 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
         let upto = std::mem::offset_of!(Line, genes) + had;
         let plain = bytemuck::bytes_of(&PLAIN);
         let new: Vec<u8> = old.chunks_exact(size).flat_map(|l| [&l[..upto], &plain[plain.len() - missing..], &l[upto..]].concat()).collect();
-        bytemuck::pod_collect_to_vec(&new)
+        let mut lines: Vec<Line> = bytemuck::pod_collect_to_vec(&new);
+        lines.iter_mut().for_each(|l| l.genes = l.genes.with_enzymes());
+        lines
     };
     let mut bytes = Vec::new();
     let mut raw = Vec::new();
@@ -411,6 +423,19 @@ mod tests {
         assert!(read(&all[1].path).is_err());
         delete(&folder).unwrap();
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn worlds_of_newer_versions_are_counted() {
+        let home = std::env::temp_dir().join(format!("nex-newer-{}", std::process::id()));
+        for (n, version) in [(1, VERSION), (2, VERSION + 1), (3, VERSION + 5)] {
+            let folder = home.join("worlds").join(n.to_string());
+            fs::create_dir_all(&folder).unwrap();
+            let h = Head { magic: MAGIC, version, ..Head::zeroed() };
+            fs::write(folder.join("000001.nex"), bytemuck::bytes_of(&h)).unwrap();
+        }
+        assert_eq!((worlds(&home).len(), from_newer(&home)), (1, 2));
+        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

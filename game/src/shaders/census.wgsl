@@ -38,7 +38,7 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
   for (var k = 0u; k < PARTS; k++) { body += c.org[k]; }
   let b = f32(max(body, 1));
   let speed = 26.0 * sqrt((f32(c.org[FLAGELLA]) + 0.5 * f32(c.org[CILIA])) / b);
-  let armour = (1.4 * min(f32(c.org[MEMBRANE]), 0.3 * b) + 3.2 * min(f32(c.org[WALL]), 0.3 * b) + 1.2 * f32(c.org[FILAMENTS])) / b;
+  let armour = (1.4 * min(f32(c.org[MEMBRANE]), 0.3 * b) + 0.5 * dot(wall_kinds(g.walls), TOUGH) * min(f32(c.org[WALL]), 0.3 * b) + 1.2 * f32(c.org[FILAMENTS])) / b;
   let deep = clamp(c.pos.y / A.world.y, 0.0, 1.0);
   let at = c.species * EACH;
   atomicAdd(&out[at], 1u);

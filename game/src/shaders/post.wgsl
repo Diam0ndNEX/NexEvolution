@@ -81,3 +81,79 @@ fn edge(uv: vec2f, wide: f32) -> f32 {
   let cold = mix(vec3f(0.0, 0.006, 0.018), vec3f(0.2, 0.48, 0.72), smoothstep(0.0, 0.5, v));
   return print(mix(cold, vec3f(0.93, 0.98, 1.0), smoothstep(0.35, 1.05, v)), in.clip);
 }
+
+// ---- the world as one cell senses it ----
+// Only what reaches its brain is drawn here: how bright it is, what it smells and from where, and touch.
+struct Senses {
+  mid: vec2f, radius: f32,         // where the cell is on the screen, in pixels
+  peek: f32,                       // how much of the real world shows, from 0 to 1
+  fwd: vec2f, time: f32, touch: f32,
+  light: vec4f,                    // how bright, how much more to its right, how much more ahead, its energy
+  food: vec4f,                     // to its right, ahead, how much is here, its inner clock
+  prey: vec4f, foe: vec4f,         // to its right, ahead
+  more: vec4f,                     // warmth, how strongly others swim nearby, flashes
+  paint: array<vec4f, 3>,          // the colours of food, prey and enemies
+}
+@group(1) @binding(0) var<uniform> S: Senses;
+
+fn dice(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.547); }
+fn cloud(p: vec2f) -> f32 {
+  let i = floor(p); let f = fract(p);
+  let t = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(mix(dice(i), dice(i + vec2f(1.0, 0.0)), t.x), mix(dice(i + vec2f(0.0, 1.0)), dice(i + 1.0), t.x), t.y);
+}
+// Two layers, turned against each other, so that no straight edges of the squares show.
+fn mist(p: vec2f) -> f32 {
+  let a = vec2f(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y);
+  let b = vec2f(0.35 * p.x + 0.94 * p.y, 0.35 * p.y - 0.94 * p.x);
+  return 0.6 * cloud(a) + 0.4 * cloud(b * 1.7 + 19.3);
+}
+fn toward(right: f32, ahead: f32) -> vec2f { return S.fwd * ahead + vec2f(-S.fwd.y, S.fwd.x) * right; }
+// A smell that comes from one side. `p` is the place around the cell, in radii.
+fn plume(p: vec2f, v: vec2f) -> f32 {
+  let much = min(length(v), 1.4);
+  if (much < 0.02) { return 0.0; }
+  let d = max(length(p), 0.01);
+  let there = 0.5 + 0.5 * dot(p / d, v / length(v));
+  return much * pow(max(there, 0.0), 5.0) * exp(-0.42 * (d - 1.0)) * smoothstep(1.02, 1.5, d) * (0.45 + 0.9 * mist(p * 0.9 + v * S.time * 0.3));
+}
+@fragment fn senses(in: V) -> @location(0) vec4f {
+  let p = (in.clip.xy - S.mid) / S.radius;
+  let d = max(length(p), 0.01);
+  let real = tone(seen(in.uv));
+  // Light has no shapes for a cell. An eyespot only tells on which side there is more of it.
+  let slope = clamp(1.0 + 0.45 * dot(p, toward(S.light.y, S.light.z)), 0.15, 2.6);
+  // Warm water looks redder, cold water bluer.
+  let warm = clamp(S.more.x, -1.0, 1.0);
+  var c = (vec3f(0.045, 0.13, 0.17) + warm * vec3f(0.05, -0.012, -0.045)) * S.light.x * slope * (0.75 + 0.4 * mist(p * 0.5 + S.time * 0.06)) * exp(-0.13 * d);
+  // Flashes of others reach the whole cell, and their strokes arrive as waves.
+  c += vec3f(0.12, 0.3, 0.42) * S.more.z * exp(-0.3 * d);
+  let wave = 0.5 + 0.5 * sin(d * 9.0 + S.time * 7.0);
+  c += vec3f(0.1, 0.17, 0.2) * S.more.y * wave * wave * wave * exp(-0.9 * max(d - 1.1, 0.0)) * smoothstep(1.1, 1.3, d);
+  // Food: fine grains.
+  let food = S.food.z * 0.6 * exp(-0.5 * max(d - 1.0, 0.0)) + plume(p, toward(S.food.x, S.food.y));
+  let g = p * 4.5 + toward(S.food.x, S.food.y) * S.time * 0.4 + vec2f(sin(S.time * 0.3 + p.y), cos(S.time * 0.25 + p.x)) * 0.2;
+  let h = floor(g);
+  let off = fract(g) - 0.5 - (vec2f(dice(h + 3.1), dice(h + 7.7)) - 0.5) * 0.6;
+  let grain = step(dice(h), food * 1.3) * (1.0 - smoothstep(0.05, 0.15, length(off)));
+  c += S.paint[0].rgb * (0.08 * food + 0.7 * grain * min(food * 2.0, 1.0));
+  // Prey: soft bubbles.
+  let prey = plume(p, toward(S.prey.x, S.prey.y));
+  let b = p * 1.5 + toward(S.prey.x, S.prey.y) * S.time * 0.35;
+  let bi = floor(b);
+  let away = length(fract(b) - 0.5 - (vec2f(dice(bi + 1.7), dice(bi + 5.3)) - 0.5) * 0.2);
+  // Small enough to stay within its square.
+  let size = 0.16 + 0.15 * dice(bi + 9.0);
+  c += S.paint[1].rgb * prey * (0.28 + 0.8 * (1.0 - smoothstep(0.0, 0.07, abs(away - size))) + 0.25 * (1.0 - smoothstep(size - 0.05, size, away)));
+  // Enemies: sharp rays that beat.
+  let foe = plume(p, toward(S.foe.x, S.foe.y));
+  let ray = pow(mist(p / d * 13.0 + 40.0), 4.0) * 5.0;
+  c += S.paint[2].rgb * foe * (0.16 + 0.6 * ray * (0.55 + 0.45 * sin(d * 6.0 + S.time * 6.0)));
+  // The skin feels touch, but not where. Under it the inner clock beats.
+  let from_skin = (d - 1.13) / 0.045;
+  let skin = exp(-from_skin * from_skin);
+  c += vec3f(0.75, 0.93, 1.0) * skin * (0.05 + 0.03 * S.food.w + 0.9 * S.touch);
+  // Its own body is all that it knows from within.
+  c = mix(c, real * (0.3 + 0.7 * S.light.w), 1.0 - smoothstep(1.02, 1.12, d));
+  return print(mix(c, real, S.peek), in.clip);
+}

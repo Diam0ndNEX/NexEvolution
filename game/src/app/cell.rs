@@ -59,7 +59,7 @@ pub(super) fn signal_name(n: usize) -> &'static str {
     }
 }
 
-pub(super) fn percent(v: f32) -> String {
+pub fn percent(v: f32) -> String {
     format!("{:.0}{}", v * 100.0, sign())
 }
 /// The same with one decimal, for small shares.

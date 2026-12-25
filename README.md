@@ -26,6 +26,7 @@ cargo run --release -p nexevolution
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |
+| N | Open the newspaper, and close it again |
 | M | Sound on or off |
 | B | Mark the chosen cell, or this place |
 | C | Documentary: the camera finds something worth filming |
@@ -43,6 +44,10 @@ The powers are on the tool wheel and on the page of each cell: heal, divide, cop
 The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the smell of plants, grazers or hunters.
 
 A narrator tells what happens in short lines, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
+
+Each world has a newspaper, "The Daily Cell". A new issue comes out every season (9 minutes of world time) and tells the biggest events as a funny front page: who died out, who moved in, who ate whom. The arrows lead to older issues, a click on a story opens the species in the field book, and an issue can be saved as a picture.
+
+The moon beside the speeds starts an overnight run: the world runs at full speed while you sleep, behind a dark, silent screen, until you wake up or for 4 to 10 hours. The PC stays awake as long as it is plugged in, and a laptop has to stay open. In the morning, a film of about half a minute shows the sea through the night, how the largest families changed, who is new and who died out. It can be saved as a video, and seen again from the same page until the next night.
 
 Every new world has a code of 12 letters and numbers at the top right (17 if you picked the organelles yourself). Someone who types it gets the same map and the same first cells. The gene bank saves a cell as a small `.nexcell` file in `Documents\NexEvolution`. To use a cell from someone else, put its file there or drop it onto the window.
 
@@ -144,6 +149,18 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - `app/cinema.rs` has the evolution film and the poster of a species. Both are drawn a second time without buttons when they are saved (`print_pages` in `app/camera.rs`). While a film is saved, its clock follows the pictures, so a slow computer only takes longer.
 - `app/bets.rs` is the page of predictions. `Bet` in `tale.rs` counts the families and decides who won.
 - The notes are saved next to each saved moment as `.tale`. Without that file a world still opens, only its stories are gone.
+
+## How the newspaper works
+
+- `paper.rs` writes an issue from what the game remembers anyway: the family tree, the counts, records, discoveries, meals and watched cells. Nothing extra is saved, so older worlds have old issues too, and going back in time also turns the paper back.
+- Each story has a weight. The heaviest is the headline, and `app/press.rs` fills the columns with the others as long as there is room.
+- The numbers and names are always true, only the comments are invented. A new kind of story needs an entry in `write`, and its German text in `lang.rs`.
+
+## How the overnight run works
+
+- `night.rs` remembers a night in `night.json` beside the saves, with up to 48 pictures of the whole sea (`night-N.png`). When there are more, every second one goes, so a night of any length fits.
+- `app/night.rs` runs it: turbo, one picture of the screen a second, a save every ten minutes. When the time is up or all life has died, the world is saved and waits.
+- The film is drawn from the pictures and the family tree each time, so it always fits the language and the window.
 
 ## How the menus are made
 

@@ -11,7 +11,7 @@ pub const S_MEALS: usize = 1024;
 const S_FATES: usize = 1040;
 const S_NOTES: usize = 9232;
 const NOTES: usize = 512;
-const S_OWN_NOTES: usize = 13328;
+pub const S_OWN_NOTES: usize = 13328;
 const OWN_NOTES: usize = 256;
 pub const S_WATCHED: usize = S_OWN_NOTES + OWN_NOTES * 8;
 /// Where the genes of new species are, in world.rs.

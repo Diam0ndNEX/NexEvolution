@@ -2,7 +2,7 @@
 use crate::map::{MapPlan, Wish};
 use crate::save::Count;
 use crate::species::Start;
-use crate::tree::{Tree, JOINED, NONE};
+use crate::tree::{Tree, NONE};
 use crate::world::{Recipe, Stats, BALANCE, MUTATION};
 use std::{fs, io, path::Path};
 
@@ -17,8 +17,8 @@ pub enum Goal {
     Keep([bool; 4], f64),
     /// This many species that came about here live at once.
     Branches(u32),
-    /// A swallowed cell lives on inside its eater.
-    Joined,
+    /// This many cells of one kind live at once.
+    Kind(usize, u32),
 }
 
 pub struct Challenge {
@@ -58,21 +58,21 @@ pub const ALL: [Challenge; 6] = [
         mutation: MUTATION,
     },
     Challenge {
-        id: "joined",
-        name: "Two become one",
-        about: "Wait for a swallowed cell to live on inside its eater, as mitochondria once did.",
-        goal: Goal::Joined,
+        id: "green",
+        name: "The first green",
+        about: "Only simple cells live here. Let 1,000 plants evolve from them.",
+        goal: Goal::Kind(0, 1000),
         seed: 12,
         one_cell: false,
-        start: Start::Full,
+        start: Start::Early,
         areas: [YES, ANY, ANY, ANY, NO, ANY],
-        mutation: 0.1,
+        mutation: 0.9,
     },
     Challenge {
         id: "branches",
         name: "Many branches",
-        about: "Let 10 species that evolved in your sea live at the same time.",
-        goal: Goal::Branches(10),
+        about: "Let 15 species that evolved in your sea live at the same time.",
+        goal: Goal::Branches(15),
         seed: 13,
         one_cell: false,
         start: Start::Full,
@@ -132,7 +132,7 @@ pub fn progress(goal: Goal, now: &Stats, history: &[Count], tree: &Tree) -> Prog
             let found = tree.lines.iter().filter(|l| l.alive() && l.parent != NONE && l.notable()).count();
             (found as f64, n as f64, now.alive == 0)
         }
-        Goal::Joined => (tree.events.iter().any(|e| e.what == JOINED) as u32 as f64, 1.0, now.alive == 0),
+        Goal::Kind(k, n) => (now.kinds[k] as f64, n as f64, now.alive == 0),
         Goal::Keep(kinds, hours) => {
             let gone = |k: &[u32]| kinds.iter().zip(k).any(|(must, n)| *must && *n == 0);
             let lost = gone(&now.kinds);

@@ -69,15 +69,19 @@ pub fn tenths(v: f32) -> String {
 
 #[rustfmt::skip]
 const WORDS: &[(&str, &str)] = &[
+    // Wallpaper
+    ("As wallpaper", "Als Hintergrund"),
+    ("The game closes, and this world lives on behind the icons of your desktop. Start the game to bring it back.", "Das Spiel schließt sich, und diese Welt lebt hinter den Symbolen deines Desktops weiter. Starte das Spiel, um sie zurückzuholen."),
+    ("Could not start the wallpaper: {}", "Der Hintergrund konnte nicht starten: {}"),
     // Challenges
     ("Challenges", "Herausforderungen"),
     ("Seas with a goal. You may heal, remove and change genes, but not add or divide cells.", "Meere mit einem Ziel. Du darfst heilen, entfernen und Gene ändern, aber keine Zellen hinzufügen oder teilen."),
     ("The first thousand", "Die ersten Tausend"),
     ("A single cell is alone in the sea. Bring its family to 1,000 cells.", "Eine einzige Zelle ist allein im Meer. Bring ihre Familie auf 1.000 Zellen."),
-    ("Two become one", "Aus zwei wird eins"),
-    ("Wait for a swallowed cell to live on inside its eater, as mitochondria once did.", "Warte, bis eine verschluckte Zelle in ihrem Fresser weiterlebt, wie einst die Mitochondrien."),
+    ("The first green", "Das erste Grün"),
+    ("Only simple cells live here. Let 1,000 plants evolve from them.", "Hier leben nur einfache Zellen. Lass aus ihnen 1.000 Pflanzen entstehen."),
     ("Many branches", "Viele Zweige"),
-    ("Let 10 species that evolved in your sea live at the same time.", "Lass 10 Arten gleichzeitig leben, die in deinem Meer entstanden sind."),
+    ("Let 15 species that evolved in your sea live at the same time.", "Lass 15 Arten gleichzeitig leben, die in deinem Meer entstanden sind."),
     ("Room for everyone", "Platz für alle"),
     ("Keep plants, grazers, hunters and simple cells alive for 10 hours.", "Halte Pflanzen, Weidegänger, Jäger und einfache Zellen 10 Stunden lang am Leben."),
     ("Hunters in the ice", "Jäger im Eis"),
@@ -87,7 +91,6 @@ const WORDS: &[(&str, &str)] = &[
     ("{} of {} cells", "{} von {} Zellen"),
     ("{} of {} species", "{} von {} Arten"),
     ("{} of {}", "{} von {}"),
-    ("Not yet", "Noch nicht"),
     ("Done in {}", "Geschafft in {}"),
     ("Not in a challenge: here, life has to multiply on its own", "Nicht in einer Herausforderung: Hier muss sich das Leben selbst vermehren"),
     ("{}: done in {}, your best time! All powers are free again.", "{}: geschafft in {}, deine Bestzeit! Alle Kräfte sind wieder frei."),
@@ -480,6 +483,7 @@ mod tests {
         let code = concat!(
             include_str!("app.rs"),
             include_str!("app/cell.rs"),
+            include_str!("app/desk.rs"),
             include_str!("app/goals.rs"),
             include_str!("app/menu.rs"),
             include_str!("challenge.rs"),

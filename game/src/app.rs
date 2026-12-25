@@ -1,5 +1,6 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
 pub mod cell;
+mod desk;
 mod goals;
 mod menu;
 mod past;
@@ -176,6 +177,8 @@ struct App {
     cover: bool,
     /// When the game started, for movement in the menus.
     clock: Instant,
+    /// The place behind the icons of the desktop, for `--wallpaper`.
+    desk: Option<desk::Desk>,
     /// Where the walk through all screens is, for `--tour`.
     tour: Option<tour::Tour>,
     /// Places in points where the mouse belongs to the menus.
@@ -294,9 +297,12 @@ struct Menus {
 }
 
 impl Gfx {
-    async fn new(window: Arc<Window>, event_loop: &ActiveEventLoop) -> Result<Self, String> {
+    async fn new(window: Arc<Window>, through: Option<&str>, event_loop: &ActiveEventLoop) -> Result<Self, String> {
         let mut found: Option<(wgpu::Surface<'static>, wgpu::Adapter)> = None;
         for backends in [wgpu::Backends::VULKAN, wgpu::Backends::DX12] {
+            if through.is_some_and(|t| t != if backends == wgpu::Backends::DX12 { "dx12" } else { "vulkan" }) {
+                continue;
+            }
             let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
             desc.backends = backends;
             let instance = wgpu::Instance::new(desc);
@@ -1105,7 +1111,7 @@ impl App {
         match self.page {
             Page::Menu => self.main_menu(k, event_loop),
             Page::New => self.new_world(k),
-            Page::Worlds => self.your_worlds(k),
+            Page::Worlds => self.your_worlds(k, event_loop),
             Page::Challenges => self.challenges(k),
             Page::Settings => self.settings(k),
             Page::Split => self.split(k),
@@ -1145,10 +1151,15 @@ impl ApplicationHandler for App {
             return;
         }
         let mut attrs = Window::default_attributes().with_title("NexEvolution").with_visible(false).with_inner_size(if self.options.tour.is_some() { winit::dpi::Size::Physical(self.options.size.into()) } else { winit::dpi::LogicalSize::new(1280.0, 800.0).into() });
-        if !self.options.windowed {
+        if self.options.wallpaper.is_some() {
+            attrs = attrs.with_decorations(false);
+            if let Some(m) = event_loop.primary_monitor() {
+                attrs = attrs.with_inner_size(m.size());
+            }
+        } else if !self.options.windowed {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
-        let gfx = event_loop.create_window(attrs).map_err(|e| e.to_string()).and_then(|w| pollster::block_on(Gfx::new(Arc::new(w), event_loop)));
+        let gfx = event_loop.create_window(attrs).map_err(|e| e.to_string()).and_then(|w| pollster::block_on(Gfx::new(Arc::new(w), self.options.through.as_deref(), event_loop)));
         match gfx {
             Ok(g) => {
                 let hertz = g.window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(165.0, |r| r as f64 / 1000.0);
@@ -1160,6 +1171,13 @@ impl ApplicationHandler for App {
                 event_loop.exit();
                 return;
             }
+        }
+        if let Some(folder) = self.options.wallpaper.clone() {
+            if let Err(e) = self.begin_desk(&folder) {
+                crate::report_error(&e);
+                event_loop.exit();
+            }
+            return;
         }
         if self.options.start {
             let g = self.gfx.as_ref().unwrap();
@@ -1173,6 +1191,15 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.options.wallpaper.is_some() {
+            // A wallpaper is only looked at.
+            match event {
+                WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => self.gfx.iter_mut().for_each(|g| g.resize(s.width, s.height)),
+                WindowEvent::CloseRequested | WindowEvent::Destroyed => event_loop.exit(),
+                _ => {}
+            }
+            return;
+        }
         if matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. }) {
             self.touched();
         }
@@ -1272,7 +1299,10 @@ impl ApplicationHandler for App {
         self.finish_saving();
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.desk.is_some() {
+            return self.desk(event_loop);
+        }
         if let Some(g) = &self.gfx {
             // A hidden window gets no redraw events on some systems.
             if !self.shown {
@@ -1308,6 +1338,7 @@ pub fn run(options: Options) {
         clock: Instant::now(),
         solid: Vec::new(),
         menus: Menus::default(),
+        desk: None,
         tour: options.tour.is_some().then(Default::default),
         options,
         gfx: None,

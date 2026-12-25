@@ -19,6 +19,7 @@ mod ui;
 mod tests;
 mod view;
 mod voice;
+mod wallpaper;
 mod world;
 
 pub struct Options {
@@ -55,6 +56,10 @@ pub struct Options {
     /// Walk through every screen in both languages and save pictures into this folder.
     tour: Option<std::path::PathBuf>,
     size: [u32; 2],
+    /// Run the world in this folder behind the icons of the desktop.
+    wallpaper: Option<std::path::PathBuf>,
+    /// Use only this way to the card: vulkan or dx12.
+    through: Option<String>,
     /// Steps the world lives before its picture is taken.
     warm: u32,
 }
@@ -66,7 +71,7 @@ impl Options {
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, size: [1920, 1200], warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -108,6 +113,8 @@ fn options() -> Options {
                 o.tour = it.next().map(Into::into);
                 o.windowed = true;
             }
+            "--wallpaper" => o.wallpaper = it.next().map(Into::into),
+            "--through" => o.through = it.next(),
             "--only" => o.only = it.next().unwrap_or_default(),
             "--warm" => o.warm = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.warm),
             "--size" => {
@@ -171,5 +178,7 @@ fn main() {
         }
         return;
     }
+    // A world on the desktop comes back into the game.
+    wallpaper::end_running();
     app::run(o);
 }

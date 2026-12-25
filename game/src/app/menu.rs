@@ -343,7 +343,7 @@ impl App {
         Some(sea)
     }
 
-    pub(super) fn your_worlds(&mut self, k: &mut Kit) {
+    pub(super) fn your_worlds(&mut self, k: &mut Kit, event_loop: &ActiveEventLoop) {
         let (mid, low) = (k.size.x / 2.0, (k.size.y - LEAST.y) / 2.0);
         if k.back(tr("Your worlds")) {
             self.go(Page::Menu);
@@ -431,6 +431,16 @@ impl App {
                 self.delete_world(&folder);
             }
             self.menus.doomed = (!sure).then_some(folder);
+            return;
+        }
+        // Only Windows has a place behind the icons. The pictures of all screens show it too.
+        let right = pos2(mid + 112.0 + k.wide(tr("Delete"), text(20.0)) + 44.0, y + 184.0);
+        if (cfg!(windows) || self.options.tour.is_some())
+            && !sure
+            && k.quiet("wallpaper", right, LEFT, tr("As wallpaper"), 20.0, SOFT).on_hover_text(tr("The game closes, and this world lives on behind the icons of your desktop. Start the game to bring it back.")).clicked()
+        {
+            self.to_desktop(&folder, event_loop);
+            return;
         }
         for (step, x, icon) in [(-1, 60.0, icons::LEFT), (1, k.size.x - 60.0, icons::RIGHT)] {
             let to = n as i32 + step;

@@ -38,6 +38,10 @@ A narrator tells what happens in short lines, written or also spoken with the vo
 
 Every new world has a code of 12 letters and numbers at the top right (17 if you picked the organelles yourself). Someone who types it gets the same map and the same first cells. The gene bank saves a cell as a small `.nexcell` file in `Documents\NexEvolution`. To use a cell from someone else, put its file there or drop it onto the window.
 
+The main menu has six challenges: seas with a goal, such as bringing the family of a single cell to 1,000. You may heal, remove and change genes there, but not add or divide cells. Once the goal is met, the world is free. The best times are in `challenges.txt` beside the saves.
+
+"As wallpaper" in Your worlds sends a world behind the icons of the Windows desktop, on the main screen. The game closes, and the world lives on at normal speed with a slow camera. It rests while a window fills the screen, while the PC is locked, and while battery saver is on. Start the game to bring it back.
+
 The settings also have two sets of colors for colour-blind players, one for red and green and one for blue and yellow. Cells then have the color of their kind instead of their species.
 
 Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--speed 16` (0 is turbo), `--mutation 0.3` (0 to 1), `--windowed`, and `--start` to skip the menu.
@@ -66,6 +70,8 @@ To run a world without a window and record how life does, for example for an hou
 ```
 cargo run --release -p nexevolution -- --soak 60 --cells 100000 --stride 8 --out result.txt
 ```
+
+With `--challenge ice` (or `one-cell`, `green`, `branches`, `table`, `dark`) it runs the sea of a challenge and says when the goal is met without any help.
 
 To search for a steadier food chain for 15 minutes, use `--tune 15 --cells 20000 --stride 6 --out tune.txt`.
 
@@ -104,5 +110,7 @@ cargo run --release -p nexevolution -- --tour screens --size 1600x1000 --cells 2
 - The four colors come from `ui/palette.rs`, and a test simulates colour blindness to check that they stay easy to tell apart.
 - `narrator.rs` chooses what is worth a line and keeps quiet in between, `voice.rs` speaks it, and `app/story.rs` shows it together with the hints.
 - `share.rs` makes the codes of worlds and the files of cells. A code has a version number, so old codes keep working when worlds get new choices.
+- `challenge.rs` has the challenges. Their progress is read from the world and its history, so it stays right after a trip through time.
+- `wallpaper.rs` finds the place behind the icons, and `app/desk.rs` runs the world there. `--wallpaper <folder of a world>` starts it directly, and `--through dx12` or `--through vulkan` picks the way to the card.
 - Every text has a German line in `lang.rs`, and a test fails if one is missing.
 - The fonts Jost and Barlow Semi Condensed are under the SIL Open Font License, in `game/assets/`.

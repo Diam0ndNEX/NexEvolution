@@ -26,10 +26,9 @@ impl Trial {
 fn words(goal: Goal, p: &Progress) -> String {
     let (now, all) = (p.now as u32, p.all as u32);
     match goal {
-        Goal::Cells(_) => fill("{} of {} cells", &[&thousands(now), &thousands(all)]),
+        Goal::Cells(_) | Goal::Kind(..) => fill("{} of {} cells", &[&thousands(now), &thousands(all)]),
         Goal::Branches(_) => fill("{} of {} species", &[&now, &all]),
         Goal::Keep(..) => fill("{} of {}", &[&clock(p.now), &clock(p.all)]),
-        Goal::Joined => tr("Not yet").into(),
     }
 }
 

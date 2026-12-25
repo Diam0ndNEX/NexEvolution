@@ -493,12 +493,17 @@ fn shorten_all(@builtin(global_invocation_id) id: vec3u) { if (id.x < P.capacity
 @compute @workgroup_size(64)
 fn decide(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
+  // In the longest steps each cell decides in every second one, 64 neighbours in the list together, because deciding
+  // takes long. In between, it goes on with what it was doing.
+  let halves = P.stride > 4.0;
+  if (halves && (((id.x >> 6u) + P.tick) & 1u) == 1u) { return; }
+  let since = P.dt * select(1.0, 2.0, halves);
   var c = cells[id.x];
   if (c.alive == 0u) { return; }
   if (c.rest > 0.0) {
     cells[id.x].thrust = 0.0; cells[id.x].turn = 0.0; cells[id.x].mouth = -1.0;
     // The wish to rest fades, so nobody sleeps for ever.
-    signals[id.x * SIGNALS + REST] *= exp(-0.03 * P.dt);
+    signals[id.x * SIGNALS + REST] *= exp(-0.03 * since);
     cells[id.x].acts = pack_acts(id.x * SIGNALS);
     return;
   }
@@ -589,7 +594,7 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   for (var n = 16u; n < 32u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), min(0.5 * P.stride, 1.0)); }
   cells[id.x].acts = pack_acts(base);
   // Flagella and cilia need a moment to change their beat.
-  let ready = 1.0 - exp(-8.0 * P.dt);
+  let ready = 1.0 - exp(-8.0 * since);
   cells[id.x].thrust = mix(c.thrust, clamp(signals[base + 28u], 0.0, 1.0), ready);
   cells[id.x].turn = mix(c.turn, clamp(signals[base + 29u], -1.0, 1.0), ready);
   cells[id.x].mouth = signals[base + 30u] + 0.3;

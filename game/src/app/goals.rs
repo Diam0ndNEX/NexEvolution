@@ -83,9 +83,9 @@ impl App {
         strip.sea
     }
 
-    /// Whether the challenge forbids this power.
-    pub(super) fn forbidden(&mut self, act: &Act) -> bool {
-        let no = matches!(act, Act::Breed(_) | Act::Copy { .. } | Act::Place { .. }) && self.live.as_ref().is_some_and(|l| l.trial.as_ref().is_some_and(|t| !t.met));
+    /// Whether the challenge forbids this power. Without an act, it is about shaping the sea.
+    pub(super) fn forbidden(&mut self, act: Option<&Act>) -> bool {
+        let no = matches!(act, None | Some(Act::Breed(_) | Act::Copy { .. } | Act::Place { .. })) && self.live.as_ref().is_some_and(|l| l.trial.as_ref().is_some_and(|t| !t.met));
         if no {
             self.tell(tr("Not in a challenge: here, life has to multiply on its own"), SOFT);
         }

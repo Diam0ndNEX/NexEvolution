@@ -33,11 +33,20 @@ impl Default for MapPlan {
 const SHALLOWS: usize = 1;
 const DEEP: usize = 2;
 const VENTS: usize = 3;
-const ICE: usize = 4;
+pub const ICE: usize = 4;
 const BRINE: usize = 5;
 const CAVES: usize = 6;
 
-/// One number for each patch of water: light (bits 0 to 7), warmth (8 to 15), vent (16 to 23), area (24 to 27) and rock (28).
+pub const ROCK: u32 = 1 << 28;
+/// With `ROCK`: crumbly rock. Without: a white vent. `KIND_B` with `ROCK`: rock full of minerals. Neither: hard rock, black vents.
+pub const KIND_A: u32 = 1 << 27;
+pub const KIND_B: u32 = 1 << 31;
+/// Set by the player: keeps most light from what lies below, or lets it in anew.
+pub const SHADE: u32 = 1 << 29;
+pub const LAMP: u32 = 1 << 30;
+
+/// One number for each patch of water: light (bits 0 to 7), warmth (8 to 15), vent (16 to 23), area (24 to 26), rock (28), its kind (27 and 31),
+/// and the player's shade (29) and light (30).
 pub struct Map {
     pub ground: Vec<u32>,
     /// Which of the six areas this map has.
@@ -75,6 +84,56 @@ fn noise(seed: u32, x: f32, y: f32, wrap: i32) -> f32 {
     let (fx, fy) = (s(x - x.floor()), s(y - y.floor()));
     let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
     mix(mix(at(ix, iy), at(ix + 1, iy), fx), mix(at(ix, iy + 1), at(ix + 1, iy + 1), fx), fy)
+}
+
+/// How freely the water can stream at the upper left corner of each patch: 0 at rock and at the seabed, 1 far from
+/// them. These are the bits of numbers from 0 to 1.
+pub fn calm(ground: &[u32], w: usize) -> Vec<u32> {
+    let h = ground.len() / w;
+    // Patches from the corner to the nearest rock, counted in two sweeps.
+    const FAR: f32 = 24.0;
+    let rock = |x: usize, y: usize| ground[y * w + x % w] >> 28 & 1 == 1;
+    let mut d: Vec<f32> = (0..h * w).map(|i| {
+        let (x, y) = (i % w, i / w);
+        let above = y.saturating_sub(1);
+        if [(x, y), (x + w - 1, y), (x, above), (x + w - 1, above)].iter().any(|p| rock(p.0, p.1)) { 0.0 } else { FAR.min((h - y) as f32) }
+    }).collect();
+    for turn in 0..4 {
+        for i in 0..h * w {
+            let i = if turn % 2 == 0 { i } else { h * w - 1 - i };
+            let (x, y) = (i % w, i / w);
+            let mut near = d[i];
+            for (dx, dy) in [(0, 1), (1, 0), (1, 1), (w - 1, 1)] {
+                let far = if dx > 0 && dy > 0 { 1.414 } else { 1.0 };
+                let (l, r) = ((x + w - dx) % w, (x + dx) % w);
+                if y >= dy { near = near.min(d[(y - dy) * w + l] + far); }
+                if y + dy < h { near = near.min(d[(y + dy) * w + r] + far); }
+            }
+            d[i] = near;
+        }
+    }
+    d.iter().map(|d| { let t = d / FAR; (t * t * (3.0 - 2.0 * t)).to_bits() }).collect()
+}
+
+/// Light falls from above and spreads a little sideways, so caves and overhangs are dark.
+pub fn light_up(ground: &mut [u32], w: usize) {
+    let mut row = vec![1.0f32; w];
+    for line in ground.chunks_mut(w) {
+        let old = row.clone();
+        for x in 0..w {
+            let g = line[x];
+            let (l, r) = (old[(x + w - 1) % w], old[(x + 1) % w]);
+            let through = if g & ROCK == 0 {
+                1.0
+            } else if g >> 24 & 7 == ICE as u32 {
+                0.93
+            } else {
+                0.0
+            };
+            row[x] = if g & LAMP != 0 { through } else { (old[x] * 0.76 + (l + r) * 0.12) * through * if g & SHADE != 0 { 0.7 } else { 1.0 } };
+            line[x] = g & !255 | (row[x].clamp(0.0, 1.0) * 255.0) as u32;
+        }
+    }
 }
 
 pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
@@ -192,23 +251,27 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
             }
             rock[y * w as usize + x] = solid;
             let mut vent = 0.0f32;
+            let mut mild = 0.0f32;
             for (cx, s) in &chimneys {
                 let top = floor[(*cx as usize).min(w as usize - 1)];
                 let up = (top + 0.02 - v) * hf;
                 if up > 0.0 {
                     let wide = 2.5 + up * 0.22;
-                    vent += s * (-(across(x as f32, *cx) / wide).powi(2)).exp() * (-up / (hf * 0.16)).exp();
+                    let hot = s * (-(across(x as f32, *cx) / wide).powi(2)).exp() * (-up / (hf * 0.16)).exp();
+                    vent += hot;
+                    mild += if Dice(seed ^ cx.to_bits()).roll() < 0.45 { hot } else { 0.0 };
                 }
             }
+            let white = mild > vent * 0.5;
             let vent = vent.min(1.0);
             let warm = match zone {
                 SHALLOWS => 1.15,
                 DEEP => 0.75,
                 ICE => 0.6,
                 _ => 1.05 - 0.25 * v,
-            } + 0.5 * vent;
+            } + if white { 0.2 } else { 0.5 } * vent;
             let byte = |f: f32| (f.clamp(0.0, 1.0) * 255.0) as u32;
-            ground[y * w as usize + x] = byte(warm / 2.0) << 8 | byte(vent) << 16 | (zone as u32) << 24 | (solid as u32) << 28;
+            ground[y * w as usize + x] = byte(warm / 2.0) << 8 | byte(vent) << 16 | (zone as u32) << 24 | (solid as u32) << 28 | if white { KIND_A } else { 0 };
         }
     }
     // Round off corners: a patch follows the majority of its neighbours.
@@ -217,7 +280,7 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
         for y in 1..h as usize - 1 {
             for x in 0..w as usize {
                 let i = y * w as usize + x;
-                if ground[i] >> 24 & 15 == ICE as u32 {
+                if ground[i] >> 24 & 7 == ICE as u32 {
                     continue;
                 }
                 let mut near = 0;
@@ -231,24 +294,16 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
             }
         }
     }
-    // Light falls from above and spreads a little sideways, so caves and overhangs are dark.
-    let mut row = vec![1.0f32; w as usize];
-    for y in 0..h as usize {
-        let old = row.clone();
-        for x in 0..w as usize {
-            let i = y * w as usize + x;
-            let (l, r) = (old[(x + w as usize - 1) % w as usize], old[(x + 1) % w as usize]);
-            let through = if !rock[i] {
-                1.0
-            } else if ground[i] >> 24 & 15 == ICE as u32 {
-                0.93
-            } else {
-                0.0
-            };
-            row[x] = (old[x] * 0.76 + (l + r) * 0.12) * through;
-            ground[i] |= (row[x].clamp(0.0, 1.0) * 255.0) as u32;
-        }
+    // The rock has layers and lumps of different kinds.
+    for (i, g) in ground.iter_mut().enumerate().filter(|(_, g)| **g & ROCK != 0) {
+        let (x, y) = (i % w as usize, i / w as usize);
+        // Bent, so that the lumps are round and not boxes.
+        let bend = |k: u32| (noise(seed + k, x as f32 / wf * 64.0, y as f32 / hf * 20.0, 64) - 0.5) * 1.3;
+        let lump = noise(seed + 31, x as f32 / wf * 32.0 + bend(32), y as f32 / hf * 10.0 + bend(33), 32);
+        let kind = if *g >> 24 & 7 == ICE as u32 { 0 } else if lump > 0.64 { KIND_A } else if lump < 0.32 { KIND_B } else { 0 };
+        *g = *g & !(KIND_A | KIND_B) | kind;
     }
+    light_up(&mut ground, w as usize);
     has[ICE - 1] = iced;
     Map { ground, has }
 }

@@ -1,6 +1,7 @@
 //! Looking into one cell: how it is, what it is made of, and its chemistry.
 use super::*;
 use crate::groups::{self, Group};
+use crate::types::Type;
 use crate::lang::{german, tenths, thousands};
 use crate::species::{JOBS, LESSONS, ORGANELLES};
 use crate::ui::{bold, faint, icons, italic, jost, text, way, BONE, KINDS, LEFT, RIGHT, SOFT, TROUBLE};
@@ -46,7 +47,7 @@ pub const SENSES: [&str; 16] = [
     "Always on", "Light", "Light to one side", "Light ahead", "Food to one side", "Food ahead", "Prey to one side", "Prey ahead", "Enemy to one side", "Enemy ahead", "Energy", "Touch", "Sugar", "Food here", "Inner clock", "Chance",
 ];
 /// The senses in signals 32 to 42.
-pub const MORE_SENSES: [&str; 11] = ["Warmth", "Salt", "Sourness", "Oxygen", "Movement nearby", "Up to one side", "Up ahead", "Own kind", "Flashes", "Broken DNA", "Stress"];
+pub const MORE_SENSES: [&str; 13] = ["Warmth", "Salt", "Sourness", "Oxygen", "Movement nearby", "Up to one side", "Up ahead", "Own kind", "Flashes", "Broken DNA", "Stress", "Smell of its kind", "Its kind to one side"];
 /// What signals 20 to 31 make a cell do.
 pub const DEEDS: [&str; 12] = ["Alarm", "Stretch", "Smell", "Flash", "Sink", "Grip", "Grow", "Rest", "Swim", "Turn", "Eat", "Divide"];
 
@@ -55,7 +56,7 @@ pub(super) fn signal_name(n: usize) -> &'static str {
     match n {
         0..16 => tr(SENSES[n]),
         20..32 => tr(DEEDS[n - 20]),
-        32..43 => tr(MORE_SENSES[n - 32]),
+        32..45 => tr(MORE_SENSES[n - 32]),
         _ => tr("Own signal"),
     }
 }
@@ -139,7 +140,10 @@ impl App {
         } else {
             tr("Drifting")
         };
-        k.words(pos2(102.0, 147.0), LEFT, doing, text(19.0), SOFT);
+        let r = k.words(pos2(102.0, 147.0), LEFT, format!("{doing}  \u{b7}  "), text(19.0), SOFT);
+        // What type of cell it is. The reasons show when the mouse rests on it.
+        let r = k.words(pos2(r.right(), 147.0), LEFT, tr(Type::of(&close.genes).name()), text(19.0), BONE);
+        k.ui.interact(r.expand(4.0), egui::Id::unique("type of cell"), egui::Sense::hover()).on_hover_text(Type::why(&close.genes).join("\n"));
         // Further left than the name, so that long words don't reach the ring.
         let mut x = 60.0;
         k.glow(pos2(290.0, 190.0), vec2(480.0, 84.0), faint(INK, 0.95), Color32::TRANSPARENT);
@@ -245,7 +249,7 @@ impl App {
             (tr("Energy (ATP)"), c.atp / b, 1.03, 1.46, vec2(-424.0, -196.0), RIGHT),
             (tr("Health"), c.health, 1.97, 1.54, vec2(424.0, -196.0), LEFT),
             (tr("Growth"), b / close.genes.size.max(1.0), 0.97, 0.64, vec2(-414.0, 206.0), RIGHT),
-            (tr("DNA copied"), (c.dna - 24).max(0) as f32 / 24.0, 0.03, 0.36, vec2(396.0, 206.0), LEFT),
+            (tr("DNA copied"), (c.dna - close.genes.genome()).max(0) as f32 / close.genes.genome() as f32, 0.03, 0.36, vec2(396.0, 206.0), LEFT),
         ];
         for (name, v, from, to, place, align) in values {
             let v = v.clamp(0.0, 1.0);
@@ -411,7 +415,7 @@ fn chemistry(k: &mut Kit, close: &Closeup) {
     k.words(pos2(x + 22.0, 316.0 + low), RIGHT, tr("Fuel"), jost(26.0), BONE);
     let first = if plant { (tr("Light"), (c.light * 300.0) as i32, Some(percent(c.light.min(1.0)))) } else { (tr("Food"), c.gut_c, None) };
     chain(k, x, 372.0 + low, 88.0, KINDS[1], true, &[first, (tr("Sugar"), c.sugar, None), (tr("Pyruvate"), c.pyruvate, None), (tr("Energy (ATP)"), c.atp as i32, None)]);
-    for (n, (name, v)) in [(tr("Starch"), c.starch), (tr("Fat"), c.lipid), (tr("Lactate"), c.lactate), (tr("Phosphate"), c.phosphate), (tr("Ammonium"), c.ammonium), (tr("Damaged proteins"), c.waste)].into_iter().enumerate() {
+    for (n, (name, v)) in [(tr("Starch"), c.starch), (tr("Fat"), c.lipid), (tr("Lactate"), c.lactate), (tr("Phosphate"), c.phosphate), (tr("Ammonium"), c.ammonium), (tr("Iron"), c.iron), (tr("Damaged proteins"), c.waste)].into_iter().enumerate() {
         let y = 714.0 + low + 30.0 * n as f32;
         let r = k.words(pos2(x + 22.0, y), RIGHT, number(v), bold(19.0), BONE);
         k.words(pos2(r.left().min(x - 14.0) - 10.0, y), RIGHT, name, text(19.0), SOFT);

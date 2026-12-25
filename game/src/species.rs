@@ -145,13 +145,33 @@ pub struct Genes {
     pub rear: f32,
     /// Hard to swallow, from 0 to 1.
     pub spikes: f32,
-    /// For a later gene.
-    pub room: f32,
+    /// Nitroplasts, which make ammonium from the nitrogen of the air.
+    pub nitro: f32,
     /// Above a half it also swallows its own species.
     pub cannibal: f32,
+    /// Other ways to eat: piercing, bursting, biting off pieces, hunting in groups. Each from 0 to 1, as all that follow.
+    pub eat: [f32; 4],
+    /// What its cell wall is made of: cellulose, bacterial mesh, chitin, glass. All zero is cellulose.
+    pub walls: [f32; 4],
+    /// Enzymes against each of these walls.
+    pub cut: [f32; 4],
+    /// Its membrane: soft, stiff, double, slimy.
+    pub skin: [f32; 4],
+    /// The tough lipids of archaea.
+    pub ether: f32,
+    /// Digests scraps outside its body, as fungi do.
+    pub outside: f32,
+    /// How well it lives from what others leave when they ferment.
+    pub leftover: f32,
+    /// For a gene that is still to come.
+    pub odor: f32,
+    /// Second versions of parts, in the order of `parts::VERSIONS` behind the first ten. Each is a share from 0 to 1.
+    pub kinds: [f32; 28],
 }
 /// How many bytes of the genes came before the switches, as in saves of version 2.
 pub const OLDER_GENES: usize = 128;
+/// The same for saves of version 3.
+pub const GENES_3: usize = 256;
 
 /// Makes a cell build more or less of one organelle while a signal is strong or weak enough.
 #[repr(C)]
@@ -174,11 +194,11 @@ impl Switch {
         if !ok {
             return Self::NONE;
         }
-        Self { signal: self.signal.trunc().clamp(-43.0, 43.0), from: self.from.clamp(-1.0, 1.0), part: self.part.trunc().clamp(0.0, PARTS as f32 - 1.0), change: self.change.clamp(-2.0, 2.0) }
+        Self { signal: self.signal.trunc().clamp(-45.0, 45.0), from: self.from.clamp(-1.0, 1.0), part: self.part.trunc().clamp(0.0, PARTS as f32 - 1.0), change: self.change.clamp(-2.0, 2.0) }
     }
 }
 /// How cells react that were saved before they could.
-pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, spikes: 0.0, room: 0.0, cannibal: 0.0 };
+pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, spikes: 0.0, nitro: 0.0, cannibal: 0.0, eat: [0.0; 4], walls: [0.0; 4], cut: [0.0; 4], skin: [0.0; 4], ether: 0.0, outside: 0.0, leftover: 0.0, odor: 0.0, kinds: [0.0; 28] };
 /// The end of `Genes`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -193,9 +213,21 @@ pub struct Reactions {
     pub coat: [f32; 4],
     pub rear: f32,
     pub spikes: f32,
-    pub room: f32,
+    /// Nitroplasts, which make ammonium from the nitrogen of the air.
+    pub nitro: f32,
     pub cannibal: f32,
+    pub eat: [f32; 4],
+    pub walls: [f32; 4],
+    pub cut: [f32; 4],
+    pub skin: [f32; 4],
+    pub ether: f32,
+    pub outside: f32,
+    pub leftover: f32,
+    pub odor: f32,
+    pub kinds: [f32; 28],
 }
+/// Enzymes that common eaters have: most against cellulose, some against the mesh of bacteria.
+const ENZYMES: [f32; 4] = [0.6, 0.35, 0.0, 0.0];
 impl Genes {
     /// Reads genes that an earlier version may have saved, when there were fewer of them.
     /// Zero must mean "nothing special" for every number that is added later; otherwise fill it in here.
@@ -205,6 +237,22 @@ impl Genes {
         let n = raw.len().min(size_of::<Self>());
         bytemuck::bytes_of_mut(&mut g)[..n].copy_from_slice(&raw[..n]);
         (raw.len() >= OLDER_GENES).then_some(g)
+    }
+    /// Eaters from before there were kinds of walls get the enzymes that they had without knowing.
+    pub fn with_enzymes(mut self) -> Self {
+        if (1..=2).contains(&self.kind) && self.cut == [0.0; 4] {
+            self.cut = ENZYMES;
+        }
+        self
+    }
+    /// Units of DNA in one full set of its genes. The same sum as `genome_of` in common.wgsl.
+    pub fn genome(&self) -> i32 {
+        4 + 2 * self.want.iter().filter(|w| **w > 0.0).count() as i32 + self.kinds.iter().filter(|v| **v > 0.0).count() as i32 + (8.0 * self.kinds[6] + 16.0 * self.kinds[7]) as i32
+    }
+    /// The shares of each kind in its cell wall.
+    pub fn wall_kinds(&self) -> [f32; 4] {
+        let all: f32 = self.walls.iter().sum();
+        if all < 0.01 { [1.0, 0.0, 0.0, 0.0] } else { self.walls.map(|w| w / all) }
     }
     /// Something between two sets of genes: 0 is this one, 1 the other.
     pub fn toward(&self, to: &Self, t: f32) -> Self {
@@ -225,8 +273,18 @@ impl Genes {
         g.form = std::array::from_fn(|n| mix(self.form[n], to.form[n]));
         g.coat = std::array::from_fn(|n| mix(self.coat[n], to.coat[n]));
         g.rear = mix(self.rear, to.rear);
+        g.nitro = mix(self.nitro, to.nitro);
         g.spikes = mix(self.spikes, to.spikes);
         g.cannibal = mix(self.cannibal, to.cannibal);
+        g.eat = std::array::from_fn(|n| mix(self.eat[n], to.eat[n]));
+        g.walls = std::array::from_fn(|n| mix(self.walls[n], to.walls[n]));
+        g.cut = std::array::from_fn(|n| mix(self.cut[n], to.cut[n]));
+        g.skin = std::array::from_fn(|n| mix(self.skin[n], to.skin[n]));
+        g.ether = mix(self.ether, to.ether);
+        g.outside = mix(self.outside, to.outside);
+        g.leftover = mix(self.leftover, to.leftover);
+        g.odor = mix(self.odor, to.odor);
+        g.kinds = std::array::from_fn(|n| mix(self.kinds[n], to.kinds[n]));
         g
     }
     /// Makes genes livable, whatever was asked for: every cell needs a membrane and ribosomes, all shares
@@ -261,9 +319,12 @@ impl Genes {
         self.form = self.form.map(|v| number(v).clamp(0.0, 1.0));
         self.coat = self.coat.map(|v| number(v).clamp(0.0, 1.0));
         self.rear = number(self.rear).clamp(0.0, 1.0);
+        self.nitro = number(self.nitro).clamp(0.0, 1.0);
         self.spikes = number(self.spikes).clamp(0.0, 1.0);
-        self.room = number(self.room);
         self.cannibal = number(self.cannibal).clamp(0.0, 1.0);
+        for v in [&mut self.eat, &mut self.walls, &mut self.cut, &mut self.skin].into_iter().flatten().chain([&mut self.ether, &mut self.outside, &mut self.leftover, &mut self.odor]).chain(&mut self.kinds) {
+            *v = number(*v).clamp(0.0, 1.0);
+        }
         self.home = -1.0;
         self
     }
@@ -316,7 +377,9 @@ pub fn distance(a: &Genes, b: &Genes) -> f32 {
     let life = if a.kind == b.kind { 0.0 } else { 0.15 };
     let react = a.switches.iter().zip(&b.switches).map(|(a, b)| 0.04 * (a.change - b.change).abs()).sum::<f32>() + 0.15 * (a.warm - b.warm).abs() + 0.06 * ((a.helper - b.helper).abs() + (a.repair - b.repair).abs())
         + 0.06 * (a.arms.iter().zip(&b.arms).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.glow - b.glow).abs())
-        + 0.06 * (a.form.iter().chain(&a.coat).zip(b.form.iter().chain(&b.coat)).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.rear - b.rear).abs() + (a.spikes - b.spikes).abs());
+        + 0.06 * (a.form.iter().chain(&a.coat).zip(b.form.iter().chain(&b.coat)).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.rear - b.rear).abs() + (a.spikes - b.spikes).abs())
+        + 0.05 * ([(a.eat, b.eat), (a.walls, b.walls), (a.cut, b.cut), (a.skin, b.skin)].iter().flat_map(|(a, b)| a.iter().zip(b)).map(|(a, b)| (a - b).abs()).sum::<f32>() + 2.0 * (a.ether - b.ether).abs() + (a.outside - b.outside).abs() + (a.leftover - b.leftover).abs() + (a.odor - b.odor).abs())
+        + 0.04 * a.kinds.iter().zip(&b.kinds).map(|(a, b)| (a - b).abs()).sum::<f32>();
     let food = 0.3 * (a.taste - b.taste).abs() + 0.15 * (a.cannibal - b.cannibal).abs();
     parts + react + food + 0.5 * (a.size.max(1.0) / b.size.max(1.0)).ln().abs() + 0.5 * ((a.skin_light - b.skin_light).abs() + (a.skin_vent - b.skin_vent).abs()) + life
 }
@@ -328,7 +391,7 @@ fn link(from: u32, to: u32, w: f32) -> [u32; 2] {
 
 /// Shares of the body for each organelle, in the order of `ORGANELLES`.
 #[rustfmt::skip]
-const PLANS: [(Kind, usize, f32, [f32; PARTS]); 5] = [
+const PLANS: [(Kind, usize, f32, [f32; PARTS]); 6] = [
     //                          skin  wall  nucl  nlus  ribo  rER   sER   golg  mito  chlo  lyso  pero  food  stor  pump  prot  cent  tubu  acti  fila  flag  cili  eye   ions
     (Kind::Plant,  6, 260.0, [ 0.10, 0.13, 0.08, 0.02, 0.12, 0.06, 0.05, 0.04, 0.06, 0.18, 0.01, 0.02, 0.00, 0.05, 0.01, 0.01, 0.00, 0.02, 0.01, 0.01, 0.03, 0.00, 0.01, 0.03]),
     (Kind::Grazer, 4, 520.0, [ 0.12, 0.00, 0.08, 0.02, 0.12, 0.07, 0.05, 0.05, 0.11, 0.00, 0.12, 0.02, 0.06, 0.02, 0.03, 0.01, 0.01, 0.03, 0.06, 0.02, 0.04, 0.02, 0.01, 0.04]),
@@ -336,6 +399,8 @@ const PLANS: [(Kind, usize, f32, [f32; PARTS]); 5] = [
     (Kind::Simple, 6, 110.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
     // Lives at hot vents, in every kind of world.
     (Kind::Simple, 2, 130.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
+    // Like yeasts and moulds: a nucleus, but no chloroplasts and no mouth.
+    (Kind::Simple, 2, 240.0, [ 0.13, 0.11, 0.08, 0.02, 0.14, 0.08, 0.06, 0.06, 0.12, 0.00, 0.00, 0.03, 0.00, 0.05, 0.01, 0.01, 0.01, 0.03, 0.02, 0.02, 0.00, 0.00, 0.00, 0.04]),
 ];
 
 // Signals 0 to 15 are senses, 28 swims, 29 turns, 30 opens the mouth.
@@ -402,6 +467,60 @@ fn build(kind: Kind, n: usize) -> ([f32; 4], [f32; 4], f32) {
     }
 }
 
+/// Ways to eat, walls, enzymes and membranes for the n-th species of a kind.
+fn outfit(kind: Kind, n: usize) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+    const NO: [f32; 4] = [0.0; 4];
+    match (kind, n) {
+        // One alga lives in a house of glass, as diatoms do, and one in slime.
+        (Kind::Plant, 3) => (NO, [0.0, 0.0, 0.0, 1.0], NO, NO),
+        (Kind::Plant, 2) => (NO, [1.0, 0.0, 0.0, 0.0], NO, [0.0, 0.0, 0.0, 0.5]),
+        (Kind::Plant, _) => (NO, [1.0, 0.0, 0.0, 0.0], NO, NO),
+        // Some eaters crack glass. An amoeba drills holes into algae, as Vampyrella does.
+        (Kind::Grazer, 1) => (NO, NO, [0.5, 0.3, 0.0, 0.6], NO),
+        (Kind::Grazer, 2) => ([0.7, 0.0, 0.0, 0.0], NO, ENZYMES, NO),
+        // Hunters in packs, one with a poison that makes holes, and an amoeba that bites off pieces.
+        (Kind::Hunter, 0) => ([0.0, 0.0, 0.0, 0.6], NO, NO, NO),
+        (Kind::Hunter, 1) => ([0.0, 0.3, 0.0, 0.0], NO, ENZYMES, NO),
+        (Kind::Hunter, 2) => ([0.0, 0.0, 0.6, 0.0], NO, NO, NO),
+        // Bacteria: a cheap mesh, for some under a second membrane or in slime.
+        (Kind::Simple, n) => (NO, [0.0, 1.0, 0.0, 0.0], NO, [0.0, 0.0, if n % 2 == 1 { 0.7 } else { 0.0 }, if n == 2 { 0.5 } else { 0.0 }]),
+        _ => (NO, NO, ENZYMES, NO),
+    }
+}
+
+/// Second versions of parts that the first species have, as their real relatives do. The numbers are those of `V_` in common.wgsl.
+fn second(kind: Kind, n: usize, vents: bool, fungus: bool) -> [f32; 28] {
+    let has: &[(usize, f32)] = match (kind, n) {
+        (Kind::Plant, 0) => &[(0, 0.8), (17, 0.5)],
+        (Kind::Plant, 1) => &[(16, 0.6), (24, 0.6)],
+        (Kind::Plant, 3) => &[(0, 0.7), (10, 0.8)],
+        (Kind::Plant, 5) => &[(2, 0.6)],
+        // Like Paramecium: two nuclei and hairs in rows.
+        (Kind::Grazer, 0) => &[(2, 0.7), (6, 0.8), (18, 0.4)],
+        // Like Euglena and its relatives, with plates under the skin.
+        (Kind::Grazer, 1) => &[(0, 0.7), (5, 0.5)],
+        (Kind::Grazer, 3) => &[(4, 0.5), (0, 0.6)],
+        (Kind::Hunter, 0) => &[(0, 0.8), (4, 0.6), (18, 0.5)],
+        // Like Stylonychia, which walks on bundles of hairs.
+        (Kind::Hunter, 1) => &[(3, 0.5), (6, 0.8), (18, 0.5)],
+        // Like the giant amoeba Chaos.
+        (Kind::Hunter, 2) => &[(7, 0.6), (19, 0.5)],
+        (Kind::Simple, 0) if fungus => &[(14, 0.8)],
+        (Kind::Simple, _) if fungus => &[(20, 0.7)],
+        (Kind::Simple, 0) if vents => &[(13, 0.8), (23, 0.7)],
+        (Kind::Simple, _) if vents => &[(15, 0.8), (23, 0.7)],
+        (Kind::Simple, 0) => &[(23, 0.7), (22, 0.5)],
+        (Kind::Simple, 1) => &[(23, 0.7), (26, 0.7)],
+        (Kind::Simple, 3) => &[(23, 0.7), (12, 0.8)],
+        (Kind::Simple, 4) => &[(23, 0.7), (20, 0.7)],
+        (Kind::Simple, _) => &[(23, 0.7)],
+        _ => &[],
+    };
+    let mut all = [0.0; 28];
+    has.iter().for_each(|(n, v)| all[*n] = *v);
+    all
+}
+
 /// How long the spikes of the n-th species of a kind are.
 fn thorny(kind: Kind, n: usize) -> f32 {
     match (kind, n) {
@@ -446,14 +565,14 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
     let hues = [[0.48, 0.72], [0.80, 0.97], [0.12, 0.24], [0.36, 0.50]];
     let mut out = Vec::new();
     for (k, (kind, count, size, share)) in PLANS.into_iter().enumerate() {
-        let vents = k == 4;
+        let (vents, fungus) = (k == 4, k == 5);
         let k = k.min(3);
-        if !vents && (kind == Kind::Simple) != (start == Start::Early) {
+        if !vents && (kind == Kind::Simple && !fungus) != (start == Start::Early) {
             continue;
         }
         for i in 0..count {
             let mut want = share;
-            let (ways, lift) = moves(kind, i, start);
+            let (ways, lift) = if fungus { ([0.02, 0.0, 0.0], 0.0) } else { moves(kind, i, start) };
             (want[18], want[20], want[21]) = (ways[0], ways[1], ways[2]);
             for (n, w) in want.iter_mut().enumerate() {
                 *w *= (0.88 + 0.24 * d.roll()) * (allowed >> n & 1) as f32;
@@ -467,9 +586,10 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             let spread = i as f32 / (count - 1) as f32;
             // Vent cells glow in a deep blue of their own.
-            let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread - if vents { 0.06 } else { 0.0 };
+            let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread - if vents { 0.06 } else if fungus { 0.34 } else { 0.0 };
             // Every sort starts with a few weapons or defences, except in worlds of simple cells, where they must evolve.
             let (arms, glow) = if start == Start::Early { ([0.0; 4], 0.0) } else { arms(kind, i) };
+            let nitro = if start != Start::Early && kind == Kind::Plant && i == 4 { 0.6 } else { 0.0 };
             let (form, coat, rear) = if start == Start::Early { (PLAIN.form, PLAIN.coat, 0.0) } else { build(kind, i) };
             // One sort of hunter eats plants as well, and one sort of grazer smaller animals.
             let taste = match (kind, i) {
@@ -478,13 +598,14 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
                 (Kind::Grazer, 3) => 0.42,
                 _ => 0.15,
             };
+            let (eat, walls, cut, skin) = if fungus { ([0.0; 4], [0.0, 0.0, 1.0, 0.0], [0.0; 4], [0.0; 4]) } else { outfit(kind, i) };
             let mut n = name(&mut d);
             while out.iter().any(|f: &Founder| f.name == n) {
                 n = name(&mut d);
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.35 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, room: 0.0, cannibal: 0.0 },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.35 + 0.3 * i as f32 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) } },
                 links,
             });
         }

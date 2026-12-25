@@ -14,14 +14,17 @@ mod motion;
 mod narrator;
 mod night;
 mod paper;
+mod parts;
 mod pictures;
 mod save;
+mod shape;
 mod share;
 mod soak;
 mod sound;
 mod species;
 mod tale;
 mod tree;
+mod types;
 mod ui;
 #[cfg(test)]
 mod tests;

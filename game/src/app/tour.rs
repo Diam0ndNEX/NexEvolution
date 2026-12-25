@@ -13,8 +13,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 69] = [
-    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-shape", "cell-abilities", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "cell-senses", "cell-peek", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 74] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-shape", "cell-abilities", "cell-eating", "cell-skin", "cell-copies", "cell-diet", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "cell-senses", "cell-peek", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -219,6 +219,16 @@ impl App {
                 self.cursor = PhysicalPosition::new(700.0, 420.0);
                 self.paint_life();
             }
+            "shape-sea" => {
+                self.menus.brush = Some(powers::Brush::new(powers::Hand::Sea(crate::shape::Shape::Rock)));
+                for x in 0..12 {
+                    self.cursor = PhysicalPosition::new(500.0 + 40.0 * x as f64, 420.0 + 6.0 * (x as f64 - 5.0).powi(2));
+                    self.paint_life();
+                }
+                self.menus.brush = Some(powers::Brush::new(powers::Hand::Sea(crate::shape::Shape::Vent)));
+                self.cursor = PhysicalPosition::new(700.0, 620.0);
+                self.paint_life();
+            }
             "maps" => {
                 self.live.as_mut().unwrap().trial = None;
                 (self.menus.map, self.menus.maps) = (3, true);
@@ -282,6 +292,10 @@ impl App {
             }
             "cell-shape" => self.menus.side = 1,
             "cell-abilities" => self.menus.side = 2,
+            "cell-eating" => self.menus.side = 3,
+            "cell-skin" => self.menus.side = 4,
+            "cell-copies" => self.menus.side = 5,
+            "cell-diet" => self.menus.side = 6,
             "genes-changed" => {
                 self.menus.side = 0;
                 if let Some(l) = &self.live.as_ref().unwrap().looked_at {

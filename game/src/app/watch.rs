@@ -1,6 +1,7 @@
 //! Watching a world: the counts, the drop in the corner, the speeds, the news and the wheel of tools.
 use super::*;
 use super::powers::{Brush, Hand};
+use super::cell::percent;
 use crate::drops::{paint, place, place_under, Look};
 use crate::lang::{cells, thousands};
 use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, jost_medium, text, way, Fill, BONE, KINDS, LEFT, MID, RIGHT, SOFT, TROUBLE};
@@ -33,7 +34,7 @@ pub fn kind_name(k: usize) -> &'static str {
 }
 
 /// Heat maps, in the order that sea.wgsl and draw.wgsl know them.
-pub const MAPS: [&str; 9] = ["No map", "Food", "Oxygen", "Light", "Warmth", "Nitrogen", "Plants", "Grazers", "Hunters"];
+pub const MAPS: [&str; 12] = ["No map", "Food", "Oxygen", "Light", "Warmth", "Nitrogen", "Plants", "Grazers", "Hunters", "Carbon dioxide", "Iron", "Sulfide"];
 /// From little to much, as they look on the screen. See `heat_color` in draw.wgsl.
 const HEAT: [Color32; 5] = [Color32::from_rgb(12, 14, 38), Color32::from_rgb(58, 28, 92), Color32::from_rgb(142, 46, 88), Color32::from_rgb(206, 112, 38), Color32::from_rgb(222, 202, 106)];
 
@@ -44,6 +45,7 @@ enum Tool {
     Breed,
     Remove,
     Bank,
+    Sea,
     Follow,
     Picture,
     Tree,
@@ -55,9 +57,11 @@ impl App {
     /// Collects what happened since the last look.
     fn gather_news(&mut self) {
         let Some(live) = &self.live else { return };
-        let events = &live.world.tree.events;
+        let tree = &live.world.tree;
+        let first = |n: u32| tree.lines.len() > n as usize && crate::types::became_complex(tree, n as usize) == Some(n as usize);
+        let events = &tree.events;
         for e in events.iter().skip(self.menus.told) {
-            if self.menus.alerts == Alerts::Off || self.menus.alerts == Alerts::Important && e.what == tree::SPECIES_NEW {
+            if self.menus.alerts == Alerts::Off || self.menus.alerts == Alerts::Important && e.what == tree::SPECIES_NEW && !first(e.species) {
                 continue;
             }
             let line = live.world.tree.lines.get(e.species as usize);
@@ -65,6 +69,8 @@ impl App {
             let name = line.map_or(String::new(), |l| l.name().to_string());
             let (species, text, color) = match e.what {
                 tree::SPECIES_GONE => (name, tr("died out"), color),
+                // A nucleus is rare news, so it is told even when new species are not.
+                tree::SPECIES_NEW if first(e.species) => (name, tr("is the first of its family with a nucleus"), color),
                 tree::SPECIES_NEW => (name, tr("is a new species"), color),
                 tree::JOINED => (String::new(), tr("A swallowed cell lived on inside its eater"), BONE),
                 _ => (String::new(), tr("The last living cell died"), TROUBLE),
@@ -208,10 +214,12 @@ impl App {
         }
         let first = live.first.as_ref().unwrap_or(s);
         let same = s.matter() == first.matter();
+        let oxygen = s.air[1] as f32 / (s.air[0] + s.air[1]).max(1) as f32;
         if open || !same {
             for (t, color) in [
                 (fill("Born {}   Eaten {}   Starved {}   Old age {}", &[&thousands(s.born), &thousands(s.eaten), &thousands(s.starved), &thousands(s.old)]), SOFT),
                 (fill("{} resting in cysts", &[&thousands(s.resting)]), SOFT),
+                (fill("Oxygen and carbon dioxide in the air: {} to {}", &[&percent(oxygen), &percent(1.0 - oxygen)]), SOFT),
                 if same { (tr("Matter: every atom accounted for").into(), SOFT) } else { (tr("Matter: the count has changed").into(), TROUBLE) },
             ] {
                 k.words(pos2(x, y), LEFT, t, text(17.0), color);
@@ -271,12 +279,12 @@ impl App {
         }
         if self.menus.maps {
             // Two columns, so that it also fits on low screens.
-            let top = y - 34.0 * 5.0;
+            let top = y - 34.0 * 6.0;
             let back = Rect::from_min_max(pos2(56.0, top - 10.0), pos2(368.0, y + 4.0));
             k.solid.push(back);
             k.ui.painter().rect_filled(back, 18.0, faint(INK, 0.86));
             for (n, name) in MAPS.into_iter().enumerate() {
-                let at = pos2(68.0 + 150.0 * (n / 5) as f32, top + 34.0 * (n % 5) as f32);
+                let at = pos2(68.0 + 150.0 * (n / 6) as f32, top + 34.0 * (n % 6) as f32);
                 if k.pill(("map", n), at, tr(name), 18.0, self.menus.map == n).clicked() {
                     self.menus.map = n;
                     self.menus.maps = false;
@@ -357,6 +365,7 @@ impl App {
             (Tool::Heal, icons::CARE, tr("Heal")),
             (Tool::Breed, icons::BREED, tr("Divide")),
             (Tool::Bank, icons::EDIT, tr("Gene bank")),
+            (Tool::Sea, icons::SHAPE, tr("Shape the sea")),
             (Tool::Remove, icons::REMOVE, tr("Remove")),
             (Tool::Picture, icons::PICTURE, tr("Picture")),
             (Tool::Past, icons::HISTORY, tr("History")),
@@ -410,8 +419,13 @@ impl App {
         if a.clicked() {
             self.menus.wheel = None;
             match hot.map(|i| tools[i].0) {
-                Some(t @ (Tool::Heal | Tool::Breed | Tool::Remove)) => {
-                    let hand = if t == Tool::Heal { Hand::Heal } else if t == Tool::Breed { Hand::Breed } else { Hand::Remove };
+                Some(t @ (Tool::Heal | Tool::Breed | Tool::Remove | Tool::Sea)) => {
+                    let hand = match t {
+                        Tool::Heal => Hand::Heal,
+                        Tool::Breed => Hand::Breed,
+                        Tool::Sea => Hand::Sea(crate::shape::Shape::Rock),
+                        _ => Hand::Remove,
+                    };
                     self.menus.brush = Some(Brush::new(hand));
                     if self.page != Page::World {
                         self.go(Page::World);

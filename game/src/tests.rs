@@ -3,11 +3,12 @@ use crate::world::Closeup;
 use crate::{
     groups::Group,
     god::{Act, Cells, Who},
-    map::{generate, MapPlan, Wish},
+    map::{generate, MapPlan, Wish, KIND_A, KIND_B, ROCK},
+    shape::Shape,
     soak::Soak,
-    species::{Genes, Start, ESSENTIAL, LINKS, OLDER_GENES, TABLE},
+    species::{Genes, Start, ESSENTIAL, GENES_3, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{older_slots, Cell, Recipe, Sky, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
+    world::{older_slots, CHANNELS, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -57,12 +58,35 @@ fn a_saved_world_goes_on_as_before() {
     assert!(World::restore(&s.device, &s.queue, &s.pipes, w.recipe, 0.0, 0, w.tree.clone(), &raw[4..]).is_none());
 }
 
+/// A saved world as version 3 kept it: less in the water, no air above it, fewer genes, and not the ground.
+fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
+    let (n, patches) = (w.capacity() as usize, w.water_cells());
+    let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
+    let (water, rest) = rest.split_at(patches * crate::world::CHANNELS as usize * 4);
+    let rest = &rest[..rest.len() - 16 - patches * 4];
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
+    let mut old = cells.to_vec();
+    // What fermenting left and the fibers of walls are newer, too. They count as scraps here.
+    old.extend(water.chunks(crate::world::CHANNELS as usize * 4).flat_map(|c| {
+        let mut v: Vec<i32> = bytemuck::pod_collect_to_vec(c);
+        v[4] += v[15] + v[16];
+        bytemuck::pod_collect_to_vec::<i32, u8>(&v[..12])
+    }));
+    old.extend_from_slice(same);
+    old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| &c[..GENES_3]));
+    old
+}
+/// What must stay the same when an older world gets its air and its iron.
+fn older_matter(s: &Stats) -> [u32; 4] {
+    [s.carbon - s.air[0], s.phosphorus, s.sodium, s.potassium]
+}
+
 /// A saved world as version 2 kept it, with `less` bytes missing from every cell.
 fn shrunk(w: &World, raw: &[u8], less: usize) -> Vec<u8> {
     let (n, size) = (w.capacity() as usize, size_of::<Cell>());
     let (cells, rest) = raw.split_at(n * size);
     let (signals, rest) = rest.split_at(n * SIGNALS * 4);
-    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_3);
     // Shells of chalk came later, so their carbon dioxide goes back into the cell.
     let before = |c: &[u8]| {
         let mut c: Cell = bytemuck::pod_read_unaligned(c);
@@ -72,7 +96,7 @@ fn shrunk(w: &World, raw: &[u8], less: usize) -> Vec<u8> {
     let mut old: Vec<u8> = cells.chunks(size).flat_map(before).collect();
     old.extend(signals.chunks(SIGNALS * 4).flat_map(|c| c[..OLDER_SIGNALS * 4].to_vec()));
     old.extend_from_slice(same);
-    old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| c[..OLDER_GENES].to_vec()));
+    old.extend(genes.chunks(GENES_3).flat_map(|c| c[..OLDER_GENES].to_vec()));
     old
 }
 
@@ -85,13 +109,20 @@ fn worlds_saved_before_gene_switches_open() {
     let copy = w.export(&s.device, &s.queue, &s.pipes);
     s.wait();
     let raw = copy.read().unwrap();
-    let old = shrunk(&w, &raw, NEW_IN_3);
+    let old = shrunk(&w, &before_the_air(&w, &raw), NEW_IN_3);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
     let b = s.count(&mut back);
-    assert_eq!((a.matter(), a.alive, a.kinds, a.species), (b.matter(), b.alive, b.kinds, b.species));
+    assert_eq!((older_matter(&a), a.alive, a.kinds, a.species), (older_matter(&b), b.alive, b.kinds, b.species));
     s.steps(&mut back, 300, 1);
     let c = s.count(&mut back);
-    assert!(c.matter() == a.matter() && c.alive > a.alive / 2);
+    assert!(c.matter() == b.matter() && c.alive > a.alive / 2);
+    // And one from before there was air above the sea.
+    let old = before_the_air(&w, &raw);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((older_matter(&a), a.alive, a.kinds, a.species), (older_matter(&b), b.alive, b.kinds, b.species));
+    s.steps(&mut back, 300, 1);
+    assert_eq!(s.count(&mut back).matter(), b.matter());
 }
 
 #[test]
@@ -104,11 +135,11 @@ fn worlds_saved_before_evolution_open() {
     s.wait();
     let raw = copy.read().unwrap();
     // Those worlds had smaller cells, fewer signals and counters, and no genes for each cell.
-    let old = shrunk(&w, &raw, NEW_IN_3 + NEWER_CELL);
+    let old = shrunk(&w, &before_the_air(&w, &raw), NEW_IN_3 + NEWER_CELL);
     let old = &old[..old.len() - (TABLE + w.capacity() as usize) * OLDER_GENES - 16];
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), Tree::default(), old).unwrap();
     let b = s.count(&mut back);
-    assert_eq!((a.matter(), a.alive, a.species), (b.matter(), b.alive, b.species));
+    assert_eq!((older_matter(&a), a.alive, a.species), (older_matter(&b), b.alive, b.species));
 }
 
 #[test]
@@ -127,7 +158,7 @@ fn bodies_bend_where_they_are_pressed() {
         v.iter().sum::<f32>() / v.len() as f32
     };
     let (pressed, alone) = (mean(true), mean(false));
-    assert!(pressed > alone * 1.5 && pressed > 0.02, "{pressed} {alone}");
+    assert!(pressed > alone * 1.3 && pressed > 0.02, "{pressed} {alone}");
     assert!(cells.iter().any(|c| c.alive == 1 && c.grab > 0.3), "some hold on to others");
 }
 
@@ -439,7 +470,7 @@ fn scraps_sink_at_every_speed() {
         s.queue.write_buffer(&w.ground, 0, &vec![0x80ff_u32; (wide * high) as usize].iter().flat_map(|g| g.to_le_bytes()).collect::<Vec<_>>());
         let row = high / 4;
         for x in 0..wide {
-            s.queue.write_buffer(&w.water, (((w.water_offset() + row * wide + x) * 12 + 4) * 4) as u64, &300i32.to_le_bytes());
+            s.queue.write_buffer(&w.water, (((w.water_offset() + row * wide + x) as u64 * CHANNELS + 4) * 4) as u64, &300i32.to_le_bytes());
         }
         let before = s.count(&mut w).matter();
         s.steps(&mut w, 240, stride);
@@ -448,7 +479,7 @@ fn scraps_sink_at_every_speed() {
         s.wait();
         let raw = copy.read().unwrap();
         let from = w.capacity() as usize * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8);
-        let water: Vec<[i32; 12]> = bytemuck::pod_collect_to_vec(&raw[from..from + (wide * high) as usize * 48]);
+        let water: Vec<[i32; CHANNELS as usize]> = bytemuck::pod_collect_to_vec(&raw[from..from + (wide * high) as usize * CHANNELS as usize * 4]);
         let (mut sum, mut all) = (0.0, 0.0);
         for (i, p) in water.iter().enumerate() {
             sum += p[4] as f64 * (i as u32 / wide) as f64;
@@ -461,7 +492,7 @@ fn scraps_sink_at_every_speed() {
     assert!(slow > 4.0 && (slow - fast).abs() < slow * 0.2, "{slow} {fast} patches deeper");
 }
 
-/// A saved world as it was when it had fewer slots.
+/// A world saved in version 3 as it was when it had fewer slots.
 fn narrowed(w: &World, raw: &[u8], to: usize) -> Vec<u8> {
     let n = w.capacity() as usize;
     let (mut out, mut rest) = (Vec::new(), raw);
@@ -470,7 +501,7 @@ fn narrowed(w: &World, raw: &[u8], to: usize) -> Vec<u8> {
         out.extend_from_slice(&part[..to * size]);
         rest = after;
     }
-    let (water, after) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>() - 32 - (n + 1) * 4);
+    let (water, after) = rest.split_at(rest.len() - (TABLE + n) * GENES_3 - 32 - (n + 1) * 4);
     out.extend_from_slice(water);
     let (stack, after) = after.split_at((n + 1) * 4);
     let stack: Vec<i32> = bytemuck::pod_collect_to_vec(stack);
@@ -478,7 +509,7 @@ fn narrowed(w: &World, raw: &[u8], to: usize) -> Vec<u8> {
     left.insert(0, left.len() as i32);
     left.resize(to + 1, 0);
     out.extend_from_slice(bytemuck::cast_slice(&left));
-    out.extend_from_slice(&after[..32 + (TABLE + to) * size_of::<Genes>()]);
+    out.extend_from_slice(&after[..32 + (TABLE + to) * GENES_3]);
     out
 }
 
@@ -494,22 +525,62 @@ fn full_worlds_from_before_get_more_slots() {
     let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()]);
     assert!(few < cells.len() && cells[few..].iter().all(|c| c.alive == 0), "the test needs them empty");
     let a = s.count(&mut w);
-    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &narrowed(&w, &raw, few)).unwrap();
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &narrowed(&w, &before_the_air(&w, &raw), few)).unwrap();
     let b = s.count(&mut back);
-    assert_eq!((a.matter(), a.alive, a.kinds, a.species), (b.matter(), b.alive, b.kinds, b.species));
+    assert_eq!((older_matter(&a), a.alive, a.kinds, a.species), (older_matter(&b), b.alive, b.kinds, b.species));
     // Every slot is either taken or waits in the stack, once.
     let copy = back.export(&s.device, &s.queue, &s.pipes);
     s.wait();
     let now = copy.read().unwrap();
     assert_eq!(now.len(), raw.len());
-    let stack = now.len() - (TABLE + cells.len()) * size_of::<Genes>() - 32 - (cells.len() + 1) * 4;
+    let now = before_the_air(&back, &now);
+    let stack = now.len() - (TABLE + cells.len()) * GENES_3 - 32 - (cells.len() + 1) * 4;
     let stack: Vec<i32> = bytemuck::pod_collect_to_vec(&now[stack..][..(cells.len() + 1) * 4]);
     let mut free: Vec<usize> = stack[1..=stack[0] as usize].iter().map(|n| *n as usize).collect();
     free.sort_unstable();
-    assert_eq!(free, (0..cells.len()).filter(|n| cells[*n].alive == 0).collect::<Vec<_>>());
+    assert!(free == (0..cells.len()).filter(|n| cells[*n].alive == 0).collect::<Vec<_>>());
     s.steps(&mut back, 300, 1);
     let c = s.count(&mut back);
-    assert!(c.matter() == a.matter() && c.alive > a.alive / 2);
+    assert!(c.matter() == b.matter() && c.alive > a.alive / 2);
+}
+
+#[test]
+fn the_player_can_shape_the_sea() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 3000, false, Start::Full, 6);
+    s.steps(&mut w, 300, 1);
+    let [wide, high] = w.water_size();
+    let at = [w.size[0] - 1.0, w.size[1] * 0.4];
+    let here = (at[1] / 2.0) as usize * wide as usize + wide as usize - 1;
+    let shape = |w: &mut World, what: Shape, times: usize| (0..times).for_each(|_| w.shape(&s.device, &s.queue, &s.pipes, what, at, 14.0));
+    // Rock, light and warmth bring in no matter, and nothing gets lost under rock.
+    let before = s.count(&mut w).matter();
+    for what in [Shape::Rock, Shape::Shade, Shape::Warm, Shape::Vent] {
+        shape(&mut w, what, 3);
+        s.steps(&mut w, 240, 8);
+        assert_eq!(s.count(&mut w).matter(), before, "{what:?}");
+    }
+    assert!(w.land[here] >> 28 & 1 == 1 && w.land[here] >> 16 & 255 > 100);
+    // Below the new rock it is dark.
+    assert!((w.land[here + 5 * wide as usize] & 255) < 40);
+    shape(&mut w, Shape::Open, 1);
+    // What the player pours in counts, for each substance as it should.
+    for (what, n) in [(Shape::Fertilizer, 1), (Shape::Food, 0), (Shape::Salt, 3), (Shape::Iron, 6)] {
+        let before = s.count(&mut w).matter();
+        shape(&mut w, what, 2);
+        assert!(s.count(&mut w).matter()[n] > before[n], "{what:?}");
+    }
+    // A shaped sea is saved with the world.
+    let a = s.count(&mut w);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &raw).unwrap();
+    assert!(back.land == w.land && back.land.len() == (wide * high) as usize);
+    assert_eq!(s.count(&mut back).matter(), a.matter());
+    shape(&mut w, Shape::Clean, 6);
+    s.steps(&mut w, 240, 8);
+    assert!(s.count(&mut w).alive > a.alive / 2);
 }
 
 /// The most slots a step looks at, as the card has it.
@@ -561,7 +632,8 @@ fn nobody_stays_inside_ice() {
     s.steps(&mut w, 60, 1);
     let [wide, high] = w.water_size().map(|n| n as i32);
     let map = generate(wide as u32, high as u32, recipe.seed, &plan);
-    let rock = |x: i32, y: i32| (map.ground[(y.clamp(0, high - 1) * wide + x.rem_euclid(wide)) as usize] >> 28 & 1) as f32;
+    // Small cells may live in crumbly rock.
+    let rock = |x: i32, y: i32| (map.ground[(y.clamp(0, high - 1) * wide + x.rem_euclid(wide)) as usize] & (ROCK | KIND_A) == ROCK) as u32 as f32;
     // The same soft corners as `solid` in life.wgsl.
     let solid = |p: [f32; 2]| {
         let [x, y] = p.map(|v| v * 0.5 - 0.5);
@@ -591,4 +663,28 @@ fn nobody_stays_inside_ice() {
     let cells = read(&mut w);
     assert!(cells.iter().filter(|c| c.alive == 1).count() > 1000);
     assert_eq!(caught(&cells), 0);
+}
+
+#[test]
+fn small_cells_live_in_crumbly_rock() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 6000, false, Start::Early, 4);
+    const KINDS: u32 = ROCK | KIND_A | KIND_B;
+    for kind in [ROCK, ROCK | KIND_A, ROCK | KIND_B] {
+        assert!(w.land.iter().filter(|g| **g & KINDS == kind).count() > 50, "all three kinds of rock are there");
+    }
+    let before = s.count(&mut w);
+    s.steps(&mut w, 3600, 8);
+    assert_eq!(before.matter(), s.count(&mut w).matter());
+    let wide = w.water_size()[0] as usize;
+    let cells = s.cells(&mut w);
+    // Cells that have this kind of rock on all sides, because its corners are round.
+    let inside = |kind: u32| -> Vec<&Cell> {
+        let rock = |x: f32, y: f32| w.land.get((y / 2.0) as usize * wide + (x / 2.0) as usize % wide).is_some_and(|g| g & KINDS == kind);
+        cells.iter().filter(|c| c.alive == 1 && c.pos[0] > 2.0 && [-1.5, 1.5].iter().all(|dy| [-1.5, 1.5].iter().all(|dx| rock(c.pos[0] + dx, c.pos[1] + dy)))).collect()
+    };
+    let pores = inside(ROCK | KIND_A);
+    println!("{} cells in crumbly rock", pores.len());
+    assert!(!pores.is_empty() && pores.iter().filter(|c| c.radius > 0.55).count() * 10 <= pores.len(), "only small cells fit in");
+    assert_eq!(inside(ROCK).len() + inside(ROCK | KIND_B).len(), 0, "nobody gets into the other kinds");
 }

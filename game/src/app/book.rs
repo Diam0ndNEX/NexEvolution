@@ -4,6 +4,7 @@ use super::cell::fine_percent;
 use super::*;
 use crate::census::MAP_SIZE;
 use crate::groups::{Group, SOURCES};
+use crate::types::{became_complex, Type};
 use crate::drops::{paint, place, Look};
 use crate::lang::{cells, thousands};
 use crate::species::{Genes, ORGANELLES, PARTS};
@@ -61,6 +62,7 @@ pub fn cause(k: usize) -> &'static str {
         tale::WEATHER => tr("Heat or cold"),
         tale::BROKEN => tr("Broken DNA"),
         tale::VENOM => tr("Venom"),
+        tale::ACID => tr("Sour water"),
         _ => tr("Other causes"),
     }
 }
@@ -91,6 +93,7 @@ pub fn why(tree: &Tree, n: usize, e: &End) -> String {
         tale::SUNBURN => tr("The harsh light near the surface burned its cells.").to_string(),
         tale::WEATHER => tr("The water got too warm or too cold for it.").to_string(),
         tale::BROKEN => tr("Its DNA broke faster than its cells could mend it.").to_string(),
+        tale::ACID => tr("Carbon dioxide made the water too sour for it.").to_string(),
         tale::VENOM => tr("The venom of its enemies killed its cells.").to_string(),
         _ => tr("Many things came together.").to_string(),
     };
@@ -127,6 +130,7 @@ pub fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
         tale::SUNBURN => tr("Burned by the harsh light at the surface").into(),
         tale::WEATHER => tr("Died of heat or cold").into(),
         tale::BROKEN => tr("Died of broken DNA").into(),
+        tale::ACID => tr("Died of sour water").into(),
         tale::VENOM => tr("Killed by venom").into(),
         _ => tr("Died").into(),
     }
@@ -396,6 +400,14 @@ impl App {
             }
         }
         y += 44.0;
+        let kind_of = Type::of(&l.genes);
+        k.words(pos2(right, y), LEFT, tr(kind_of.name()), jost(24.0), BONE);
+        let mut t = Type::why(&l.genes).join(" ");
+        if let Some(first) = became_complex(tree, n) {
+            t += " ";
+            t += &fill("Its family became complex at {}, with {}.", &[&clock(tree.lines[first].born), &tree.lines[first].name()]);
+        }
+        y = k.lines(pos2(right, y + 20.0), 400.0, t, text(17.0), SOFT, Align::Min).bottom() + 28.0;
         if let Some(e) = &folk.end {
             k.words(pos2(right, y), LEFT, tr("Why it died out"), jost(24.0), BONE);
             let mut t = why(tree, n, e);
@@ -708,6 +720,11 @@ pub fn changes(a: &Genes, b: &Genes) -> Vec<(&'static str, String, String)> {
     if a.kind != b.kind {
         all.push((9.0, tr("Way of life"), tr(Group::likely(a).name()).into(), tr(Group::likely(b).name()).into()));
     }
+    if Type::of(a) != Type::of(b) {
+        all.push((8.0, tr("Type"), tr(Type::of(a).name()).into(), tr(Type::of(b).name()).into()));
+    }
+    // A new version of a part counts more than one that only grew or shrank.
+    all.extend(crate::parts::VERSIONS.iter().map(|v| (v, (v.of)(a), (v.of)(b))).filter(|(_, x, y)| (x - y).abs() > 0.1).map(|(v, x, y)| ((x - y).abs() * if x.min(y) < 0.05 { 0.4 } else { 0.15 }, tr(v.name), crate::app::cell::percent(x), crate::app::cell::percent(y))));
     all.retain(|c| c.0 > 0.012);
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     all.into_iter().take(5).map(|c| (c.1, c.2, c.3)).collect()

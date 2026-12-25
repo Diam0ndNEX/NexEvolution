@@ -45,6 +45,9 @@ impl App {
         let running = self.live.as_ref().and_then(|l| Some((l.folder.clone()?, l.world.age(), l.now.as_ref().map_or(0, |n| n.alive))));
         let last = running.or_else(|| self.worlds.first().and_then(|w| w.moments.last().map(|m| (w.folder.clone(), m.age, m.alive))));
         let mut items: Vec<Item> = Vec::new();
+        if self.worlds.is_empty() {
+            self.newer_worlds(k);
+        }
         if last.is_some() {
             items.push((tr("Continue"), None, 9));
         }
@@ -344,11 +347,20 @@ impl App {
         Some(sea)
     }
 
+    /// Says that worlds from a newer version of the game are not lost.
+    fn newer_worlds(&self, k: &mut Kit) {
+        if self.newer > 0 {
+            let t = if self.newer == 1 { tr("1 more world was made by a newer version of the game. It is safe, and will show up here after an update.").into() } else { fill("{} more worlds were made by a newer version of the game. They are safe, and will show up here after an update.", &[&self.newer]) };
+            k.words(pos2(k.size.x / 2.0, k.size.y - 26.0), MID, t, text(18.0), SOFT);
+        }
+    }
+
     pub(super) fn your_worlds(&mut self, k: &mut Kit, event_loop: &ActiveEventLoop) {
         let (mid, low) = (k.size.x / 2.0, (k.size.y - LEAST.y) / 2.0);
         if k.back(tr("Your worlds")) {
             self.go(Page::Menu);
         }
+        self.newer_worlds(k);
         if self.worlds.is_empty() {
             self.go(Page::Menu);
             return;

@@ -105,6 +105,7 @@ impl Group {
             2 => Group::Hunter,
             _ if g.skin_vent > 0.2 => Group::ChemicalEater,
             _ if g.skin_light > 0.03 => Group::LightCatcher,
+            _ if g.outside > 0.1 => Group::Scavenger,
             _ => Group::SugarDrinker,
         }
     }

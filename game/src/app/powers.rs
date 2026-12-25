@@ -4,7 +4,9 @@ use crate::sound::Tap;
 use crate::god::{Act, Cells, Who, MOST};
 use super::cell::{fine_percent, percent, signal_name};
 use crate::groups::Group;
+use crate::parts::{COPIES, VERSIONS};
 use crate::lang::{cells, thousands};
+use crate::shape::Shape;
 use crate::share::{self, read_bank, write_bank, Kept};
 use crate::species::{distance, Genes, ORGANELLES, PARTS, SPLIT};
 use crate::ui::palette::{palette, Palette};
@@ -21,6 +23,8 @@ pub enum Hand {
     Copy(Who),
     /// Genes from the bank, with the name of their species.
     Place(Kept),
+    /// Rock, warmth, light or something in the water.
+    Sea(Shape),
 }
 pub struct Brush {
     pub hand: Hand,
@@ -41,9 +45,12 @@ impl Brush {
             Hand::Remove => icons::REMOVE,
             Hand::Copy(_) => icons::COPY,
             Hand::Place(..) => icons::EDIT,
+            Hand::Sea(_) => icons::SHAPE,
         }
     }
 }
+/// What stands for each brush of the sea, in the order of `Shape::ALL`.
+const SWATCHES: [[u8; 3]; 14] = [[122, 112, 104], [58, 66, 84], [236, 130, 66], [120, 186, 236], [240, 84, 52], [255, 238, 170], [40, 44, 72], [226, 176, 92], [150, 226, 255], [126, 206, 110], [196, 104, 72], [240, 240, 244], [190, 214, 74], [86, 206, 206]];
 /// A ring that spreads where a brush was used.
 pub struct Ripple {
     at: [f32; 2],
@@ -83,7 +90,7 @@ fn share(genes: &mut Genes, n: usize, v: f32) {
 impl App {
     /// Sends a wish to the world. Some bring in new matter, so the count begins anew.
     pub(super) fn act(&mut self, act: Act) {
-        if self.forbidden(&act) {
+        if self.forbidden(Some(&act)) {
             return;
         }
         let (Some(g), Some(live)) = (&self.gfx, &mut self.live) else { return };
@@ -118,6 +125,44 @@ impl App {
         live.selected.and(live.looked_at.as_ref()).map(|l| Who::new(l.slot, &l.cell))
     }
 
+    /// Shapes the sea at a place. What is poured in is new matter.
+    fn shape(&mut self, what: Shape, at: [f32; 2], radius: f32) {
+        if self.forbidden(None) {
+            return;
+        }
+        let (Some(g), Some(live)) = (&self.gfx, &mut self.live) else { return };
+        live.recount = 2;
+        live.world.shape(&g.device, &g.queue, &g.life, what, at, radius);
+    }
+
+    /// The brushes of the sea in a row, to change between them.
+    fn sea_brushes(&mut self, k: &mut Kit, chosen: Shape) {
+        let wide: Vec<f32> = Shape::ALL.iter().map(|s| k.wide(tr(s.words().0), text(18.0)) + 50.0).collect();
+        // Two rows where one is too long.
+        let rows = if wide.iter().sum::<f32>() > k.size.x - 200.0 { 2 } else { 1 };
+        let each = Shape::ALL.len().div_ceil(rows);
+        for (row, (shapes, wide)) in Shape::ALL.chunks(each).zip(wide.chunks(each)).enumerate() {
+            let y = k.size.y - 290.0 - 46.0 * (rows - 1 - row) as f32;
+            let mut x = (k.size.x - wide.iter().sum::<f32>()) / 2.0;
+            for (n, (s, w)) in shapes.iter().zip(wide).enumerate() {
+                let r = Rect::from_min_size(pos2(x + 3.0, y - 19.0), vec2(w - 6.0, 38.0));
+                x += w;
+                let a = k.press(("sea brush", row, n), r).on_hover_text(tr(s.words().1));
+                let on = *s == chosen;
+                k.ui.painter().rect_filled(r, 19.0, if on { BONE } else { faint(INK, if a.hovered() { 1.0 } else { 0.85 }) });
+                let [red, green, blue] = SWATCHES[row * each + n];
+                k.dot(pos2(r.left() + 18.0, y), 8.0, Color32::from_rgb(red, green, blue));
+                k.ring(pos2(r.left() + 18.0, y), 8.0, 1.0, faint(if on { INK } else { BONE }, 0.5));
+                k.plain(pos2(r.left() + 32.0, y), LEFT, tr(s.words().0), text(18.0), if on { INK } else { BONE });
+                if a.clicked() {
+                    if let Some(b) = &mut self.menus.brush {
+                        b.hand = Hand::Sea(*s);
+                    }
+                }
+            }
+        }
+    }
+
     /// Does what the brush does at the mouse, if there is one.
     pub(super) fn paint_life(&mut self) {
         let (Some(g), Some(live), Some(b)) = (&self.gfx, &self.live, &mut self.menus.brush) else { return };
@@ -130,7 +175,12 @@ impl App {
         let radius = b.radius * g.point() / self.zoom;
         b.held = Some(Instant::now());
         let around = Cells::Around { at, radius };
+        let mut sea = None;
         let act = match b.hand.clone() {
+            Hand::Sea(s) => {
+                sea = Some(s);
+                Act::Heal(around)
+            }
             Hand::Heal => Act::Heal(around),
             Hand::Breed => Act::Breed(around),
             Hand::Remove => Act::Remove(around),
@@ -147,12 +197,15 @@ impl App {
         if self.menus.ripples.last().is_none_or(|r| r.since.elapsed().as_secs_f32() > 0.4) {
             self.menus.ripples.push(Ripple { at, radius: b.radius, since: Instant::now() });
         }
-        self.act(act);
+        match sea {
+            Some(s) => self.shape(s, at, radius),
+            None => self.act(act),
+        }
     }
 
-    /// Healing and removing go on while the button is held.
+    /// Healing, removing and shaping go on while the button is held.
     pub(super) fn keep_painting(&mut self) {
-        let again = self.menus.brush.as_ref().is_some_and(|b| matches!(b.hand, Hand::Heal | Hand::Remove) && b.held.is_some_and(|t| t.elapsed().as_secs_f32() > 0.12));
+        let again = self.menus.brush.as_ref().is_some_and(|b| matches!(b.hand, Hand::Heal | Hand::Remove | Hand::Sea(_)) && b.held.is_some_and(|t| t.elapsed().as_secs_f32() > 0.12));
         if again && self.page == Page::World && self.next.is_none() {
             self.paint_life();
         }
@@ -171,9 +224,13 @@ impl App {
             k.dot(p, r.radius, faint(BONE, 0.16 * (1.0 - t)));
             k.ring(p, r.radius * (1.0 + 0.12 * t), 2.0, faint(BONE, 0.8 * (1.0 - t)));
         }
-        let Some(b) = &self.menus.brush else { return };
+        if let Some(Hand::Sea(s)) = self.menus.brush.as_ref().map(|b| b.hand.clone()) {
+            self.sea_brushes(k, s);
+        }
+        let (Some(g), Some(b)) = (&self.gfx, &self.menus.brush) else { return };
         let count = crowd(b.radius * g.point() / self.zoom);
         let hint = match &b.hand {
+            Hand::Sea(s) => tr(s.words().1).to_string(),
             Hand::Heal => tr("Click to heal the cells in the ring").to_string(),
             Hand::Breed => tr("Click, and the cells in the ring divide").to_string(),
             Hand::Remove => tr("Click to remove the cells in the ring").to_string(),
@@ -332,21 +389,26 @@ impl App {
         let (left, right) = (48.0, k.size.x - 48.0 - 362.0);
         let scale = |v: f32, a: f32, b: f32| (v / a).ln() / (b / a).ln();
         let back = |t: f32, a: f32, b: f32| a * (b / a).powf(t);
-        // The right side has three pages: what the body is made of, how it is built, and what it can do.
+        // The right side has seven pages: what the body is made of, how it is built, what it can do, how it eats, its skin
+        // and wall, and two rows below them the second versions of its parts.
         let side = self.menus.side;
         let mut x = right + 4.0;
-        for (n, t) in [tr("Body"), tr("Shape"), tr("Abilities")].into_iter().enumerate() {
+        for (n, t) in [tr("Body"), tr("Shape"), tr("Abilities"), tr("Eating"), tr("Skin"), tr("Copies"), tr("Diet")].into_iter().enumerate() {
+            if n == 5 {
+                x = right + 4.0;
+            }
+            let row = if n < 5 { 24.0 } else { 58.0 };
             let on = side == n;
-            let w = k.wide(t, jost(22.5));
-            let a = k.press(("genes of", n), Rect::from_min_size(pos2(x - 8.0, 22.0 + low), vec2(w + 16.0, 44.0)));
-            k.words(pos2(x, 42.0 + low), LEFT, t, jost(22.5), if on || a.hovered() { BONE } else { SOFT });
+            let w = k.wide(t, jost(19.0));
+            let a = k.press(("genes of", n), Rect::from_min_size(pos2(x - 8.0, row - 17.0 + low), vec2(w + 16.0, 34.0)));
+            k.words(pos2(x, row + low), LEFT, t, jost(19.0), if on || a.hovered() { BONE } else { SOFT });
             if on {
-                k.line(vec![pos2(x, 61.0 + low), pos2(x + w, 61.0 + low)], 2.0, BONE);
+                k.line(vec![pos2(x, row + 15.0 + low), pos2(x + w, row + 15.0 + low)], 2.0, BONE);
             }
             if a.clicked() {
                 self.menus.side = n;
             }
-            x += w + 22.0;
+            x += w + 14.0;
         }
         for (n, name) in ORGANELLES.iter().enumerate().filter(|(n, _)| *n < 14 || side == 0) {
             let (x, y) = if n < 14 { (left, 256.0 + 39.0 * n as f32) } else { (right, 138.0 + 38.0 * (n - 14) as f32) };
@@ -409,6 +471,7 @@ impl App {
             if let Some(t) = row(k, right, y(2), tr("DNA repair"), percent(g.repair), g.repair, 108, false) {
                 g.repair = t;
             }
+            several(k, 602.0, 109, &mut [("Nitroplasts", "Turn nitrogen from the air into ammonium, which is food for building proteins. That costs much energy", &mut g.nitro)]);
             // What its gene switches do, in words.
             k.words(pos2(right + 146.0, 650.0 + low), RIGHT, tr("Gene switches"), jost(24.0), BONE);
             let on: Vec<_> = g.switches.iter().filter(|s| s.signal != 0.0 && s.change.abs() > 0.05).collect();
@@ -424,6 +487,57 @@ impl App {
                     (false, false) => fill("{} low: less {}", &[&signal, &part]),
                 };
                 k.words(pos2(k.size.x - 48.0, 688.0 + low + 27.0 * n as f32), RIGHT, &line, text(17.0), SOFT);
+            }
+        } else if side == 3 {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Ways to eat"), jost(24.0), BONE);
+            let [pierce, burst, nibble, pack] = &mut g.eat;
+            several(k, 172.0, 140, &mut [
+                ("Pierces", "Drills a hole into others and sucks them out, even larger ones", pierce),
+                ("Bursts others", "Its poison makes holes in others nearby, and it drinks what leaks out", burst),
+                ("Bites off pieces", "Takes bites out of others that are too large to swallow", nibble),
+                ("Hunts in groups", "Together, several of them bring down much larger prey", pack),
+                ("Digests outside", "Sends its enzymes out to dissolve scraps, as fungi do", &mut g.outside),
+            ]);
+            k.words(pos2(right + 146.0, 402.0 + low), RIGHT, tr("Cuts through"), jost(24.0), BONE);
+            let [cellulose, mesh, chitin, glass] = &mut g.cut;
+            let about = "Enzymes that open such walls. Without them, a wall keeps most eaters out";
+            several(k, 448.0, 150, &mut [("Cellulose", about, cellulose), ("Bacterial mesh", about, mesh), ("Chitin", about, chitin), ("Glass", about, glass)]);
+        } else if side == 4 {
+            k.words(pos2(right + 146.0, 126.0 + low), RIGHT, tr("Skin"), jost(24.0), BONE);
+            let about = |n: usize| (VERSIONS[n].name, VERSIONS[n].about);
+            let with = |n: usize, v| (about(n).0, about(n).1, v);
+            let had = g.wall_kinds();
+            let [soft, stiff, double, slime] = &mut g.skin;
+            several(k, 172.0, 160, &mut [with(0, soft), with(1, stiff), with(2, double), with(3, slime), with(4, &mut g.ether)]);
+            k.words(pos2(right + 146.0, 402.0 + low), RIGHT, tr("What its wall is made of"), jost(24.0), BONE);
+            // More of one kind means less of the others.
+            let mut kinds = had;
+            let [cellulose, mesh, chitin, glass] = &mut kinds;
+            several(k, 448.0, 170, &mut [with(5, cellulose), with(6, mesh), with(7, chitin), with(8, glass)]);
+            if let Some(n) = (0..4).find(|n| kinds[*n] != had[*n]) {
+                let rest: f32 = (0..4).filter(|o| *o != n).map(|o| had[o]).sum();
+                let room = 1.0 - kinds[n];
+                g.walls = std::array::from_fn(|o| if o == n { kinds[n] } else if rest > 0.001 { had[o] / rest * room } else { room / 3.0 });
+            }
+            if g.want[1] <= 0.0 {
+                k.lines(pos2(right, 606.0 + low), 362.0, tr("It has no wall yet. Give it one with the slider on the left.").to_string(), text(17.0), SOFT, egui::Align::Min);
+            }
+        } else if side >= 5 {
+            // Copied genes: what they changed into, and how much of the new version there is.
+            let mut copies = |k: &mut Kit, top: f32, title: &'static str, list: &[usize]| {
+                k.words(pos2(right + 146.0, top - 40.0 + low), RIGHT, tr(title), jost(24.0), BONE);
+                for (row, n) in list.iter().enumerate() {
+                    let v = &VERSIONS[COPIES + n];
+                    let value = if *n < 28 { &mut g.kinds[*n] } else { &mut g.leftover };
+                    several(k, top + 38.0 * row as f32, 180 + n, &mut [(v.name, v.about, value)]);
+                }
+            };
+            if side == 5 {
+                copies(k, 160.0, "Second versions of parts", &[0, 1, 2, 3, 26, 27, 4, 5, 6, 7, 8, 9, 10, 11]);
+            } else {
+                copies(k, 160.0, "Second ways to feed", &[16, 17, 18, 19, 12, 13, 14, 15, 28]);
+                copies(k, 546.0, "Life and mind", &[20, 21, 22, 23, 24, 25]);
+                several(k, 774.0, 210, &mut [("Own smell", "Relatives smell alike and find each other by it. Prey that smells like its hunter often gets away", &mut g.odor)]);
             }
         } else {
             k.words(pos2(right + 146.0, 94.0 + low), RIGHT, tr("Share of the body"), jost(24.0), BONE);

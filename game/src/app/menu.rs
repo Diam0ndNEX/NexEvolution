@@ -486,6 +486,7 @@ impl App {
                 let n = self.menus.moment.unwrap_or(self.moments.len()) as i32 + step;
                 self.menus.moment = Some(n.max(0) as usize).filter(|n| *n < self.moments.len());
             }
+            Page::Paper => self.leaf(step),
             _ => {}
         }
     }

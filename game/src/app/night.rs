@@ -368,7 +368,7 @@ impl App {
             if k.knob("play morning", pos2(100.0, y), 24.0, if playing && !over { icons::PAUSE } else { icons::PLAY }, Fill::Solid, "").clicked() {
                 m.pause();
             }
-            save = k.act("save morning", pos2(k.size.x - 100.0, k.size.y - 120.0), icons::SAVE, tr("Save as video"), false).clicked();
+            save = k.act("save morning", pos2(k.size.x - 100.0, 84.0), icons::SAVE, tr("Save as video"), false).clicked();
         }
         let back = k.back(tr("Good morning")) || part == Part::End && !saving && k.bar("keep watching", Rect::from_center_size(pos2(k.size.x / 2.0, k.size.y - 112.0), vec2(260.0, 58.0)), tr("Keep watching")).clicked();
         if save {

@@ -286,7 +286,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   var wall = wall_kinds(species[g_at].walls) * TOUGH * min(f32(c.org[WALL]) / b, 0.3);
   wall += vec4f(0.0, 0.0, 0.0, 0.5) * species[g_at].kinds[1].y;   // armour plates under the skin
   let ways = species[g_at].eat * (1.0 - c.rest);
-  sorted[P.capacity + at] = vec4u(pack4x8unorm(species[g_at].cut), pack4x8unorm(wall / 3.0), pack4x8unorm(ways), 0u);
+  sorted[P.capacity + at] = vec4u(pack4x8unorm(species[g_at].cut), pack4x8unorm(wall / 3.0), pack4x8unorm(ways), u32(species[g_at].want[0].z > 0.0));
 }
 
 // ---- 2. contacts, and who swallows whom ----
@@ -420,7 +420,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
         }
       }
       // Once in a very long time a bacterium slips into a larger cell and stays. See `move_in`.
-      if (stranger && my_kind == 3u && or > 1.2 * r && other.z == 0u && rnd(ok ^ (P.tick * 2246822519u) ^ (key << 5u)) < SLIPS * P.stride) { host = (ok & 0x3ffffu) + 1u; }
+      if (stranger && also.w == 0u && or > 1.2 * r && other.z == 0u && rnd(ok ^ (P.tick * 2246822519u) ^ (key << 5u)) < SLIPS * P.stride) { host = (ok & 0x3ffffu) + 1u; }
       if (they_eat || i_eat) { continue; }
       // Two cells in the very same place are pushed apart by their slot numbers.
       let away = select(d / l, vec2f(select(-1.0, 1.0, (key & 0x3ffffu) > (ok & 0x3ffffu)), 0.3), l2 < 1e-6);
@@ -620,12 +620,17 @@ fn shorten_all(@builtin(global_invocation_id) id: vec3u) { if (id.x < P.capacity
 @compute @workgroup_size(64)
 fn decide(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
+  // In the longest steps each cell decides in every second one, 64 neighbours in the list together, because deciding
+  // takes long. In between, it goes on with what it was doing.
+  let halves = P.stride > 4.0;
+  if (halves && (((id.x >> 6u) + P.tick) & 1u) == 1u) { return; }
+  let since = P.dt * select(1.0, 2.0, halves);
   var c = cells[id.x];
   if (c.alive == 0u) { return; }
   if (c.rest > 0.0) {
     cells[id.x].thrust = 0.0; cells[id.x].turn = 0.0; cells[id.x].mouth = -1.0;
     // The wish to rest fades, so nobody sleeps for ever.
-    signals[id.x * SIGNALS + REST] *= exp(-0.03 * P.dt);
+    signals[id.x * SIGNALS + REST] *= exp(-0.03 * since);
     cells[id.x].acts = pack_acts(id.x * SIGNALS);
     return;
   }
@@ -722,7 +727,7 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   for (var n = 16u; n < 32u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), min(0.5 * P.stride, 1.0)); }
   cells[id.x].acts = pack_acts(base);
   // Flagella and cilia need a moment to change their beat.
-  let ready = 1.0 - exp(-8.0 * P.dt);
+  let ready = 1.0 - exp(-8.0 * since);
   cells[id.x].thrust = mix(c.thrust, clamp(signals[base + 28u], 0.0, 1.0), ready);
   cells[id.x].turn = mix(c.turn, clamp(signals[base + 29u], -1.0, 1.0), ready);
   cells[id.x].mouth = signals[base + 30u] + 0.3;
@@ -828,9 +833,9 @@ fn move_in(guest: u32, host: u32, pos: vec2f) -> bool {
   if (cells[host].alive == 0u) { return false; }
   // A green guest in a cell that already lives from light is of more use for its breathing. The ancestors of
   // mitochondria may well have been bacteria that could do both.
-  let breather = g.kind == 3u && g.want[0].z == 0.0 && species[e].skin_light > 0.1 && species[e].want[2].x == 0.0;
-  if (!breather && (g.want[2].y > 0.02 || g.skin_light > 0.1) && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; }
-  else if ((g.want[2].x > 0.02 || (g.kind == 3u && g.want[0].z == 0.0)) && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.04; }
+  let breather = g.want[0].z == 0.0 && species[e].skin_light > 0.1 && species[e].want[2].x == 0.0;
+  if (!breather && (g.want[2].y > 0.02 || g.skin_light > 0.1) && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.08; }
+  else if ((g.want[2].x > 0.02 || g.want[0].z == 0.0) && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.08; }
   else if (g.nitro > 0.1 && species[e].nitro == 0.0) { species[e].nitro = 0.3; }
   else { return false; }
   atomicAdd(&stats[S_JOINED], 1u);
@@ -1032,6 +1037,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // The stacked membranes in chloroplasts fill the whole body.
   let outside = min(f32(c.org[MEMBRANE]), 0.4 * bf) * min(sqrt(130.0 / bf), 1.0);
   let green = f32(c.org[CHLOROPLASTS]) + sp.skin_light * outside;
+  // Who lives from light shades others and is crowded like a plant, even if it can swallow, too.
+  let leafy = clamp(green / (0.12 * bf), 0.0, 1.0);
+  let fauna = animal && leafy < 0.4;
   // Chloroplasts need a little iron. The other way to live is from the sulfide that comes out of vents.
   let sulfide = look(at, SULFIDE);
   let by_vent = sp.skin_vent * outside * sulfide / (sulfide + 60.0);
@@ -1111,7 +1119,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Mitochondria burn pyruvate with oxygen. Cells without them breathe slowly through the membrane.
   let oxy = f32(c.o2) / vol;
   // Sulfide chokes mitochondria. Life at the vents has learned to live with it.
-  let breath = (1.0 - 0.6 * (1.0 - min(sp.skin_vent, 1.0)) * sulfide / (sulfide + 400.0)) * (f32(c.org[MITOCHONDRIA]) + select(0.0, 0.2 * outside, c.org[MITOCHONDRIA] == 0));
+  let breath = (1.0 - 0.6 * (1.0 - min(sp.skin_vent, 1.0)) * sulfide / (sulfide + 400.0)) * (f32(c.org[MITOCHONDRIA]) + 0.2 * outside * (1.0 - min(f32(c.org[MITOCHONDRIA]) / (0.1 * bf), 1.0)));
   // They are fast and wasteful, or slow and thrifty.
   let thrift = sp.kinds[2].x * f32(c.org[MITOCHONDRIA] > 0);
   let burn = min(whole(dt * 1.1 * (1.0 - 0.4 * thrift) * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
@@ -1321,7 +1329,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (c.atp <= 0.0) {
     c.atp = 0.0;
     // The cysts of animals outlast long times without prey, as those of real amoebas and ciliates do.
-    c.health -= dt * select(0.12, select(0.012, 0.003, animal), c.rest > 0.0) * (1.0 - 0.75 * tough);
+    c.health -= dt * select(0.12, select(0.012, 0.003, fauna), c.rest > 0.0);
     // Starving: lysosomes digest the cell's own parts (autophagy).
     var most = 0u;
     var size = 0;
@@ -1337,14 +1345,15 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // In a sea that is nearly full, waste and touch wear everyone down, and the hungriest first.
   let packed = 1.0 - clamp(f32(atomicLoad(&free[0])) / (0.12 * f32(P.capacity)), 0.0, 1.0);
   // Animals live thinly spread, so it hardly reaches them.
-  c.health -= dt * 0.05 * packed * (0.35 + hungry) * pace * select(1.0, 0.2, animal);
+  c.health -= dt * 0.05 * packed * (0.35 + hungry) * pace * select(1.0, 0.2, fauna);
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
   if (c.divide > 0.0) { c.divide += dt / 5.0 * (1.0 + 0.9 * k5.z - 0.4 * k5.y) * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }
   else if (bf >= sp.size * (1.0 - 0.2 * clamp(act_b.w, 0.0, 1.0)) && act_b.w > -0.6 && c.dna >= 2 * genome && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
 
   let smell = pace * bf * 0.05 * P.stride * (1.0 + 0.4 * awake * act_a.y);
-  give(at, select(SCENT_PLANT, SCENT_GRAZER, animal), whole(smell * (1.0 - meat)));
+  give(at, SCENT_PLANT, whole(smell * select(1.0, leafy, animal)));
+  if (animal) { give(at, SCENT_GRAZER, whole(smell * (1.0 - meat) * (1.0 - 0.7 * leafy))); }
   if (meat > 0.0) { give(at, SCENT_HUNTER, whole(smell * meat)); }
   c.radius = mix(c.radius, radius_of(body(&c)) * sqrt(clamp(c.volume / bf, 0.6, 1.5)), min(0.1 * P.stride, 1.0));
   cells[id.x] = c;
@@ -1589,6 +1598,9 @@ fn invent(g: ptr<function, Species>, part: u32) {
   if ((k == NUCLEOLUS || k == ROUGH_ER) && (*g).want[0].z == 0.0) { k = NUCLEUS; }
   if (k == CENTROSOME && (*g).want[4].y == 0.0) { k = MICROTUBULES; }
   if ((*g).want[k / 4u][k % 4u] == 0.0) { (*g).want[k / 4u][k % 4u] = 0.012; }
+  // Swallowing only pays with both a food vacuole and enzymes in it, so they come together: the enzymes were there
+  // before, to recycle the cell's own parts.
+  if (k == FOOD_VACUOLES || k == LYSOSOMES) { (*g).want[2].z = max((*g).want[2].z, 0.045); (*g).want[3].x = max((*g).want[3].x, 0.045); }
 }
 // Cells without a nucleus take up genes from others around them, alive or not related at all, as bacteria do.
 fn pick_up(g: ptr<function, Species>, who: u32) {

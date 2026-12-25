@@ -14,6 +14,7 @@ mod menu;
 mod night;
 mod past;
 mod pet;
+mod sense;
 mod portrait;
 mod powers;
 mod press;
@@ -359,6 +360,8 @@ struct Menus {
     pet_told: Option<Instant>,
     /// The seed of the pet when it was last looked for and not found, and when.
     pet_lost: Option<(u32, Instant)>,
+    /// The world is shown as the chosen cell senses it.
+    sense: Option<sense::Sense>,
     narrator: crate::narrator::Narrator,
     /// When the narrator looks at the world again.
     listen_at: f64,
@@ -540,6 +543,7 @@ impl App {
         self.menus.typed = None;
         self.menus.bare = false;
         self.menus.wish = None;
+        self.menus.sense = None;
         if page != Page::World {
             self.menus.brush = None;
         }
@@ -1089,7 +1093,8 @@ impl App {
             let mut want = [0.0; 2];
             if self.page == Page::Cell {
                 // The cell fills the middle, a little higher than the exact middle of the screen.
-                self.goal = cell::RADIUS * point / c.radius.max(0.1);
+                let wide = if self.menus.sense.is_some() { sense::RADIUS } else { cell::RADIUS };
+                self.goal = wide * point / c.radius.max(0.1);
                 want[1] = (g.config.height as f32 / point / 2.0 - cell::middle(g.config.height as f32 / point)) * point / self.zoom;
             }
             let hold = self.hold.get_or_insert_with(|| {
@@ -1156,6 +1161,7 @@ impl App {
             self.solid = k.solid;
         });
         let cam = self.camera(alpha);
+        let sensed = self.sensed();
         let scene = self.page.scene();
         let g = self.gfx.as_mut().unwrap();
         g.egui_state.handle_platform_output(&g.window, out.platform_output);
@@ -1165,6 +1171,7 @@ impl App {
         if let (Some(l), true, Some((cam, lock))) = (&mut self.live, scene == Scene::World && !self.page.hides(), cam) {
             l.view.slow.set(if self.speed == 1 && !self.paused { self.slow } else { 1.0 });
             l.view.lens.set(self.menus.lens);
+            l.view.senses.set(sensed);
             l.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &l.world, cam, lock, view);
             asked = self.page == Page::Cell && lock && l.view.ask(&mut enc);
             // The drop in the corner needs no more than a few pictures a second.
@@ -1284,6 +1291,7 @@ impl App {
                 self.documentary(k);
                 self.filming(k);
             }
+            Page::Cell if self.menus.sense.is_some() => self.see_as(k),
             Page::Cell => self.look_inside(k),
             Page::Past => self.past(k),
             Page::Tree => self.family_tree(k),
@@ -1312,7 +1320,7 @@ impl App {
         if self.menus.documentary.is_some() {
             return self.stop_documentary();
         }
-        if std::mem::take(&mut self.menus.camera) || std::mem::take(&mut self.menus.bare) {
+        if self.menus.sense.take().is_some() || std::mem::take(&mut self.menus.camera) || std::mem::take(&mut self.menus.bare) {
             return;
         }
         match self.page {
@@ -1426,6 +1434,7 @@ impl ApplicationHandler for App {
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
                 PhysicalKey::Code(KeyCode::KeyB) => self.mark_here(),
+                PhysicalKey::Code(KeyCode::KeyV) if self.page == Page::Cell => self.toggle_senses(),
                 PhysicalKey::Code(KeyCode::KeyL) if world => self.next_lens(),
                 PhysicalKey::Code(KeyCode::KeyR) if self.page == Page::World => self.record(None),
                 PhysicalKey::Code(KeyCode::KeyC) if self.page == Page::World => match self.menus.documentary {
@@ -1452,7 +1461,7 @@ impl ApplicationHandler for App {
                 if let Some(b) = &mut self.menus.brush {
                     b.held = None;
                 }
-                if self.dragging && !down && self.moved < 5.0 && world {
+                if self.dragging && !down && self.moved < 5.0 && world && self.menus.sense.is_none() {
                     let wide = self.live.as_ref().map_or(1.0, |l| l.world.size[0]);
                     self.menus.enter = self.page == Page::World;
                     self.click = Some([
@@ -1482,7 +1491,7 @@ impl ApplicationHandler for App {
                 };
                 if self.page == Page::Cell {
                     // Zooming out leads back to the world.
-                    if d < 0.0 {
+                    if d < 0.0 && self.menus.sense.take().is_none() {
                         self.go(Page::World);
                     }
                     return;

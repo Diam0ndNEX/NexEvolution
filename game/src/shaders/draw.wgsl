@@ -86,7 +86,7 @@ fn warm_at(x: i32, y: i32) -> f32 { return warmth_of(ground[patch_id(x, y)]); }
   }
   // Scraps of dead matter drift as faint specks when you look closely.
   let near = smoothstep(6.0, 16.0, C.zoom);
-  if (C.food == 1u) { c += food_light(in.p, w); }
+  if (C.food == 1u) { if (e.x < 0.52) { c += food_light(in.p, w); } }
   else if (near > 0.0) {
     let g = in.p * 1.6 + vec2f(sin(C.time * 0.1 + in.p.y * 0.2), cos(C.time * 0.08 + in.p.x * 0.2)) * 0.25;
     let id = vec2u(vec2i(floor(g)) + 4096);

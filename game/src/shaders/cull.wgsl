@@ -38,6 +38,11 @@ fn reset() {
   atomicStore(&args[17], 0u);
   atomicStore(&args[18], 0u);
   atomicStore(&args[19], 0u);
+  // Pieces of dead cells: as many places of the ring as have been used.
+  atomicStore(&args[20], 54u);
+  atomicStore(&args[21], min(atomicLoad(&args[13]), SCRAPS));
+  atomicStore(&args[22], 0u);
+  atomicStore(&args[23], 0u);
 }
 // Each cell is drawn with only as much detail as its size on the screen can show.
 @compute @workgroup_size(64)

@@ -23,6 +23,7 @@ fn crumbs(p: vec2f, much: f32, fine: f32, seed: u32) -> f32 {
   if (there <= 0.0) { return 0.0; }
   let size = 0.09 + 0.15 * rnd(h + 3u) * rnd(h + 4u);
   var v = fract(g) - 0.5 - (vec2f(rnd(h), rnd(h + 1u)) - 0.5) * (0.84 - 3.0 * size);
+  if (dot(v, v) > (1.6 * size + 0.2) * (1.6 * size + 0.2)) { return 0.0; }
   // Broken bits, not balls: each has its own shape and turns slowly.
   v = rot(rnd(h + 5u) * 6.28 + C.time * (rnd(h + 6u) - 0.5) * 0.7) * v;
   let a = atan2(v.y, v.x);
@@ -37,16 +38,20 @@ fn food_light(p: vec2f, dim: vec2f) -> vec3f {
   // A patch usually holds less than 20 atoms of each, so this tells small amounts apart: 14 look half as strong as very many.
   let much = dim / (dim + (1.0 - dim) * 0.233);
   let t = C.time;
-  // Billows, each finer layer turned against the one before, so that no grid shows.
-  let q = rot(0.5) * p * 0.09;
-  let bend = vec2f(cloud(q + vec2f(t * 0.013, 7.0)), cloud(rot(1.1) * q + vec2f(31.0, -t * 0.015)));
-  let billow = cloud(q * 1.7 + 1.9 * bend) * 0.55 + cloud(rot(0.9) * q * 3.6 + 2.6 * bend + vec2f(t * 0.02, 0.0)) * 0.29 + cloud(rot(2.0) * q * 7.9 + 3.0 * bend) * 0.16;
-  // From far away only the amounts count.
-  let soft = mix(0.5, smoothstep(0.25, 0.78, billow), smoothstep(1.5, 9.0, C.zoom));
+  // From far away only the amounts count, and nothing has to be worked out for each point of the screen.
+  let detail = smoothstep(1.5, 9.0, C.zoom);
+  var soft = 0.5;
+  if (detail > 0.0 && much.x + much.y > 0.02) {
+    // Billows, each finer layer turned against the one before, so that no grid shows.
+    let q = rot(0.5) * p * 0.09;
+    let bend = vec2f(cloud(q + vec2f(t * 0.013, 7.0)), cloud(rot(1.1) * q + vec2f(31.0, -t * 0.015)));
+    let billow = cloud(q * 1.7 + 1.9 * bend) * 0.55 + cloud(rot(0.9) * q * 3.6 + 2.6 * bend + vec2f(t * 0.02, 0.0)) * 0.29 + cloud(rot(2.0) * q * 7.9 + 3.0 * bend) * 0.16;
+    soft = mix(0.5, smoothstep(0.25, 0.78, billow), detail);
+  }
   var c = SUGARY * 0.026 * much.x * (0.10 + 1.1 * soft);
   let near = smoothstep(4.0, 11.0, C.zoom);
   c += CRUMB * 0.036 * much.y * (0.25 + 0.9 * (1.0 - soft)) * (1.0 - 0.45 * near);
-  if (near > 0.0) {
+  if (near > 0.0 && much.y > 0.0) {
     // As many of the squares hold a crumb as the matter in them asks for.
     let k = much.y;
     var bits = crumbs(p, k * 0.62, 0.8, 1u);

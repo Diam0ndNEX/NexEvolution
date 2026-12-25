@@ -292,7 +292,7 @@ impl View {
         let sea = buf(sea_w as u64 * sea_h as u64 * SEA_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let scraps = buf(SCRAPS as u64 * SCRAP_BYTES, wgpu::BufferUsages::STORAGE);
         let bites = buf(w.capacity() as u64 * BITE_BYTES, wgpu::BufferUsages::STORAGE);
-        let args = buf(80, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
+        let args = buf(96, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
             focus: Readback::new(device, PART_BYTES),
             lock: bind(device, &p.lock_layout, &[&camera, &w.cells, &shown]),
@@ -406,7 +406,7 @@ impl View {
             pass.draw(0..3, 0..1);
             if cam.food == 1 {
                 pass.set_pipeline(&p.pieces);
-                pass.draw(0..54, 0..SCRAPS);
+                pass.draw_indirect(&self.args, 80);
             }
             for (pipe, offset) in [(&p.far, 0), (&p.mid[0], 16), (&p.mid[1], 16), (&p.near[0], 32), (&p.near[1], 32)] {
                 pass.set_pipeline(pipe);

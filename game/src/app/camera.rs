@@ -446,7 +446,7 @@ impl App {
         if !self.menus.camera {
             return;
         }
-        let r = Rect::from_min_max(pos2(400.0, high - 690.0), pos2(880.0, high - 222.0));
+        let r = Rect::from_min_max(pos2(400.0, high - 700.0), pos2(880.0, high - 222.0));
         k.solid.push(r);
         k.ui.painter().rect_filled(r, 26.0, faint(INK, 0.94));
         let x = r.left() + 30.0;
@@ -457,11 +457,11 @@ impl App {
         let mut y = r.top() + 38.0;
         let row = title(k, pos2(x, y), tr("Documentary"), tr("The camera finds hunts, births and rare cells by itself"));
         let play = k.pill("documentary", pos2(x - 4.0, row), tr("Start (C)"), 18.0, true).clicked();
-        y = row + 62.0;
+        y = row + 57.0;
         let row = title(k, pos2(x, y), tr("Film"), tr("Saves a video of what you see, without the menus, up to a minute long"));
         let clip = k.pill("clip", pos2(x - 4.0, row), tr("Film (R)"), 18.0, true);
         let photo = k.pill("photo", pos2(clip.rect.right() + 10.0, row), tr("Picture (P)"), 18.0, false).clicked();
-        y = row + 62.0;
+        y = row + 57.0;
         let row = title(k, pos2(x, y), tr("Time-lapse"), tr("The world runs in turbo, and one minute of video shows this much of its time:"));
         let mut lapse = None;
         let mut px = x - 4.0;
@@ -473,7 +473,7 @@ impl App {
                 lapse = Some(h);
             }
         }
-        y = row + 62.0;
+        y = row + 57.0;
         k.plain(pos2(x, y), LEFT, tr("Microscope (L)"), jost(23.0), BONE);
         let mut px = x - 4.0;
         for l in LENSES {

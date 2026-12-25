@@ -62,7 +62,9 @@ pub struct Camera {
     pub palette: u32,
     /// Whether food, bubbles and pieces of dead cells are easy to see: 1 or 0.
     pub food: u32,
-    pub pad_end: [u32; 2],
+    /// How finely food in the water is drawn: 1 at calm speeds, 0 in fast-forward. Filled in by `View::draw`.
+    pub detail: f32,
+    pub pad_end: u32,
 }
 
 /// How the microscope shows the world.
@@ -364,6 +366,8 @@ impl View {
             let seen = 1.0 / (1.0 + (pace.rate / 9.0).powi(3)) as f32;
             cam.day = 1.0 + (sky.day - 1.0) * seen;
         }
+        // Fast-forward needs the card for the world itself, and fine billows would only be a blur.
+        cam.detail = (1.0 - (pace.rate as f32 - 8.0) / 12.0).clamp(0.0, 1.0);
         self.pace.set(Some(pace));
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&cam));
         {

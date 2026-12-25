@@ -25,7 +25,8 @@ struct Camera {
   season: f32,
   palette: u32,                    // 0 shows species, 1 and 2 show kinds, see draw.wgsl
   food: u32,                       // 1 if food, bubbles and pieces of dead cells are easy to see
-  pad_e: u32, pad_f: u32,
+  detail: f32,                     // 1 at calm speeds, 0 in fast-forward, when nobody can see fine water
+  pad_e: u32,
 }
 // A dead cell that is falling to pieces, see food.wgsl.
 struct Scrap { pos: vec2f, radius: f32, angle: f32, color: vec3f, born: f32, seed: u32, green: f32, pad: vec2f }

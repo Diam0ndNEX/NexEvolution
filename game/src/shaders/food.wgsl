@@ -39,13 +39,13 @@ fn food_light(p: vec2f, dim: vec2f) -> vec3f {
   let much = dim / (dim + (1.0 - dim) * 0.233);
   let t = C.time;
   // From far away only the amounts count, and nothing has to be worked out for each point of the screen.
-  let detail = smoothstep(1.5, 9.0, C.zoom);
+  let detail = smoothstep(1.5, 9.0, C.zoom) * C.detail;
   var soft = 0.5;
   if (detail > 0.0 && much.x + much.y > 0.02) {
     // Billows, each finer layer turned against the one before, so that no grid shows.
     let q = rot(0.5) * p * 0.09;
-    let bend = vec2f(cloud(q + vec2f(t * 0.013, 7.0)), cloud(rot(1.1) * q + vec2f(31.0, -t * 0.015)));
-    let billow = cloud(q * 1.7 + 1.9 * bend) * 0.55 + cloud(rot(0.9) * q * 3.6 + 2.6 * bend + vec2f(t * 0.02, 0.0)) * 0.29 + cloud(rot(2.0) * q * 7.9 + 3.0 * bend) * 0.16;
+    let bend = 0.5 + 0.35 * vec2f(sin(q.y * 2.1 + t * 0.03) + 0.6 * sin(q.x * 3.7 + 1.0), sin(q.x * 1.9 - t * 0.035) + 0.6 * sin(q.y * 4.1 + 2.0));
+    let billow = cloud(q * 1.7 + 1.9 * bend) * 0.62 + cloud(rot(0.9) * q * 4.6 + 2.6 * bend + vec2f(t * 0.02, 0.0)) * 0.38;
     soft = mix(0.5, smoothstep(0.25, 0.78, billow), detail);
   }
   var c = SUGARY * 0.026 * much.x * (0.10 + 1.1 * soft);
@@ -55,7 +55,7 @@ fn food_light(p: vec2f, dim: vec2f) -> vec3f {
     // As many of the squares hold a crumb as the matter in them asks for.
     let k = much.y;
     var bits = crumbs(p, k * 0.62, 0.8, 1u);
-    let nearer = smoothstep(11.0, 24.0, C.zoom);
+    let nearer = smoothstep(11.0, 24.0, C.zoom) * C.detail;
     if (nearer > 0.0) { bits += nearer * 0.8 * crumbs(p + vec2f(3.7, 1.3), k * 0.6, 1.7, 2u); }
     c += mix(CRUMB, vec3f(0.75, 0.62, 0.20), cloud(p * 0.7)) * bits * near * 0.62;
   }

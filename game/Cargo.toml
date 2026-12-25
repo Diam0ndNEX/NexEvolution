@@ -9,8 +9,16 @@ egui = { version = "0.38", features = ["default_fonts"] }
 egui-wgpu = { version = "0.38", default-features = false }
 egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "x11"] }
 png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 lz4_flex = "0.11"
 pollster = "1"
 sys-locale = "0.3"
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "vulkan", "dx12"] }
 winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
+openh264 = "0.9.10"
+
+# Linux builds are for testing only. They need no sound library this way.
+[target.'cfg(windows)'.dependencies]
+cpal = "0.18"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Speech", "Win32_System_Com", "Win32_System_Power", "Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

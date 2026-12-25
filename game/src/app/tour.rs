@@ -1,5 +1,7 @@
 //! Walks through every screen in both languages and saves a picture of each, to check the menus.
 use super::*;
+use crate::god::{Act, Cells};
+use crate::ui::palette::{set_palette, Palette};
 
 #[derive(Default)]
 pub struct Tour {
@@ -9,8 +11,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 24] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "maps", "map-food", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-abilities", "genes-changed", "history", "history-earlier", "family-tree", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 54] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-abilities", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "film-start", "film-later", "film-saved", "poster", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -52,8 +54,15 @@ impl App {
         self.draw(&view, alpha, event_loop);
         let g = self.gfx.as_ref().unwrap();
         let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+        self.print_pages(alpha, event_loop);
+        let g = self.gfx.as_ref().unwrap();
+        let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
         t.drawn += 1;
-        if t.drawn >= SETTLE && self.next.is_none() {
+        // With `--only`, the walk hurries through all other screens. Several words are parted by commas.
+        let wanted = self.options.only.split(',').any(|w| name.contains(w));
+        if !wanted && t.drawn >= 3 && self.next.is_none() {
+            (t.step, t.drawn) = (t.step + 1, 0);
+        } else if t.drawn >= SETTLE && self.next.is_none() {
             let mut enc = g.device.create_command_encoder(&Default::default());
             let mut shot = Shot::new(&g.device, &mut enc, &target, 0);
             g.queue.submit([enc.finish()]);
@@ -74,12 +83,43 @@ impl App {
         self.live.as_ref().is_some_and(|l| l.selected.is_some_and(|s| s.0 == slot))
     }
 
+    /// The living species with the most ancestors.
+    fn newest(&self) -> usize {
+        let tree = &self.live.as_ref().unwrap().world.tree;
+        let deep = |mut n: usize| {
+            let mut d = 0;
+            while let Some(p) = tree.real_parent(n) {
+                (n, d) = (p, d + 1);
+            }
+            d
+        };
+        (0..tree.lines.len()).filter(|n| tree.lines[*n].now > 0).max_by_key(|n| deep(*n)).unwrap_or(0)
+    }
+
+    /// Gives a young world a long line of ancestors, so that there is a film to show.
+    fn grow_line(&mut self) {
+        let live = self.live.as_mut().unwrap();
+        let first = crate::species::founders(3, Start::Early)[0].genes;
+        let last = crate::species::founders(3, Start::Full)[2].genes;
+        let age = live.world.age();
+        let (tree, tale) = (&mut live.world.tree, &mut live.world.tale);
+        const NAMES: [&str; 6] = ["Mirothrix", "Mirothrix alba", "Mirothrix velox", "Auremorpha", "Auremorpha robusta", "Auremorpha lucens"];
+        for (n, name) in NAMES.into_iter().enumerate() {
+            let parent = if n == 0 { crate::tree::NONE } else { tree.lines.len() as u32 - if n == 5 { 2 } else { 1 } };
+            let mut l = crate::tree::Line::new(name, first.toward(&last, n as f32 / 5.0), parent, crate::tree::NONE, age * n as f64 / 8.0);
+            (l.peak, l.now) = (90 + 40 * n as u32, 30 * n as u32 + 12);
+            tree.lines.push(l);
+            tale.folks.push(tale.folks[0].clone());
+        }
+    }
+
     /// Goes to one screen and puts something worth seeing there.
     fn stand(&mut self, name: &str) {
         self.menus.wheel = None;
         self.recap = None;
         match name {
             "main-menu" => {
+                self.menus.guide.step = story::HINTS;
                 self.leave();
                 self.show(Page::Menu);
             }
@@ -87,9 +127,15 @@ impl App {
                 self.show(Page::New);
                 self.menus.seeds = vec![1];
             }
+            "type-code" => self.menus.typed = Some("7K2M-9".into()),
             "own-pick" => {
+                self.menus.typed = None;
                 self.plan = Start::Pick(0x0fff_f3ff);
                 self.menus.picking = true;
+            }
+            "challenges" => {
+                let _ = crate::challenge::record(&self.home, 0, 512.0);
+                self.show(Page::Challenges);
             }
             "division" => {
                 self.plan = Start::Full;
@@ -120,19 +166,64 @@ impl App {
                 self.menus.told = self.menus.told.saturating_sub(3);
                 self.show(Page::World);
                 self.stand("find");
+                self.mark_here();
                 (self.goal, self.zoom) = (26.0, 26.0);
                 let l = self.live.as_mut().unwrap();
                 (l.selected, l.looked_at) = (None, None);
+                self.follow = false;
+                self.mark_here();
+            }
+            "narrator" => {
+                // It only speaks while time runs.
+                (self.paused, self.speed) = (false, 1);
+                (self.menus.narrator, self.menus.listen_at) = Default::default();
+            }
+            "hint" => {
+                (self.paused, self.speed) = (true, 16);
+                self.menus.guide.step = 4;
+            }
+            "red-green" => {
+                self.menus.map = 0;
+                self.menus.guide.step = story::HINTS;
+                set_palette(Palette::RedGreen);
             }
             "brush" => {
                 self.menus.brush = Some(powers::Brush::new(powers::Hand::Heal));
                 self.cursor = PhysicalPosition::new(700.0, 420.0);
                 self.paint_life();
             }
-            "maps" => (self.menus.map, self.menus.maps) = (3, true),
+            "maps" => {
+                self.live.as_mut().unwrap().trial = None;
+                (self.menus.map, self.menus.maps) = (3, true);
+            }
             "map-food" => (self.menus.map, self.menus.maps) = (1, false),
+            "camera-menu" => (self.menus.map, self.menus.camera) = (0, true),
+            "stained" => {
+                self.menus.camera = false;
+                self.menus.lens = crate::view::Lens::Stained;
+            }
+            "dark-field" => self.menus.lens = crate::view::Lens::DarkField,
+            "x-ray" => self.menus.lens = crate::view::Lens::XRay,
+            "documentary" => {
+                self.menus.lens = Default::default();
+                self.start_documentary();
+                self.paused = true;
+            }
+            "cell-stained" => self.menus.lens = crate::view::Lens::Stained,
             "gene-bank" => self.show(Page::Bank),
-            "wheel" => (self.menus.map, self.menus.wheel) = (0, Some(egui::pos2(800.0, 480.0))),
+            "goal" => {
+                set_palette(Palette::Species);
+                self.menus.note = None;
+                self.live.as_mut().unwrap().trial = Some(goals::Trial::new(3, false));
+            }
+            "filming" => {
+                self.stop_documentary();
+                self.record(None);
+            }
+            "wheel" => {
+                self.stop_recording();
+                self.menus.wheel = Some(egui::pos2(800.0, 480.0));
+            }
             "cell-life" | "find" => {
                 // Try one place after another until there is a cell.
                 let size = self.live.as_ref().unwrap().world.size;
@@ -172,9 +263,72 @@ impl App {
                     self.menus.wish = Some((l.cell.seed, g));
                 }
             }
+            "cell-lesson" => self.menus.tab = 0,
+            "cell-story" => {
+                self.menus.lens = Default::default();
+                self.menus.tab = 4;
+            }
+            "book-species" => {
+                self.menus.book.tab = book::Tab::Species;
+                self.show(Page::Book);
+            }
+            "book-web" => self.menus.book.tab = book::Tab::Web,
+            "book-compare" => self.menus.book.tab = book::Tab::Compare,
+            "book-traits" => self.menus.book.tab = book::Tab::Traits,
+            "book-records" => self.menus.book.tab = book::Tab::Records,
+            "book-finds" => self.menus.book.tab = book::Tab::Finds,
+            "book-bets" => {
+                self.menus.book.tab = book::Tab::Bets;
+                self.menus.book.goal = 2;
+                self.menus.book.guess = (0..self.live.as_ref().unwrap().world.tree.lines.len()).find(|n| self.live.as_ref().unwrap().world.tree.lines[*n].now > 0);
+            }
+            "book-race" => {
+                let tale = &mut self.live.as_mut().unwrap().world.tale;
+                let field = vec![(0, 300, 420), (1, 200, 260), (2, 340, 130), (3, 60, 0)];
+                tale.bet = Some(crate::tale::Bet { line: 1, field, since: 0.0, until: None, from: 0.0, goal: 10 });
+            }
+            "film-start" => {
+                self.grow_line();
+                self.open_film(self.newest());
+            }
+            "film-later" => self.play_to(0.62),
+            "poster" => {
+                self.stop_film();
+                self.menus.poster = self.newest();
+                self.menus.print = true;
+                self.show(Page::Poster);
+            }
+            "book-stories" => self.menus.book.tab = book::Tab::Stories,
+            "film-saved" => {
+                self.menus.evolution.as_mut().unwrap().play_from_start();
+                self.record_evolution();
+            }
             "history" => self.show(Page::Past),
             "history-earlier" => self.menus.moment = Some(self.moments.len() / 3),
             "family-tree" => self.show(Page::Tree),
+            "story-over" => {
+                // A disaster, so that there are endings to tell.
+                let live = self.live.as_mut().unwrap();
+                let (half, high) = (live.world.size[0] / 2.0, live.world.size[1]);
+                for n in 0..3 {
+                    self.act(Act::Remove(Cells::Around { at: [half * n as f32 * 0.6, high * 0.2], radius: half * 0.3 }));
+                }
+                for _ in 0..6 {
+                    let (g, l) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
+                    l.world.steps(&g.device, &g.queue, &g.life, 5, 1.0);
+                    for _ in 0..2 {
+                        let _ = self.gfx.as_ref().unwrap().device.poll(wgpu::PollType::wait_indefinitely());
+                        self.listen();
+                    }
+                }
+                self.menus.book.tab = book::Tab::Stories;
+                self.menus.book.life = Some(0);
+                self.show(Page::Book);
+            }
+            "book-gone" => {
+                self.menus.book.tab = book::Tab::Species;
+                (self.menus.book.gone, self.menus.book.line) = (true, None);
+            }
             "away" => {
                 self.show(Page::World);
                 if let Some(m) = &mut self.mark {

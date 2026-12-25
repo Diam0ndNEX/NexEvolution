@@ -26,6 +26,13 @@ const S_BORN = 528u; const S_STARVED = 529u; const S_EATEN = 530u; const S_OLD =
 // Cells that no longer fit their species: how many, then the slot of the old species and the genes.
 const S_STRAYS = 536u; const STRAYS = 7u;
 const SPLIT = 0.35;
+// Notes for the watching tools, see notes.rs. Behind the counts lie the seeds of the cells that the player
+// watches, then for every species how its cells died and how many were born, then the notes themselves:
+// meals of anyone, and everything that happens to watched cells.
+const S_MEALS = 1024u; const S_OWN = 1025u; const S_WATCHED = 1032u; const S_FATES = 1040u;
+const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES = 13328u; const OWN_NOTES = 64u;
+const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u; const WEATHER = 8u; const BROKEN = 9u; const VENOMOUS = 10u;
+const BORN = 12u; const FED = 13u; const JOINED = 14u;
 
 var<private> dice: u32;
 fn roll() -> f32 { dice = pcg(dice); return f32(dice >> 8u) / 16777216.0; }
@@ -57,6 +64,10 @@ fn solid(p: vec2f) -> bool {
   let i = vec2i(floor(f));
   let t = fract(f);
   return mix(mix(rock_at(i.x, i.y), rock_at(i.x + 1, i.y), t.x), mix(rock_at(i.x, i.y + 1), rock_at(i.x + 1, i.y + 1), t.x), t.y) > 0.5;
+}
+// How strongly the light burns a cell there. A wall keeps most of it out, and so does the shell of a cyst.
+fn burns(p: vec2f, wall: f32, rest: f32) -> f32 {
+  return ultraviolet(p.y / P.world.y, P.day) * shade_of(ground[patch_of(p)]) * (1.0 - 0.8 * clamp(wall * 12.0 + rest, 0.0, 1.0));
 }
 fn sun(p: vec2f) -> f32 { return light_at(p, P.world, P.time) * shade_of(ground[patch_of(p)]) + 0.0001; }
 fn look(at: u32, what: u32) -> f32 { return f32(max(atomicLoad(&water[at + what]), 0)); }
@@ -563,6 +574,30 @@ fn phosphorus(c: ptr<function, Cell>) -> i32 { return (*c).phosphate + genetic(c
 fn spill(c: ptr<function, Cell>, at: u32) {
   give(at, OXYGEN, (*c).o2); give(at, CO2, (*c).co2); give(at, SALT, (*c).na); give(at, POTASSIUM, (*c).k);
 }
+fn watched(a: u32, b: u32) -> bool {
+  let v = vec4u(atomicLoad(&stats[S_WATCHED]), atomicLoad(&stats[S_WATCHED + 1u]), atomicLoad(&stats[S_WATCHED + 2u]), atomicLoad(&stats[S_WATCHED + 3u]));
+  let w = vec4u(atomicLoad(&stats[S_WATCHED + 4u]), atomicLoad(&stats[S_WATCHED + 5u]), atomicLoad(&stats[S_WATCHED + 6u]), atomicLoad(&stats[S_WATCHED + 7u]));
+  return any(v == vec4u(a)) || any(w == vec4u(a)) || any(v == vec4u(b)) || any(w == vec4u(b));
+}
+fn write_note(at: u32, what: u32, slot: u32, seed: u32, kind: u32, other: u32, other_seed: u32, other_kind: u32, pos: vec2f) {
+  atomicStore(&stats[at], what | (slot << 8u)); atomicStore(&stats[at + 1u], other);
+  atomicStore(&stats[at + 2u], seed); atomicStore(&stats[at + 3u], kind);
+  atomicStore(&stats[at + 4u], other_seed); atomicStore(&stats[at + 5u], other_kind);
+  atomicStore(&stats[at + 6u], bitcast<u32>(pos.x)); atomicStore(&stats[at + 7u], bitcast<u32>(pos.y));
+}
+// Notes what happened to a cell, and with whom. Only whole-world counts are exact: when too much happens
+// between two looks, the rest of the notes is dropped.
+fn log_it(what: u32, slot: u32, seed: u32, kind: u32, other: u32, other_seed: u32, other_kind: u32, pos: vec2f) {
+  atomicAdd(&stats[S_FATES + kind * FATES + what], 1u);
+  if (what == EATEN || what == JOINED) {
+    let n = atomicAdd(&stats[S_MEALS], 1u);
+    if (n < NOTES) { write_note(S_NOTES + n * 8u, what, slot, seed, kind, other, other_seed, other_kind, pos); }
+  }
+  if (watched(seed, other_seed)) {
+    let n = atomicAdd(&stats[S_OWN], 1u);
+    if (n < OWN_NOTES) { write_note(S_OWN_NOTES + n * 8u, what, slot, seed, kind, other, other_seed, other_kind, pos); }
+  }
+}
 fn release_slot(i: u32) {
   cells[i].alive = 0u;
   cells[i].divide = 0.0;
@@ -596,6 +631,9 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   atomicAdd(&meals[(eater - 1u) * 3u + 1u], all_n - spill_n);
   atomicAdd(&meals[(eater - 1u) * 3u + 2u], all_p - all_p / 4);
   atomicAdd(&stats[S_EATEN], 1u);
+  let winner = cells[eater - 1u].species;
+  atomicAdd(&stats[S_FATES + winner * FATES + FED], 1u);
+  log_it(EATEN, id.x, c.seed, c.species, eater - 1u, cells[eater - 1u].seed, winner, c.pos);
   // Very rarely a swallowed cell stays alive inside and becomes part of its eater, as mitochondria
   // and chloroplasts once did.
   if (roll() < 0.002 * P.mutation) {
@@ -603,8 +641,8 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
     let g = species[TABLE + id.x];
     let breathes = g.want[2].x > 0.02 || g.kind == 3u;
     let green = g.want[2].y > 0.02 || g.skin_light > 0.1;
-    if (green && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; atomicAdd(&stats[S_JOINED], 1u); }
-    else if (breathes && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.04; atomicAdd(&stats[S_JOINED], 1u); }
+    if (green && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; atomicAdd(&stats[S_JOINED], 1u); log_it(JOINED, eater - 1u, cells[eater - 1u].seed, winner, id.x, c.seed, c.species, c.pos); }
+    else if (breathes && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.04; atomicAdd(&stats[S_JOINED], 1u); log_it(JOINED, eater - 1u, cells[eater - 1u].seed, winner, id.x, c.seed, c.species, c.pos); }
   }
   release_slot(id.x);
 }
@@ -634,6 +672,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   dice = pcg(c.seed ^ (P.tick * 668265263u));
   c.gut_c += got_c; c.gut_n += got_n; c.gut_p += got_p;
+  if (got_c > 0) { c.meals += 1.0; }     // meals in its life
   let sp = species[TABLE + id.x];
   // Chemistry runs faster in warm water and slower in the cold.
   let here = ground[patch_of(c.pos)];
@@ -772,15 +811,15 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let poison = c.peroxide / bf;
   if (poison > 0.03) { c.health -= dt * min(poison - 0.03, 0.1) * 0.4; }
   // The harsh light at the surface burns. A cell wall keeps most of it out, and so does the shell of a cyst.
-  let burns = ultraviolet(depth, P.day) * shade_of(here) * (1.0 - 0.8 * clamp(f32(c.org[WALL]) / bf * 12.0 + c.rest, 0.0, 1.0));
-  c.health -= dt * 0.02 * burns;   // cause of death: sunburn
+  let burnt = burns(c.pos, f32(c.org[WALL]) / bf, c.rest);
+  c.health -= dt * 0.02 * burnt;   // cause of death: sunburn
   c.health -= dt * (0.25 * max(heat - 0.1, 0.0) + 0.1 * max(cold - 0.15, 0.0));   // cause of death: heat or cold
   // Harsh light and peroxide break DNA. Mending it costs energy, and what stays broken is copied wrongly.
-  c.harm += dt * (0.05 * burns + 0.4 * max(poison - 0.02, 0.0));
+  c.harm += dt * (0.025 * burnt + 0.4 * max(poison - 0.025, 0.0));
   let mend = min(c.harm, dt * pace * power * (0.004 + 0.05 * sp.repair));
   c.harm = min(c.harm - mend, 2.0);
   spent += mend * bf * 0.3 + dt * pace * bf * (0.001 * sp.repair + 0.002 * sp.helper);
-  c.health -= dt * 0.05 * max(c.harm - 0.7, 0.0);   // cause of death: broken DNA
+  c.health -= dt * 0.05 * max(c.harm - 1.0, 0.0);   // cause of death: broken DNA
 
   // Venom of others comes in, less through a wall, and works weaker in a large body. Antidote takes it apart.
   let hurt = hurt_of(id.x) * (1.0 - 0.5 * clamp(f32(c.org[WALL]) / bf * 12.0, 0.0, 1.0)) * (1.0 - 0.9 * c.rest) * (1.0 - 0.9 * sp.arms.z);
@@ -1206,6 +1245,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   c.atp *= 0.5; d.atp = c.atp;
   c.divide = 0.0; d.divide = 0.0;
   c.age = 0.0; d.age = 0.0;
+  c.meals = 0.0; d.meals = 0.0;
   c.generation += 1u; d.generation = c.generation;
   d.parent = c.seed; c.parent = c.seed;
   dice = pcg(c.seed ^ P.tick);
@@ -1245,6 +1285,13 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   }
   shorten(slot);
   atomicAdd(&stats[S_BORN], 1u);
+  // A watched cell lives on as the daughter that stays in its place.
+  if (watched(c.parent, c.parent)) {
+    for (var k = 0u; k < 8u; k++) { if (atomicLoad(&stats[S_WATCHED + k]) == c.parent) { atomicStore(&stats[S_WATCHED + k], c.seed); } }
+    let n = atomicAdd(&stats[S_OWN], 1u);
+    if (n < OWN_NOTES) { write_note(S_OWN_NOTES + n * 8u, BORN, id.x, c.parent, c.species, slot, c.seed, d.species, mid); }
+  }
+  atomicAdd(&stats[S_FATES + c.species * FATES + BORN], 1u);
 }
 
 // ---- 9. death: the body falls apart into the water ----
@@ -1258,7 +1305,21 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   give(at, DEBRIS_N, nitrogen(&c));
   give(at, PHOSPHATE, phosphorus(&c));
   spill(&c, at);
-  atomicAdd(&stats[select(S_STARVED, S_OLD, c.age > species[TABLE + id.x].life)], 1u);
+  let b = f32(max(body(&c), 1));
+  let old = c.age > species[TABLE + id.x].life;
+  atomicAdd(&stats[select(S_STARVED, S_OLD, old)], 1u);
+  // The likeliest cause, from the state it was in.
+  var cause = CROWDED;
+  if (c.health < -0.5) { cause = REMOVED; }
+  else if (old) { cause = OLD_AGE; }
+  else if (c.venom > 0.2) { cause = VENOMOUS; }
+  else if (c.atp <= 0.0) { cause = STARVED; }
+  else if (c.volume / b > 1.45 && c.rest == 0.0) { cause = BURST; }
+  else if (c.peroxide / b > 0.03) { cause = POISONED; }
+  else if (burns(c.pos, f32(c.org[WALL]) / b, c.rest) > 0.3) { cause = SUNBURN; }
+  else if (c.stress > 0.1 || c.stress < -0.15) { cause = WEATHER; }
+  else if (c.harm > 1.0) { cause = BROKEN; }
+  log_it(cause, id.x, c.seed, c.species, 0xffffffffu, 0u, 0u, c.pos);
   release_slot(id.x);
 }
 
@@ -1346,7 +1407,7 @@ fn add_cells() {
       c.radius = radius_of(body(&c));
     }
     c.pos = p; c.prev = p;
-    c.alive = 1u; c.health = 1.0; c.divide = 0.0; c.rest = 0.0; c.age = 0.0;
+    c.alive = 1u; c.health = 1.0; c.divide = 0.0; c.rest = 0.0; c.age = 0.0; c.meals = 0.0;
     c.angle = roll() * 6.2831853;
     c.generation = 1u; c.parent = model.seed;
     c.seed = pcg(dice + n);

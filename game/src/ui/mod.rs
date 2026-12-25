@@ -1,6 +1,7 @@
 //! The look of the menus: words, round buttons and thin lines, drawn straight over the water.
 //! Everything is measured in points, and a screen always has at least 1600 by 1000 of them.
 pub mod icons;
+pub mod palette;
 
 use crate::save::Count;
 use egui::{pos2, vec2, Align2, Color32, FontFamily, FontId, Galley, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Vec2};
@@ -11,8 +12,8 @@ pub const INK: Color32 = Color32::from_rgb(7, 20, 32);
 pub const BONE: Color32 = Color32::from_rgb(246, 239, 224);
 pub const SOFT: Color32 = Color32::from_rgb(185, 198, 200);
 pub const TROUBLE: Color32 = Color32::from_rgb(255, 138, 92);
-/// Plants, grazers, hunters and simple cells. No other thing in the menus has these colours.
-pub const KINDS: [Color32; 4] = [Color32::from_rgb(63, 240, 192), Color32::from_rgb(255, 216, 79), Color32::from_rgb(255, 98, 192), Color32::from_rgb(143, 134, 255)];
+/// Plants, grazers, hunters and simple cells, as `KINDS[n]`. No other thing in the menus has these colours.
+pub static KINDS: palette::Kinds = palette::Kinds;
 /// The smallest size of the screen in points.
 pub const LEAST: Vec2 = vec2(1600.0, 1000.0);
 

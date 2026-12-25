@@ -26,6 +26,11 @@ cargo run --release -p nexevolution
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |
+| M | Sound on or off |
+| B | Mark the chosen cell, or this place |
+| C | Documentary: the camera finds something worth filming |
+| R | Film what you see (up to a minute), and stop filming |
+| L | Next microscope: living light, stained, dark field, x-ray |
 | F11 | Full screen on or off |
 | Esc | Put the brush away, back, or to the menu |
 
@@ -36,6 +41,16 @@ The game is in English and German. A world saves itself every two minutes and wh
 The powers are on the tool wheel and on the page of each cell: heal, divide, copy, remove, and change its genes. A cell with new genes rebuilds itself as its old parts wear out, and a big change starts a new species. Added cells bring their own matter, so the count of atoms starts anew from there. The gene bank keeps saved genes for all worlds, in `genes.txt` beside the saves, and can bring back every species of a world, also after all life died.
 
 The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the smell of plants, grazers or hunters.
+
+A narrator tells what happens in short lines, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
+
+Every new world has a code of 12 letters and numbers at the top right (17 if you picked the organelles yourself). Someone who types it gets the same map and the same first cells. The gene bank saves a cell as a small `.nexcell` file in `Documents\NexEvolution`. To use a cell from someone else, put its file there or drop it onto the window.
+
+The main menu has six challenges: seas with a goal, such as bringing the family of a single cell to 1,000. You may heal, remove and change genes there, but not add or divide cells. Once the goal is met, the world is free. The best times are in `challenges.txt` beside the saves.
+
+"As wallpaper" in Your worlds sends a world behind the icons of the Windows desktop, on the main screen. The game closes, and the world lives on at normal speed with a slow camera. It rests while a window fills the screen, while the PC is locked, and while battery saver is on. Start the game to bring it back.
+
+The settings also have two sets of colors for colour-blind players, one for red and green and one for blue and yellow. Cells then have the color of their kind instead of their species.
 
 Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--speed 16` (0 is turbo), `--mutation 0.3` (0 to 1), `--windowed`, and `--start` to skip the menu.
 
@@ -73,6 +88,8 @@ To run a world without a window and record how life does, for example for an hou
 cargo run --release -p nexevolution -- --soak 60 --cells 100000 --stride 8 --out result.txt
 ```
 
+With `--challenge ice` (or `one-cell`, `green`, `branches`, `table`, `springs`) it runs the sea of a challenge and says when the goal is met without any help.
+
 To search for a steadier food chain for 15 minutes, use `--tune 15 --cells 20000 --stride 6 --out tune.txt`.
 
 To measure the frame rate for 30 seconds:
@@ -89,11 +106,19 @@ cargo run --release -p nexevolution -- --pictures shots --only grazer --size 192
 
 `--only cost --cells 160000` measures how long the card takes to draw a full world at each zoom instead.
 
+To save short examples of the music and the water as sound files:
+
+```
+cargo run --release -p nexevolution -- --sounds folder
+```
+
 To walk through every menu in both languages and save a picture of each screen (this needs a screen, and keeps its worlds in that folder, away from yours):
 
 ```
 cargo run --release -p nexevolution -- --tour screens --size 1600x1000 --cells 20000
 ```
+
+With `--only book,camera` it only saves the screens whose names contain one of these words. `--warm 5000` gives the world more time first.
 
 ## How cells are drawn
 
@@ -101,11 +126,37 @@ cargo run --release -p nexevolution -- --tour screens --size 1600x1000 --cells 2
 - `cull.wgsl` sorts cells into these three lists. For near cells it also arranges the parts so that they don't overlap, and notes which parts reach which tile of the cell, so each pixel only draws what is there.
 - `cells.wgsl` holds the look. Parts have the same colours in every species, and the body has the colour of its species.
 
+## How the sound is made
+
+- There are no recordings: `game/src/sound/` makes everything while it plays.
+- `music.rs`: each kind of life has its own part. Plants play the harp, grazers the wood, hunters the cello and simple cells the glass. More cells and species make the music fuller, and a loss thins it out for a while. Each world has a tune of its own, from its seed.
+- `water.rs`: swallowing, dividing, vents, bubbles and storms, louder the closer the camera is.
+- `ears.rs` and `ears.wgsl` look at the cells in view 15 times a second, beside the steps of the world, and find those that swallowed something or divided.
+- `mood.rs` turns the counts of a world into how the music feels.
+- The game has no storms yet. Their sound is ready: set `storm` from 0 to 1 in `hear()` in `game/src/app/hear.rs`.
+- Sound only comes out on Windows. Builds for other systems are silent, so they need no sound library.
+
+## How the watching tools work
+
+- `tale.rs` remembers the lives of the cells you click, who ate whom, and why species died out. The card writes these notes behind the counts in the `stats` buffer (see `log_it` in `life.wgsl`), and `stats()` reads them.
+- `census.wgsl` looks at every cell about once a second, outside the steps, a quarter of the cells at a time. It finds the largest, fastest, oldest and so on, and where a species lives.
+- `app/book.rs` is the field book, `app/portrait.rs` draws the living portraits, and `app/marks.rs` keeps the marks and follows the chosen cell.
+- `app/camera.rs` has the documentary, films and time-lapse. `film.rs` writes the videos (H.264 with the `openh264` crate, which compiles its own C++ code). The looks of the microscopes are versions of `finish` in `post.wgsl`.
+- `hall.rs` keeps records and discoveries, of each world in its `.tale` and of all worlds in `book.json` beside the saves. A new discovery needs a number at the end of `check`, and its words in `discovery` in `app/annals.rs`.
+- `app/cinema.rs` has the evolution film and the poster of a species. Both are drawn a second time without buttons when they are saved (`print_pages` in `app/camera.rs`). While a film is saved, its clock follows the pictures, so a slow computer only takes longer.
+- `app/bets.rs` is the page of predictions. `Bet` in `tale.rs` counts the families and decides who won.
+- The notes are saved next to each saved moment as `.tale`. Without that file a world still opens, only its stories are gone.
+
 ## How the menus are made
 
 - `game/src/ui/` has the pieces: fonts, colors, icons, buttons, gauges and the history layers. `game/src/app/` has one file per screen.
 - The bright colors always mean plants, grazers, hunters and simple cells. A button only appears once it works.
 - `drops.rs` draws a world as a round drop of water: the left and right edges meet, the surface is outside and the seabed is in the middle.
 - The menu cell is a real cell of the game, drawn by the same shaders.
+- The four colors come from `ui/palette.rs`, and a test simulates colour blindness to check that they stay easy to tell apart.
+- `narrator.rs` chooses what is worth a line and keeps quiet in between, `voice.rs` speaks it, and `app/story.rs` shows it together with the hints.
+- `share.rs` makes the codes of worlds and the files of cells. A code has a version number, so old codes keep working when worlds get new choices.
+- `challenge.rs` has the challenges. Their progress is read from the world and its history, so it stays right after a trip through time.
+- `wallpaper.rs` finds the place behind the icons, and `app/desk.rs` runs the world there. `--wallpaper <folder of a world>` starts it directly, and `--through dx12` or `--through vulkan` picks the way to the card.
 - Every text has a German line in `lang.rs`, and a test fails if one is missing.
 - The fonts Jost and Barlow Semi Condensed are under the SIL Open Font License, in `game/assets/`.

@@ -1,12 +1,24 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
+mod annals;
+mod bets;
+mod book;
+mod camera;
 pub mod cell;
+mod cinema;
+mod desk;
+mod goals;
+mod hear;
+mod marks;
 mod menu;
 mod past;
+mod portrait;
 mod powers;
 mod stage;
+mod story;
 mod tour;
 pub mod watch;
 
+use crate::census::{self, Census, CensusPipelines};
 use crate::drops::{Drops, Sea, Shot, Strip};
 use crate::lang::{fill, set_german, tr};
 use crate::map::MapPlan;
@@ -63,6 +75,10 @@ enum Page {
     Past,
     Tree,
     Bank,
+    Challenges,
+    Book,
+    Film,
+    Poster,
 }
 /// What is behind the words of a screen.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,7 +91,7 @@ impl Page {
     fn scene(self) -> Scene {
         match self {
             Page::Menu | Page::Settings | Page::Split => Scene::Stage,
-            Page::New | Page::Worlds => Scene::Water,
+            Page::New | Page::Worlds | Page::Challenges => Scene::Water,
             _ => Scene::World,
         }
     }
@@ -94,6 +110,7 @@ struct Gfx {
     device: wgpu::Device,
     queue: wgpu::Queue,
     life: LifePipelines,
+    census: CensusPipelines,
     view: ViewPipelines,
     screen: Screen,
     egui: egui::Context,
@@ -120,12 +137,21 @@ struct Live {
     history_next: u32,
     selected: Option<(u32, u32)>,
     looked_at: Option<Closeup>,
+    census: Census,
+    /// The last answer of the census, and when it was asked for.
+    look: Option<census::Look>,
+    looked: Instant,
+    /// The chosen cell: whether an enemy is near it, since when, and whether it rests in a cyst.
+    fear: Option<f64>,
+    resting: Option<(u32, bool)>,
     /// Where the parts of that cell were in the last picture.
     parts: Vec<Part>,
     /// Where this world is saved. A speed test has no place.
     folder: Option<PathBuf>,
+    trial: Option<goals::Trial>,
     saved: Instant,
     saved_age: f64,
+    listener: hear::Listener,
 }
 
 /// How the world was when the player last touched it.
@@ -174,11 +200,14 @@ struct App {
     cover: bool,
     /// When the game started, for movement in the menus.
     clock: Instant,
+    /// The place behind the icons of the desktop, for `--wallpaper`.
+    desk: Option<desk::Desk>,
     /// Where the walk through all screens is, for `--tour`.
     tour: Option<tour::Tour>,
     /// Places in points where the mouse belongs to the menus.
     solid: Vec<egui::Rect>,
     menus: Menus,
+    hearing: hear::Hearing,
     center: [f32; 2],
     zoom: f32,
     goal: f32,
@@ -265,7 +294,7 @@ struct Menus {
     /// The seed of a cell and the genes that the player wants for it.
     wish: Option<(u32, crate::species::Genes)>,
     /// The gene bank, once it was read.
-    kept: Option<Vec<powers::Kept>>,
+    kept: Option<Vec<crate::share::Kept>>,
     /// The heat map over the water, or 0 for none, and whether the list of them is open.
     map: usize,
     maps: bool,
@@ -278,14 +307,51 @@ struct Menus {
     alerts: watch::Alerts,
     /// Take a picture of the world with the next frame.
     photo: bool,
+    book: book::Book,
+    /// The menu of the camera is open.
+    camera: bool,
+    lens: crate::view::Lens,
+    documentary: Option<camera::Documentary>,
+    recording: Option<camera::Recording>,
+    /// Films that are finished, but not on the disk yet.
+    developing: Vec<JoinHandle<std::io::Result<PathBuf>>>,
+    portraits: [Option<portrait::Portrait>; 2],
+    /// The film of a species that is on.
+    evolution: Option<cinema::Evolution>,
+    /// Whose poster is shown, and whether it is to be saved.
+    poster: usize,
+    print: bool,
+    /// This picture is for a file, so it shows no buttons.
+    clean: bool,
+    /// The records and discoveries of all worlds, once they were read.
+    hall: Option<crate::hall::Hall>,
     /// Open the page of the next cell that answers a click.
     enter: bool,
+    telling: story::Telling,
+    narrator: crate::narrator::Narrator,
+    /// When the narrator looks at the world again.
+    listen_at: f64,
+    voice: Option<crate::voice::Voice>,
+    guide: story::Guide,
+    /// The challenge that the next world will be.
+    trial: Option<usize>,
+    /// The seas of the challenges, with the moment each was made.
+    trials: Vec<(Instant, Arc<Sea>)>,
+    /// The best time of each challenge that was met.
+    records: [Option<f64>; crate::challenge::ALL.len()],
+    /// The code of a world being typed.
+    typed: Option<String>,
+    /// A saved moment and the code of its world.
+    code: Option<(PathBuf, Option<String>)>,
 }
 
 impl Gfx {
-    async fn new(window: Arc<Window>, event_loop: &ActiveEventLoop) -> Result<Self, String> {
+    async fn new(window: Arc<Window>, through: Option<&str>, event_loop: &ActiveEventLoop) -> Result<Self, String> {
         let mut found: Option<(wgpu::Surface<'static>, wgpu::Adapter)> = None;
         for backends in [wgpu::Backends::VULKAN, wgpu::Backends::DX12] {
+            if through.is_some_and(|t| t != if backends == wgpu::Backends::DX12 { "dx12" } else { "vulkan" }) {
+                continue;
+            }
             let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
             desc.backends = backends;
             let instance = wgpu::Instance::new(desc);
@@ -320,6 +386,7 @@ impl Gfx {
             drops,
             egui_render,
             life: LifePipelines::new(&device),
+            census: CensusPipelines::new(&device),
             screen: Screen::new(&device, &view, config.width, config.height),
             card: adapter.get_info().name,
             view,
@@ -344,7 +411,7 @@ impl Gfx {
     }
 }
 
-fn clock(s: f64) -> String {
+pub fn clock(s: f64) -> String {
     let s = s as u64;
     if s >= 3600 {
         fill("{} h {} min", &[&(s / 3600), &format!("{:02}", s / 60 % 60)])
@@ -392,6 +459,7 @@ impl App {
 
     /// Leaves the world that is running and frees its place on the card.
     fn leave(&mut self) {
+        self.stop_recording();
         self.save();
         let g = self.gfx.as_ref().unwrap();
         self.live = None;
@@ -409,6 +477,7 @@ impl App {
         }
         self.next = Some(page);
         self.menus.wheel = None;
+        self.menus.camera = false;
     }
     /// How visible the words of the screen are.
     fn fade(&mut self) -> f32 {
@@ -432,6 +501,7 @@ impl App {
         self.menus.picking = false;
         self.menus.doomed = None;
         self.menus.naming = None;
+        self.menus.typed = None;
         self.menus.bare = false;
         self.menus.wish = None;
         if page != Page::World {
@@ -443,6 +513,11 @@ impl App {
         match page {
             Page::Menu | Page::Worlds => self.worlds = save::worlds(&self.home),
             Page::New => self.draft(None),
+            Page::Challenges => {
+                self.menus.draft = None;
+                self.menus.trial = None;
+                self.menus.records = crate::challenge::records(&self.home);
+            }
             Page::Past => {
                 self.moments = self.live.as_ref().and_then(|l| l.folder.as_ref()).map(|f| save::moments(f)).unwrap_or_default();
                 self.moments.sort_by(|a, b| a.age.total_cmp(&b.age));
@@ -457,6 +532,7 @@ impl App {
             _ => {}
         }
         if page.menu() {
+            self.hush();
             self.mark = None;
             self.recap = None;
         }
@@ -490,6 +566,12 @@ impl App {
         self.live = Some(Live {
             strip: Strip::new(&g.device, &g.drops, &g.view, &world),
             strip_drawn: None,
+            listener: hear::Listener::new(&g.device, &world),
+            census: Census::new(&g.device, &g.census, &world),
+            look: None,
+            looked: Instant::now(),
+            fear: None,
+            resting: None,
             world,
             view,
             first: None,
@@ -502,6 +584,7 @@ impl App {
             looked_at: None,
             parts: Vec::new(),
             folder: None,
+            trial: None,
             saved: Instant::now(),
             saved_age: -1.0,
         });
@@ -509,6 +592,7 @@ impl App {
             l.history_next = s.history.last().map_or(0, |h| h[0] + s.history_every);
             l.history = s.history;
             l.history_every = s.history_every.max(1);
+            l.trial = crate::challenge::marked(&folder).map(|(n, met)| goals::Trial::new(n, met));
             l.folder = Some(folder);
             l.saved_age = s.age;
         }
@@ -517,6 +601,7 @@ impl App {
         self.follow = alone;
         self.hold = None;
         self.menus.news.clear();
+        self.menus.narrator = Default::default();
         self.menus.told = self.live.as_ref().map_or(0, |l| l.world.tree.events.len());
         self.owed = 0.0;
         self.since_step = 0.0;
@@ -527,6 +612,7 @@ impl App {
 
     /// Copies the world to disk. The copying is quick and the writing happens beside the game.
     fn save(&mut self) {
+        self.keep_book();
         let (Some(g), Some(live)) = (self.gfx.as_ref(), self.live.as_mut()) else { return };
         let (Some(folder), Some(now)) = (live.folder.clone(), live.now.as_ref()) else { return };
         if live.world.age() == live.saved_age {
@@ -552,6 +638,7 @@ impl App {
             history: live.history.clone(),
             history_every: live.history_every,
             tree: live.world.tree.clone(),
+            tale: live.world.tale.clone(),
         };
         live.saved = Instant::now();
         live.saved_age = story.age;
@@ -598,15 +685,15 @@ impl App {
             self.live = None;
             let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
             let world = World::restore(&g.device, &g.queue, &g.life, story.recipe, story.age, story.tick, std::mem::take(&mut story.tree), &raw);
-            world.map(|w| (w, story)).ok_or_else(|| tr("the save is damaged").to_string())
+            let tale = std::mem::take(&mut story.tale);
+            world.map(|mut w| {
+                w.remember(&g.queue, tale);
+                (w, story)
+            }).ok_or_else(|| tr("the save is damaged").to_string())
         });
         match back {
             Ok((world, story)) => {
-                let r = story.recipe;
-                (self.cells, self.one_cell, self.plan, self.map, self.seed, self.mutation) = (r.scale, r.one_cell, r.start, r.map, r.seed, r.mutation);
-                if let Start::Pick(bits) = r.start {
-                    self.picked = bits;
-                }
+                self.take_recipe(story.recipe);
                 self.enter(world, Some((story, path.parent().unwrap_or(path).to_path_buf())));
                 self.trouble = None;
                 self.go(Page::World);
@@ -796,6 +883,25 @@ impl App {
             }
             live.now = Some(s);
         }
+        // The census takes about a second, or longer when the world hardly moves on.
+        if live.census.busy() || live.looked.elapsed().as_secs_f64() > 1.0 && (live.look.as_ref().is_none_or(|l| l.age != live.world.age() || l.wish != live.census.wish)) {
+            if !live.census.busy() {
+                live.looked = Instant::now();
+            }
+            live.census.step(&g.device, &g.queue, &g.census, &live.world);
+        }
+        if let Some(look) = live.census.finish() {
+            live.world.tale.measure(&live.world.tree, look.age, &look.all);
+            if live.world.tale.judge(&live.world.tree, look.age) {
+                let right = live.world.tale.bets.last().is_some_and(|b| b.right());
+                self.menus.note = Some((Instant::now(), if right { tr("Your prediction came true. See the field book.") } else { tr("Your prediction is over. See the field book.") }.into(), crate::ui::BONE));
+                if self.speed == TURBO {
+                    self.speed = 1;
+                }
+            }
+            crate::hall::look(&mut live.world.tale, &live.world.tree, &look);
+            live.look = Some(look);
+        }
         if let Some((slot, seed)) = live.selected.filter(|s| s.0 != u32::MAX) {
             live.world.ask_cell(&g.device, &g.queue, slot, live.looked_at.as_ref().map_or([0.0; 2], |l| l.cell.pos));
             if let Some(close) = live.world.cell() {
@@ -823,9 +929,18 @@ impl App {
                         }
                         self.follow = false;
                         if self.page == Page::Cell {
-                            self.go(Page::World);
+                            // Its story has just ended, so it is told.
+                            let life = live.world.tale.lives.iter().rposition(|l| l.slot == slot);
+                            match life {
+                                Some(n) => self.open_story(n),
+                                None => self.go(Page::World),
+                            }
                         }
                     } else {
+                        // The documentary visits too many cells to keep all their stories.
+                        if self.menus.documentary.is_none() || live.world.tale.lives.iter().any(|l| !l.over && l.slot == close.slot) {
+                            marks::follow_life(live, &g.queue, &close);
+                        }
                         live.looked_at = Some(close);
                         if std::mem::take(&mut self.menus.enter) && self.page == Page::World {
                             self.go(Page::Cell);
@@ -850,7 +965,7 @@ impl App {
         // Pictures nobody can see would only take power from the world. At high speeds the world
         // gets nearly everything, and turbo draws just now and then.
         let gap = match self.speed {
-            _ if self.paused || self.page.menu() || self.options.tour.is_some() => self.refresh,
+            _ if self.paused || self.page.menu() || self.options.tour.is_some() || self.film_due() => self.refresh,
             TURBO => 0.2,
             16.. => 1.0 / 75.0,
             _ => self.refresh,
@@ -867,8 +982,11 @@ impl App {
             self.bench(dt, seconds, event_loop);
         }
         let alpha = (self.since_step * STEPS_PER_SECOND).clamp(0.0, 1.0) as f32;
+        self.direct();
+        self.play(dt as f32);
         // The walk through all screens doesn't wait for the camera to glide.
         self.move_camera(if self.options.tour.is_some() { 0.3 } else { dt as f32 });
+        self.hear(dt as f32);
         if let Some(steps) = self.tour.take() {
             return self.tour(steps, alpha, event_loop);
         }
@@ -888,6 +1006,7 @@ impl App {
             _ => return,
         };
         self.draw(&target.texture.create_view(&Default::default()), alpha, event_loop);
+        self.print_pages(alpha, event_loop);
         let g = self.gfx.as_mut().unwrap();
         g.window.pre_present_notify();
         g.queue.present(target);
@@ -943,7 +1062,7 @@ impl App {
     fn camera(&self, alpha: f32) -> Option<(Camera, bool)> {
         let (live, g) = (self.live.as_ref()?, self.gfx.as_ref()?);
         let held = self.held();
-        let ring = self.page != Page::Cell && !self.menus.photo;
+        let ring = self.page != Page::Cell && !self.menus.photo && self.menus.documentary.is_none();
         Some((
             Camera {
                 center: self.hold.filter(|_| held.is_some()).unwrap_or(self.center),
@@ -989,6 +1108,7 @@ impl App {
         let mut asked = false;
         if let (Some(l), true, Some((cam, lock))) = (&mut self.live, scene == Scene::World, cam) {
             l.view.slow.set(if self.speed == 1 && !self.paused { self.slow } else { 1.0 });
+            l.view.lens.set(self.menus.lens);
             l.view.draw(&g.queue, &mut enc, &g.view, &g.screen, &l.world, cam, lock, view);
             asked = self.page == Page::Cell && lock && l.view.ask(&mut enc);
             // The drop in the corner needs no more than a few pictures a second.
@@ -997,6 +1117,9 @@ impl App {
                 l.strip_drawn = Some(Instant::now());
                 l.strip.draw(&g.queue, &mut enc, &g.drops, &g.view, &l.world);
             }
+        }
+        for p in self.menus.portraits.iter_mut().flatten() {
+            p.draw(g, &mut enc, time);
         }
         let mut staged = false;
         if let (Some(s), true) = (&mut self.menus.stage, scene == Scene::Stage) {
@@ -1043,6 +1166,7 @@ impl App {
                 l.parts = parts;
             }
         }
+        self.film(alpha);
     }
 
     /// Saves what the player sees, without the menus.
@@ -1063,6 +1187,10 @@ impl App {
         let mut shot = Shot::new(&g.device, &mut enc, &t, 0);
         g.queue.submit([enc.finish()]);
         shot.start();
+        self.keep_picture(shot);
+    }
+    /// Writes a picture into the player's folder for pictures.
+    fn keep_picture(&mut self, shot: Shot) {
         let folder = save::pictures(&self.home);
         let path = folder.join(format!("NexEvolution {}.png", save::now()));
         let shown = folder.display().to_string();
@@ -1091,30 +1219,50 @@ impl App {
         match self.page {
             Page::Menu => self.main_menu(k, event_loop),
             Page::New => self.new_world(k),
-            Page::Worlds => self.your_worlds(k),
+            Page::Worlds => self.your_worlds(k, event_loop),
+            Page::Challenges => self.challenges(k),
             Page::Settings => self.settings(k),
             Page::Split => self.split(k),
-            Page::World => self.watch(k),
+            Page::World => {
+                self.watch(k);
+                self.documentary(k);
+                self.filming(k);
+            }
             Page::Cell => self.look_inside(k),
             Page::Past => self.past(k),
             Page::Tree => self.family_tree(k),
             Page::Bank => self.bank(k),
+            Page::Book => {
+                self.book(k);
+                self.filming(k);
+            }
+            Page::Film => self.evolution(k),
+            Page::Poster => self.poster(k),
         }
+        self.judge();
+        self.talk(k);
         self.wheel(k);
         self.notes(k);
     }
 
     /// One step back, as the Escape key does.
     fn back(&mut self) {
-        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.naming.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
+        if self.menus.wheel.take().is_some() || self.menus.brush.take().is_some() || self.menus.wish.take().is_some() || self.menus.book.name.take().is_some() || self.menus.naming.take().is_some() || self.menus.typed.take().is_some() || std::mem::take(&mut self.menus.picking) || self.recap.take().is_some() {
             return;
         }
-        if std::mem::take(&mut self.menus.bare) {
+        if self.menus.documentary.is_some() {
+            return self.stop_documentary();
+        }
+        if std::mem::take(&mut self.menus.camera) || std::mem::take(&mut self.menus.bare) {
             return;
         }
         match self.page {
             Page::World => self.open_menu(),
-            Page::Cell | Page::Past | Page::Tree | Page::Bank => self.go(Page::World),
+            Page::Film | Page::Poster => {
+                self.stop_film();
+                self.go(Page::Book);
+            }
+            Page::Cell | Page::Past | Page::Tree | Page::Bank | Page::Book => self.go(Page::World),
             Page::Menu if self.live.is_some() => self.go(Page::World),
             Page::Menu | Page::Split => {}
             _ => self.go(Page::Menu),
@@ -1128,10 +1276,15 @@ impl ApplicationHandler for App {
             return;
         }
         let mut attrs = Window::default_attributes().with_title("NexEvolution").with_visible(false).with_inner_size(if self.options.tour.is_some() { winit::dpi::Size::Physical(self.options.size.into()) } else { winit::dpi::LogicalSize::new(1280.0, 800.0).into() });
-        if !self.options.windowed {
+        if self.options.wallpaper.is_some() {
+            attrs = attrs.with_decorations(false);
+            if let Some(m) = event_loop.primary_monitor() {
+                attrs = attrs.with_inner_size(m.size());
+            }
+        } else if !self.options.windowed {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
-        let gfx = event_loop.create_window(attrs).map_err(|e| e.to_string()).and_then(|w| pollster::block_on(Gfx::new(Arc::new(w), event_loop)));
+        let gfx = event_loop.create_window(attrs).map_err(|e| e.to_string()).and_then(|w| pollster::block_on(Gfx::new(Arc::new(w), self.options.through.as_deref(), event_loop)));
         match gfx {
             Ok(g) => {
                 let hertz = g.window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(165.0, |r| r as f64 / 1000.0);
@@ -1143,6 +1296,13 @@ impl ApplicationHandler for App {
                 event_loop.exit();
                 return;
             }
+        }
+        if let Some(folder) = self.options.wallpaper.clone() {
+            if let Err(e) = self.begin_desk(&folder) {
+                crate::report_error(&e);
+                event_loop.exit();
+            }
+            return;
         }
         if self.options.start {
             let g = self.gfx.as_ref().unwrap();
@@ -1156,6 +1316,15 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.options.wallpaper.is_some() {
+            // A wallpaper is only looked at.
+            match event {
+                WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => self.gfx.iter_mut().for_each(|g| g.resize(s.width, s.height)),
+                WindowEvent::CloseRequested | WindowEvent::Destroyed => event_loop.exit(),
+                _ => {}
+            }
+            return;
+        }
         if matches!(event, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. }) {
             self.touched();
         }
@@ -1172,6 +1341,7 @@ impl ApplicationHandler for App {
         let world = matches!(self.page, Page::World | Page::Cell) && self.next.is_none();
         let free = world && self.menus.wheel.is_none() && !self.solid.iter().any(|r| r.contains(mouse));
         match event {
+            WindowEvent::DroppedFile(path) => self.dropped(&path),
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(s) if s.width > 0 && s.height > 0 => g.resize(s.width, s.height),
             WindowEvent::KeyboardInput { event: k, .. } if k.state == ElementState::Pressed && !k.repeat => match k.physical_key {
@@ -1180,9 +1350,18 @@ impl ApplicationHandler for App {
                 _ if typing => {}
                 PhysicalKey::Code(KeyCode::ArrowLeft) => self.arrow(-1),
                 PhysicalKey::Code(KeyCode::ArrowRight) => self.arrow(1),
+                PhysicalKey::Code(KeyCode::KeyM) => self.toggle_mute(),
                 _ if self.page.menu() => {}
+                PhysicalKey::Code(KeyCode::Space) if self.page == Page::Film => self.pause_film(),
                 PhysicalKey::Code(KeyCode::Space) => self.paused = !self.paused,
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),
+                PhysicalKey::Code(KeyCode::KeyB) => self.mark_here(),
+                PhysicalKey::Code(KeyCode::KeyL) if world => self.next_lens(),
+                PhysicalKey::Code(KeyCode::KeyR) if self.page == Page::World => self.record(None),
+                PhysicalKey::Code(KeyCode::KeyC) if self.page == Page::World => match self.menus.documentary {
+                    Some(_) => self.stop_documentary(),
+                    None => self.start_documentary(),
+                },
                 PhysicalKey::Code(KeyCode::KeyH) => self.menus.map = (self.menus.map + 1) % watch::MAPS.len(),
                 PhysicalKey::Code(KeyCode::KeyP) => self.menus.photo = true,
                 PhysicalKey::Code(KeyCode::Tab) if self.page == Page::World => self.menus.bare = !self.menus.bare,
@@ -1251,11 +1430,15 @@ impl ApplicationHandler for App {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.finish_films();
         self.save();
         self.finish_saving();
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.desk.is_some() {
+            return self.desk(event_loop);
+        }
         if let Some(g) = &self.gfx {
             // A hidden window gets no redraw events on some systems.
             if !self.shown {
@@ -1292,7 +1475,9 @@ pub fn run(options: Options) {
         clock: Instant::now(),
         solid: Vec::new(),
         menus: Menus::default(),
+        desk: None,
         tour: options.tour.is_some().then(Default::default),
+        hearing: hear::Hearing::new(options.tour.is_none() && options.bench.is_none() && options.wallpaper.is_none()),
         options,
         gfx: None,
         live: None,

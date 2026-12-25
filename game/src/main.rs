@@ -50,6 +50,8 @@ pub struct Options {
     soak: Option<f64>,
     /// With a soak: run the sea of this challenge, and say when its goal is met.
     challenge: Option<usize>,
+    /// With a soak: go on from this saved moment, without changing it.
+    from: Option<std::path::PathBuf>,
     out: Option<std::path::PathBuf>,
     /// Measure the frame rate for this many seconds, then close.
     bench: Option<f64>,
@@ -82,7 +84,7 @@ impl Options {
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, out: None, bench: None, tune: None, timing: None, trace: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, from: None, trace: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -117,6 +119,7 @@ fn options() -> Options {
                 o.challenge = challenge::ALL.iter().position(|c| c.id == id);
             }
             "--trace" => o.trace = it.next().and_then(|v| v.parse().ok()),
+            "--from" => o.from = it.next().map(Into::into),
             "--timing" => o.timing = it.next().and_then(|v| v.parse().ok()),
             "--check-saves" => o.check_saves = true,
             "--tune" => o.tune = it.next().and_then(|v| v.parse().ok()),
@@ -155,7 +158,7 @@ pub fn report_error(e: &str) {
 fn main() {
     let o = options();
     if let Some(minutes) = o.soak {
-        match soak::run(o.challenge.map_or_else(|| o.recipe(), |n| challenge::ALL[n].recipe()), o.challenge, minutes, o.stride, o.out.as_deref()) {
+        match soak::run(o.challenge.map_or_else(|| o.recipe(), |n| challenge::ALL[n].recipe()), o.from.as_deref(), o.challenge, minutes, o.stride, o.out.as_deref()) {
             Ok(true) => {}
             Ok(false) => std::process::exit(1),
             Err(e) => {

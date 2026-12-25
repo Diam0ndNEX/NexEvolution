@@ -1,4 +1,5 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
+mod annals;
 mod book;
 mod camera;
 pub mod cell;
@@ -291,7 +292,9 @@ struct Menus {
     recording: Option<camera::Recording>,
     /// Films that are finished, but not on the disk yet.
     developing: Vec<JoinHandle<std::io::Result<PathBuf>>>,
-    portrait: Option<portrait::Portrait>,
+    portraits: [Option<portrait::Portrait>; 2],
+    /// The records and discoveries of all worlds, once they were read.
+    hall: Option<crate::hall::Hall>,
     /// Open the page of the next cell that answers a click.
     enter: bool,
 }
@@ -549,6 +552,7 @@ impl App {
 
     /// Copies the world to disk. The copying is quick and the writing happens beside the game.
     fn save(&mut self) {
+        self.keep_book();
         let (Some(g), Some(live)) = (self.gfx.as_ref(), self.live.as_mut()) else { return };
         let (Some(folder), Some(now)) = (live.folder.clone(), live.now.as_ref()) else { return };
         if live.world.age() == live.saved_age {
@@ -831,6 +835,7 @@ impl App {
         }
         if let Some(look) = live.census.finish() {
             live.world.tale.measure(&live.world.tree, look.age, &look.all);
+            crate::hall::look(&mut live.world.tale, &live.world.tree, &look);
             live.look = Some(look);
         }
         if let Some((slot, seed)) = live.selected.filter(|s| s.0 != u32::MAX) {
@@ -1044,7 +1049,7 @@ impl App {
                 l.strip.draw(&g.queue, &mut enc, &g.drops, &g.view, &l.world);
             }
         }
-        if let Some(p) = &mut self.menus.portrait {
+        for p in self.menus.portraits.iter_mut().flatten() {
             p.draw(g, &mut enc, time);
         }
         let mut staged = false;

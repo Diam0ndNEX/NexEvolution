@@ -133,6 +133,23 @@ pub struct Life {
     /// Its number in the list of watched cells on the card.
     #[serde(default)]
     pub place: Option<usize>,
+    /// How it was when it was last seen.
+    #[serde(default)]
+    pub body: Option<Body>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Body {
+    pub genes: Vec<u8>,
+    pub org: Vec<i32>,
+    pub health: f32,
+    /// How full of ATP it is.
+    pub energy: f32,
+    pub age: f32,
+}
+impl Body {
+    pub fn genes(&self) -> Option<crate::species::Genes> {
+        bytemuck::try_pod_read_unaligned(&self.genes).ok()
+    }
 }
 impl Life {
     fn add(&mut self, age: f64, what: usize, who: Option<u32>) {
@@ -171,6 +188,11 @@ pub struct Tale {
     pub web: HashMap<u64, [f32; 2]>,
     pub lives: Vec<Life>,
     pub marks: Vec<Mark>,
+    /// How all cells together were, over time.
+    pub whole: Vec<Sample>,
+    whole_every: f64,
+    pub records: Vec<Option<crate::hall::Record>>,
+    pub finds: Vec<crate::hall::Find>,
     heard: f64,
     /// Which line each slot of the table had last.
     #[serde(skip)]
@@ -181,6 +203,18 @@ pub struct Tale {
     /// The newest meals of anyone, for the camera.
     #[serde(skip)]
     pub fresh: Vec<Note>,
+}
+
+/// Keeps a line of samples short: when it is full, every second one goes, and new ones come half as often.
+fn thin(samples: &mut Vec<Sample>, every: &mut f64) {
+    if samples.len() > SAMPLES {
+        let mut k = 0;
+        samples.retain(|_| {
+            k += 1;
+            k % 2 == 1
+        });
+        *every = (*every * 2.0).max((samples[samples.len() - 1].age - samples[0].age) / SAMPLES as f64);
+    }
 }
 
 pub fn pair(eater: u32, prey: u32) -> u64 {
@@ -348,14 +382,14 @@ impl Tale {
                 continue;
             }
             f.samples.push(Sample { age, count: l.now.max(m.count), traits: m.traits, fates: f.fates });
-            if f.samples.len() > SAMPLES {
-                let mut k = 0;
-                f.samples.retain(|_| {
-                    k += 1;
-                    k % 2 == 1
-                });
-                f.every = (f.every * 2.0).max((age - f.samples[0].age) / SAMPLES as f64);
-            }
+            thin(&mut f.samples, &mut f.every);
+        }
+        self.whole.retain(|s| s.age <= age);
+        let count: u32 = all.iter().flatten().map(|m| m.count).sum();
+        if count > 0 && self.whole.last().is_none_or(|s| age - s.age >= self.whole_every) {
+            let mean = |t: usize| (all.iter().flatten().map(|m| m.traits[t] as f64 * m.count as f64).sum::<f64>() / count as f64) as f32;
+            self.whole.push(Sample { age, count, traits: std::array::from_fn(mean), fates: [0; FATES] });
+            thin(&mut self.whole, &mut self.whole_every);
         }
     }
 
@@ -374,7 +408,7 @@ impl Tale {
                 }
             }
         }
-        self.lives.push(Life { seed, slot, line, since: age, generation, moments: Vec::new(), over: false, place: None });
+        self.lives.push(Life { seed, slot, line, since: age, generation, moments: Vec::new(), over: false, place: None, body: None });
         self.lives.len() - 1
     }
 

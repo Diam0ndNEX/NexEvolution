@@ -15,6 +15,10 @@ pub enum Tab {
     Species,
     Web,
     Stories,
+    Compare,
+    Traits,
+    Records,
+    Finds,
 }
 /// Where the field book is open.
 #[derive(Default)]
@@ -26,6 +30,11 @@ pub struct Book {
     pub gone: bool,
     pub life: Option<usize>,
     pub name: Option<String>,
+    /// Which cells are compared, counted from the one that was chosen last.
+    pub pair: [usize; 2],
+    /// Which trait is shown over time.
+    pub trait_n: usize,
+    pub record: usize,
 }
 
 /// How cells die, in words, in the order of `tale::FATES`.
@@ -126,10 +135,10 @@ impl App {
         let whole = k.whole();
         k.solid.push(whole);
         k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.95));
-        let mut x = 100.0 + k.wide(tr("Field book"), jost(36.0)) + 56.0;
-        for (tab, t) in [(Tab::Species, tr("Species")), (Tab::Web, tr("Food web")), (Tab::Stories, tr("Life stories"))] {
-            let a = k.pill(("book", t), pos2(x, 48.0), t, 22.0, self.menus.book.tab == tab);
-            x = a.rect.right() + 8.0;
+        let mut x = 100.0 + k.wide(tr("Field book"), jost(36.0)) + 40.0;
+        for (tab, t) in [(Tab::Species, tr("Species")), (Tab::Web, tr("Food web")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Over time")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries"))] {
+            let a = k.pill(("book", t), pos2(x, 48.0), t, 21.0, self.menus.book.tab == tab);
+            x = a.rect.right() + 4.0;
             if a.clicked() {
                 self.menus.book.tab = tab;
                 self.menus.book.name = None;
@@ -139,6 +148,10 @@ impl App {
             Tab::Species => self.species_page(k),
             Tab::Web => self.food_web(k),
             Tab::Stories => self.stories(k),
+            Tab::Compare => self.compare(k),
+            Tab::Traits => self.traits(k),
+            Tab::Records => self.records(k),
+            Tab::Finds => self.discoveries(k),
         }
         if k.back(tr("Field book")) {
             self.go(Page::World);
@@ -249,7 +262,7 @@ impl App {
 
         // The portrait, and below it where the species lives.
         let low = (k.size.y - LEAST.y) * 0.5;
-        if let Some(p) = &self.menus.portrait {
+        if let Some(p) = &self.menus.portraits[0] {
             p.show(k, pos2(mid, 420.0 + low * 0.6), 205.0);
         }
         let at = pos2(left + 132.0, 796.0 + low);
@@ -426,10 +439,13 @@ impl App {
     /// Lets a species sit for its portrait.
     fn sit(&mut self, n: usize) {
         let Some(line) = self.live.as_ref().and_then(|l| l.world.tree.lines.get(n)) else { return };
-        let genes = line.genes;
-        let mut p = self.menus.portrait.take().unwrap_or_else(|| portrait::Portrait::new(self.gfx.as_mut().unwrap()));
-        p.sit(self.gfx.as_ref().unwrap(), genes, n as u32 + 7);
-        self.menus.portrait = Some(p);
+        self.pose(0, line.genes, n as u32 + 7);
+    }
+    /// Shows these genes in one of the two portraits.
+    pub(super) fn pose(&mut self, which: usize, genes: Genes, seed: u32) {
+        let mut p = self.menus.portraits[which].take().unwrap_or_else(|| portrait::Portrait::new(self.gfx.as_mut().unwrap()));
+        p.sit(self.gfx.as_ref().unwrap(), genes, seed);
+        self.menus.portraits[which] = Some(p);
     }
 
     /// Who eats whom: food at the bottom, and those that eat it above. Dots flow from the eaten to the eaters.
@@ -572,7 +588,7 @@ impl App {
         }
         tell_story(k, tree, &life, pos2(left, 250.0), k.size.y - 60.0);
         self.sit(line);
-        if let Some(p) = &self.menus.portrait {
+        if let Some(p) = &self.menus.portraits[0] {
             p.show(k, pos2(k.size.x - 300.0, 420.0 + (k.size.y - LEAST.y) * 0.4), 215.0);
         }
         if !life.over && k.act("visit story", pos2(k.size.x - 300.0, 730.0 + (k.size.y - LEAST.y) * 0.4), crate::ui::icons::FOLLOW, tr("Go to it"), false).clicked() {

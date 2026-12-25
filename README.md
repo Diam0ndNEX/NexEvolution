@@ -101,6 +101,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - `census.wgsl` looks at every cell about once a second, outside the steps, a quarter of the cells at a time. It finds the largest, fastest, oldest and so on, and where a species lives.
 - `app/book.rs` is the field book, `app/portrait.rs` draws the living portraits, and `app/marks.rs` keeps the marks and follows the chosen cell.
 - `app/camera.rs` has the documentary, films and time-lapse. `film.rs` writes the videos (H.264 with the `openh264` crate, which compiles its own C++ code). The looks of the microscopes are versions of `finish` in `post.wgsl`.
+- `hall.rs` keeps records and discoveries, of each world in its `.tale` and of all worlds in `book.json` beside the saves. A new discovery needs a number at the end of `check`, and its words in `discovery` in `app/annals.rs`.
 - The notes are saved next to each saved moment as `.tale`. Without that file a world still opens, only its stories are gone.
 
 ## How the menus are made

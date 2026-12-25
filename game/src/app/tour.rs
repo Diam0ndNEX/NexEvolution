@@ -10,8 +10,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 35] = [
-    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 39] = [
+    "main-menu", "new-world", "own-pick", "division", "world", "world-counts", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -206,6 +206,10 @@ impl App {
                 self.show(Page::Book);
             }
             "book-web" => self.menus.book.tab = book::Tab::Web,
+            "book-compare" => self.menus.book.tab = book::Tab::Compare,
+            "book-traits" => self.menus.book.tab = book::Tab::Traits,
+            "book-records" => self.menus.book.tab = book::Tab::Records,
+            "book-finds" => self.menus.book.tab = book::Tab::Finds,
             "book-stories" => self.menus.book.tab = book::Tab::Stories,
             "history" => self.show(Page::Past),
             "history-earlier" => self.menus.moment = Some(self.moments.len() / 3),

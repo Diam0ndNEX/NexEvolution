@@ -4,6 +4,7 @@ mod app;
 mod census;
 mod drops;
 mod film;
+mod hall;
 mod god;
 mod lang;
 mod map;

@@ -20,6 +20,8 @@ pub fn follow_life(live: &mut Live, queue: &wgpu::Queue, close: &Closeup) {
         }
     };
     tale.lives[n].line = line as u32;
+    let body = c.body().max(1) as f32;
+    tale.lives[n].body = Some(tale::Body { genes: bytemuck::bytes_of(&close.genes).to_vec(), org: c.org.to_vec(), health: c.health.clamp(0.0, 1.0), energy: (c.atp / (body * 1.2)).clamp(0.0, 1.0), age: c.age });
     // An enemy ahead or to one side, which goes away again without a meal.
     let enemy = close.signals.get(9).copied().unwrap_or(0.0).max(close.signals.get(8).copied().unwrap_or(0.0).abs());
     match live.fear {

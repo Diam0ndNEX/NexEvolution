@@ -80,12 +80,20 @@ impl App {
     fn curve(&self, key: &str, late: bool) -> Points {
         let Some(live) = &self.live else { return Vec::new() };
         let tale = &live.world.tale;
-        let from = if late { live.world.age() - WHILE } else { 0.0 };
-        if let Some(t) = trait_of(key) {
-            return tale.whole.iter().filter(|s| s.age >= from).map(|s| (s.age, s.traits[t] as f64)).collect();
+        if let (Some(t), false) = (trait_of(key), late) {
+            return tale.whole.iter().map(|s| (s.age, s.traits[t] as f64)).collect();
         }
         if let (Some(kind), false) = (kind_of(key), late) {
-            return live.history.iter().map(|h| (h[0] as f64 / STEPS_PER_SECOND, if kind == 4 { h[1..].iter().sum::<u32>() } else { h[kind + 1] } as f64)).collect();
+            let of = |k: &[u32]| if kind == 4 { k.iter().sum::<u32>() } else { k[kind] } as f64;
+            let mut all: Points = live.history.iter().map(|h| (h[0] as f64 / STEPS_PER_SECOND, of(&h[1..]))).collect();
+            // In an old world the last of these can be hours ago.
+            if let Some(s) = &live.now {
+                let age = s.tick as f64 / STEPS_PER_SECOND;
+                if all.last().is_some_and(|p| p.0 < age) {
+                    all.push((age, of(&s.kinds)));
+                }
+            }
+            return all;
         }
         if late { &tale.ledger.late } else { &tale.ledger.whole }.of(key)
     }
@@ -131,7 +139,9 @@ impl App {
                 (self.menus.book.board.topic, self.menus.book.board.open) = (n, None);
             }
         }
-        if end > WHILE {
+        // The large view of a trait has a line for each species, and those are only kept for the whole time.
+        let traits = open.is_some_and(|o| cards.iter().any(|c| c.name == o && matches!(c.unit, Unit::Trait(_))));
+        if end > WHILE && !traits {
             let names = [tr("Whole time"), tr("Last 15 minutes")];
             let mut x = k.size.x - 60.0 - names.iter().map(|t| k.wide(*t, bold(19.0)) + 26.0).sum::<f32>();
             for (n, t) in names.into_iter().enumerate() {
@@ -221,6 +231,10 @@ impl App {
         let Some(age) = at else {
             k.plain(pos2(r.left(), low), LEFT, clock(from), text(17.0), SOFT);
             k.plain(pos2(r.right(), low), RIGHT, tr("now"), text(17.0), SOFT);
+            // A message has its place there, too.
+            if self.menus.note.is_some() {
+                return None;
+            }
             k.plain(pos2(r.center().x, low), MID, if marks.is_empty() { tr("Point at a chart to read its numbers, or click it to see it large.") } else { tr("The dots are discoveries. Point at a chart to read its numbers, or click it to see it large.") }, text(17.0), SOFT);
             return None;
         };
@@ -241,8 +255,16 @@ impl App {
     /// Draws one chart. Returns the time under the mouse.
     fn chart(&self, k: &mut Kit, c: &Card, r: Rect, time: (f64, f64), late: bool, large: bool) -> Option<f64> {
         let lines = self.curves(c, late);
+        // What the game began to count late, in an old world, has a scale of its own.
+        let begun = lines.iter().filter_map(|l| l.first()).map(|p| p.0).fold(f64::MAX, f64::min);
+        let short_time = begun < f64::MAX && begun - time.0 > (time.1 - time.0) * 0.15;
+        let time = if short_time { (begun.min(time.1 - 1.0), time.1) } else { time };
+        let mut note = if c.unit == Unit::PerMinute { tr("in a minute").to_string() } else { String::new() };
+        if short_time {
+            note = format!("{note}{}{}", if note.is_empty() { "" } else { ", " }, fill("since {}", &[&clock(begun)]));
+        }
         if !large {
-            let room = if c.unit == Unit::PerMinute { k.plain(pos2(r.right(), r.top() + 12.0), RIGHT, tr("in a minute"), text(16.0), SOFT).width() + 12.0 } else { 0.0 };
+            let room = if note.is_empty() { 0.0 } else { k.plain(pos2(r.right(), r.top() + 12.0), RIGHT, &note, text(16.0), SOFT).width() + 12.0 };
             let name = k.cut(tr(c.name), text(19.0), r.width() - room);
             k.plain(pos2(r.left(), r.top() + 11.0), LEFT, name, text(19.0), BONE);
         }
@@ -274,14 +296,14 @@ impl App {
                 x = e;
             }
         }
-        if c.unit == Unit::PerMinute {
-            if large {
-                k.plain(pos2(r.right(), top + 18.0), RIGHT, tr("in a minute"), text(16.0), SOFT);
-            }
-        } else if let ([one], None) = (lines.as_slice(), at) {
+        if large && !note.is_empty() {
+            k.plain(pos2(r.right(), top + 18.0), RIGHT, &note, text(16.0), SOFT);
+        }
+        if let ([one], None) = (lines.as_slice(), at) {
             // How much it changed in the time that is shown.
             let (a, b) = (one[0].1, one[one.len() - 1].1);
-            if a > 0.0 && matches!(c.unit, Unit::Count) && ((b / a - 1.0) * 100.0).abs() >= 1.0 {
+            // From a handful of cells, every growth is a million times.
+            if a >= 10.0 && b < a * 1000.0 && matches!(c.unit, Unit::Count) && ((b / a - 1.0) * 100.0).abs() >= 1.0 {
                 let d = (b / a - 1.0) * 100.0;
                 let t = if d >= 900.0 { fill("{} times as many", &[&thousands((b / a).round() as u32)]) } else { format!("{}{:.0}{}", if d > 0.0 { "+" } else { "\u{2212}" }, d.abs(), if german() { "\u{a0}%" } else { "%" }) };
                 k.plain(pos2(x + 4.0, top + 19.0), LEFT, t, text(16.0), SOFT);
@@ -306,7 +328,7 @@ impl App {
         let depth = c.unit == Unit::Trait(3);
         let side = (0..=parts).map(|n| k.wide(short(c.unit, low + (high - low) * n as f64 / parts as f64), text(15.5))).fold(0.0, f32::max) + 10.0;
         let g = Rect::from_min_max(pos2(r.left() + side, top + if large { 56.0 } else { 44.0 }), pos2(r.right() - 5.0, r.bottom() - if large { 30.0 } else { 8.0 }));
-        if large {
+        if large && !short_time {
             self.menus.book.board.span.set(Some((g.left() - 8.0, g.right() + 8.0)));
         }
         let place = |p: &(f64, f64)| -> Pos2 {

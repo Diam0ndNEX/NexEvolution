@@ -162,6 +162,9 @@ fn measured(world: &World, s: &Stats) -> Vec<(&'static str, f64)> {
         ("water.nitrogen", part(s.free_nitrogen, s.nitrogen)),
     ];
     v.extend(DEATHS.map(|(f, key, _)| (key, tale.fates[f] as f64)));
+    if let Some(mean) = tale.mean {
+        v.extend(TRAIT.iter().zip(mean).map(|(k, m)| (*k, m as f64)));
+    }
     let mut ways = [0u32; 14];
     for (n, l) in world.tree.lines.iter().enumerate().filter(|l| l.1.now > 0) {
         ways[tale.group(&world.tree, n) as usize] += l.now;
@@ -205,7 +208,7 @@ impl Curves {
         self.values.values_mut().for_each(half);
     }
     /// Forgets what is older than this.
-    fn forget(&mut self, before: f64) {
+    pub fn forget(&mut self, before: f64) {
         let n = self.ages.partition_point(|a| *a < before);
         self.ages.drain(..n);
         self.values.values_mut().for_each(|v| drop(v.drain(..n)));

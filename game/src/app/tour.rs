@@ -13,8 +13,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 101] = [
-    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "chosen", "powers", "species", "one-species", "ways", "counters", "events", "until", "sky", "menu", "keys", "find", "moment", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-body", "cell-flow", "cell-parts", "cell-brain", "cell-ideas", "cell-shape", "cell-skin", "cell-moving", "cell-eating", "cell-defence", "cell-sight", "cell-inside", "cell-hardy", "cell-children", "genes-changed", "cell-stained", "cell-senses", "cell-peek", "book-species", "library", "library-typed", "library-shelf", "library-parts", "library-album", "library-light", "book-web", "book-stories", "book-compare", "book-traits", "stats-large", "stats-births", "stats-causes", "stats-ways", "stats-size", "stats-air", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 103] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "chosen", "powers", "species", "one-species", "ways", "counters", "events", "until", "sky", "menu", "keys", "find", "moment", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "shape-sea", "gene-bank", "cell-life", "cell-body", "cell-flow", "cell-parts", "cell-brain", "cell-ideas", "cell-shape", "cell-skin", "cell-moving", "cell-eating", "cell-defence", "cell-sight", "cell-inside", "cell-hardy", "cell-children", "genes-changed", "cell-stained", "cell-senses", "cell-peek", "book-species", "library", "library-typed", "library-shelf", "library-parts", "library-album", "library-light", "book-web", "book-stories", "book-compare", "book-traits", "stats-large", "stats-births", "stats-causes", "stats-ways", "stats-size", "stats-air", "stats-old", "stats-late", "book-records", "book-finds", "book-bets", "book-race", "pet", "book-pet", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-pet", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -399,6 +399,14 @@ impl App {
             "stats-ways" => (self.menus.book.board.open, self.menus.book.board.topic) = (None, crate::ledger::WAYS),
             "stats-size" => self.menus.book.board.open = Some("Size"),
             "stats-air" => (self.menus.book.board.open, self.menus.book.board.topic) = (None, crate::ledger::WATER),
+            // A world from before most of the numbers were kept.
+            "stats-old" => {
+                self.menus.book.board.topic = 0;
+                let l = self.live.as_mut().unwrap();
+                let age = l.world.age();
+                l.world.tale.ledger.whole.forget(age * 0.8);
+            }
+            "stats-late" => self.menus.book.board.late = true,
             "book-records" => self.menus.book.tab = book::Tab::Records,
             "book-finds" => self.menus.book.tab = book::Tab::Finds,
             "book-bets" => {

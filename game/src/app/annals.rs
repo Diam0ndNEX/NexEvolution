@@ -99,18 +99,22 @@ impl App {
         }
         let all = || list.iter().flat_map(|n| &tale.folks[*n].samples).chain(&tale.whole).map(|s| s.traits[what]);
         let (mut low, mut top) = (all().fold(f32::MAX, f32::min), all().fold(f32::MIN, f32::max));
-        let room = ((top - low) * 0.12).max(top.abs() * 0.05).max(1e-4);
-        (low, top) = ((low - room).max(0.0), top + room);
+        let step = crate::ledger::round_step(((top - low) as f64).max(top.abs() as f64 * 0.1).max(1e-4) / 4.0) as f32;
+        (low, top) = ((low / step).floor() * step, (top / step).ceil() * step);
+        let parts = ((top - low) / step).round().max(1.0) as usize;
         // Depth grows downward, as in the sea.
         let place = |s: &Sample| {
             let v = (s.traits[what] - low) / (top - low);
             pos2(r.left() + (s.age / end) as f32 * r.width(), if what == 3 { r.top() + v * r.height() } else { r.bottom() - v * r.height() })
         };
-        for i in 0..=4 {
-            let v = i as f32 / 4.0;
+        for i in 0..=parts {
+            let v = i as f32 / parts as f32;
             let y = if what == 3 { r.top() + v * r.height() } else { r.bottom() - v * r.height() };
             k.line(vec![pos2(r.left(), y), pos2(r.right(), y)], 1.0, faint(BONE, 0.12));
             k.words(pos2(r.left() - 14.0, y), RIGHT, trait_value(what, low + v * (top - low)), text(17.0), SOFT);
+        }
+        for i in 0..=4 {
+            let v = i as f32 / 4.0;
             k.words(pos2(r.left() + r.width() * v, r.bottom() + 26.0), MID, clock(end * v as f64), text(17.0), SOFT);
         }
         let mouse = k.mouse().filter(|m| r.expand(12.0).contains(*m));
@@ -129,10 +133,10 @@ impl App {
         k.line(whole.clone(), 4.5, faint(INK, 0.8));
         k.line(whole.clone(), 3.0, faint(BONE, if near.is_none() { 1.0 } else { 0.4 }));
         // Names at the right end, moved apart where they would touch.
-        let mut names: Vec<(f32, String, Color32, Option<usize>)> = list.iter().filter(|n| tree.lines[**n].alive()).take(8).map(|n| (place(tale.folks[*n].samples.last().unwrap()).y, tree.lines[*n].name().to_string(), KINDS[tree.lines[*n].genes.kind as usize % 4], Some(*n))).collect();
+        let mut names: Vec<(f32, String, Color32, Option<usize>)> = list.iter().filter(|n| tree.lines[**n].alive()).take(12).map(|n| (place(tale.folks[*n].samples.last().unwrap()).y, tree.lines[*n].name().to_string(), KINDS[tree.lines[*n].genes.kind as usize % 4], Some(*n))).collect();
         names.push((whole.last().unwrap().y, tr("All cells together").into(), BONE, None));
         names.sort_by(|a, b| a.0.total_cmp(&b.0));
-        const GAP: f32 = 25.0;
+        const GAP: f32 = 34.0;
         for _ in 0..40 {
             for i in 1..names.len() {
                 let miss = GAP - (names[i].0 - names[i - 1].0);

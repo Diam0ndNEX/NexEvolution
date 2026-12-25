@@ -75,6 +75,7 @@ pub fn tenths(v: f32) -> String {
 #[rustfmt::skip]
 const WORDS: &[(&str, &str)] = &[
     ("Statistics", "Statistik"),
+    ("since {}", "seit {}"),
     ("All statistics", "Alle Statistiken"),
     ("All life died", "Alles Leben starb"),
     ("Whole time", "Ganze Zeit"),

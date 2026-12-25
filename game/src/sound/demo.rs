@@ -1,7 +1,7 @@
 //! Plays short scenes into files, to listen to the sound without a world: `--sounds folder`.
 use super::{
     mood::{Census, Mood},
-    Engine, Event, Scene,
+    Engine, Event, Place, Scene, Tap,
 };
 use std::{io::Write, path::Path};
 
@@ -68,8 +68,49 @@ pub fn run(dir: &Path) -> std::io::Result<()> {
     write(&dir.join("music-life-loss-return.wav"), &play(125.0, |t, e| follow(&mut mood, story(t), e)))?;
     let empty = Scene { water: 1.0, volume: [0.7, 0.35], ..Default::default() };
     write(&dir.join("music-empty-sea.wav"), &play(40.0, |_, e| e.set(empty)))?;
-    let menu = Scene { life: 0.5, kinds: [0.8, 0.0, 0.0, 0.7], water: 0.35, volume: [0.7, 0.7], ..Default::default() };
-    write(&dir.join("music-menu.wav"), &play(40.0, |_, e| e.set(menu)))?;
+    let menu = Scene { life: 0.5, kinds: [0.8, 0.0, 0.0, 0.7], place: Place::Menu, water: 0.35, volume: [0.7, 0.7], ..Default::default() };
+    write(&dir.join("music-menu.wav"), &play(54.0, |_, e| e.set(menu)))?;
+    // The same full sea everywhere, so only the place differs.
+    let sea = Scene { life: 0.95, kinds: [1.0, 0.9, 0.6, 0.7], seed: 5, water: 1.0, volume: [0.7, 0.35], ..Default::default() };
+    let places = [
+        ("open-sea", Place::Open, 0.4),
+        ("sunny-shallows", Place::Shallows, 0.05),
+        ("dark-deep", Place::Deep, 0.9),
+        ("hot-vents", Place::Vents, 0.9),
+        ("icy-water", Place::Ice, 0.15),
+        ("salty-pools", Place::Brine, 0.85),
+        ("caves", Place::Caves, 0.7),
+    ];
+    for (name, place, depth) in places {
+        write(&dir.join(format!("music-{name}.wav")), &play(45.0, |_, e| e.set(Scene { place, depth, ..sea })))?;
+    }
+    // One long swim through all of them.
+    let journey = |t: f32, e: &mut Engine| {
+        let (_, place, depth) = places[(t / 26.0) as usize % 7];
+        e.set(Scene { place, depth, close: 0.6, ..sea });
+    };
+    write(&dir.join("music-journey-through-the-sea.wav"), &play(182.0, journey))?;
+    write(&dir.join("music-night.wav"), &play(60.0, |t, e| e.set(Scene { night: ((t - 15.0) / 10.0).clamp(0.0, 1.0), ..sea })))?;
+    write(&dir.join("music-danger.wav"), &play(50.0, |t, e| e.set(Scene { danger: ((t - 12.0) / 8.0).clamp(0.0, 1.0) * ((44.0 - t) / 6.0).clamp(0.0, 1.0), ..sea })))?;
+
+    // Each sound of the player, a second and a half apart.
+    let taps = |list: &'static [Tap]| {
+        play(list.len() as f32 * 1.6 + 1.5, move |t, e| {
+            e.set(Scene { life: 0.5, water: 0.3, volume: [0.0, 0.7], ..Default::default() });
+            let n = (t / 1.6) as usize;
+            if let (true, Some(tap)) = (t % 1.6 < 0.5 / TICKS as f32, list.get(n)) {
+                e.event(Event::Tap(*tap));
+            }
+        })
+    };
+    write(&dir.join("sounds-menus.wav"), &taps(&[Tap::Press, Tap::Press, Tap::Open, Tap::Back, Tap::Pause, Tap::Resume, Tap::Photo]))?;
+    write(&dir.join("sounds-god-powers.wav"), &taps(&[Tap::Heal, Tap::Breed, Tap::Remove, Tap::Place, Tap::Copy, Tap::Edit, Tap::Keep]))?;
+    let around = |place, depth| play(24.0, move |_, e| e.set(Scene { life: 0.5, place, depth, water: 1.0, close: 1.0, volume: [0.0, 0.7], ..Default::default() }));
+    for (name, place, depth) in &places[1..] {
+        if *place != Place::Vents {
+            write(&dir.join(format!("sounds-{name}.wav")), &around(*place, *depth))?;
+        }
+    }
 
     let near = Scene { life: 0.5, water: 1.0, close: 1.0, volume: [0.0, 0.7], ..Default::default() };
     let size = |n: u32| [0.45, 0.8, 1.4][n as usize % 3];
@@ -88,6 +129,8 @@ pub fn run(dir: &Path) -> std::io::Result<()> {
         }
     };
     write(&dir.join("water-dividing.wav"), &play(9.0, divide))?;
+    let swim = |t: f32, e: &mut Engine| e.set(Scene { swim: 0.9, swim_pan: (t * 0.5).sin() * 0.7, strokes: if t < 6.0 { 1.0 } else { 2.2 }, ..near });
+    write(&dir.join("sounds-swimming.wav"), &play(12.0, swim))?;
     write(&dir.join("water-vent-zooming-in.wav"), &play(20.0, |t, e| e.set(Scene { vent: 0.9, vent_pan: 0.3 - t * 0.03, depth: 0.9, close: (t / 14.0).min(1.0), ..near })))?;
     write(&dir.join("water-storm.wav"), &play(40.0, |t, e| e.set(Scene { storm: (t / 12.0).min(1.0) * ((40.0 - t) / 8.0).min(1.0), depth: 0.1, close: 0.4, ..near })))
 }

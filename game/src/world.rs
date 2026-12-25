@@ -2,7 +2,7 @@
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::species::{Genes, Start, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
-use crate::tale::{Tale, S_MEALS, S_WATCHED};
+use crate::tale::{Life, Tale, PET, SEATS, S_MEALS, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::mpsc};
@@ -935,6 +935,24 @@ impl World {
                 self.tell_seat(queue, place, l.seed);
             }
         }
+        self.seat_pet(queue);
+    }
+    /// Tells the card about the pet and its children.
+    pub fn seat_pet(&self, queue: &wgpu::Queue) {
+        let mut seats = [0u32; SEATS - PET];
+        if let Some(p) = &self.tale.pet {
+            for l in std::iter::once(&p.life).chain(p.kin.iter().map(|k| &k.life)).filter(|l| !l.over) {
+                if let Some(n) = l.place.and_then(|n| n.checked_sub(PET)).filter(|n| *n < seats.len()) {
+                    seats[n] = l.seed;
+                }
+            }
+        }
+        queue.write_buffer(&self.stats, (S_WATCHED + PET) as u64 * 4, bytemuck::cast_slice(&seats));
+    }
+    pub fn adopt(&mut self, queue: &wgpu::Queue, life: Life, name: String, mother: Option<String>) {
+        let age = self.age();
+        self.tale.adopt(life, name, mother, age);
+        self.seat_pet(queue);
     }
 
     /// Asks about a cell, and about the water at this place.

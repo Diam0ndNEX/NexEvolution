@@ -72,6 +72,10 @@ fn sign() -> &'static str {
     if german() { "\u{a0}%" } else { "%" }
 }
 
+fn live_name(live: Option<&Live>) -> Option<String> {
+    live?.world.tale.pet.as_ref().map(|p| p.name.clone())
+}
+
 impl App {
     pub(super) fn look_inside(&mut self, k: &mut Kit) {
         let Some(close) = self.live.as_ref().filter(|l| l.selected.is_some()).and_then(|l| l.looked_at.clone()) else {
@@ -110,6 +114,9 @@ impl App {
         k.ui.set_opacity(seen);
 
         let line = self.live.as_ref().and_then(|l| l.world.tree.lines.iter().find(|l| l.slot == c.species)).map_or("?", |l| l.name()).to_string();
+        // A pet has a name of its own.
+        let pet = self.is_pet().then(|| live_name(self.live.as_ref())).flatten();
+        let line = pet.unwrap_or(line);
         let kind = close.genes.kind as usize % 4;
         let name = k.wide(&line, italic(50.0));
         let back = k.press("back", Rect::from_min_size(pos2(46.0, 36.0), vec2(name + 64.0, 64.0)));
@@ -133,19 +140,19 @@ impl App {
         };
         k.words(pos2(102.0, 147.0), LEFT, doing, text(19.0), SOFT);
         let mut x = 102.0;
-            k.glow(pos2(300.0, 190.0), vec2(420.0, 70.0), faint(INK, 0.85), Color32::TRANSPARENT);
+            k.glow(pos2(290.0, 190.0), vec2(480.0, 84.0), faint(INK, 0.95), Color32::TRANSPARENT);
         for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry"), tr("Genes"), tr("Story")].into_iter().enumerate() {
             let on = self.menus.tab == n;
-            let w = k.wide(t, jost(22.5));
+            let w = k.wide(t, jost(19.5));
             let a = k.press(("tab", n), Rect::from_min_size(pos2(x - 8.0, 170.0), vec2(w + 16.0, 44.0)));
-            k.words(pos2(x, 190.0), LEFT, t, jost(22.5), if on || a.hovered() { BONE } else { SOFT });
+            k.words(pos2(x, 190.0), LEFT, t, jost(19.5), if on || a.hovered() { BONE } else { SOFT });
             if on {
                 k.line(vec![pos2(x, 209.0), pos2(x + w, 209.0)], 2.0, BONE);
             }
             if a.clicked() {
                 self.menus.tab = n;
             }
-            x += w + 18.0;
+            x += w + 15.0;
         }
         if self.menus.tab != 3 {
             self.deeds(k);

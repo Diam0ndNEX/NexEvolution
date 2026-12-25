@@ -23,6 +23,7 @@ cargo run --release -p nexevolution
 | Scroll with a brush | Change the size of the ring |
 | F | Follow the chosen cell |
 | H | Go through the heat maps |
+| E | Show the food in the water, or keep the sea clear |
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |
@@ -41,13 +42,15 @@ The game is in English and German. A world saves itself every two minutes and wh
 
 The powers are on the tool wheel and on the page of each cell: heal, divide, copy, remove, and change its genes. A cell with new genes rebuilds itself as its old parts wear out, and a big change starts a new species. Added cells bring their own matter, so the count of atoms starts anew from there. The gene bank keeps saved genes for all worlds, in `genes.txt` beside the saves, and can bring back every species of a world, also after all life died.
 
+Food is easy to see: sugar as soft green clouds, dead matter as golden crumbs that sink, oxygen as bubbles rising from plants, dead cells falling to pieces, and prey inside its eater until it is digested. E keeps the sea clear.
+
 The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the smell of plants, grazers or hunters.
 
 A narrator tells what happens in short lines, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
 
 Each world has a newspaper, "The Daily Cell". A new issue comes out every season (9 minutes of world time) and tells the biggest events as a funny front page: who died out, who moved in, who ate whom. The arrows lead to older issues, a click on a story opens the species in the field book, and an issue can be saved as a picture.
 
-The moon beside the speeds starts an overnight run: the world runs at full speed while you sleep, behind a dark, silent screen, until you wake up or for 4 to 10 hours. The PC stays awake as long as it is plugged in, and a laptop has to stay open. In the morning, a film of about half a minute shows the sea through the night, how the largest families changed, who is new and who died out. It can be saved as a video, and seen again from the same page until the next night.
+The moon beside the speeds starts an overnight run: the world runs at full speed while you sleep, behind a dark, silent screen, until you wake up or for 4 to 10 hours. The PC stays awake as long as it is plugged in, and a laptop has to stay open. In the morning, a film of about half a minute shows the sea through the night, how the largest families changed, what your pet did, who is new and who died out. It can be saved as a video, and seen again from the same page until the next night.
 
 Every new world has a code of 12 letters and numbers at the top right (17 if you picked the organelles yourself). Someone who types it gets the same map and the same first cells. The gene bank saves a cell as a small `.nexcell` file in `Documents\NexEvolution`. To use a cell from someone else, put its file there or drop it onto the window.
 

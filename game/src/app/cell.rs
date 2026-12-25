@@ -124,14 +124,15 @@ impl App {
         k.dot(pos2(108.0, 119.0), 6.0, KINDS[kind]);
         k.words(pos2(124.0, 119.0), LEFT, fill("{}, generation {}, {} old", &[&tr(Kind::ALL[kind].name()), &thousands(c.generation), &clock(c.age as f64)]), text(20.0), BONE);
         let b = c.body().max(1) as f32;
+        let food = super::meals::eating(self.live.as_ref().unwrap(), &close);
         let doing = if c.rest > 0.0 {
             tr("Resting in a cyst until food comes")
         } else if c.divide > 0.0 {
             tr("Dividing")
         } else if c.atp <= b * 0.02 {
             tr("Starving")
-        } else if c.gut_c as f32 > b * 0.1 {
-            tr("Digesting a meal")
+        } else if let Some(food) = &food {
+            food
         } else if c.thrust > 0.4 {
             tr("Swimming")
         } else {

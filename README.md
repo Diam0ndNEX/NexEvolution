@@ -68,7 +68,7 @@ The main menu has six challenges: seas with a goal, such as bringing the family 
 
 The settings also have two sets of colors for colour-blind players, one for red and green and one for blue and yellow. Cells then have the color of their kind instead of their species.
 
-Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--speed 16` (0 is turbo), `--mutation 0.3` (0 to 1), `--windowed`, and `--start` to skip the menu.
+Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--lands ????????` for the eight landmarks in the same way, `--form broad` (grand, broad, endless or abyss), `--wild 2` (0 nothing to 3 wild), `--classic` for the seas of older versions, `--speed 16` (0 is turbo), `--mutation 0.3` (0 to 1), `--windowed`, and `--start` to skip the menu.
 
 ## How the world works
 
@@ -103,6 +103,15 @@ Options: `--cells 100000`, `--one-cell`, `--early` for simple first cells, `--se
 - Each species has its own smell (`odor`). Relatives can find each other by it, and prey that smells like its hunter often gets away.
 - Viruses drift in the water (channel 18) and only fit cells whose skin mark (`ill.x`) is like their own. They multiply inside a cell until it bursts, or sleep in its DNA. Cutting enzymes destroy them, and a cell can remember the last one. New viruses begin as jumping genes that break free, so crowded species get ill most often.
 - Under stress, cells with the gene for it mix their genes with those of a relative before they divide (`cross_over`).
+
+## How the sea is made and how it changes
+
+- `land.rs` makes the seas of new worlds: regions side by side with a floor of their own, and eight landmarks (basins behind mountains, floating islands, a trench, a hidden sea, glowing caves, a volcano, a coral maze, pillars and arches). A new world has all of them unless the player says otherwise. `map.rs` still has the seas of older worlds and codes (`classic`), and a test keeps them exactly as they were.
+- The same choices and seed must always lead to the same sea, so a change in `land.rs` also changes what the world codes of today lead to.
+- `nature.rs` has everything that happens by itself: storms, rain, the moon and tides, eclipses, ice that moves, eruptions, hot vents that go out and open elsewhere, earthquakes that close and open ways between basins, ice ages and meteors. All of it follows from the seed and the age, so nothing about it is saved, and a world that goes back in time meets the same weather again.
+- `World::base` is the ground as it was made and as the player shaped it. `nature::lay` puts vents, ice, lava and light on top of it, on a thread of its own, whenever something has moved.
+- Events of the sea are in `Tree::events` like all others, but hold a place instead of a species: use `Event::line` and `Event::at`, never `species` directly. `app/nature.rs` has their words.
+- `--pictures DIR --only nature` shows each kind of weather at its strongest. `--only naturestorm` shows only that one.
 
 ## Check it
 
@@ -154,7 +163,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 
 - Smaller than 3 pixels: a glowing dot. Up to 15 pixels: a lit body with a soft light for each large part. Above that: every part.
 - `cull.wgsl` sorts cells into these three lists. For near cells it also arranges the parts so that they don't overlap, and notes which parts reach which tile of the cell, so each pixel only draws what is there.
-- `sky.wgsl` draws the air above the sea, as high as 0.3 times its depth. It is only a picture: cells can't leave the water. The ice is as thick as the map says, and a part of it rises above the surface. The sky turns from an orange haze to blue with the oxygen in the air, and `storm` in `Camera` darkens it.
+- `sky.wgsl` draws the air above the sea and its weather, as high as 0.3 times its depth. It is only a picture: cells can't leave the water. The ice is as thick as the map says, and a part of it rises above the surface. The sky turns from an orange haze to blue with the oxygen in the air, and `storm` in `Camera` darkens it.
 - `cells.wgsl` holds the look. Parts have the same colours in every species, and the body has the colour of its species.
 
 ## How the sound is made
@@ -166,7 +175,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - `taps.rs` answers the player: buttons, pause and the powers. Its notes come from the chord that is playing.
 - `ears.rs` and `ears.wgsl` look at the cells in view 15 times a second, beside the steps of the world, and find those that swallowed something or divided. They also find out how much swims there, and which part of the sea it is.
 - `mood.rs` turns the counts of a world into how the music feels.
-- The game has no storms yet. Their sound is ready: set `storm` from 0 to 1 in `hear()` in `game/src/app/hear.rs`.
+- Storms, eruptions and earthquakes are all heard through `storm` in `hear()` in `game/src/app/hear.rs`.
 - Sound only comes out on Windows. Builds for other systems are silent, so they need no sound library.
 
 ## How the watching tools work

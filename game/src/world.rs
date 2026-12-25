@@ -1,7 +1,7 @@
 //! The living world on the graphics card.
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
-use crate::nature::{Fresh, Nature, Sites, State, Weather, Wild};
+use crate::nature::{FLOATS, Fresh, Nature, Sites, State, Weather, Wild};
 use crate::species::{Genes, Start, GENES_3, GENES_4, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
 use crate::tale::{Life, Tale, PET, SEATS, S_CYSTS, S_MEALS, S_SEA, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
@@ -48,7 +48,7 @@ pub fn sea_size(scale: u32, plan: &MapPlan) -> [u32; 2] {
     [((area * wide).sqrt() / 2.0).ceil() as u32, ((area / wide).sqrt() / 2.0).ceil() as u32]
 }
 /// Uniform data must start at multiples of this.
-const SLOT: u64 = 256;
+const SLOT: u64 = 512;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and methane.
 const AIR: u64 = 16;
 /// Numbers in each patch of water.
@@ -90,6 +90,11 @@ struct Params {
     green: f32,
     wind: f32,
     wind_at: f32,
+    reactor: f32,
+    magnet: f32,
+    slide: [f32; 4],
+    fall: [f32; 4],
+    floats: [[f32; 4]; FLOATS],
 }
 
 /// The few numbers that decide whether plants, grazers and hunters can live side by side:
@@ -579,6 +584,10 @@ pub struct World {
     pub(crate) base: Arc<Vec<u32>>,
     pub sites: Arc<Sites>,
     pub weather: Weather,
+    /// What drifts on the sea, as it was in the last step: which one it is, and where.
+    drifts: Vec<(u32, f32)>,
+    /// How much harsh light the air would let through with a strong magnetic field.
+    ozone: f32,
     /// How the changing parts lie in `land`, and the next ones, which are worked out beside the game.
     pub(crate) state: Option<State>,
     pub(crate) fresh: Option<JoinHandle<Fresh>>,
@@ -715,6 +724,11 @@ impl World {
             green: 1.0,
             wind: 0.0,
             wind_at: 0.0,
+            reactor: 0.0,
+            magnet: 1.0,
+            slide: [0.0, 0.0, 0.0, 1.0],
+            fall: [0.0, 0.0, 1.0, 0.0],
+            floats: [[0.0; 4]; FLOATS],
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
         let mut enc = device.create_command_encoder(&Default::default());
@@ -752,6 +766,8 @@ impl World {
             base: Arc::new(map.base),
             sites: Arc::new(map.sites),
             weather: Weather::default(),
+            drifts: Vec::new(),
+            ozone: 1.0,
             state: None,
             fresh: None,
             laid: (0.0, Instant::now()),
@@ -831,13 +847,32 @@ impl World {
         let sky = crate::nature::sky(self.age, &self.weather);
         (self.params.day, self.params.season) = (sky.day, sky.season);
         (self.params.storm, self.params.tide, self.params.wind, self.params.wind_at) = (self.weather.storm, self.weather.tide, self.weather.wind, self.weather.wind_at);
+        let a = self.weather;
+        let [wide, high] = self.size;
+        (self.params.reactor, self.params.magnet) = (a.reactor, a.magnet);
+        // The magnetic field keeps the wind of the sun away. While its poles change places, more of that reaches the sea.
+        let bare = 1.0 - a.magnet;
+        self.params.uv = self.ozone * (1.0 + 0.8 * bare);
+        self.params.mutation = self.recipe.mutation * (1.0 + bare);
+        self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 9.0 * a.slide, (high * 0.09).clamp(6.0, 60.0)];
+        let since = a.meteor - crate::nature::FALL as f32;
+        let hot = if a.meteor >= 0.0 && since > 0.0 { (1.0 - since / 30.0).max(0.0) } else { 0.0 };
+        self.params.fall = [a.meteor_at * wide, hot, (wide * 0.05).max(12.0), 0.0];
+        let now = self.nature.drifting(&self.sites, self.params.water_w as usize, self.age);
+        self.params.floats = [[0.0; 4]; FLOATS];
+        for (to, (id, [x, half, deep])) in self.params.floats.iter_mut().zip(&now) {
+            // It carries cells only as far as it moved since the last step.
+            let from = self.drifts.iter().find(|d| d.0 == *id).map_or(*x, |d| d.1);
+            *to = [x * 2.0, half * 2.0, deep * 2.0, (x - from) * 2.0];
+        }
+        self.drifts = now.into_iter().map(|(id, at)| (id, at[0])).collect();
     }
 
     /// What the air does to the sea: with oxygen comes ozone, which keeps harsh light out, and carbon dioxide and methane keep
     /// the warmth in. Twice as much of them adds about a degree and a half.
     fn breathe(&mut self, [co2, oxygen, methane]: [u32; 3]) {
         let n = (self.params.water_w * self.params.water_h) as f32;
-        self.params.uv = (2.4 - 1.4 * (oxygen as f32 / (100.0 * n)).sqrt()).clamp(0.8, 2.2);
+        self.ozone = (2.4 - 1.4 * (oxygen as f32 / (100.0 * n)).sqrt()).clamp(0.8, 2.2);
         self.params.green = (1.0 + 0.03 * ((co2 as f32 + 6.0 * methane as f32) / (112.0 * n)).max(0.05).log2()).clamp(0.9, 1.1);
     }
 

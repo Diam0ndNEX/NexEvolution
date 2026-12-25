@@ -44,6 +44,9 @@ pub const ICE_AGE: u32 = 8;
 pub const WARM_AGE: u32 = 9;
 pub const AGE_OVER: u32 = 10;
 pub const METEOR: u32 = 11;
+pub const SLIDE: u32 = 12;
+/// The magnetic poles change places.
+pub const FLIP: u32 = 13;
 /// Packs a place, from 0 to 1 across and down, into the room of a species.
 pub fn place(x: f32, y: f32) -> u32 {
     let part = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u32;

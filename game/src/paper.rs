@@ -165,6 +165,8 @@ impl Desk<'_> {
             tree::ICE_AGE => (84.0, tr("Winter to last a little longer"), tr("The editors have asked the ice when it plans to leave. It did not answer and grew by another patch. Readers are advised to move towards the middle or to enjoy the dark.")),
             tree::WARM_AGE => (70.0, tr("Summer refuses to end"), tr("The ice has gone on holiday and the sea is pleasantly warm. Plants call it progress. Everyone who had just got used to the cold calls it unfair.")),
             tree::AGE_OVER => (40.0, tr("Weather back to normal"), tr("The climate has returned to what older readers remember as normal. There are no older readers.")),
+            tree::SLIDE => (56.0, tr("Hillside moves to the deep"), tr("Without asking the neighbors, a whole slope has moved downhill. The new address lies under mud. Residents who were asleep at the time are said to be sleeping still.")),
+            tree::FLIP => (88.0, tr("North and south swap places"), tr("The magnetic poles are changing seats. The sky is beautiful, the sunlight is rude, and more children than usual look nothing like their mothers. Compass owners are asked to be patient.")),
             _ => (98.0, tr("Stone falls from sky"), tr("A large stone has entered the sea without paying. Those who stood below had no comment. The sun is hidden behind dust, and plants are asked to use what they have stored.")),
         };
         self.plain(weight, head, text);

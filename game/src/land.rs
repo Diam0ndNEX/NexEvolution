@@ -876,7 +876,8 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
         }
     }
     let volcanoes = m.cones.iter().map(|c| Volcano { at: [c.x, c.top], lava: m.lava(c, &base) }).collect();
-    let sites = Sites { vents: m.vents, volcanoes, passes, ice };
+    let mut sites = Sites { vents: m.vents, volcanoes, passes, ice, ..Default::default() };
+    crate::nature::find_sites(&base, w as usize, seed, &mut sites);
     let state = Nature::new(seed, plan).state(&sites, w as usize, 0.0);
     let ground = lay(&base, &sites, &state, w as usize, seed, plan);
     has[ICE - 1] = false;

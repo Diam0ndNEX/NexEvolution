@@ -16,12 +16,15 @@ pub(super) fn deed(what: u32) -> &'static str {
         tree::ICE_AGE => tr("An ice age begins"),
         tree::WARM_AGE => tr("A warm age begins"),
         tree::AGE_OVER => tr("The climate is back to normal"),
+        tree::SLIDE => tr("A slope breaks loose, and mud rushes into the deep"),
+        tree::FLIP => tr("The magnetic poles change places"),
         _ => tr("A meteor hits the sea"),
     }
 }
 pub(super) fn deed_color(what: u32) -> Color32 {
     match what {
         tree::ERUPTION | tree::METEOR => Color32::from_rgb(232, 116, 62),
+        tree::FLIP => Color32::from_rgb(120, 214, 160),
         tree::ICE_AGE => Color32::from_rgb(150, 202, 232),
         tree::WARM_AGE | tree::AGE_OVER => GOLD,
         _ => Color32::from_rgb(178, 152, 128),
@@ -33,13 +36,14 @@ pub(super) fn deed_weight(what: u32) -> u32 {
         tree::METEOR => u32::MAX,
         tree::ICE_AGE | tree::WARM_AGE => 50_000,
         tree::PASS_SHUT | tree::PASS_OPEN => 900,
-        tree::ERUPTION => 500,
+        tree::FLIP => 20_000,
+        tree::ERUPTION | tree::SLIDE => 500,
         _ => 100,
     }
 }
 /// Events that concern one place, and not the whole sea.
 pub(super) fn has_place(what: u32) -> bool {
-    !matches!(what, tree::ICE_AGE | tree::WARM_AGE | tree::AGE_OVER)
+    !matches!(what, tree::ICE_AGE | tree::WARM_AGE | tree::AGE_OVER | tree::FLIP)
 }
 
 /// What the player can choose beside the drop.

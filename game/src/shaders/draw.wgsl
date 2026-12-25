@@ -43,7 +43,11 @@ fn kind_at(x: i32, y: i32) -> vec2f {
   return vec2f(f32(crumbly(g)), f32(mineral(g)));
 }
 // Crystals in caves far below, and lights that the player set.
-fn lamp_at(x: i32, y: i32) -> f32 { return f32((ground[patch_id(x, y)] >> 30u) & 1u); }
+fn lamp_at(x: i32, y: i32) -> f32 { return f32(stuff(ground[patch_id(x, y)]) == LAMP); }
+fn stuff_at(x: i32, y: i32, what: u32) -> f32 { return f32(stuff(ground[patch_id(x, y)]) == what); }
+fn much_of(i: vec2i, t: vec2f, what: u32) -> f32 {
+  return mix(mix(stuff_at(i.x, i.y, what), stuff_at(i.x + 1, i.y, what), t.x), mix(stuff_at(i.x, i.y + 1, what), stuff_at(i.x + 1, i.y + 1, what), t.x), t.y);
+}
 // How much sugar and dead matter show in a patch, from 0 to 1.
 fn patch_at(x: i32, y: i32) -> vec2f {
   return 1.0 - sea[patch_id(x, y)].shown;
@@ -170,6 +174,26 @@ fn arrows(p: vec2f) -> f32 {
     c += vec3f(0.42, 0.1, 0.015) * hot * hot * (0.7 + 0.3 * shimmer) + vec3f(1.0, 0.45, 0.1) * ember * hot;
   }
   let lamp = mix(mix(lamp_at(i.x, i.y), lamp_at(i.x + 1, i.y), t.x), mix(lamp_at(i.x, i.y + 1), lamp_at(i.x + 1, i.y + 1), t.x), t.y);
+  // Water next to working ore shines blue, as in the pool of a reactor.
+  let blue = much_of(i, t, RAYS);
+  if (blue > 0.0) {
+    // Brightest at the ore, and gone where the rays end.
+    var close = 0.0;
+    for (var k = 0; k < 12; k++) {
+      let way = vec2f(cos(f32(k) * 0.5236), sin(f32(k) * 0.5236));
+      for (var far = 2.0; far < 9.0; far += 3.0) { let q = vec2i(round(f + way * far)); close = max(close, stuff_at(q.x, q.y, ORE) * (1.0 - far / 10.0)); }
+    }
+    c += vec3f(0.004, 0.045, 0.1) * C.reactor * blue * close * close * (0.7 + 0.5 * cloud(in.p * 0.15 + vec2f(0.0, C.time * 0.3)));
+  }
+  // An icicle of brine: a white crust around a thin stream.
+  let icicle = much_of(i, t, ICICLE);
+  if (icicle > 0.02) { c = mix(c, vec3f(0.16, 0.26, 0.3) * (0.35 + 0.5 * bright) * (0.7 + 0.5 * cloud(in.p * vec2f(1.6, 0.35))), smoothstep(0.25, 0.6, icicle)); }
+  // A landslide drags a cloud of mud along.
+  if (C.slide.z > 0.01) {
+    let off = vec2f(in.p.x - C.slide.x - C.world.x * round((in.p.x - C.slide.x) / C.world.x), in.p.y - C.slide.y) / C.slide.w;
+    let puff = cloud(in.p * 0.09 + vec2f(0.0, -C.time * 1.5)) * 0.6 + cloud(in.p * 0.25 + vec2f(3.0, -C.time * 2.2)) * 0.4;
+    c = mix(c, vec3f(0.03, 0.019, 0.011) * (0.6 + sun), C.slide.z * clamp(1.5 * exp(-0.6 * dot(off, off)) * (0.35 + puff) - 0.15, 0.0, 0.92));
+  }
   if (lamp > 0.01) {
     // Crystals: shards that point down from the roof, each with its own glow that swells slowly.
     let q = vec2f(in.p.x * 0.7 + 0.12 * in.p.y, in.p.y * 0.16);
@@ -220,6 +244,15 @@ fn arrows(p: vec2f) -> f32 {
     let vein = smoothstep(0.07, 0.0, abs(cloud(in.p * vec2f(0.16, 0.3) + 7.0) - 0.5));
     let glint = smoothstep(0.93, 1.0, speck) * smoothstep(0.5, 0.1, length(fract(in.p * 1.5) - 0.5)) * smoothstep(5.0, 12.0, C.zoom);
     stone += (vec3f(0.03, 0.022, 0.004) + vec3f(-0.022, 0.016, 0.012) * cloud(in.p * 0.07)) * (vein + 3.0 * glint) * (0.5 + sun) * rich;
+    // Mud is brown and smooth, in thin wavy layers.
+    let mud = smoothstep(0.3, 0.7, much_of(i, t, MUD) / max(e.x, 0.01));
+    stone = mix(stone, vec3f(0.021, 0.0135, 0.0085) * (0.8 + 0.12 * sin(in.p.y * 1.7 + 9.0 * cloud(in.p * 0.05)) + 0.4 * lumps + 0.15 * speck) * (0.55 + sun), mud);
+    // Ore has yellow veins that glow green while its reactor works.
+    let ore = smoothstep(0.3, 0.7, much_of(i, t, ORE) / max(e.x, 0.01));
+    if (ore > 0.0) {
+      let thread = smoothstep(0.09, 0.0, abs(cloud(in.p * 0.33 + 21.0) - 0.5)) + 0.6 * smoothstep(0.06, 0.0, abs(cloud(in.p * 0.7 + 3.0) - 0.5));
+      stone = mix(stone, stone * 0.8 + thread * (vec3f(0.05, 0.042, 0.006) + C.reactor * vec3f(0.05, 0.3, 0.09) * (0.8 + 0.2 * sin(C.time * 1.7 + in.p.x * 0.4))), ore);
+    }
     if (icy) { stone = vec3f(0.07, 0.16, 0.2) * (0.8 + 0.3 * grain) * (0.25 + 0.75 * min(bright, 1.0)); }
     let edge = 1.0 - smoothstep(0.5, 0.78, e.x);
     stone += select(vec3f(0.006, 0.03, 0.03), vec3f(0.08, 0.16, 0.18), icy) * edge * (0.25 + sun);

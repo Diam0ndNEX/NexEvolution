@@ -125,14 +125,16 @@ fn sky(p: vec2f) -> vec3f {
   // How icy it is around here, softly. In an ice age it snows everywhere.
   var cold = 0.35 * max(C.climate, 0.0);
   for (var i = -5; i <= 5; i++) { let l = column(p.x + f32(i) * C.world.x * 0.008); cold += f32(6 - abs(i)) / 36.0 * max(l.y, 0.0) * smoothstep(0.0, 3.0, l.x); }
-  // Northern lights: curtains that hang over the ice at night.
+  // Northern lights: curtains that hang over the ice at night. While the magnetic poles change places, they burn everywhere.
+  let bare = 1.0 - C.magnet;
+  cold = max(cold, 1.7 * bare);
   let glow = night * cold * smoothstep(0.12, 0.4, t) * (1.0 - smoothstep(0.7, 1.4, t)) * (1.0 - C.storm);
   if (glow > 0.005) {
     let bend = 1.6 * ring(vec2f(x * 24.0, C.time * 0.05), 24) + 0.5 * ring(vec2f(x * 70.0, C.time * 0.09 + 50.0), 70);
     let foot = 0.22 + 0.13 * bend;
     let rays = 0.45 + 0.55 * ring(vec2f(x * 420.0 + bend * 6.0, C.time * 0.25), 420);
     let curtain = smoothstep(foot - 0.03, foot + 0.05, t) * exp(-max(t - foot, 0.0) * 4.2);
-    c += mix(vec3f(0.03, 0.5, 0.24), vec3f(0.32, 0.08, 0.5), smoothstep(foot + 0.08, foot + 0.5, t)) * curtain * rays * glow * 0.75;
+    c += mix(vec3f(0.03, 0.5, 0.24), mix(vec3f(0.32, 0.08, 0.5), vec3f(0.62, 0.05, 0.12), bare), smoothstep(foot + 0.08, foot + 0.5, t)) * curtain * rays * glow * 0.75;
   }
 
   // Clouds drift around the world once an hour, the upper ones twice as fast.

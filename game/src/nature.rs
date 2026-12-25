@@ -45,6 +45,17 @@ const QUAKES: f64 = 2600.0;
 const CLIMATES: f64 = 9000.0;
 const METEORS: f64 = 24_000.0;
 const ECLIPSES: f64 = 3600.0;
+const SLIDES: f64 = 3100.0;
+const FLIPS: f64 = 13_000.0;
+/// How long the magnetic field is weak while its poles change places.
+const FLIP_LASTS: f64 = 900.0;
+/// How long a landslide rushes down.
+const SLIDE_LASTS: f64 = 25.0;
+/// The reactor in the rock runs for a while, boils its water away, and starts again when it has cooled down.
+const REACTOR_ON: f64 = 100.0;
+const REACTOR_OFF: f64 = 170.0;
+/// Things that drift on the sea: at most this many are on their way at once.
+pub const FLOATS: usize = 8;
 /// Seconds from one new moon to the next.
 pub const MONTH: f64 = 6.0 * DAY;
 const ERUPTION_LASTS: f64 = 80.0;
@@ -81,6 +92,14 @@ pub struct Pass {
     /// The rock that has to fall to close the first way, and the rock in the second one.
     pub ways: [Vec<u32>; 2],
 }
+/// A slope that breaks loose one day: the rock that falls, and the open water below that it fills with mud.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Slope {
+    pub at: [f32; 2],
+    pub foot: [f32; 2],
+    pub falls: Vec<u32>,
+    pub fills: Vec<u32>,
+}
 /// Everything in a sea that can change.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Sites {
@@ -89,6 +108,13 @@ pub struct Sites {
     pub passes: Vec<Pass>,
     /// The middle of the ice and half its width in an average year, in patches.
     pub ice: Option<(f32, f32)>,
+    pub slopes: Vec<Slope>,
+    /// Rock full of uranium, and the middle of it.
+    pub ore: Vec<u32>,
+    pub ore_at: Option<[f32; 2]>,
+    /// The columns of the sea that are open at the surface, from left to right. What drifts goes around the islands
+    /// between them.
+    pub lanes: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,6 +127,10 @@ struct Sheet {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Berg {
+    /// Tells it from all others, for ever.
+    id: u32,
+    /// Foam of a volcano that floats, instead of ice.
+    pumice: bool,
     x: f32,
     half: f32,
     deep: f32,
@@ -114,7 +144,26 @@ pub struct State {
     open: Vec<[bool; 2]>,
     sheet: Option<Sheet>,
     bergs: Vec<Berg>,
+    /// How many slopes have come down.
+    slid: usize,
+    /// Icicles of freezing brine below the ice: where, and how long they are.
+    icicles: Vec<(f32, f32)>,
 }
+impl State {
+    /// How long all icicles of brine are together. For pictures.
+    pub fn icicle_sum(&self) -> f32 {
+        self.icicles.iter().map(|i| i.1).sum()
+    }
+}
+/// What sits at a patch besides rock and water. Shaders read it from bits 29 and 30 of the finished ground.
+/// In rock: ore, chalk and mud. In water: next to ore, a lamp (`LAMP` stays as it is), and an icicle of brine.
+pub const ORE: u32 = 1 << 29;
+#[allow(dead_code)] // for the borers
+pub const CHALKY: u32 = 2 << 29;
+pub const MUD: u32 = 3 << 29;
+pub const RAYS: u32 = 1 << 29;
+pub const ICICLE: u32 = 3 << 29;
+pub const STUFF: u32 = 3 << 29;
 
 /// The weather and the sky at one moment.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -143,6 +192,14 @@ pub struct Weather {
     pub quake: f32,
     /// How strongly a volcano erupts right now.
     pub eruption: f32,
+    /// How strong the magnetic field is, from 0 to 1, and whether its poles have changed places.
+    pub magnet: f32,
+    pub flipped: bool,
+    /// How hard the reactor in the rock works.
+    pub reactor: f32,
+    /// How strongly a landslide rushes down right now, and where, from 0 to 1 across and down.
+    pub slide: f32,
+    pub slide_at: [f32; 2],
 }
 
 fn smooth(t: f64) -> f64 {
@@ -170,7 +227,11 @@ const K_CLIMATE: u32 = 500;
 const K_METEOR: u32 = 501;
 const K_ECLIPSE: u32 = 502;
 const K_WIND: u32 = 503;
+const K_SLIDE: u32 = 504;
+const K_FLIP: u32 = 505;
 const K_BERG: u32 = 600;
+const K_RAFT: u32 = 700;
+const K_ICICLE: u32 = 800;
 
 impl Nature {
     pub fn new(seed: u32, plan: &MapPlan) -> Self {
@@ -202,7 +263,7 @@ impl Nature {
 
     pub fn weather(&self, sites: &Sites, age: f64) -> Weather {
         let month = (age / MONTH + 0.2).fract();
-        let mut w = Weather { moon: month as f32, meteor: -1.0, ..Default::default() };
+        let mut w = Weather { moon: month as f32, meteor: -1.0, magnet: 1.0, ..Default::default() };
         if self.wild == Wild::Off {
             return w;
         }
@@ -253,6 +314,25 @@ impl Nature {
             w.eruption = w.eruption.max(self.eruption(k, age) as f32);
         }
         w.quake = w.quake.max(0.12 * w.eruption);
+        if let Some((n, at)) = self.last(K_FLIP, self.every(FLIPS), age) {
+            let t = (age - at) / FLIP_LASTS;
+            w.magnet = (1.0 - 0.95 * smooth(t / 0.25) * smooth((1.0 - t) / 0.25)) as f32;
+            w.flipped = (n % 2 == 0) == (t > 0.5);
+        }
+        if !sites.ore.is_empty() {
+            let t = age.rem_euclid(REACTOR_ON + REACTOR_OFF);
+            w.reactor = (smooth(t / 12.0) * smooth((REACTOR_ON - t) / 30.0)) as f32;
+        }
+        if let Some((n, at)) = self.last(K_SLIDE, self.every(SLIDES), age) {
+            if let Some(s) = sites.slopes.get(n as usize) {
+                let t = age - at;
+                w.slide = (smooth(t / 2.0) * smooth((SLIDE_LASTS - t) / 15.0)) as f32;
+                // It runs from the top of the slope to its foot.
+                let down = smooth(t / (SLIDE_LASTS * 0.6)) as f32;
+                w.slide_at = [s.at[0] + (s.foot[0] - s.at[0]) * down, s.at[1] + (s.foot[1] - s.at[1]) * down];
+                w.quake = w.quake.max(0.35 * w.slide);
+            }
+        }
         w
     }
     /// The middle of the last or the coming eclipse. That takes a new moon, and the sun stands high for it.
@@ -346,8 +426,76 @@ impl Nature {
             near((n as f64 - new) * 1.3, 0.25).min(GROWS)
         });
         let open = (0..sites.passes.len()).map(|k| Self::ways(if rough { self.count(K_QUAKE + k as u32, self.every(QUAKES), age) } else { 0 }));
-        let (sheet, bergs) = sites.ice.map_or((None, Vec::new()), |ice| self.ice(ice, w as f64, age, fixed));
-        State { vents, grown: grown.collect(), open: open.collect(), sheet, bergs }
+        let sheet = sites.ice.map(|ice| if fixed { Sheet { at: ice.0, half: ice.1, thick: 1.0, moved: 0.0 } } else { self.sheet(ice, w as f64, age) });
+        let bergs = self.floats(sites, w, age).into_iter().map(|b| Berg { x: near(b.x as f64, 0.5), half: near(b.half as f64, 0.5), deep: near(b.deep as f64, 0.5), ..b }).filter(|b| b.half >= 1.0).collect();
+        let slid = if rough && !self.classic { (self.count(K_SLIDE, self.every(SLIDES), age).max(0) as usize).min(sites.slopes.len()) } else { 0 };
+        let icicles = sites.ice.filter(|_| !fixed && !self.classic).map_or(Vec::new(), |ice| self.icicles(ice, w as f64, age));
+        State { vents, grown: grown.collect(), open: open.collect(), sheet, bergs, slid, icicles }
+    }
+    /// Where everything is right now that drifts on the sea: which one it is, where its middle is, half its width and how
+    /// deep it reaches, all in patches.
+    pub fn drifting(&self, sites: &Sites, w: usize, age: f64) -> Vec<(u32, [f32; 3])> {
+        self.floats(sites, w, age).into_iter().map(|b| (b.id, [b.x, b.half, b.deep])).collect()
+    }
+    /// Icebergs that break off the ice in spring and summer, and rafts of pumice after an eruption.
+    fn floats(&self, sites: &Sites, w: usize, age: f64) -> Vec<Berg> {
+        if self.wild == Wild::Off {
+            return Vec::new();
+        }
+        let mut all = sites.ice.map_or(Vec::new(), |ice| self.bergs(ice, w as f64, age));
+        if !self.classic && !self.wild.calm() {
+            for (k, v) in sites.volcanoes.iter().enumerate() {
+                let what = K_ERUPT + k as u32;
+                let every = self.every(ERUPTIONS);
+                let Some((n, at)) = self.last(what, every, age) else { continue };
+                for i in 0..3 {
+                    let roll = |m: u32| self.roll(K_RAFT + k as u32, n, i * 8 + m);
+                    let lasts = 700.0 + 500.0 * roll(1);
+                    let t = age - at - 25.0 - 20.0 * i as f64;
+                    if t < 0.0 || t > lasts {
+                        continue;
+                    }
+                    let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+                    // It grows from foam that comes up, and gets soaked and sinks in the end.
+                    let much = smooth(t / 20.0) * smooth((lasts - t) / 120.0);
+                    let x = v.at[0] as f64 + side * (0.09 + 0.13 * roll(2)) * t + 2.0 * (t * 0.03).sin();
+                    all.push(Berg { id: 1 << 24 | (k as u32) << 20 | (n as u32 & 0xffff) << 4 | i, pumice: true, x: x as f32, half: ((4.0 + 6.0 * roll(3)) * much) as f32, deep: ((2.0 + 2.5 * roll(4)) * much) as f32, seed: self.seed ^ (n as u32 * 16 + i) });
+                }
+            }
+        }
+        if !sites.lanes.is_empty() {
+            for b in &mut all {
+                // The path runs through the open columns only, so a mountain takes no time.
+                let from = if b.pumice { sites.volcanoes[(b.id >> 20 & 15) as usize].at[0] } else { b.x };
+                let start = sites.lanes.partition_point(|x| (*x as f32) < from) as f32;
+                let n = sites.lanes.len() as f32;
+                let at = (start + b.x - from).rem_euclid(n);
+                b.x = sites.lanes[(at as usize).min(sites.lanes.len() - 1)] as f32 + at.fract();
+            }
+        }
+        all.truncate(FLOATS);
+        all
+    }
+    /// In winter cold brine drips out of the ice and freezes the water around it on its way down.
+    fn icicles(&self, ice: (f32, f32), w: f64, age: f64) -> Vec<(f32, f32)> {
+        let long = DAY * YEAR;
+        let year = (age / long - 0.5).floor() as i64;
+        let mut all = Vec::new();
+        for y in (year.max(0))..=(year + 1).max(0) {
+            for k in 0..5 {
+                let roll = |n: u32| self.roll(K_ICICLE + k, y, n);
+                let born = (y as f64 + 0.62 + 0.3 * roll(1)) * long;
+                let (t, lasts) = (age - born, 260.0 + 160.0 * roll(2));
+                if t < 0.0 || t > lasts {
+                    continue;
+                }
+                let from = self.sheet(ice, w, born);
+                let x = from.at as f64 + (roll(3) * 1.5 - 0.75) * from.half as f64;
+                // It grows to the seabed if that is near, and breaks off at once.
+                all.push((near(x.rem_euclid(w), 0.5), near((14.0 + 34.0 * roll(4)) * smooth(t / 220.0), 1.0)));
+            }
+        }
+        all
     }
     /// Which ways through a mountain are open after so many earthquakes.
     fn ways(quakes: i64) -> [bool; 2] {
@@ -362,10 +510,8 @@ impl Nature {
         let moved = w * 0.1 * (year / 5.0 * std::f64::consts::TAU).sin();
         Sheet { at: near(at as f64 + moved, 0.5), half: near(half.min(w * 0.4), 0.5), thick: near((1.0 + 0.35 * cold + if climate > 0.0 { 0.9 * climate } else { 0.6 * climate }).max(0.2), 0.04), moved: near(moved, 0.5) }
     }
-    fn ice(&self, ice: (f32, f32), w: f64, age: f64, fixed: bool) -> (Option<Sheet>, Vec<Berg>) {
-        if fixed {
-            return (Some(Sheet { at: ice.0, half: ice.1, thick: 1.0, moved: 0.0 }), Vec::new());
-        }
+    /// Those of this year and of the last one, unless they have melted.
+    fn bergs(&self, ice: (f32, f32), w: f64, age: f64) -> Vec<Berg> {
         let mut bergs = Vec::new();
         let long = DAY * YEAR;
         let year = (age / long).floor() as i64;
@@ -387,10 +533,10 @@ impl Nature {
                     continue;
                 }
                 let x = from.at as f64 + side * (from.half as f64 * 0.9 + (0.05 + 0.09 * roll(4)) * t) + 3.0 * (t * 0.02).sin();
-                bergs.push(Berg { x: near(x, 0.5), half: near(half, 0.5), deep: near(half * (0.6 + 0.7 * roll(5)), 0.5), seed: self.seed ^ (y as u32 * 8 + k) });
+                bergs.push(Berg { id: (y as u32) << 3 | k, pumice: false, x: x as f32, half: half as f32, deep: (half * (0.6 + 0.7 * roll(5))) as f32, seed: self.seed ^ (y as u32 * 8 + k) });
             }
         }
-        (Some(self.sheet(ice, w, age)), bergs)
+        bergs
     }
 
     /// What happened after `from` and up to `to`, in order, for the history of the world.
@@ -429,6 +575,8 @@ impl Nature {
                         Some((if new[way] { tree::PASS_OPEN } else { tree::PASS_SHUT }, p.at[way]))
                     });
                 }
+                each(K_SLIDE, self.every(SLIDES), &mut |n, _| sites.slopes.get(n as usize).map(|s| (tree::SLIDE, s.at)));
+                each(K_FLIP, self.every(FLIPS), &mut |_, _| Some((tree::FLIP, [0.0, 0.0])));
                 each(K_METEOR, self.every(METEORS), &mut |n, _| Some((tree::METEOR, [self.roll(K_METEOR, n, 1) as f32 * size[0], 0.0])));
                 let at = sites.ice.map_or(0.0, |i| i.0);
                 each(K_CLIMATE, self.every(CLIMATES), &mut |n, _| Some((if self.age_of(n).0 { tree::ICE_AGE } else { tree::WARM_AGE }, [at, 0.0])));
@@ -475,6 +623,17 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
         }
         for i in p.ways[1].iter().map(|i| *i as usize).filter(|i| open[1] && !own(*i)) {
             ground[i] &= !(ROCK | KIND_A | KIND_B);
+        }
+    }
+    // Slopes that came down, and the mud that they left at their feet.
+    let mut stuff: Vec<(usize, u32)> = Vec::new();
+    for s in sites.slopes.iter().take(state.slid) {
+        for i in s.falls.iter().map(|i| *i as usize).filter(|i| !own(*i)) {
+            ground[i] &= !(ROCK | KIND_A | KIND_B);
+        }
+        for i in s.fills.iter().map(|i| *i as usize).filter(|i| !own(*i)) {
+            to_rock(&mut ground[i], 0);
+            stuff.push((i, MUD));
         }
     }
     // Hot water rises from each open vent and spreads.
@@ -533,6 +692,7 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
     // The ice floats on top. Below it the water is cold.
     let cold = |g: &mut u32| *g = *g & !(7 << 24 | 255 << 8) | (ICE as u32) << 24 | 76 << 8;
     let mut thick = vec![0.0f32; w];
+    let mut foam = vec![0.0f32; w];
     if let Some(s) = state.sheet {
         for y in 0..(hf * 0.5) as usize {
             let v = (y as f32 + 0.5) / hf;
@@ -565,7 +725,7 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
             let lean = if b.seed & 1 == 0 { t } else { -t };
             let foot = 1.0 - t * t.abs().sqrt() * t.signum() + 0.25 * lean;
             let deep = b.deep * foot * (0.8 + 0.4 * Dice(b.seed ^ (x - b.x.floor() as i32) as u32 / 2).roll());
-            let to = &mut thick[x.rem_euclid(w as i32) as usize];
+            let to = &mut if b.pumice { &mut foam } else { &mut thick }[x.rem_euclid(w as i32) as usize];
             *to = to.max(if t.abs() < 1.0 { deep } else { 0.0 });
         }
     }
@@ -581,8 +741,134 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
             }
         }
     }
+    // Pumice is stone full of bubbles, so small cells live in it and travel along.
+    for (x, deep) in foam.iter().enumerate() {
+        for i in (0..(deep + 0.5) as usize).map(|y| y * w + x).take_while(|i| *i < base.len()) {
+            if ground[i] & ROCK != 0 {
+                break;
+            }
+            if !own(i) {
+                to_rock(&mut ground[i], KIND_A);
+                ground[i] &= !(7 << 24);
+            }
+        }
+    }
+    for (at, long) in &state.icicles {
+        let x = *at as usize % w;
+        let top = (0..h).find(|y| ground[y * w + x] & ROCK == 0).unwrap_or(h);
+        // Only below ice.
+        if top == 0 || top > h / 4 || ground[(top - 1) * w + x] >> 24 & 7 != ICE as u32 {
+            continue;
+        }
+        for y in (top..h).take(*long as usize) {
+            let i = y * w + x;
+            if ground[i] & ROCK != 0 {
+                break;
+            }
+            // It gets thinner on its way down, and bends with the water.
+            let part = (y - top) as f32 / long.max(1.0);
+            let bend = 3.0 * part * (crate::map::noise(seed ^ x as u32, x as f32, y as f32 / 9.0, 1 << 20) - 0.5) * 2.0;
+            let wide = if part < 0.15 { 2 } else if part < 0.55 { 1 } else { 0 };
+            for i in (0..=wide).map(|k| y * w + (x as i32 + k + bend.round() as i32).rem_euclid(w as i32) as usize) {
+                if ground[i] & ROCK == 0 && !own(i) {
+                    ground[i] = ground[i] & !(KIND_A | 0xffff << 8) | 40 << 8;
+                    stuff.push((i, ICICLE));
+                }
+            }
+        }
+    }
     light_up(&mut ground, w, plan);
+    // Light is worked out, so its two bits are free to say what else is there. Only lamps in the water still have to glow.
+    ground.iter_mut().for_each(|g| *g &= !if *g & ROCK != 0 { STUFF } else { crate::map::SHADE });
+    for (i, what) in stuff {
+        ground[i] |= what;
+    }
+    for i in sites.ore.iter().map(|i| *i as usize) {
+        if ground[i] & ROCK != 0 {
+            ground[i] |= ORE;
+        }
+    }
+    if let (Some([x, y]), false) = (sites.ore_at, sites.ore.is_empty()) {
+        let far = ore_size(hf) + 6.0;
+        for j in ((y - far).max(0.0) as usize)..((y + far) as usize).min(h) {
+            for i in (x - far) as i32..=(x + far) as i32 {
+                let k = j * w + i.rem_euclid(w as i32) as usize;
+                if (i as f32 + 0.5 - x).hypot(j as f32 + 0.5 - y) < far && ground[k] & (ROCK | STUFF) == 0 {
+                    ground[k] |= RAYS;
+                }
+            }
+        }
+    }
     ground
+}
+/// How far the ore reaches from its middle, in patches.
+fn ore_size(h: f32) -> f32 {
+    (h * 0.035).clamp(3.0, 14.0)
+}
+
+/// Finds places for what doesn't belong to a landmark: slopes that will fall one day, ore, and the open ways for what drifts.
+pub fn find_sites(base: &[u32], w: usize, seed: u32, sites: &mut Sites) {
+    let h = base.len() / w;
+    let (wf, hf) = (w as f32, h as f32);
+    let rock = |x: i32, y: usize| base[y * w + x.rem_euclid(w as i32) as usize] & ROCK != 0;
+    sites.lanes = (0..w as u32).filter(|x| !rock(*x as i32, 0)).collect();
+    let mut d = Dice(seed ^ 0x51de);
+    let floor = |x: i32, from: usize| (from..h).find(|y| rock(x, *y));
+    // Nothing else that changes may be near.
+    let mut taken: Vec<bool> = vec![false; base.len()];
+    sites.volcanoes.iter().flat_map(|v| v.lava.iter().map(|l| l.0)).chain(sites.passes.iter().flat_map(|p| p.ways.iter().flatten().copied())).for_each(|i| taken[i as usize] = true);
+    let vents: Vec<[f32; 2]> = sites.vents.iter().map(|v| [v.x, v.y]).collect();
+    let round = |x: f32, y: f32, r: f32| {
+        let r_ = r.ceil() as i32;
+        (-r_..=r_).flat_map(move |j| (-r_..=r_).map(move |i| (i, j))).filter(move |(i, j)| (*i as f32).hypot(*j as f32) <= r).filter_map(move |(i, j)| {
+            let y = y as i32 + j;
+            (y >= 0 && y < h as i32).then(|| y as usize * w + (x as i32 + i).rem_euclid(w as i32) as usize)
+        })
+    };
+    let away = |x: f32, y: f32, far: f32| vents.iter().all(|v| ((v[0] - x) - wf * ((v[0] - x) / wf).round()).hypot(v[1] - y) > far);
+    let r = (hf * 0.04).clamp(2.5, 16.0);
+    for _ in 0..900 {
+        if sites.slopes.len() >= 8 {
+            break;
+        }
+        let x = (d.roll() * wf) as i32;
+        let side = if d.roll() < 0.5 { 1 } else { -1 };
+        let Some(top) = floor(x, (hf * 0.12) as usize).filter(|y| *y as f32 > hf * 0.13 && (*y as f32) < hf * 0.7) else { continue };
+        let foot = x + side * (r * 1.8) as i32;
+        if rock(foot, top) {
+            continue;
+        }
+        let Some(low) = floor(foot, top).filter(|y| *y as f32 > top as f32 + hf * 0.12) else { continue };
+        let (at, to) = ([x as f32 + 0.5, top as f32 + 0.5], [foot as f32 + 0.5, low as f32 - 0.5]);
+        // The water stays connected, because rock only goes away at the edge, and mud only covers the ground.
+        let falls: Vec<u32> = round(at[0] + side as f32 * r * 0.4, at[1] + r * 0.3, r).filter(|i| base[*i] & ROCK != 0 && !taken[*i] && i / w + 2 < h).map(|i| i as u32).collect();
+        let mut fills = Vec::new();
+        for i in -(r as i32 * 2)..=(r as i32 * 2) {
+            let Some(y) = floor(foot + i, top) else { continue };
+            let high = (r * 0.9 * (1.0 - (i as f32 / (2.0 * r)).powi(2))) as usize;
+            // Never up to a ceiling: at least twice as much water stays above it.
+            let room = (0..y).rev().take_while(|y| !rock(foot + i, *y)).take(high * 3 + 3).count();
+            let high = if room > high * 2 { high } else { 0 };
+            fills.extend((y.saturating_sub(high)..y).map(|y| (y * w) as u32 + (foot + i).rem_euclid(w as i32) as u32));
+        }
+        if falls.len() < (r * r) as usize / 2 || fills.len() < (r * r) as usize / 2 || fills.iter().chain(&falls).any(|i| taken[*i as usize]) || !away(at[0], at[1], r * 2.5) || !away(to[0], to[1], r * 3.0) {
+            continue;
+        }
+        fills.iter().chain(&falls).for_each(|i| taken[*i as usize] = true);
+        sites.slopes.push(Slope { at, foot: to, falls, fills });
+    }
+    // Ore lies in the wall of a deep basin, away from the vents.
+    let size = ore_size(hf);
+    for n in 0..600 {
+        let (x, y) = (d.roll() * wf, hf * (0.5 + 0.42 * d.roll()));
+        let near: Vec<usize> = round(x, y, size).collect();
+        let stone = near.iter().filter(|i| base[**i] & ROCK != 0).count() as f32 / near.len() as f32;
+        if (0.45..0.75).contains(&stone) && away(x, y, size * if n < 400 { 4.0 } else { 2.0 }) && !near.iter().any(|i| taken[*i]) {
+            sites.ore = near.into_iter().filter(|i| base[*i] & ROCK != 0).map(|i| i as u32).collect();
+            sites.ore_at = Some([x, y]);
+            break;
+        }
+    }
 }
 
 /// The ground as it is at some age, and what is worked out from it.
@@ -708,7 +994,7 @@ mod tests {
             parts.extend(nature.events(&m.sites, w, h, n as f64 * 10.0, n as f64 * 10.0 + 10.0));
         }
         assert_eq!(whole, parts);
-        for kind in [tree::ERUPTION, tree::PASS_SHUT, tree::PASS_OPEN, tree::VENT, tree::METEOR, tree::AGE_OVER] {
+        for kind in [tree::SLIDE, tree::FLIP, tree::ERUPTION, tree::PASS_SHUT, tree::PASS_OPEN, tree::VENT, tree::METEOR, tree::AGE_OVER] {
             assert!(whole.iter().any(|e| e.what == kind), "no event {kind}");
         }
         let at = |age: f64| lay(&m.base, &m.sites, &nature.state(&m.sites, w, age), w, 4, &plan);
@@ -726,6 +1012,23 @@ mod tests {
             }
             assert!(sky.tide.abs() <= 1.0 && sky.climate.abs() <= 1.0);
         }
+        // What drifts gets past the islands and never sits inside one.
+        assert!(m.sites.slopes.len() >= 3 && !m.sites.ore.is_empty(), "{} slopes, {} ore", m.sites.slopes.len(), m.sites.ore.len());
+        let (mut rafts, mut crossed) = (0, 0);
+        let mut before: Vec<(u32, [f32; 3])> = Vec::new();
+        for age in (0..20_000).map(|n| n as f64) {
+            let now = nature.drifting(&m.sites, w, age);
+            for (id, [x, ..]) in &now {
+                assert!(m.sites.lanes.contains(&(*x as u32)), "{x}");
+                rafts += (id >> 24 == 1) as u32;
+                if let Some(b) = before.iter().find(|b| b.0 == *id) {
+                    let far = (x - b.1[0]).abs().min(w as f32 - (x - b.1[0]).abs());
+                    crossed += (far > 3.0) as u32;
+                }
+            }
+            before = now;
+        }
+        assert!(rafts > 100 && crossed > 0, "{rafts} {crossed}");
         // Nothing moves in a sea that is meant to stay as it is.
         let still = MapPlan { wild: Wild::Off, ..plan };
         let nature = Nature::new(4, &still);

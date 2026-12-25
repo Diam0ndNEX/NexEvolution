@@ -482,6 +482,8 @@ fn stirred(y: f32) -> f32 { return 0.9 * (1.0 + 1.8 * P.storm * exp(-7.0 * y / P
 fn tides() -> vec2f { return vec2f(12.5663706 / P.world.x, 3.1415927 / P.world.y); }
 // The swirls as hills and valleys: water runs along lines of equal height, so as much flows into any place as
 // flows out. The hills end at rock and at the seabed. The second half of `ground` says how near those are.
+// A landslide: how far a place is from it, compared with its size.
+fn from_slide(p: vec2f) -> vec2f { return vec2f(p.x - P.slide.x - P.world.x * round((p.x - P.slide.x) / P.world.x), p.y - P.slide.y) / P.slide.w; }
 fn hill(x: u32, y: u32) -> f32 {
   if (y >= P.water_h) { return 0.0; }
   let k = swirls();
@@ -489,7 +491,9 @@ fn hill(x: u32, y: u32) -> f32 {
   let p = vec2f(f32(x), f32(y)) * 2.0;
   let calm = bitcast<f32>(ground[patches() + y * P.water_w + x % P.water_w]);
   let far = tides();
-  return -calm * (stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
+  let off = from_slide(p);
+  let rush = P.slide.z * P.slide.w * off.x * exp(-dot(off, off));
+  return -calm * (rush + stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
     + 0.7 * P.tide * sin(p.x * far.x) * sin(p.y * far.y) / max(far.x, far.y)
     - 0.8 * p.y * exp(-p.y / wind_deep(P.world)) * wind_over(p.x, P.world, P.wind, P.wind_at));
 }
@@ -658,6 +662,20 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     // Heat comes from the sun and the ground, and leaves again.
     let sunny = 1.0 + 0.06 * (P.day - 1.0) * exp(-12.0 * f32(y) / f32(P.water_h));
     v[HEAT] += i32(floor((1000.0 * warmth_of(g) * P.season * P.green * sunny - f32(v[HEAT])) * 0.0015 * P.stride + roll()));
+    // An icicle of brine is far colder than ice, and ore that works heats the water around it.
+    let more = stuff(g);
+    if (more == ICICLE) { v[HEAT] -= whole(max(f32(v[HEAT]) - 200.0, 0.0) * 0.03 * min(P.stride, 8.0)); }
+    if (more == RAYS) { v[HEAT] += whole(0.7 * P.reactor * P.stride); }
+    // A meteor glows so hot that it turns the air into simple food, and its blast dissolves the rust below.
+    if (P.fall.y > 0.0) {
+      let off = (f32(x) * 2.0 - P.fall.x - P.world.x * round((f32(x) * 2.0 - P.fall.x) / P.world.x)) / P.fall.z;
+      let near = P.fall.y * exp(-off * off);
+      if (y < 4u && near > 0.02) {
+        let made = take(air(), CO2, whole(4.0 * near * P.stride)); v[SUGAR] += made; v[OXYGEN] += made;
+        v[NITROGEN] += take(air(), NITROGEN, whole(1.2 * near * P.stride));
+      }
+      let bare = min(whole(f32(v[RUST]) * 0.02 * near * P.stride), v[RUST]); v[RUST] -= bare; v[IRON] += bare;
+    }
     // Vents give off sulfide, and so does rot where no oxygen is left. Oxygen turns it back into harmless sulfate,
     // of which the sea has more than enough, so sulfur isn't counted as matter.
     let rot = (1.0 - min(f32(v[OXYGEN]) / 60.0, 1.0)) * min(f32(v[DEBRIS_C]) / 60.0, 1.0);
@@ -1053,6 +1071,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     give(at, DEBRIS_C, got_c); give(at, DEBRIS_N, got_n); give(at, PHOSPHATE, got_p);
     return;
   }
+  // Whoever sleeps in ice or mud stays exactly as it is.
+  if (got_c == 0 && c.virus < 1.0 && eater_of(id.x) == 0u && c.health > 0.0 && buried(&c)) { return; }
   dice = pcg(c.seed ^ (P.tick * 668265263u));
   c.gut_c += got_c; c.gut_n += got_n; c.gut_p += got_p;
   if (got_c > 0) { c.meals += 1.0; }     // meals in its life
@@ -1347,6 +1367,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let genome = genome_of(sp.want, sp.kinds, sp.ill.w);
   // Many nuclei hold spare copies of every gene.
   let at_risk = f32(genome) / 24.0 * (1.0 - 0.5 * sp.kinds[1].w) * (1.0 - 0.7 * min(f32(c.org[NUCLEUS]) / (0.06 * bf), 1.0));
+  // The rays of ore break it, too. Dark pigment catches them, and some cells live from that, as fungi in Chernobyl do.
+  let rays = f32(stuff(ground[patch_of(c.pos)]) == RAYS) * (0.15 + P.reactor);
+  c.harm += dt * at_risk * 0.02 * rays * (1.0 - 0.8 * sp.coat.z);
+  c.atp += dt * bf * 0.06 * rays * sp.coat.z * (1.0 - c.rest);
   c.harm += dt * at_risk * (0.025 * burnt + 0.4 * max(poison - 0.025, 0.0));
   let mend = min(c.harm, dt * pace * power * (0.004 + 0.05 * sp.repair));
   c.harm = min(c.harm - mend, 2.0);
@@ -1520,6 +1544,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     else if (starving && bf > 0.42 * sp.size && !waits) { digest_self(&c, whole(dt * bf * 0.006)); }
     else if (starving && !good && sleepy > -0.6) { c.rest = 1.0; }
   } else if (!early && (c.atp > 0.35 * atp_max || good)) { c.rest = 0.0; }
+  // The brine that drips from the ice freezes everyone it touches. Whoever lives through it wakes up when it is gone.
+  if (stuff(ground[patch_of(c.pos)]) == ICICLE) { c.rest = 1.0; c.health -= dt * 0.004; }   // cause of death: heat or cold
 
   // Flashing, changing its smell and floating or sinking on purpose cost energy too.
   c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && (flashes(act_a.w) || (c.spark > 0.5 && sp.glow > 0.05)));
@@ -1598,7 +1624,17 @@ fn current(p: vec2f) -> vec2f {
   let deep = wind_deep(P.world);
   let push = 0.8 * exp(-p.y / deep) * vec2f((1.0 - p.y / deep) * wind_over(p.x, P.world, P.wind, P.wind_at), 0.0)
     - vec2f(0.0, 0.8 * p.y * exp(-p.y / deep) * (wind_over(p.x + 1.0, P.world, P.wind, P.wind_at) - wind_over(p.x - 1.0, P.world, P.wind, P.wind_at)) * 0.5);
-  return ((a + b) * stirred(p.y) + tide + push - vec2f(0.0, select(2.5, 0.8, white(g))) * vent_of(g)) * (1.0 - 0.8 * rock_of(g));     // hot water rises from vents
+  let off = from_slide(p);
+  let rush = P.slide.z * exp(-dot(off, off)) * vec2f(2.0 * off.x * off.y, 1.0 - 2.0 * off.x * off.x);
+  return ((a + b) * stirred(p.y) + tide + push + rush - vec2f(0.0, select(2.5, 0.8, white(g))) * vent_of(g)) * (1.0 - 0.8 * rock_of(g));     // hot water rises from vents
+}
+// Whether a cell sleeps inside ice or mud. There nothing touches it and it doesn't grow older, until the ice melts or its
+// turn has come to work its way out of the mud.
+fn buried(c: ptr<function, Cell>) -> bool {
+  if ((*c).rest <= 0.0) { return false; }
+  let g = ground[patch_of((*c).pos)];
+  if (rock_of(g) == 0.0) { return false; }
+  return area_of(g) == AREA_ICE || (stuff(g) == MUD && fract((P.time + f32((*c).seed & 4095u)) / 4096.0) > 0.03);
 }
 // The way to the nearest open water, for a cell that rock or ice has closed in. Ice floats on top, so its way out is down.
 fn way_out(p: vec2f) -> vec2f {
@@ -1634,6 +1670,17 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
   var c = cells[id.x];
   if (c.alive == 0u) { return; }
+  // Icebergs and rafts of pumice carry along who sits in them or right below.
+  var moved = 0.0;
+  if (c.pos.y < 60.0) {
+    for (var i = 0u; i < FLOATS; i++) {
+      let f = P.floats[i];
+      let off = c.pos.x - (f.x - f.w);
+      if (f.w != 0.0 && c.pos.y < f.z + c.radius * 2.0 && abs(off - P.world.x * round(off / P.world.x)) < f.y) { moved = f.w; break; }
+    }
+  }
+  if (moved != 0.0) { let x_ = c.pos.x + moved; c.pos.x = clamp(x_ - P.world.x * floor(x_ / P.world.x), 0.0, P.world.x - 0.001); cells[id.x].pos.x = c.pos.x; }
+  if (buried(&c)) { cells[id.x].prev = c.pos; return; }
   dice = pcg(c.seed ^ (P.tick * 374761393u));
   let b = f32(max(body(&c), 1));
   let strong = c.atp / (c.atp + 0.1 * b);

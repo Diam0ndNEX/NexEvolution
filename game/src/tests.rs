@@ -698,7 +698,8 @@ fn nobody_stays_inside_ice() {
         s.wait();
         bytemuck::pod_collect_to_vec(&copy.read().unwrap()[..w.capacity() as usize * size_of::<Cell>()])
     };
-    let caught = |cells: &[Cell]| cells.iter().filter(|c| c.alive == 1 && solid(c.pos)).count();
+    let caught = |cells: &[Cell]| cells.iter().filter(|c| c.alive == 1 && c.rest <= 0.0 && solid(c.pos)).count();
+    // Cysts may stay there until the ice melts.
     // Lock some cells into the ice, as older versions of the game did.
     let mut cells = read(&mut w);
     let ice: Vec<i32> = (0..wide).filter(|x| (0..3).all(|k| rock(x + k - 1, 0) > 0.0)).collect();
@@ -707,9 +708,15 @@ fn nobody_stays_inside_ice() {
         c.prev = c.pos;
     }
     assert!(caught(&cells) >= 300, "{} of 300", caught(&cells));
+    // Some of them sleep. They stay in there just as they are, until the ice melts.
+    let asleep: Vec<usize> = (0..cells.len()).filter(|i| cells[*i].alive == 1 && solid(cells[*i].pos) && map.ground[(cells[*i].pos[0] / 2.0) as usize] & ROCK != 0).take(40).collect();
+    asleep.iter().for_each(|i| cells[*i].rest = 1.0);
     s.queue.write_buffer(&w.cells, 0, bytemuck::cast_slice(&cells));
     s.steps(&mut w, 240, 1);
-    assert_eq!(caught(&read(&mut w)), 0);
+    let later = read(&mut w);
+    assert_eq!(caught(&later), 0);
+    let same = asleep.iter().filter(|i| later[**i].alive == 1 && later[**i].rest > 0.0 && later[**i].pos == cells[**i].pos && later[**i].atp == cells[**i].atp).count();
+    assert!(asleep.len() == 40 && same > 30, "{same} of {} still sleep", asleep.len());
     // And nobody gets in, also when time runs fast.
     s.steps(&mut w, 7200, 8);
     let cells = read(&mut w);

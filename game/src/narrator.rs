@@ -169,6 +169,8 @@ impl Narrator {
                 tree::ICE_AGE => Some(tr("It grows cold. The ice will spread from the edges and take the light away from the water below.")),
                 tree::WARM_AGE => Some(tr("The ice draws back. For a long time, this sea will be warm.")),
                 tree::AGE_OVER => Some(tr("The climate settles. The sea looks almost like it used to.")),
+                tree::SLIDE => Some(tr("A slope gives way. Mud buries whoever lives below, and feeds the deep.")),
+                tree::FLIP => Some(tr("North becomes south. While the sky has no shield, children will differ more from their mothers.")),
                 _ => Some(tr("A stone from the sky has hit the sea. Dust will dim the sun for days, and the plants will feel it first.")),
             };
             out.extend(t.map(|t| (Topic::Nature(e.what), t.into())));

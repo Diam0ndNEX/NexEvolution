@@ -128,9 +128,10 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
     use crate::nature::{sky, Weather, FALL};
     s.soak.steps(&mut w, 60, 1);
     let day = |age: f64, a: &Weather| sky(age, a).day;
+    let (nature, sites, wide) = (w.nature, w.sites.clone(), w.water_size()[0] as usize);
     // Lowest when the ice is thickest.
     let winter = |age: f64| ((age / crate::world::DAY / crate::world::YEAR - 0.1) * std::f64::consts::TAU).sin() as f32;
-    let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 11] = [
+    let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 16] = [
         ("calm", &|t, a| day(t, a) - a.storm * 9.0 - a.rain * 9.0 - a.dust * 9.0 - a.climate.abs() * 9.0),
         ("storm", &|_, a| a.storm),
         ("rainbow", &|t, a| if a.storm < 0.12 && (0.3..0.36).contains(&sky(t, a).hour) { a.rain } else { 0.0 }),
@@ -142,6 +143,11 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
         ("impact", &|_, a| -(a.meteor - FALL as f32 - 2.2).abs()),
         ("dust", &|t, a| a.dust * 3.0 + day(t, a)),
         ("eruption", &|_, a| a.eruption),
+        ("landslide", &|t, a| a.slide + 0.3 * day(t, a)),
+        ("reactor", &|_, a| a.reactor),
+        ("poles", &|t, a| 4.0 * (1.0 - a.magnet) - day(t, a) - 3.0 * a.storm),
+        ("icicles", &|t, _| nature.state(&sites, wide, t).icicle_sum()),
+        ("raft", &|t, a| nature.drifting(&sites, wide, t).iter().filter(|d| d.0 >> 24 == 1).map(|d| d.1[1]).sum::<f32>() + 3.0 * day(t, a)),
     ];
     for (name, how) in list.into_iter().filter(|l| only.is_empty() || only.contains(l.0)) {
         let ages = (0..60_000).map(|n| n as f64 * 0.7).map(|t| (t, how(t, &w.nature.weather(&w.sites, t))));
@@ -156,6 +162,16 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
         if name == "eruption" {
             let v = w.sites.volcanoes.first().map_or([0.0; 2], |v| v.at);
             shots.push(("near", [v[0] * 2.0, v[1] * 2.0], zoom * 1.5));
+        }
+        let close = match name {
+            "landslide" => Some([a.slide_at[0] * 2.0, a.slide_at[1] * 2.0]),
+            "reactor" => w.sites.ore_at.map(|p| p.map(|v| v * 2.0)),
+            "icicles" => w.sites.ice.map(|i| [i.0 * 2.0, w.size[1] * 0.12]),
+            "raft" => w.nature.drifting(&w.sites, w.water_size()[0] as usize, age).iter().find(|d| d.0 >> 24 == 1).map(|d| [d.1[0] * 2.0, 10.0]),
+            _ => None,
+        };
+        if let Some(at) = close {
+            shots.push(("near", at, zoom * 1.4));
         }
         for (place, center, zoom) in shots {
             // Lightning comes and goes, so a storm needs a moment with some.

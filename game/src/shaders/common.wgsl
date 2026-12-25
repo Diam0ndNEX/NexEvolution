@@ -111,7 +111,13 @@ struct Params {
   tide: f32,                       // which way the tide runs, and how strongly: from -1 to 1
   uv: f32, green: f32,             // how much harsh light the air lets through, and how warm its gases keep the sea: 1 is the air of today
   wind: f32, wind_at: f32,         // how strongly the wind blows over the sea, and how far its pattern has moved, from 0 to 1
+  reactor: f32,                    // how hard the reactor in the ore works, from 0 to 1
+  magnet: f32,                     // how strong the magnetic field is, from 0 to 1
+  slide: vec4f,                    // a landslide: where it is now, how strongly it rushes down, and how far it reaches
+  fall: vec4f,                     // where a meteor just came down, how strongly it still works there, and how far
+  floats: array<vec4f, FLOATS>,    // what drifts on the sea: its middle, half its width, how deep it is, and how far it moved in this step
 }
+const FLOATS = 8u;
 // The wind right over the water: which way it blows, and how strongly. It meets in some places and parts in others.
 // Where it parts, water comes up from below.
 fn wind_over(x: f32, world: vec2f, wind: f32, at: f32) -> f32 {
@@ -201,3 +207,7 @@ fn crumbly(g: u32) -> bool { return (g & 0x98000000u) == 0x18000000u; }
 fn mineral(g: u32) -> bool { return (g & 0x98000000u) == 0x90000000u; }
 fn white(g: u32) -> bool { return (g & 0x18000000u) == 0x08000000u; }
 fn rock_of(g: u32) -> f32 { return f32((g >> 28u) & 1u); }
+// What else is in a patch (bits 29 and 30), see `STUFF` in nature.rs. In rock: ore, chalk and mud. In water: rays of the
+// ore, a lamp, and an icicle of freezing brine.
+fn stuff(g: u32) -> u32 { return ((g >> 29u) & 3u) | ((g >> 26u) & 4u); }
+const RAYS = 1u; const LAMP = 2u; const ICICLE = 3u; const ORE = 5u; const CHALKY = 6u; const MUD = 7u;

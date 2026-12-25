@@ -12,13 +12,17 @@ fn crumbs(p: vec2f, much: f32, fine: f32, seed: u32) -> f32 {
   let around = max(round(C.world.x * fine), 1.0);
   var g = vec2f(p.x * around / C.world.x, p.y * fine);
   g += vec2f(0.22 * sin(C.time * 0.31 + p.y * 0.5), -C.time * 0.22);
+  // The rows wave and each is shifted by its own amount, so that no grid shows.
+  let wave = 6.2832 * round(C.world.x * 0.1) / C.world.x;
+  g.y += 0.6 * sin(p.x * wave + f32(seed)) + 0.25 * sin(p.x * wave * 3.0);
+  g.x += rnd(pcg(u32(i32(floor(g.y)) + 40000) + seed * 977u));
   let at = vec2i(floor(g));
   let w = i32(around);
   let h = pcg(u32((at.x % w + w) % w) * 7919u + u32(at.y + 40000) + seed * 104729u);
   let there = smoothstep(0.0, 0.10, much - rnd(h + 2u));
   if (there <= 0.0) { return 0.0; }
   let size = 0.09 + 0.15 * rnd(h + 3u) * rnd(h + 4u);
-  var v = fract(g) - 0.5 - (vec2f(rnd(h), rnd(h + 1u)) - 0.5) * 0.36;
+  var v = fract(g) - 0.5 - (vec2f(rnd(h), rnd(h + 1u)) - 0.5) * (0.84 - 3.0 * size);
   // Broken bits, not balls: each has its own shape and turns slowly.
   v = rot(rnd(h + 5u) * 6.28 + C.time * (rnd(h + 6u) - 0.5) * 0.7) * v;
   let a = atan2(v.y, v.x);

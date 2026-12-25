@@ -97,6 +97,7 @@ impl App {
         self.corner(k);
         self.counts(k);
         self.told(k);
+        self.goal(k);
         // The story of the world so far, as layers on the seabed. It opens the history.
         let live = self.live.as_ref().unwrap();
         let ground = Rect::from_min_max(pos2(0.0, high - 66.0), pos2(wide, high));

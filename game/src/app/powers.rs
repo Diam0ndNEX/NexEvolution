@@ -3,7 +3,9 @@ use super::*;
 use crate::god::{Act, Cells, Who, MOST};
 use super::cell::{fine_percent, percent, signal_name};
 use crate::lang::{cells, thousands};
-use crate::species::{distance, Genes, Reactions, ORGANELLES, PARTS, PLAIN, SPLIT};
+use crate::share::{self, read_bank, write_bank, Kept};
+use crate::species::{distance, Genes, ORGANELLES, PARTS, SPLIT};
+use crate::ui::palette::{palette, Palette};
 use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, text, way, BONE, KINDS, LEFT, RIGHT, SOFT};
 use egui::{pos2, vec2, Mesh, Rect};
 use std::f32::consts::TAU;
@@ -16,7 +18,7 @@ pub enum Hand {
     Remove,
     Copy(Who),
     /// Genes from the bank, with the name of their species.
-    Place(String, Genes),
+    Place(Kept),
 }
 pub struct Brush {
     pub hand: Hand,
@@ -53,46 +55,6 @@ fn crowd(radius: f32) -> u32 {
     ((radius * radius / ROOM) as u32).clamp(1, MOST.min(100))
 }
 
-/// Genes that the player keeps, for every world.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Kept {
-    pub name: String,
-    pub genes: Genes,
-}
-const BANK: &str = "genes.txt";
-/// One line for each: the name, then all numbers of the genes.
-fn write_bank(home: &Path, all: &[Kept]) -> std::io::Result<()> {
-    let line = |k: &Kept| {
-        let g = &k.genes;
-        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.gene]).chain(g.arms).chain(g.room);
-        std::iter::once(k.name.clone()).chain(numbers.map(|v| v.to_string())).collect::<Vec<_>>().join("\t")
-    };
-    std::fs::create_dir_all(home)?;
-    // Written beside the old one first, so that nothing is lost if the power goes out.
-    let half = home.join("genes.half");
-    std::fs::write(&half, all.iter().map(line).collect::<Vec<_>>().join("\n"))?;
-    std::fs::rename(half, home.join(BANK))
-}
-fn read_bank(home: &Path) -> Vec<Kept> {
-    let read = |l: &str| {
-        let mut parts = l.split('\t');
-        let name = parts.next()?.to_string();
-        let v: Vec<f32> = parts.map_while(|p| p.trim().parse().ok()).collect();
-        let [size, hue, life, skin_light, skin_vent, taste] = *v.get(PARTS..)?.first_chunk()?;
-        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches: PLAIN.switches, warm: PLAIN.warm, helper: PLAIN.helper, repair: PLAIN.repair, gene: PLAIN.gene, arms: PLAIN.arms, room: PLAIN.room };
-        // Genes that were kept before cells had switches end here.
-        let genes = match v.get(PARTS + 6..).and_then(|v| v.first_chunk::<32>()) {
-            Some(more) => {
-                let r: Reactions = bytemuck::cast(*more);
-                Genes { switches: r.switches, warm: r.warm, helper: r.helper, repair: r.repair, gene: r.gene, arms: r.arms, room: r.room, ..genes }
-            }
-            None => genes,
-        };
-        Some(Kept { name, genes: genes.tidy() })
-    };
-    std::fs::read_to_string(home.join(BANK)).unwrap_or_default().lines().filter_map(read).collect()
-}
-
 /// The colour of a body with this gene, as in draw.wgsl.
 fn hue(h: f32) -> Color32 {
     let c = [0.0, 0.33, 0.67].map(|k: f32| {
@@ -100,6 +62,11 @@ fn hue(h: f32) -> Color32 {
         ((c * c * 1.3 + 0.02).clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0) as u8
     });
     Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// The colour of a whole body, as `body_color` in draw.wgsl.
+fn body(g: &Genes) -> Color32 {
+    if palette() == Palette::Species { hue(g.hue) } else { KINDS[g.kind as usize % 4] }
 }
 
 /// Gives one organelle this share of the body and takes it evenly from the others.
@@ -114,6 +81,9 @@ fn share(genes: &mut Genes, n: usize, v: f32) {
 impl App {
     /// Sends a wish to the world. Some bring in new matter, so the count begins anew.
     pub(super) fn act(&mut self, act: Act) {
+        if self.forbidden(&act) {
+            return;
+        }
         let (Some(g), Some(live)) = (&self.gfx, &mut self.live) else { return };
         if matches!(act, Act::Copy { .. } | Act::Place { .. }) {
             live.recount = 2;
@@ -155,9 +125,9 @@ impl App {
             Hand::Breed => Act::Breed(around),
             Hand::Remove => Act::Remove(around),
             Hand::Copy(who) => Act::Copy { who, at, radius, count: crowd(radius) },
-            Hand::Place(name, genes) => {
+            Hand::Place(Kept { name, genes, brain, .. }) => {
                 let parent = live.world.tree.lines.iter().position(|l| l.name() == name);
-                Act::Place { genes, parent, at, radius, count: crowd(radius) }
+                Act::Place { genes, brain, parent, at, radius, count: crowd(radius) }
             }
         };
         if !(0.0..=size[1]).contains(&at[1]) {
@@ -258,13 +228,41 @@ impl App {
         let Some(live) = &self.live else { return };
         let Some(close) = &live.looked_at else { return };
         let name = live.world.tree.lines.iter().find(|l| l.slot == close.cell.species).map_or("Vita", |l| l.name()).to_string();
-        let kept = Kept { name: name.clone(), genes: close.genes.tidy() };
+        let kept = Kept { name: name.clone(), genes: close.genes.tidy(), brain: close.brain.clone(), file: None };
         let mut all = read_bank(&self.home);
-        if !all.contains(&kept) {
+        if !all.iter().any(|k| k.same(&kept)) {
             all.insert(0, kept);
         }
         match write_bank(&self.home, &all) {
             Ok(()) => self.tell(fill("The genes of {} are in the gene bank", &[&name]), BONE),
+            Err(e) => self.tell(fill("Could not save the genes: {}", &[&e]), crate::ui::TROUBLE),
+        }
+    }
+
+    fn share_cell(&mut self, cell: &Kept) {
+        let folder = share::cells(&self.home);
+        match share::write_cell(&folder, cell) {
+            Ok(path) => {
+                self.tell(fill("Saved as {}", &[&path.display()]), BONE);
+                share::open_folder(&folder);
+            }
+            Err(e) => self.tell(fill("Could not save the genes: {}", &[&e]), crate::ui::TROUBLE),
+        }
+    }
+
+    /// A file was dropped on the game.
+    pub(super) fn dropped(&mut self, path: &Path) {
+        let Some(cell) = share::read_cell(path) else {
+            self.tell(tr("This is not a cell file of NexEvolution"), crate::ui::TROUBLE);
+            return;
+        };
+        let mut all = read_bank(&self.home);
+        if !all.iter().any(|k| k.same(&cell)) {
+            all.insert(0, Kept { file: None, ..cell.clone() });
+        }
+        self.menus.kept = None;
+        match write_bank(&self.home, &all) {
+            Ok(()) => self.tell(fill("The genes of {} are in the gene bank", &[&cell.name]), BONE),
             Err(e) => self.tell(fill("Could not save the genes: {}", &[&e]), crate::ui::TROUBLE),
         }
     }
@@ -412,10 +410,11 @@ impl App {
         let Some(live) = &self.live else { return };
         let kept = read_bank_once(&mut self.menus.kept, &self.home);
         // The dead come first, since they are the ones to bring back.
-        let mut lines: Vec<(Kept, u32, f64)> = live.world.tree.lines.iter().filter(|l| l.notable()).map(|l| (Kept { name: l.name().to_string(), genes: l.genes }, if l.alive() { l.now } else { 0 }, l.ended)).collect();
+        let mut lines: Vec<(Kept, u32, f64)> = live.world.tree.lines.iter().filter(|l| l.notable()).map(|l| (Kept { name: l.name().to_string(), genes: l.genes, brain: Vec::new(), file: None }, if l.alive() { l.now } else { 0 }, l.ended)).collect();
         lines.sort_by(|a, b| (a.2 < 0.0).cmp(&(b.2 < 0.0)).then(b.2.total_cmp(&a.2)).then(b.1.cmp(&a.1)));
         let mut chosen = None;
         let mut gone = None;
+        let mut shared = None;
         let area = |x: f32, k: &Kit| Rect::from_min_max(pos2(x, 226.0), pos2(x + k.size.x / 2.0 - 120.0, k.size.y - 40.0));
         const ROW: f32 = 58.0;
         k.words(pos2(102.0, 112.0), LEFT, tr("Choose genes, then click in the water to put new cells there."), text(20.0), SOFT);
@@ -426,7 +425,7 @@ impl App {
             k.lines(pos2(102.0, 236.0), 560.0, tr("Nothing here yet. Click a cell and save its genes."), text(20.0), SOFT, egui::Align::Min);
         }
         let all: [(f32, Vec<(Kept, Option<String>)>); 2] = [
-            (80.0, kept.iter().map(|k| (k.clone(), None)).collect()),
+            (80.0, kept.iter().map(|k| (k.clone(), k.file.is_some().then(|| tr("from a file").to_string()))).collect()),
             (second, lines.into_iter().map(|(k, now, ended)| {
                 let about = if ended >= 0.0 { Some(fill("died out at {}", &[&clock(ended)])) } else { (now > 0).then(|| cells(now)) };
                 (k, about)
@@ -443,7 +442,11 @@ impl App {
                         }
                         let a = a.on_hover_cursor(egui::CursorIcon::PointingHand);
                         let cross = pos2(r.right() - 30.0, r.center().y);
-                        let on_cross = side == 0 && ui.ctx().pointer_hover_pos().is_some_and(|m| m.distance(cross) < 22.0);
+                        let own = side == 0 && g.file.is_none();
+                        let on = |p: egui::Pos2| own && ui.ctx().pointer_hover_pos().is_some_and(|m| m.distance(p) < 22.0);
+                        let give = cross - vec2(52.0, 0.0);
+                        let (on_cross, on_give) = (on(cross), on(give));
+                        let a = if on_give { a.on_hover_text(tr("Save this cell as a small file, to share it")) } else { a };
                         let paint = ui.painter();
                         if a.hovered() {
                             paint.rect_filled(r, ROW / 2.0, faint(BONE, 0.12));
@@ -451,8 +454,8 @@ impl App {
                         // A small cell in the colour and size of its body.
                         let at = pos2(r.left() + 42.0, r.center().y);
                         let size = 8.0 + 12.0 * (g.genes.size / 1150.0).sqrt();
-                        paint.circle_filled(at, size, faint(hue(g.genes.hue), 0.25));
-                        paint.circle_stroke(at, size, egui::Stroke::new(3.0, hue(g.genes.hue)));
+                        paint.circle_filled(at, size, faint(body(&g.genes), 0.25));
+                        paint.circle_stroke(at, size, egui::Stroke::new(3.0, body(&g.genes)));
                         let kind = g.genes.kind as usize % 4;
                         paint.circle_filled(at, 4.0, KINDS[kind]);
                         paint.text(pos2(r.left() + 80.0, r.center().y - 10.0), LEFT, &g.name, italic(23.0), BONE);
@@ -461,7 +464,11 @@ impl App {
                             t = format!("{t}, {more}");
                         }
                         paint.text(pos2(r.left() + 80.0, r.center().y + 14.0), LEFT, t, text(17.0), SOFT);
-                        if side == 0 && a.hovered() {
+                        if own && a.hovered() {
+                            for (width, points) in icons::SAVE {
+                                let points = points.iter().map(|p| give + (vec2(p[0], p[1]) - vec2(14.0, 14.0)) * 0.8).collect();
+                                paint.add(egui::Shape::line(points, egui::Stroke::new(width * 0.9, if on_give { BONE } else { SOFT })));
+                            }
                             for d in [vec2(6.0, 6.0), vec2(6.0, -6.0)] {
                                 paint.line_segment([cross - d, cross + d], egui::Stroke::new(2.0, if on_cross { BONE } else { SOFT }));
                             }
@@ -469,6 +476,8 @@ impl App {
                         if a.clicked() {
                             if on_cross {
                                 gone = Some(n);
+                            } else if on_give {
+                                shared = Some(g.clone());
                             } else {
                                 chosen = Some(g.clone());
                             }
@@ -480,12 +489,20 @@ impl App {
         if let Some(n) = gone {
             let mut all = self.menus.kept.take().unwrap_or_default();
             all.remove(n);
+            all.retain(|k| k.file.is_none());
             if let Err(e) = write_bank(&self.home, &all) {
                 self.tell(fill("Could not save the genes: {}", &[&e]), crate::ui::TROUBLE);
             }
         }
+        if let Some(g) = shared {
+            self.share_cell(&g);
+        }
+        let folder = k.quiet("cell folder", pos2(k.size.x / 2.0 - 60.0, 186.0), RIGHT, tr("Open the folder of shared cells"), 19.0, SOFT);
+        if folder.on_hover_text(tr("Put cell files from others in there, or drop them on the game. They appear in this list")).clicked() {
+            share::open_folder(&share::cells(&self.home));
+        }
         if let Some(g) = chosen {
-            self.menus.brush = Some(Brush::new(Hand::Place(g.name, g.genes)));
+            self.menus.brush = Some(Brush::new(Hand::Place(g)));
             self.go(Page::World);
         }
         if k.back(tr("Gene bank")) {
@@ -495,31 +512,18 @@ impl App {
 }
 
 fn read_bank_once<'a>(kept: &'a mut Option<Vec<Kept>>, home: &Path) -> &'a [Kept] {
-    kept.get_or_insert_with(|| read_bank(home))
+    kept.get_or_insert_with(|| {
+        let mut all = read_bank(home);
+        // Files of cells that are in the bank anyway are not listed twice.
+        let more: Vec<Kept> = share::read_cells(&share::cells(home)).into_iter().filter(|f| !all.iter().any(|k| k.same(f))).collect();
+        all.extend(more);
+        all
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn genes_survive_the_bank() {
-        let home = std::env::temp_dir().join(format!("nexevolution-bank-{}", std::process::id()));
-        let mut genes = <Genes as bytemuck::Zeroable>::zeroed();
-        genes.want = [1.0 / PARTS as f32; PARTS];
-        (genes.size, genes.hue, genes.life, genes.taste) = (300.0, 0.4, 900.0, 0.8);
-        let all = vec![Kept { name: "Vela mira".into(), genes: genes.tidy() }, Kept { name: "Vela alta".into(), genes: Genes { hue: 0.1, ..genes }.tidy() }];
-        write_bank(&home, &all).unwrap();
-        let back = read_bank(&home);
-        assert_eq!(back.len(), 2);
-        for (a, b) in all.iter().zip(&back) {
-            assert_eq!((&a.name, a.genes.kind), (&b.name, b.genes.kind));
-            assert!(distance(&a.genes.tidy(), &b.genes) < 1e-4);
-        }
-        std::fs::write(home.join(BANK), "broken\t1\t2\n").unwrap();
-        assert!(read_bank(&home).is_empty());
-        std::fs::remove_dir_all(home).unwrap();
-    }
 
     #[test]
     fn shares_always_make_one_body() {

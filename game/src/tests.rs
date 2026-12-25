@@ -155,7 +155,7 @@ fn the_player_can_change_cells() {
     // Copies and new cells do.
     let middle = [w.size[0] / 2.0, w.size[1] * 0.2];
     act(&mut w, Act::Copy { who, at: middle, radius: 8.0, count: 5 });
-    act(&mut w, Act::Place { genes, parent: None, at: middle, radius: 8.0, count: 20 });
+    act(&mut w, Act::Place { genes, brain: Vec::new(), parent: None, at: middle, radius: 8.0, count: 20 });
     let more = s.count(&mut w);
     assert_eq!(more.alive, before.alive + 25);
     assert!(more.matter() != before.matter());

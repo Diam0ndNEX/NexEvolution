@@ -117,6 +117,7 @@ impl App {
         self.paper_button(k);
         self.camera_menu(k);
         self.marks(k);
+        self.pet(k);
         self.maps(k);
         self.speeds(k);
         if k.act("menu", pos2(wide - 104.0, high - 168.0), icons::MENU, tr("Menu"), false).clicked() {
@@ -386,11 +387,15 @@ impl App {
             k.add(m);
             let p = at + way(middle) * 156.0;
             k.icon(icon, p - vec2(0.0, 14.0), 30.0, words);
-            let mut size = 19.0;
-            while k.wide(*name, jost_medium(size)) > 108.0 {
-                size -= 0.5;
+            if k.wide(*name, jost_medium(19.0)) > 112.0 && name.contains(' ') {
+                k.lines(p + vec2(0.0, 6.0), 112.0, *name, jost_medium(18.0), words, Align::Center);
+            } else {
+                let mut size = 19.0;
+                while k.wide(*name, jost_medium(size)) > 112.0 {
+                    size -= 0.5;
+                }
+                k.plain(p + vec2(0.0, 20.0), MID, *name, jost_medium(size), words);
             }
-            k.plain(p + vec2(0.0, 20.0), MID, *name, jost_medium(size), words);
         }
         k.dot(at, 58.0, faint(INK, 0.7));
         k.ring(at, 58.0, 2.0, BONE);
@@ -433,8 +438,12 @@ impl App {
         }
         let seen = k.opacity();
         k.ui.set_opacity(left.min(1.0));
-        // The field book has its tabs up there.
-        let y = if matches!(self.page, Page::Book | Page::Paper) { k.size.y - 48.0 } else { 48.0 };
+        // The field book has its tabs up there, and the history an explanation.
+        let y = match self.page {
+            Page::Book | Page::Paper => k.size.y - 48.0,
+            Page::Past => 122.0,
+            _ => 48.0,
+        };
         k.note(pos2(k.size.x / 2.0, y), t, *color);
         k.ui.set_opacity(seen);
     }

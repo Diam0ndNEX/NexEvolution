@@ -71,7 +71,7 @@ To run a world without a window and record how life does, for example for an hou
 cargo run --release -p nexevolution -- --soak 60 --cells 100000 --stride 8 --out result.txt
 ```
 
-With `--challenge ice` (or `one-cell`, `green`, `branches`, `table`, `dark`) it runs the sea of a challenge and says when the goal is met without any help.
+With `--challenge ice` (or `one-cell`, `green`, `branches`, `table`, `springs`) it runs the sea of a challenge and says when the goal is met without any help.
 
 To search for a steadier food chain for 15 minutes, use `--tune 15 --cells 20000 --stride 6 --out tune.txt`.
 

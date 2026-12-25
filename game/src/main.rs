@@ -17,6 +17,7 @@ mod motion;
 mod narrator;
 mod nature;
 mod night;
+mod pack;
 mod paper;
 mod parts;
 mod pictures;

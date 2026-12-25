@@ -511,6 +511,24 @@ pub const SALTS_IN_WATER: [usize; 4] = [7, 8, 1, 0];
 /// Turns amounts in a patch of water into concentrations.
 pub const PATCH_VOLUME: f32 = 600.0;
 
+/// The parts at the beginning of a saved world that have one row for each slot: how many bytes, and how many of
+/// them make a row. It only helps to pack the world better, so a wrong guess does no harm.
+pub fn rows(version: u32, scale: u32, raw: usize) -> Vec<(usize, usize)> {
+    let cell = size_of::<Cell>()
+        - match version {
+            5.. => 0,
+            3 | 4 => NEW_IN_5,
+            2 => NEW_IN_5 + NEW_IN_3,
+            _ => NEW_IN_5 + NEW_IN_3 + NEWER_CELL,
+        };
+    let signals = if version > 2 { SIGNALS } else { OLDER_SIGNALS } * 4;
+    // Until version 3 a world had fewer slots, and then what is behind them is far too large for the sea.
+    let row = cell + signals + LINKS * 8 + 4;
+    let sea = |n: u32| raw.checked_sub(n as usize * row).map_or(usize::MAX, |rest| rest.abs_diff(scale as usize * 200));
+    let n = if version > 3 || sea(slots(scale)) <= sea(older_slots(scale)) { slots(scale) } else { older_slots(scale) } as usize;
+    [cell, signals, LINKS * 8].map(|wide| (n * wide, wide)).to_vec()
+}
+
 /// A copy of a living world on its way from the graphics card.
 pub struct Export {
     buf: wgpu::Buffer,

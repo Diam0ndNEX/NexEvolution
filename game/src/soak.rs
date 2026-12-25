@@ -161,15 +161,22 @@ pub fn trace(recipe: Recipe, minutes: u32, out: &std::path::Path) -> Result<(), 
 }
 
 /// Counts all matter after every part of every long step, and says which part made or lost some. Slow, and only for that.
-pub fn hunt(recipe: Recipe, minutes: u32, out: &std::path::Path) -> Result<(), String> {
-    let s = Soak::new()?;
+/// With `count`, the cells also look which of them it was: 1 looks at the end of the part where they live, 2 after each piece of it.
+pub fn hunt(recipe: Recipe, minutes: u32, count: u32, out: &std::path::Path) -> Result<(), String> {
+    let mut s = Soak::new()?;
+    if count > 0 {
+        s.pipes = LifePipelines::counting(&s.device, count > 1);
+    }
     let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
     let mut before = s.count(&mut w).matter();
     let mut lines = format!("{}\n", s.card);
     for minute in 0..minutes {
         for step in 0..225 {
             let weather = w.weather;
-            w.hunted_step(&s.device, &s.queue, &s.pipes, 8.0, |name, now| {
+            w.hunted_step(&s.device, &s.queue, &s.pipes, 8.0, |name, now, slips| {
+                for slip in slips.chunks(crate::world::SLIP as usize).filter(|_| name == "live") {
+                    lines += &format!("minute {minute}, step {step}, a cell lost carbon: {:?}\n", slip.iter().map(|n| *n as i32).collect::<Vec<_>>());
+                }
                 if now != before {
                     let off: Vec<i32> = now.iter().zip(before).map(|(a, b)| a.wrapping_sub(b) as i32).collect();
                     lines += &format!("minute {minute}, step {step}, {name}: carbon, nitrogen, phosphorus, sodium, potassium, gases, iron changed by {off:?}, {weather:?}\n");

@@ -387,6 +387,35 @@ pub struct LifePipelines {
 }
 impl LifePipelines {
     pub fn new(device: &wgpu::Device) -> Self {
+        Self::with(device, include_str!("shaders/life.wgsl"))
+    }
+    /// The same, but every cell counts its carbon while it lives, and notes down when some is missing. With `often` it does so
+    /// at every comment of `live`, otherwise only at the end, which changes less about how the card works through it.
+    pub fn counting(device: &wgpu::Device, often: bool) -> Self {
+        let life = include_str!("shaders/life.wgsl");
+        let start = life.find("fn live(").expect("the part where cells live");
+        let begin = "  c.gut_c += got_c; c.gut_n += got_n; c.gut_p += got_p;\n";
+        let end = "  cells[id.x] = c;\n}\n";
+        let mut text = life[..start].replace("fn give(at: u32, what: u32, n: i32) {", "fn give(at: u32, what: u32, n: i32) { drunk_[what] -= max(n, 0);").replace("  return got;\n}", "  drunk_[what] += got;\n  return got;\n}");
+        let mut counts = false;
+        for (n, line) in life[start..].split_inclusive('\n').enumerate() {
+            let line_number = life[..start].lines().count() + n + 1;
+            if counts && life[start..].split_inclusive('\n').skip(n).take(2).collect::<String>() == end {
+                text += &format!("  count_up(&c, {line_number}u);\n  tell_slip(&c, id.x, got_c);\n");
+                counts = false;
+            } else if counts && often && line.starts_with("  // ") {
+                text += &format!("  count_up(&c, {line_number}u);\n");
+            }
+            text += line;
+            if line == begin {
+                text += "  had_ = all_carbon(&c);\n";
+                counts = true;
+            }
+        }
+        assert!(!counts && text.contains("tell_slip(&c"), "life.wgsl changed, so it can't count");
+        Self::with(device, &(text + include_str!("shaders/count.wgsl")))
+    }
+    fn with(device: &wgpu::Device, life: &str) -> Self {
         let cs = wgpu::ShaderStages::COMPUTE;
         // Many steps go to the card at once, each with its own numbers.
         let mut per_step = uniform(cs);
@@ -394,7 +423,7 @@ impl LifePipelines {
         let entries: Vec<_> = std::iter::once(per_step).chain((1..=14).map(|i| storage(i, false, cs))).collect();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("life"), entries: &entries });
         let module =
-            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("life"), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{}", include_str!("shaders/life.wgsl")).into()) });
+            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("life"), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{life}").into()) });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let make = |entry: &'static str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -426,6 +455,9 @@ impl LifePipelines {
         }
     }
 }
+
+/// How many numbers count.wgsl notes about a cell that lost carbon.
+pub const SLIP: u64 = 80;
 
 /// Parts of a step that share their settings, and where those are.
 type Work<'a> = (u32, &'a [(&'static str, wgpu::ComputePipeline)]);
@@ -1137,7 +1169,7 @@ impl World {
 
     /// Runs one long step and counts all matter after each part of it. For finding out which part makes or loses some.
     /// The seven numbers are in the order of `Stats::matter`.
-    pub fn hunted_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, stride: f32, mut found: impl FnMut(&'static str, [u32; 7])) {
+    pub fn hunted_step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, stride: f32, mut found: impl FnMut(&'static str, [u32; 7], &[u32])) {
         // A place for settings that no part of the step uses.
         const OWN: u32 = 8;
         for _ in 0..2 {
@@ -1163,14 +1195,19 @@ impl World {
                         self.passes(&mut pass, OWN, &p.count);
                     }
                 }
-                let back = device.create_buffer(&wgpu::BufferDescriptor { label: Some("hunt"), size: 64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+                // What `counting` has noted, see count.wgsl.
+                let (own, notes) = (crate::tale::S_MEALS as u64 * 4 + 4, crate::tale::S_OWN_NOTES as u64 * 4);
+                let back = device.create_buffer(&wgpu::BufferDescriptor { label: Some("hunt"), size: 68 + SLIP * 16, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
                 enc.copy_buffer_to_buffer(&self.stats, 0, &back, 0, 64);
+                enc.copy_buffer_to_buffer(&self.stats, own, &back, 64, 4);
+                enc.copy_buffer_to_buffer(&self.stats, notes, &back, 68, SLIP * 16);
+                enc.clear_buffer(&self.stats, own, Some(4));
                 queue.submit([enc.finish()]);
                 if look {
                     back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
                     let _ = device.poll(wgpu::PollType::wait_indefinitely());
                     let v: Vec<u32> = bytemuck::pod_collect_to_vec(&back.slice(..).get_mapped_range().expect("a mapped buffer"));
-                    found(one.0, [v[1], v[2], v[8], v[9], v[10], v[3], v[15]]);
+                    found(one.0, [v[1], v[2], v[8], v[9], v[10], v[3], v[15]], &v[17..][..(v[16] as usize).min(4) * SLIP as usize]);
                 }
             }
         }

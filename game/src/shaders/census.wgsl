@@ -13,11 +13,11 @@ struct Ask {
 // Every fourth cell is looked at in one go, so that no picture has to wait for all of them.
 const PHASES = 4u;
 // For each species: how many, then sums of its traits, then where they are. The same numbers are in census.rs.
-const EACH = 12u; const RANGE = 9u;
-const PICKS = 6144u;                   // TABLE * EACH
+const EACH = 20u; const RANGE = 9u; const FOOD = 12u;
+const PICKS = 10240u;                  // TABLE * EACH
 const NPICKS = 12u;
-const FOUND = 6156u;                   // 8 numbers for each pick
-const MAP = 6252u;
+const FOUND = 10252u;                  // 8 numbers for each pick
+const MAP = 10348u;
 const MAP_W = 96u; const MAP_H = 36u;
 
 @compute @workgroup_size(256)
@@ -53,6 +53,10 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
   let field = vec2u(clamp(c.pos / A.world, vec2f(0.0), vec2f(0.9999)) * vec2f(16.0, 6.0));
   let bit = field.y * 16u + field.x;
   atomicOr(&out[at + RANGE + bit / 32u], 1u << (bit % 32u));
+  for (var k = 0u; k < 4u; k++) {
+    atomicAdd(&out[at + FOOD + k], (c.food_a >> (8u * k)) & 255u);
+    atomicAdd(&out[at + FOOD + 4u + k], (c.food_b >> (8u * k)) & 255u);
+  }
   if (c.species == A.wish) {
     let f = vec2u(clamp(c.pos / A.world, vec2f(0.0), vec2f(0.9999)) * vec2f(f32(MAP_W), f32(MAP_H)));
     atomicAdd(&out[MAP + f.y * MAP_W + f.x], 1u);

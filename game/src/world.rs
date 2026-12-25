@@ -189,11 +189,19 @@ pub struct Cell {
     pub shaken: f32,
     pub seen: f32,
     pub kin: f32,
-    pub later: [f32; 2],
-    pub more: [f32; 4],
+    /// Calcium: jumps to 1 on an alarm and fades.
+    pub spark: f32,
+    /// Poison of others in its body.
+    pub venom: f32,
+    /// Chalk, made of carbon dioxide.
+    pub shell: i32,
+    /// Where its stalk holds on, or 0.
+    pub anchor: [f32; 2],
+    pub more: f32,
     /// What its network wants it to do, short for the card.
     pub acts: [u32; 2],
-    pub more_b: [f32; 2],
+    /// What it lived from lately, see `groups::remembered`.
+    pub food: [u32; 2],
 }
 /// The network of a cell: 16 senses, 16 signals of its own and 16 more senses.
 pub const SIGNALS: usize = 48;
@@ -438,6 +446,8 @@ pub struct World {
     params_buf: wgpu::Buffer,
     group: wgpu::BindGroup,
     pub cells: wgpu::Buffer,
+    /// How many cells sit in each square. Zero everywhere between two steps.
+    pub counts: wgpu::Buffer,
     pub water: wgpu::Buffer,
     pub species: wgpu::Buffer,
     pub ground: wgpu::Buffer,
@@ -513,7 +523,7 @@ impl World {
         // The links, then a short copy of each, see `short` in life.wgsl.
         let links = buf("links", n * LINKS as u64 * 12, st);
         let water = buf("water", w * CHANNELS * 4 * 2, st);
-        let meals = buf("meals", n * 12, st);
+        let meals = buf("meals", n * 16, st);
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", STATS * 4, st);
         let map = crate::map::generate(water_w, water_h, seed, &plan);
@@ -579,6 +589,7 @@ impl World {
             params_buf,
             group,
             cells,
+            counts,
             water,
             species,
             ground,
@@ -769,6 +780,23 @@ impl World {
     fn run<'a>(&self, pass: &mut wgpu::ComputePass, work: impl Iterator<Item = Work<'a>>) {
         for (slot, parts) in work {
             self.passes(pass, slot, parts);
+        }
+    }
+
+    /// Runs `n` long steps and waits after every part. `before` hears the name of each part before it starts, and `after`
+    /// how many milliseconds it took. For finding out which part makes a card give up.
+    pub fn traced_steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32, mut before: impl FnMut(&'static str), mut after: impl FnMut(&'static str, f64)) {
+        for _ in 0..n * 2 {
+            let work: Vec<_> = self.half(queue, p, 0, stride).collect();
+            for (slot, one) in work.iter().flat_map(|(slot, parts)| parts.iter().map(move |one| (*slot, one))) {
+                before(one.0);
+                let clock = std::time::Instant::now();
+                let mut enc = device.create_command_encoder(&Default::default());
+                self.passes(&mut enc.begin_compute_pass(&Default::default()), slot, std::slice::from_ref(one));
+                queue.submit([enc.finish()]);
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                after(one.0, clock.elapsed().as_secs_f64() * 1000.0);
+            }
         }
     }
 

@@ -7,8 +7,9 @@ use crate::{
 use bytemuck::{Pod, Zeroable};
 
 const PHASES: u32 = 4;
-const EACH: usize = 12;
+const EACH: usize = 20;
 const RANGE: usize = 9;
+const FOOD: usize = 12;
 const PICKS: usize = 12;
 const FOUND: usize = TABLE * EACH + PICKS;
 const MAP: usize = FOUND + PICKS * 8;
@@ -160,7 +161,7 @@ impl Census {
                 let n = c[0];
                 // What one unit of each sum stands for.
                 const UNIT: [f32; TRAITS] = [1.0, 0.01, 0.001, 0.001, 0.0001, 0.0001, 0.001, 1.0];
-                (n > 0).then(|| Measure { count: n, traits: std::array::from_fn(|k| c[k + 1] as f32 / n as f32 * UNIT[k]), range: [c[RANGE], c[RANGE + 1], c[RANGE + 2]] })
+                (n > 0).then(|| Measure { count: n, traits: std::array::from_fn(|k| c[k + 1] as f32 / n as f32 * UNIT[k]), range: [c[RANGE], c[RANGE + 1], c[RANGE + 2]], diet: crate::groups::shares(std::array::from_fn(|k| c[FOOD + k]), n) })
             })
             .collect();
         let picks = std::array::from_fn(|n| {

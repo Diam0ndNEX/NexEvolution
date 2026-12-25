@@ -5,7 +5,7 @@ use crate::{
     hall::{Find, Record},
     lang::{fill, thousands, tr},
     save::Count,
-    species::{Dice, Genes, Kind},
+    species::{Dice, Genes},
     tale::{self, unpair, Folk, Life, Pet, Tale, DEATHS, FATES},
     tree::{self, Tree, NONE},
     world::{DAY, STEPS_PER_SECOND, YEAR},
@@ -193,9 +193,9 @@ impl Desk<'_> {
         let old = &self.s.tree.lines[p];
         let (name, parent) = (l.name(), old.name());
         let weight = 26.0 + 6.0 * (l.peak.max(1) as f32).log10();
-        if l.genes.kind != old.genes.kind {
-            let job = |k: u32| tr(Kind::ALL[k as usize % 4].name());
-            let text = fill("The family of {} has always had the same trade: {}. The young have had enough and now work as: {}. The parents are said to be speechless, but they always were.", &[&parent, &job(old.genes.kind), &job(l.genes.kind)]);
+        let job = |n: usize| self.s.tale.group(self.s.tree, n).name();
+        if job(n) != job(p) {
+            let text = fill("The family of {} has always had the same trade: {}. The young have had enough and now work as: {}. The parents are said to be speechless, but they always were.", &[&parent, &tr(job(p)), &tr(job(n))]);
             return self.about(n, weight + 32.0, fill("{} changes its job", &[&name]), text);
         }
         let new = changes(&old.genes, &l.genes).into_iter().next();

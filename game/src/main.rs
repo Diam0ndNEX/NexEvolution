@@ -7,6 +7,7 @@ mod drops;
 mod film;
 mod hall;
 mod god;
+mod groups;
 mod lang;
 mod map;
 mod motion;
@@ -57,6 +58,7 @@ pub struct Options {
     /// Look for a stable food chain for this many minutes of real time.
     tune: Option<f64>,
     timing: Option<u32>,
+    trace: Option<u32>,
     check_saves: bool,
     /// Save pictures of cells and a world into this folder, without a window.
     pictures: Option<std::path::PathBuf>,
@@ -82,7 +84,7 @@ impl Options {
 }
 
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, from: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, from: None, trace: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -116,6 +118,7 @@ fn options() -> Options {
                 let id = it.next().unwrap_or_default();
                 o.challenge = challenge::ALL.iter().position(|c| c.id == id);
             }
+            "--trace" => o.trace = it.next().and_then(|v| v.parse().ok()),
             "--from" => o.from = it.next().map(Into::into),
             "--timing" => o.timing = it.next().and_then(|v| v.parse().ok()),
             "--check-saves" => o.check_saves = true,
@@ -166,6 +169,7 @@ fn main() {
         return;
     }
     let checked = match (o.timing, o.check_saves) {
+        _ if o.trace.is_some() => Some(soak::trace(o.recipe(), o.trace.unwrap(), o.out.as_deref().unwrap_or("trace.txt".as_ref()))),
         (Some(minutes), _) => Some(soak::timing(o.recipe(), minutes, o.out.as_deref())),
         (_, true) => Some(soak::check_saves(o.out.as_deref())),
         _ => None,

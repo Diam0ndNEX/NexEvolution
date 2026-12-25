@@ -77,6 +77,12 @@ pub fn grown(f: &Line, species: u32, seed: u32, pos: [f32; 2], angle: f32, size:
     (c.sugar, c.lipid, c.starch) = (part(0.3), part(0.35), if f.genes.kind == Kind::Plant as u32 { part(0.35) } else { 0 });
     (c.packed, c.folded, c.gut_c) = (part(0.04), part(0.04), if f.genes.kind == Kind::Plant as u32 { 0 } else { part(0.3) });
     c.radius = (0.045 * (c.body() as f32).sqrt()).clamp(0.25, 1.59);
+    // The shape at rest and the full shell, as in life.wgsl.
+    let g = &f.genes;
+    c.shell = part(0.2 * g.coat[0]);
+    let mut waves = [[0.34 * g.form[0], 0.06 * g.form[3]], [0.0, 0.13 * g.form[3]], [0.0; 2], [0.0; 2]];
+    waves[1 + ((g.form[2] * 3.0) as usize).min(2)][0] += 0.24 * g.form[1];
+    c.soft = waves.map(|w| w.map(|v| (v.clamp(-0.38, 0.38) * 32767.0) as i16 as u16 as u32)).map(|[a, b]| a | b << 16);
     c
 }
 
@@ -121,6 +127,20 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
         w.give_genes(&s.soak.queue, list);
         View::new(&s.soak.device, &s.pipes, w)
     };
+    if "shapes".contains(only) {
+        // One cell of every founding species, the last row on stalks if they have one.
+        let list: Vec<Cell> = (0..full.tree.lines.len().min(15))
+            .map(|k| {
+                let place = [middle[0] + ((k % 5) as f32 - 2.0) * 4.2, middle[1] + ((k / 5) as f32 - 1.0) * 4.0];
+                let mut c = grown(&full.tree.lines[k], k as u32, k as u32 * 7919 + 5, place, -0.5, 0.95);
+                if full.tree.lines[k].genes.coat[3] > 0.1 {
+                    c.anchor = [place[0] + 0.4, place[1] + 2.3 * c.radius];
+                }
+                c
+            })
+            .collect();
+        shoot("shapes", &full, &stage(&full, &list), middle, short / 13.0, 3.0)?;
+    }
     for (name, w, kind, n, seed) in [
         ("plant", &full, Kind::Plant, 1, 7u32),
         ("grazer", &full, Kind::Grazer, 1, 12),

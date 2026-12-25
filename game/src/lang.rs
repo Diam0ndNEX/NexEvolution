@@ -154,7 +154,28 @@ const WORDS: &[(&str, &str)] = &[
     ("Plant-like", "Pflanzen"),
     ("Grazer", "Weidegänger"),
     ("Hunter", "Jäger"),
-    ("Simple cell", "Einfache Zellen"),
+    ("Omnivore", "Allesfresser"),
+    ("Green grazer", "Grüner Weidegänger"),
+    ("Green hunter", "Grüner Jäger"),
+    ("Light catcher", "Lichtfänger"),
+    ("Chemical eater", "Chemiefresser"),
+    ("Sugar drinker", "Zuckertrinker"),
+    ("Scavenger", "Aasfresser"),
+    ("Filter feeder", "Filtrierer"),
+    ("Top hunter", "Spitzenjäger"),
+    ("Unknown way of life", "Unbekannte Lebensweise"),
+    ("What it lives from", "Wovon sie lebt"),
+    ("Chemicals from hot vents", "Stoffe aus heißen Quellen"),
+    ("Dissolved sugar", "Gelöster Zucker"),
+    ("Scraps of dead cells", "Reste toter Zellen"),
+    ("Plants and simple cells", "Pflanzen und einfache Zellen"),
+    ("Plant eaters", "Pflanzenfresser"),
+    ("Its own species", "Die eigene Art"),
+    ("Cannibal", "Kannibale"),
+    ("Animals", "Tiere"),
+    ("Both", "Beides"),
+    ("Eats its own", "Frisst Artgenossen"),
+    ("From half on, an eater also swallows smaller cells of its own species", "Ab der Hälfte verschluckt ein Fresser auch kleinere Zellen seiner eigenen Art"),
     // Heat maps
     ("Heat maps", "Heatmaps"),
     ("No map", "Keine Karte"),
@@ -421,6 +442,44 @@ const WORDS: &[(&str, &str)] = &[
     ("Helper proteins", "Helferproteine"),
     ("DNA repair", "DNA-Reparatur"),
     ("Gene switches", "Genschalter"),
+    ("Shape", "Form"),
+    ("Long", "Länge"),
+    ("Arms", "Arme"),
+    ("Number of arms", "Zahl der Arme"),
+    ("Bent", "Krümmung"),
+    ("Tail in front", "Geißel vorn"),
+    ("Outside and floats", "Hülle und Auftrieb"),
+    ("Chalk shell", "Kalkschale"),
+    ("Floats", "Schwebeblasen"),
+    ("Sunscreen", "Sonnenschutz"),
+    ("Stalk", "Stiel"),
+    ("Spikes", "Stacheln"),
+    ("Hard to swallow, and they hurt whoever does. They slow the cell down", "Schwer zu schlucken, und sie verletzen jeden, der es tut. Sie bremsen die Zelle"),
+    ("Long cells glide faster but turn worse, and are harder to swallow", "Lange Zellen gleiten schneller, wenden schlechter und sind schwerer zu verschlucken"),
+    ("Arms catch more food and protect, but slow the cell down", "Arme fangen mehr Nahrung und schützen, machen die Zelle aber langsamer"),
+    ("From three to five", "Von drei bis fünf"),
+    ("Curved like a banana", "Gebogen wie eine Banane"),
+    ("Pulls instead of pushing: slower, but it steers better", "Zieht statt zu schieben: langsamer, aber wendiger"),
+    ("Strong armour made of carbon dioxide. It is heavy, so the cell sinks", "Starker Panzer aus Kohlendioxid. Er ist schwer, darum sinkt die Zelle"),
+    ("Gas and oil lift the cell without swimming", "Gas und Öl heben die Zelle, ohne dass sie schwimmt"),
+    ("Dark pigment against harsh light. It also catches some useful light", "Dunkler Farbstoff gegen grelles Licht. Er schluckt auch etwas nützliches Licht"),
+    ("Holds on to rock or the seabed and filters food from the water", "Hält sich an Fels oder Meeresboden fest und filtert Nahrung aus dem Wasser"),
+    ("Body", "Körper"),
+    ("Abilities", "Fähigkeiten"),
+    ("Weapons and defences", "Waffen und Abwehr"),
+    ("Hardiness", "Widerstandskraft"),
+    ("Darts", "Pfeile"),
+    ("Venom", "Gift"),
+    ("Antidote", "Gegengift"),
+    ("Snap muscles", "Schnappmuskeln"),
+    ("Alarm light", "Alarmlicht"),
+    ("Alarm", "Alarm"),
+    ("Venom inside", "Gift im Körper"),
+    ("Shot at strangers that touch it, and at attackers", "Werden auf Fremde geschossen, die sie berühren, und auf Angreifer"),
+    ("Leaks out and hurts strangers nearby. Darts carry more of it", "Tritt aus und schadet Fremden in der Nähe. Pfeile tragen mehr davon"),
+    ("Takes the venom of others apart", "Zerlegt das Gift anderer"),
+    ("Shorten the body in a blink, to jerk away from an attacker", "Verkürzen den Körper blitzschnell, um einem Angreifer zu entkommen"),
+    ("Flashes when attacked, which startles the attacker", "Blitzt bei einem Angriff auf und erschreckt den Angreifer"),
     ("none yet", "noch keine"),
     ("{} high: more {}", "{} hoch: mehr {}"),
     ("{} high: less {}", "{} hoch: weniger {}"),
@@ -549,8 +608,6 @@ const WORDS: &[(&str, &str)] = &[
     ("From its best time with {} it took {}.", "Seit ihrer besten Zeit mit {} dauerte es {}."),
     ("Eats", "Frisst"),
     ("Eaten by", "Wird gefressen von"),
-    ("chemicals from hot vents", "Stoffe aus heißen Quellen"),
-    ("light, and what drifts in the water", "Licht und was im Wasser treibt"),
     ("How its cells die", "Wie ihre Zellen sterben"),
     ("Changed since its ancestor", "Seit dem Vorfahren verändert"),
     ("Visit one", "Eine besuchen"),
@@ -738,6 +795,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Its DNA broke faster than its cells could mend it.", "Ihre DNA ging schneller kaputt, als ihre Zellen sie flicken konnten."),
     ("Died of heat or cold", "An Hitze oder Kälte gestorben"),
     ("Died of broken DNA", "An kaputter DNA gestorben"),
+    ("The venom of its enemies killed its cells.", "Das Gift ihrer Feinde hat ihre Zellen getötet."),
+    ("Killed by venom", "Durch Gift getötet"),
     ("Its family", "Ihre Familie"),
     ("From the world {}, at {}", "Aus der Welt {}, bei {}"),
     ("Save as picture", "Als Bild sichern"),
@@ -1129,7 +1188,7 @@ mod tests {
     use crate::{
         app::cell::{DEEDS, MORE_SENSES, SENSES},
         map::{ABOUT, AREAS},
-        species::{Kind, JOBS, LESSONS, ORGANELLES},
+        species::{JOBS, LESSONS, ORGANELLES},
     };
 
     #[test]
@@ -1180,7 +1239,7 @@ mod tests {
         }
         assert!(wanted.len() > 40, "only {} texts found", wanted.len());
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&LESSONS).chain(&AREAS).chain(&ABOUT));
-        wanted.extend(Kind::ALL.map(Kind::name));
+        wanted.extend(crate::groups::Group::ALL.map(|g| g.name()).into_iter().chain(crate::groups::SOURCES));
         wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&DEEDS));
         wanted.extend(crate::challenge::ALL.iter().flat_map(|c| [c.name, c.about]));
         wanted.extend(crate::app::watch::MAPS);
@@ -1190,7 +1249,7 @@ mod tests {
         // And nothing in the table is left over from older versions.
         for (en, _) in WORDS {
             let shown = en.replace('\u{2082}', "\\u{2082}");
-            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || Kind::ALL.iter().any(|k| k.name() == *en) || crate::app::watch::MAPS.contains(en);
+            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || crate::groups::Group::ALL.iter().any(|g| g.name() == *en) || crate::groups::SOURCES.contains(en) || crate::app::watch::MAPS.contains(en);
             assert!(there, "no longer used: {en}");
         }
     }

@@ -1,6 +1,7 @@
 //! More pages of the field book: how traits changed over time, two cells side by side, records and discoveries.
 use super::*;
 use crate::hall::{Find, Hall, Record, FINDS, RECORDS};
+use crate::groups::Group;
 use crate::lang::{cells, tenths, thousands};
 use crate::species::{Genes, ORGANELLES, PARTS};
 use crate::tale::{Sample, TRAITS};
@@ -259,7 +260,7 @@ impl App {
         }
         let (a, b) = (&all[pair[0]], &all[pair[1]]);
         let mut rows: Vec<Row> = a.rows.iter().zip(&b.rows).map(|(a, b)| (a.0, [a.1.clone(), b.1.clone()], [a.2, b.2])).collect();
-        rows.insert(0, (tr("Way of life"), [a, b].map(|s| tr(Kind::ALL[s.kind].name()).to_string()), [a.kind as f32, b.kind as f32]));
+        rows.insert(0, (tr("Way of life"), [a, b].map(|s| tr(Group::likely(&s.genes).name()).to_string()), [a.kind as f32, b.kind as f32]));
         let mut parts: Vec<usize> = (0..PARTS).filter(|o| a.org[*o].max(b.org[*o]) > 0.004).collect();
         // What differs most comes first.
         let differ = |o: usize| (a.org[o] - b.org[o]).abs();

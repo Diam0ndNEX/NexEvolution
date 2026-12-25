@@ -433,7 +433,7 @@ fn tell(tree: &Tree, e: &tree::Event) -> String {
     let at = clock(e.age);
     let line = tree.lines.get(e.species as usize);
     match (e.what, line) {
-        (tree::SPECIES_GONE, Some(l)) => fill("At {}: {} died out ({})", &[&at, &l.name(), &tr(Kind::ALL[l.genes.kind as usize % 4].name())]),
+        (tree::SPECIES_GONE, Some(l)) => fill("At {}: {} died out ({})", &[&at, &l.name(), &tr(crate::groups::Group::likely(&l.genes).name())]),
         (tree::SPECIES_NEW, Some(l)) => {
             let from = tree.real_parent(e.species as usize).map_or("?", |p| tree.lines[p].name());
             fill("At {}: {} evolved from {}", &[&at, &l.name(), &from])

@@ -550,7 +550,7 @@ impl App {
                     }
                     a.on_hover_ui(|ui| {
                         ui.label(egui::RichText::new(l.name()).font(italic(22.0)));
-                        ui.label(egui::RichText::new(tr(Kind::ALL[l.genes.kind as usize % 4].name())).color(KINDS[l.genes.kind as usize % 4]));
+                        ui.label(egui::RichText::new(tr(live.world.tale.group(&live.world.tree, *n).name())).color(KINDS[l.genes.kind as usize % 4]));
                         ui.label(fill("Appeared at {}", &[&clock(l.born)]));
                         if !l.alive() {
                             ui.label(fill("Died out at {}", &[&clock(l.ended)]));

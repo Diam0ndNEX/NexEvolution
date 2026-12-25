@@ -103,7 +103,7 @@ impl App {
             k.ring(c, 24.0, 2.5, color);
             k.dot(c, 8.0, color);
             k.words(pos2(r.left() + 104.0, c.y - 14.0), LEFT, l.name(), italic(25.0), BONE);
-            k.words(pos2(r.left() + 104.0, c.y + 16.0), LEFT, format!("{}, {}", tr(Kind::ALL[l.genes.kind as usize % 4].name()), cells(l.now)), text(18.0), SOFT);
+            k.words(pos2(r.left() + 104.0, c.y + 16.0), LEFT, format!("{}, {}", tr(live.world.tale.group(&live.world.tree, *n).name()), cells(l.now)), text(18.0), SOFT);
             if a.clicked() {
                 pick = Some(*n);
             }

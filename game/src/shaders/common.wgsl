@@ -40,7 +40,9 @@ struct Cell {
   shell: i32,                      // chalk: carbon dioxide turned to stone
   anchor_x: f32, anchor_y: f32,    // where its stalk holds on to rock or the seabed, or 0
   iron: i32,                       // iron, which chloroplasts need
-  more_a: vec2f, more_b: vec2f,    // for later
+  more: vec2f,                     // for later
+  // What it lived from lately, one byte each: light, vents, dissolved sugar, scraps | plants, plant eaters, hunters, its own species.
+  food_a: u32, food_b: u32,
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
@@ -60,8 +62,9 @@ struct Species {
   form: vec4f,                     // the shape at rest: how long, how large its arms, how many of them (0 to 1: 3 to 5), how bent
   coat: vec4f,                     // chalk shell, floats, sunscreen and stalk, each from 0 to 1
   rear: f32,                       // where its tail sits: 0 behind, 1 in front
+  spikes: f32,                     // hard to swallow, from 0 to 1
   nitro: f32,                      // nitroplasts, which make ammonium from the nitrogen of the air
-  room_a: f32, room_b: f32,        // for later genes
+  cannibal: f32,                   // above a half it also swallows its own species
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;

@@ -612,7 +612,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   v[3] -= burn2; v[1] -= burn2; v[0] += burn2;
   // Viruses fall apart, faster in harsh light. Those that are left keep their mean strain.
   if (both.x > 0) {
-    let spoilt = min(whole(f32(both.x) * (0.03 + 0.05 * ultraviolet(f32(y) / f32(P.water_h), P.day) * shade_of(g)) * P.stride), both.x);
+    let spoilt = min(whole(f32(both.x) * (0.001 + 0.002 * ultraviolet(f32(y) / f32(P.water_h), P.day) * shade_of(g)) * P.stride), both.x);
     let last = min(both.x - spoilt, 30000);
     v[VIRUS] = last | (clamp(i32(f32(both.y) * f32(last) / f32(both.x) + roll()), 0, last) << 16u);
   } else { v[VIRUS] = 0; }

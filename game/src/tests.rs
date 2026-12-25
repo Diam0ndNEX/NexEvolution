@@ -3,12 +3,12 @@ use crate::world::Closeup;
 use crate::{
     groups::Group,
     god::{Act, Cells, Who},
-    map::{generate, MapPlan, Wish},
+    map::{generate, MapPlan, Wish, KIND_A, KIND_B, ROCK},
     shape::Shape,
     soak::Soak,
     species::{Genes, Start, ESSENTIAL, GENES_3, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
+    world::{older_slots, CHANNELS, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -62,11 +62,16 @@ fn a_saved_world_goes_on_as_before() {
 fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
     let (n, patches) = (w.capacity() as usize, w.water_cells());
     let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
-    let (water, rest) = rest.split_at(patches * 16 * 4);
+    let (water, rest) = rest.split_at(patches * crate::world::CHANNELS as usize * 4);
     let rest = &rest[..rest.len() - 16 - patches * 4];
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
     let mut old = cells.to_vec();
-    old.extend(water.chunks(16 * 4).flat_map(|c| &c[..12 * 4]));
+    // What fermenting left and the fibers of walls are newer, too. They count as scraps here.
+    old.extend(water.chunks(crate::world::CHANNELS as usize * 4).flat_map(|c| {
+        let mut v: Vec<i32> = bytemuck::pod_collect_to_vec(c);
+        v[4] += v[15] + v[16];
+        bytemuck::pod_collect_to_vec::<i32, u8>(&v[..12])
+    }));
     old.extend_from_slice(same);
     old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| &c[..GENES_3]));
     old
@@ -465,7 +470,7 @@ fn scraps_sink_at_every_speed() {
         s.queue.write_buffer(&w.ground, 0, &vec![0x80ff_u32; (wide * high) as usize].iter().flat_map(|g| g.to_le_bytes()).collect::<Vec<_>>());
         let row = high / 4;
         for x in 0..wide {
-            s.queue.write_buffer(&w.water, (((w.water_offset() + row * wide + x) * 16 + 4) * 4) as u64, &300i32.to_le_bytes());
+            s.queue.write_buffer(&w.water, (((w.water_offset() + row * wide + x) as u64 * CHANNELS + 4) * 4) as u64, &300i32.to_le_bytes());
         }
         let before = s.count(&mut w).matter();
         s.steps(&mut w, 240, stride);
@@ -474,7 +479,7 @@ fn scraps_sink_at_every_speed() {
         s.wait();
         let raw = copy.read().unwrap();
         let from = w.capacity() as usize * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8);
-        let water: Vec<[i32; 16]> = bytemuck::pod_collect_to_vec(&raw[from..from + (wide * high) as usize * 64]);
+        let water: Vec<[i32; CHANNELS as usize]> = bytemuck::pod_collect_to_vec(&raw[from..from + (wide * high) as usize * CHANNELS as usize * 4]);
         let (mut sum, mut all) = (0.0, 0.0);
         for (i, p) in water.iter().enumerate() {
             sum += p[4] as f64 * (i as u32 / wide) as f64;
@@ -485,6 +490,58 @@ fn scraps_sink_at_every_speed() {
     };
     let (slow, fast) = (middle(1), middle(8));
     assert!(slow > 4.0 && (slow - fast).abs() < slow * 0.2, "{slow} {fast} patches deeper");
+}
+
+/// A world saved in version 3 as it was when it had fewer slots.
+fn narrowed(w: &World, raw: &[u8], to: usize) -> Vec<u8> {
+    let n = w.capacity() as usize;
+    let (mut out, mut rest) = (Vec::new(), raw);
+    for size in [size_of::<Cell>(), SIGNALS * 4, LINKS * 8] {
+        let (part, after) = rest.split_at(n * size);
+        out.extend_from_slice(&part[..to * size]);
+        rest = after;
+    }
+    let (water, after) = rest.split_at(rest.len() - (TABLE + n) * GENES_3 - 32 - (n + 1) * 4);
+    out.extend_from_slice(water);
+    let (stack, after) = after.split_at((n + 1) * 4);
+    let stack: Vec<i32> = bytemuck::pod_collect_to_vec(stack);
+    let mut left: Vec<i32> = stack[1..=stack[0] as usize].iter().copied().filter(|s| (*s as usize) < to).collect();
+    left.insert(0, left.len() as i32);
+    left.resize(to + 1, 0);
+    out.extend_from_slice(bytemuck::cast_slice(&left));
+    out.extend_from_slice(&after[..32 + (TABLE + to) * GENES_3]);
+    out
+}
+
+#[test]
+fn full_worlds_from_before_get_more_slots() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 300, 1);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    let few = older_slots(2000) as usize;
+    let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()]);
+    assert!(few < cells.len() && cells[few..].iter().all(|c| c.alive == 0), "the test needs them empty");
+    let a = s.count(&mut w);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &narrowed(&w, &before_the_air(&w, &raw), few)).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((older_matter(&a), a.alive, a.kinds, a.species), (older_matter(&b), b.alive, b.kinds, b.species));
+    // Every slot is either taken or waits in the stack, once.
+    let copy = back.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let now = copy.read().unwrap();
+    assert_eq!(now.len(), raw.len());
+    let now = before_the_air(&back, &now);
+    let stack = now.len() - (TABLE + cells.len()) * GENES_3 - 32 - (cells.len() + 1) * 4;
+    let stack: Vec<i32> = bytemuck::pod_collect_to_vec(&now[stack..][..(cells.len() + 1) * 4]);
+    let mut free: Vec<usize> = stack[1..=stack[0] as usize].iter().map(|n| *n as usize).collect();
+    free.sort_unstable();
+    assert!(free == (0..cells.len()).filter(|n| cells[*n].alive == 0).collect::<Vec<_>>());
+    s.steps(&mut back, 300, 1);
+    let c = s.count(&mut back);
+    assert!(c.matter() == b.matter() && c.alive > a.alive / 2);
 }
 
 #[test]
@@ -526,6 +583,45 @@ fn the_player_can_shape_the_sea() {
     assert!(s.count(&mut w).alive > a.alive / 2);
 }
 
+/// The most slots a step looks at, as the card has it.
+fn reach(s: &Soak, w: &World) -> u32 {
+    let to = s.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 32, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    let mut enc = s.device.create_command_encoder(&Default::default());
+    enc.copy_buffer_to_buffer(&w.reach, 0, &to, 0, 32);
+    s.queue.submit([enc.finish()]);
+    to.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    s.wait();
+    bytemuck::pod_collect_to_vec::<u8, u32>(&to.slice(..).get_mapped_range().unwrap())[6]
+}
+
+#[test]
+fn steps_look_as_far_as_cells_reach() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, true, Start::Full, 5);
+    let check = |w: &mut World| {
+        let copy = w.export(&s.device, &s.queue, &s.pipes);
+        s.wait();
+        let raw = copy.read().unwrap();
+        let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()]);
+        let last = cells.iter().rposition(|c| c.alive == 1).map_or(0, |n| n + 1);
+        let reach = reach(&s, w);
+        assert!(last as u32 <= reach && reach < w.capacity(), "cells up to {last}, steps up to {reach}");
+        (raw, reach)
+    };
+    let (_, first) = check(&mut w);
+    let mut latest = first;
+    for _ in 0..6 {
+        s.steps(&mut w, 1500, 8);
+        latest = check(&mut w).1;
+    }
+    assert!(latest > first, "no cell was born");
+    let (raw, before) = check(&mut w);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &raw).unwrap();
+    assert!(check(&mut back).1 <= before);
+    s.steps(&mut back, 1500, 8);
+    check(&mut back);
+}
+
 #[test]
 fn nobody_stays_inside_ice() {
     let s = Soak::new().unwrap();
@@ -536,7 +632,8 @@ fn nobody_stays_inside_ice() {
     s.steps(&mut w, 60, 1);
     let [wide, high] = w.water_size().map(|n| n as i32);
     let map = generate(wide as u32, high as u32, recipe.seed, &plan);
-    let rock = |x: i32, y: i32| (map.ground[(y.clamp(0, high - 1) * wide + x.rem_euclid(wide)) as usize] >> 28 & 1) as f32;
+    // Small cells may live in crumbly rock.
+    let rock = |x: i32, y: i32| (map.ground[(y.clamp(0, high - 1) * wide + x.rem_euclid(wide)) as usize] & (ROCK | KIND_A) == ROCK) as u32 as f32;
     // The same soft corners as `solid` in life.wgsl.
     let solid = |p: [f32; 2]| {
         let [x, y] = p.map(|v| v * 0.5 - 0.5);
@@ -566,4 +663,28 @@ fn nobody_stays_inside_ice() {
     let cells = read(&mut w);
     assert!(cells.iter().filter(|c| c.alive == 1).count() > 1000);
     assert_eq!(caught(&cells), 0);
+}
+
+#[test]
+fn small_cells_live_in_crumbly_rock() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 6000, false, Start::Early, 4);
+    const KINDS: u32 = ROCK | KIND_A | KIND_B;
+    for kind in [ROCK, ROCK | KIND_A, ROCK | KIND_B] {
+        assert!(w.land.iter().filter(|g| **g & KINDS == kind).count() > 50, "all three kinds of rock are there");
+    }
+    let before = s.count(&mut w);
+    s.steps(&mut w, 3600, 8);
+    assert_eq!(before.matter(), s.count(&mut w).matter());
+    let wide = w.water_size()[0] as usize;
+    let cells = s.cells(&mut w);
+    // Cells that have this kind of rock on all sides, because its corners are round.
+    let inside = |kind: u32| -> Vec<&Cell> {
+        let rock = |x: f32, y: f32| w.land.get((y / 2.0) as usize * wide + (x / 2.0) as usize % wide).is_some_and(|g| g & KINDS == kind);
+        cells.iter().filter(|c| c.alive == 1 && c.pos[0] > 2.0 && [-1.5, 1.5].iter().all(|dy| [-1.5, 1.5].iter().all(|dx| rock(c.pos[0] + dx, c.pos[1] + dy)))).collect()
+    };
+    let pores = inside(ROCK | KIND_A);
+    println!("{} cells in crumbly rock", pores.len());
+    assert!(!pores.is_empty() && pores.iter().filter(|c| c.radius > 0.55).count() * 10 <= pores.len(), "only small cells fit in");
+    assert_eq!(inside(ROCK).len() + inside(ROCK | KIND_B).len(), 0, "nobody gets into the other kinds");
 }

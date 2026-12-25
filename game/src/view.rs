@@ -8,11 +8,16 @@ use std::time::Instant;
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const GLOW_LEVELS: usize = 6;
 const PARTS: &str = include_str!("shaders/parts.wgsl");
+const COLORS: &str = include_str!("shaders/colors.wgsl");
 /// These match parts.wgsl.
 const MAX_NEAR: u64 = 2048;
 const PART_BYTES: u64 = 96 * 32;
 pub const SHOWN_BYTES: u64 = 80;
 pub const SEA_BYTES: u64 = 24;
+/// Dead cells that are falling to pieces at the same time.
+const SCRAPS: u32 = 2048;
+const SCRAP_BYTES: u64 = 48;
+const BITE_BYTES: u64 = 32;
 const TILE_BYTES: u64 = 12 * 12 * 16;
 
 /// One part of a cell as it was last drawn, as laid out in parts.wgsl.
@@ -55,6 +60,10 @@ pub struct Camera {
     pub season: f32,
     /// The colours of life. Filled in by `View::draw`.
     pub palette: u32,
+    /// Whether food, bubbles and pieces of dead cells are easy to see: 1 or 0.
+    pub food: u32,
+    /// How finely food in the water is drawn: 1 at calm speeds, 0 in fast-forward. Filled in by `View::draw`.
+    pub detail: f32,
     /// The time of day, and how well days can be told apart at this pace. Filled in by `View::draw`.
     pub hour: f32,
     pub clear: f32,
@@ -71,6 +80,24 @@ pub enum Lens {
     Stained,
     DarkField,
     XRay,
+}
+
+/// What one cell senses, for drawing the world as it knows it. The same as `Senses` in post.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Senses {
+    pub mid: [f32; 2],
+    pub radius: f32,
+    pub peek: f32,
+    pub fwd: [f32; 2],
+    pub time: f32,
+    pub touch: f32,
+    pub light: [f32; 4],
+    pub food: [f32; 4],
+    pub prey: [f32; 4],
+    pub foe: [f32; 4],
+    pub more: [f32; 4],
+    pub paint: [[f32; 4]; 3],
 }
 
 /// How pictures follow the world.
@@ -98,10 +125,14 @@ pub struct ViewPipelines {
     /// Tails and bodies of middle-sized cells, then of near ones.
     mid: [wgpu::RenderPipeline; 2],
     near: [wgpu::RenderPipeline; 2],
+    bubbles: wgpu::RenderPipeline,
+    pieces: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
     /// One for each `Lens`.
     finish: [wgpu::RenderPipeline; 4],
+    senses: wgpu::RenderPipeline,
+    sense_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
 }
 
@@ -110,8 +141,8 @@ impl ViewPipelines {
         let cs = wgpu::ShaderStages::COMPUTE;
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let layout = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
-        let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs), storage(4, false, cs), storage(5, false, cs), storage(6, false, cs)]);
-        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=8).map(|i| storage(i, true, vf))).collect::<Vec<_>>());
+        let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs), storage(4, false, cs), storage(5, false, cs), storage(6, false, cs), storage(7, true, cs), storage(8, false, cs), storage(9, false, cs)]);
+        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=10).map(|i| storage(i, true, vf))).collect::<Vec<_>>());
         let tex = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -125,7 +156,7 @@ impl ViewPipelines {
         ]);
         let module = |label, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
         let pl = |l: &wgpu::BindGroupLayout| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(l)], immediate_size: 0 });
-        let cull_m = module("cull", format!("{COMMON}\n{PARTS}\n{}", include_str!("shaders/cull.wgsl")));
+        let cull_m = module("cull", format!("{COMMON}\n{PARTS}\n{COLORS}\n{}", include_str!("shaders/cull.wgsl")));
         let cull_pl = pl(&cull_layout);
         let compute = |entry| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -176,10 +207,12 @@ impl ViewPipelines {
                 cache: None,
             })
         };
-        let draw_m = module("draw", format!("{COMMON}\n{PARTS}\n{}\n{}\n{}", include_str!("shaders/draw.wgsl"), include_str!("shaders/sky.wgsl"), include_str!("shaders/cells.wgsl")));
+        let draw_m = module("draw", format!("{COMMON}\n{PARTS}\n{COLORS}\n{}\n{}\n{}\n{}", include_str!("shaders/draw.wgsl"), include_str!("shaders/sky.wgsl"), include_str!("shaders/cells.wgsl"), include_str!("shaders/food.wgsl")));
         let draw_pl = pl(&draw_layout);
         let post_m = module("post", include_str!("shaders/post.wgsl").into());
         let post_pl = pl(&post_layout);
+        let sense_layout = layout(&[uniform(wgpu::ShaderStages::FRAGMENT)]);
+        let sense_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&post_layout), Some(&sense_layout)], immediate_size: 0 });
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
         Self {
@@ -188,9 +221,13 @@ impl ViewPipelines {
             far: render(&draw_m, &draw_pl, "far_vs", "far_fs", HDR, over),
             mid: [render(&draw_m, &draw_pl, "tail_mid_vs", "tail_fs", HDR, over), render(&draw_m, &draw_pl, "mid_vs", "mid_fs", HDR, over)],
             near: [render(&draw_m, &draw_pl, "tail_near_vs", "tail_fs", HDR, over), render(&draw_m, &draw_pl, "near_vs", "near_fs", HDR, over)],
+            bubbles: render(&draw_m, &draw_pl, "bubble_vs", "bubble_fs", HDR, over),
+            pieces: render(&draw_m, &draw_pl, "piece_vs", "piece_fs", HDR, over),
             down: render(&post_m, &post_pl, "vs", "down", HDR, None),
             up: render(&post_m, &post_pl, "vs", "up", HDR, Some(wgpu::BlendState { color: add, alpha: add })),
             finish: ["finish", "stained", "dark_field", "x_ray"].map(|f| render(&post_m, &post_pl, "vs", f, format, None)),
+            senses: render(&post_m, &sense_pl, "vs", "senses", format, None),
+            sense_layout,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             lock_layout,
             sea_layout,
@@ -265,6 +302,10 @@ pub struct View {
     /// Slow motion: the speed of the world if it is below 1.
     pub slow: Cell<f64>,
     pub lens: Cell<Lens>,
+    /// Instead of a lens, the world as one cell senses it.
+    pub senses: Cell<Option<Senses>>,
+    sensed: wgpu::Buffer,
+    sense: wgpu::BindGroup,
     /// Where each cell is drawn, see parts.wgsl.
     pub shown: wgpu::Buffer,
     /// The water as it is drawn, see sea.wgsl.
@@ -278,19 +319,25 @@ impl View {
     pub fn new(device: &wgpu::Device, p: &ViewPipelines, w: &World) -> Self {
         let buf = |size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
         let camera = buf(size_of::<Camera>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
-        // Three lists, one for each level of detail.
-        let list = buf(w.capacity() as u64 * 4 * 3, wgpu::BufferUsages::STORAGE);
+        // Three lists, one for each level of detail, and one of cells that give off oxygen.
+        let list = buf(w.capacity() as u64 * 4 * 4, wgpu::BufferUsages::STORAGE);
         let parts = buf((MAX_NEAR + 1) * PART_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let tiles = buf(MAX_NEAR * TILE_BYTES, wgpu::BufferUsages::STORAGE);
         let shown = buf(w.capacity() as u64 * SHOWN_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let [sea_w, sea_h] = w.water_size();
         let sea = buf((sea_w as u64 * (sea_h as u64 + 1) + 1) * SEA_BYTES, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
-        let args = buf(64, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
+        let sensed = buf(size_of::<Senses>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        let scraps = buf(SCRAPS as u64 * SCRAP_BYTES, wgpu::BufferUsages::STORAGE);
+        let bites = buf(w.capacity() as u64 * BITE_BYTES, wgpu::BufferUsages::STORAGE);
+        let args = buf(96, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
         Self {
+            sense: bind(device, &p.sense_layout, &[&sensed]),
+            sensed,
+            senses: Cell::new(None),
             focus: Readback::new(device, PART_BYTES),
             lock: bind(device, &p.lock_layout, &[&camera, &w.cells, &shown]),
-            cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles, &shown]),
-            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &sea, &w.species, &w.ground, &parts, &tiles, &shown]),
+            cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles, &shown, &w.species, &scraps, &bites]),
+            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &sea, &w.species, &w.ground, &parts, &tiles, &shown, &scraps, &bites]),
             flow: bind(device, &p.sea_layout, &[&camera, &w.water, &sea, &w.ground]),
             sea,
             camera,
@@ -362,6 +409,8 @@ impl View {
         if cam.day == 0.0 {
             cam.day = 1.0 + (sky.day - 1.0) * seen;
         }
+        // Fast-forward needs the card for the world itself, and fine billows would only be a blur.
+        cam.detail = (1.0 - (pace.rate as f32 - 8.0) / 12.0).clamp(0.0, 1.0);
         self.pace.set(Some(pace));
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&cam));
         {
@@ -402,9 +451,17 @@ impl View {
             pass.set_bind_group(0, &self.draw, &[]);
             pass.set_pipeline(&p.water);
             pass.draw(0..3, 0..1);
+            if cam.food == 1 {
+                pass.set_pipeline(&p.pieces);
+                pass.draw_indirect(&self.args, 80);
+            }
             for (pipe, offset) in [(&p.far, 0), (&p.mid[0], 16), (&p.mid[1], 16), (&p.near[0], 32), (&p.near[1], 32)] {
                 pass.set_pipeline(pipe);
                 pass.draw_indirect(&self.args, offset);
+            }
+            if cam.food == 1 {
+                pass.set_pipeline(&p.bubbles);
+                pass.draw_indirect(&self.args, 64);
             }
         });
         let mut step = |view: &wgpu::TextureView, keep: bool, pipe: &wgpu::RenderPipeline, group: &wgpu::BindGroup| {
@@ -420,6 +477,16 @@ impl View {
         for i in (0..GLOW_LEVELS - 1).rev() {
             step(&s.glow[i], true, &p.up, &s.up[i]);
         }
-        step(out, false, &p.finish[self.lens.get() as usize], &s.finish);
+        if let Some(sensed) = self.senses.get() {
+            queue.write_buffer(&self.sensed, 0, bytemuck::bytes_of(&sensed));
+            full(enc, out, false, &mut |pass| {
+                pass.set_pipeline(&p.senses);
+                pass.set_bind_group(0, &s.finish, &[]);
+                pass.set_bind_group(1, &self.sense, &[]);
+                pass.draw(0..3, 0..1);
+            });
+        } else {
+            step(out, false, &p.finish[self.lens.get() as usize], &s.finish);
+        }
     }
 }

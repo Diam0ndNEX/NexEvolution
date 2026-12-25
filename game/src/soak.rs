@@ -30,17 +30,28 @@ impl Soak {
             left -= now;
         }
     }
-    /// How tightly cells sit together: each has to look at everyone in the squares around it.
-    fn crowds(&self, w: &World) -> String {
-        let back = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: w.cells.size(), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    fn bytes(&self, from: &wgpu::Buffer) -> Vec<u8> {
+        let back = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: from.size(), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_buffer_to_buffer(&w.cells, 0, &back, 0, back.size());
+        enc.copy_buffer_to_buffer(from, 0, &back, 0, back.size());
         self.queue.submit([enc.finish()]);
         back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         self.wait();
-        let Ok(raw) = back.slice(..).get_mapped_range() else { return String::new() };
+        let raw = back.slice(..).get_mapped_range().map(|r| r.to_vec());
+        raw.unwrap_or_default()
+    }
+    /// What must never happen: squares that still count cells after a step, and cells whose numbers are none.
+    fn wrongs(&self, w: &World) -> String {
+        let left: Vec<_> = self.bytes(&w.counts).chunks_exact(4).map(bytemuck::pod_read_unaligned::<i32>).enumerate().filter(|(_, n)| *n != 0).collect();
+        let odd: Vec<_> = self.bytes(&w.cells).chunks_exact(size_of::<Cell>()).map(bytemuck::pod_read_unaligned::<Cell>).filter(|c| c.alive == 1 && ![c.pos[0], c.pos[1], c.radius, c.angle, c.turn, c.thrust, c.atp].iter().all(|x| x.is_finite())).collect();
+        let first = odd.first().map(|c| format!(" (place {:?}, radius {}, angle {}, turn {}, thrust {}, atp {}, age {})", c.pos, c.radius, c.angle, c.turn, c.thrust, c.atp, c.age)).unwrap_or_default();
+        format!("{} squares miscounted {:?}, {} cells with broken numbers{first}", left.len(), &left[..left.len().min(4)], odd.len())
+    }
+    /// How tightly cells sit together: each has to look at everyone in the squares around it.
+    fn crowds(&self, w: &World) -> String {
+        let raw = self.bytes(&w.cells);
         let [wide, high] = w.size.map(|s| (s / 3.2) as i32);
-        let square = |p: [f32; 2]| [((p[0] / w.size[0] * wide as f32) as i32).min(wide - 1), ((p[1] / w.size[1] * high as f32) as i32).min(high - 1)];
+        let square = |p: [f32; 2]| [((p[0] / 3.2) as i32).min(wide - 1), ((p[1] / 3.2) as i32).min(high - 1)];
         let mut squares = vec![0u32; (wide * high) as usize];
         let places: Vec<_> = raw.chunks_exact(size_of::<Cell>()).map(bytemuck::pod_read_unaligned::<Cell>).filter(|c| c.alive == 1).map(|c| square(c.pos)).collect();
         for [x, y] in &places {
@@ -62,7 +73,7 @@ impl Soak {
         let copy = w.export(&self.device, &self.queue, &self.pipes);
         self.wait();
         let raw = copy.read().unwrap();
-        bytemuck::pod_collect_to_vec(&raw[raw.len() - w.capacity() as usize * size_of::<crate::species::Genes>()..])
+        bytemuck::pod_collect_to_vec(&raw[w.genes_in_export()])
     }
     pub fn count(&self, w: &mut World) -> Stats {
         assert!(w.ask_stats(&self.device, &self.queue, &self.pipes, None));
@@ -111,6 +122,44 @@ pub fn timing(recipe: Recipe, minutes: u32, out: Option<&std::path::Path>) -> Re
     out.map_or(Ok(()), |p| std::fs::write(p, &text).map_err(|e| e.to_string()))
 }
 
+/// Runs a world one part of a step at a time. The file always names the part that is running, so when the card gives up,
+/// it says where. Every world minute it adds a line with the slowest part so far in that minute, and how crowded it is.
+pub fn trace(recipe: Recipe, minutes: u32, out: &std::path::Path) -> Result<(), String> {
+    use std::io::{Seek, SeekFrom};
+    let failed = |e: std::io::Error| e.to_string();
+    let s = Soak::new()?;
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
+    let mut file = std::fs::File::create(out).map_err(failed)?;
+    let mut lines = format!("{}\n", s.card);
+    for minute in 0..minutes {
+        let (mut step, mut slowest) = (0u32, ("", 0.0, 0));
+        for _ in 0..225 {
+            let now = std::cell::Cell::new(step);
+            w.traced_steps(
+                &s.device,
+                &s.queue,
+                &s.pipes,
+                1,
+                8.0,
+                |name| {
+                    let _ = file.seek(SeekFrom::Start(lines.len() as u64)).and_then(|_| write!(file, "running: minute {minute}, step {}, {name}               ", now.get()));
+                },
+                |name, ms| {
+                    if ms > slowest.1 {
+                        slowest = (name, ms, now.get());
+                    }
+                },
+            );
+            step += 1;
+        }
+        lines += &format!("minute {minute}: {} cells, slowest {} with {:.2} ms in step {}, {}, {}", s.count(&mut w).alive, slowest.0, slowest.1, slowest.2, s.crowds(&w).lines().next().unwrap_or(""), s.wrongs(&w));
+        lines.push('\n');
+        file.seek(SeekFrom::Start(0)).and_then(|_| file.write_all(lines.as_bytes())).map_err(failed)?;
+    }
+    println!("{lines}");
+    Ok(())
+}
+
 /// Opens the newest moment of every saved world, without changing any, and says whether it works.
 pub fn check_saves(out: Option<&std::path::Path>) -> Result<(), String> {
     let s = Soak::new()?;
@@ -129,7 +178,8 @@ pub fn check_saves(out: Option<&std::path::Path>) -> Result<(), String> {
 }
 
 /// Returns false if life died out or matter changed.
-pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
+/// Goes on from a saved moment if there is one, which stays as it is.
+pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usize>, minutes: f64, stride: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
     let mut file = out.map(std::fs::File::create).transpose().map_err(|e| e.to_string())?;
     let mut say = |line: String| {
         println!("{line}");
@@ -138,23 +188,31 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
         }
     };
     let s = Soak::new()?;
-    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
+    let mut w = match from {
+        Some(path) => {
+            let (story, raw) = crate::save::read(path).map_err(|e| e.to_string())?;
+            World::restore(&s.device, &s.queue, &s.pipes, story.recipe, story.age, story.tick, story.tree, &raw).ok_or("The size of the saved world does not fit.")?
+        }
+        None => World::new(&s.device, &s.queue, &s.pipes, recipe),
+    };
+    let recipe = w.recipe;
+    let end = w.age() + minutes * 60.0;
     s.wait();
     let start = s.count(&mut w);
     say(format!("{}, room for {} cells, {:.0} MB, seed {}", s.card, w.capacity(), w.bytes as f64 / 1e6, recipe.seed));
-    say("minute,alive,plants,grazers,hunters,simple,resting,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed".into());
+    say("minute,alive,plants,grazers,hunters,simple,resting,of these plants/grazers/hunters/simple,species,born,starved,eaten,old,oxygen%,free_n%,matter,speed".into());
     let clock = Instant::now();
     let every = if minutes > 12.0 { 60.0 } else { 15.0 };
     let mut last = start.clone();
     let mut history = vec![[start.tick, start.kinds[0], start.kinds[1], start.kinds[2], start.kinds[3]]];
     let mut met = false;
-    while w.age() < minutes * 60.0 - 1.0 {
+    while w.age() < end - 1.0 {
         s.steps(&mut w, (every * 30.0) as u32, stride);
         last = s.count(&mut w);
         let kinds = last.kinds;
         let same = last.matter() == start.matter();
         say(format!(
-            "{:.2},{},{},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x",
+            "{:.2},{},{},{},{},{},{},{},{},{},{},{},{},{:.0},{:.0},{},{:.1}x",
             w.age() / 60.0,
             last.alive,
             kinds[0],
@@ -162,6 +220,7 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
             kinds[2],
             kinds[3],
             last.resting,
+            last.cysts_by_kind(&w.tree).map(|n| n.to_string()).join("/"),
             last.species,
             last.born,
             last.starved,
@@ -170,7 +229,7 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
             last.oxygen as f64 / last.gases as f64 * 100.0,
             last.free_nitrogen as f64 / last.nitrogen as f64 * 100.0,
             if same { "exact" } else { "CHANGED" },
-            w.age() / clock.elapsed().as_secs_f64(),
+            (w.age() + minutes * 60.0 - end) / clock.elapsed().as_secs_f64(),
         ));
         if let Some(c) = challenge.map(|n| &crate::challenge::ALL[n]) {
             history.push([last.tick, kinds[0], kinds[1], kinds[2], kinds[3]]);
@@ -227,7 +286,7 @@ pub fn run(recipe: Recipe, challenge: Option<usize>, minutes: f64, stride: u32, 
         let sum = diets[l.slot as usize].iter().sum::<f32>().max(1.0);
         say(format!("{} is a {:?} and lives from {:.2?}", l.name(), group(l), diets[l.slot as usize].map(|d| d / sum)));
         let from = if l.parent == crate::tree::NONE { "founder" } else { w.tree.lines[l.parent as usize].name() };
-        say(format!("{} x {}, from {from}, since minute {:.0}: kind {}, size {:.0}, want {:.2?}", l.now, l.name(), l.born / 60.0, l.genes.kind, l.genes.size, l.genes.want));
+        say(format!("{} x {}, {} of them cysts, from {from}, since minute {:.0}: kind {}, size {:.0}, want {:.2?}", l.now, l.name(), last.cysts_of(l), l.born / 60.0, l.genes.kind, l.genes.size, l.genes.want));
     }
     say(format!("Life survived {minutes} minutes with {} cells, and no matter was made or lost.", last.alive));
     Ok(true)

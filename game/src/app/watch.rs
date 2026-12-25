@@ -57,9 +57,11 @@ impl App {
     /// Collects what happened since the last look.
     fn gather_news(&mut self) {
         let Some(live) = &self.live else { return };
-        let events = &live.world.tree.events;
+        let tree = &live.world.tree;
+        let first = |n: u32| tree.lines.len() > n as usize && crate::types::became_complex(tree, n as usize) == Some(n as usize);
+        let events = &tree.events;
         for e in events.iter().skip(self.menus.told) {
-            if self.menus.alerts == Alerts::Off || self.menus.alerts == Alerts::Important && e.what == tree::SPECIES_NEW {
+            if self.menus.alerts == Alerts::Off || self.menus.alerts == Alerts::Important && e.what == tree::SPECIES_NEW && !first(e.species) {
                 continue;
             }
             let line = live.world.tree.lines.get(e.species as usize);
@@ -67,6 +69,8 @@ impl App {
             let name = line.map_or(String::new(), |l| l.name().to_string());
             let (species, text, color) = match e.what {
                 tree::SPECIES_GONE => (name, tr("died out"), color),
+                // A nucleus is rare news, so it is told even when new species are not.
+                tree::SPECIES_NEW if first(e.species) => (name, tr("is the first of its family with a nucleus"), color),
                 tree::SPECIES_NEW => (name, tr("is a new species"), color),
                 tree::JOINED => (String::new(), tr("A swallowed cell lived on inside its eater"), BONE),
                 _ => (String::new(), tr("The last living cell died"), TROUBLE),
@@ -177,6 +181,7 @@ impl App {
         let x = 254.0;
         let r = Rect::from_min_size(pos2(x - 8.0, 30.0), vec2(250.0, 186.0));
         let open = k.ui.interact(r, egui::Id::unique("counts"), egui::Sense::hover()).hovered();
+        let cysts = s.cysts_by_kind(&live.world.tree);
         k.words(pos2(x, 56.0), LEFT, cells(s.alive), jost(30.0), BONE);
         let species = |n: usize| live.world.tree.lines.iter().filter(|l| l.now > 0 && l.genes.kind == n as u32).count();
         let names: f32 = (0..4).map(|n| k.wide(kind_name(n), text(19.0))).fold(0.0, f32::max);
@@ -189,8 +194,12 @@ impl App {
             let right = x + 23.0 + names + 14.0 + numbers;
             k.words(pos2(right, y), RIGHT, thousands(count), bold(19.0), color);
             if open && count > 0 {
-                let n = species(n);
-                k.words(pos2(right + 14.0, y), LEFT, if n == 1 { tr("1 species").to_string() } else { fill("{} species", &[&n]) }, text(17.0), SOFT);
+                let many = species(n);
+                let mut t = if many == 1 { tr("1 species").to_string() } else { fill("{} species", &[&many]) };
+                if cysts[n] > 0 {
+                    t += &format!(", {}", fill("{} in cysts", &[&thousands(cysts[n])]));
+                }
+                k.words(pos2(right + 14.0, y), LEFT, t, text(17.0), SOFT);
             }
         }
         let mut y = 206.0;
@@ -280,6 +289,11 @@ impl App {
                     self.menus.map = n;
                     self.menus.maps = false;
                 }
+            }
+            // The last place in the list: food itself, with or without a map.
+            if k.pill("food", pos2(218.0, top + 34.0 * 4.0), tr("Visible food"), 18.0, !self.menus.clear).clicked() {
+                self.menus.clear = !self.menus.clear;
+                self.write_settings();
             }
         }
     }
@@ -447,7 +461,9 @@ impl App {
         k.ui.set_opacity(left.min(1.0));
         // The field book has its tabs up there, and the history an explanation.
         let y = match self.page {
-            Page::Book | Page::Paper => k.size.y - 48.0,
+            Page::Book => k.size.y - 48.0,
+            // Below the small ads.
+            Page::Paper => k.size.y - 20.0,
             Page::Past => 122.0,
             _ => 48.0,
         };
@@ -579,6 +595,10 @@ impl App {
                             ui.label(fill("Died out at {}", &[&clock(l.ended)]));
                         }
                         ui.label(fill("At most {} cells at once", &[&thousands(l.peak)]));
+                        let cysts = live.now.as_ref().map_or(0, |s| s.cysts_of(l));
+                        if cysts > 0 {
+                            ui.label(fill("{} in cysts", &[&thousands(cysts)]));
+                        }
                         if let Some(e) = live.world.tale.folks.get(*n).and_then(|f| f.end.as_ref()) {
                             ui.set_max_width(380.0);
                             ui.label(super::book::why(tree, *n, e));

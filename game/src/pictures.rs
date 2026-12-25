@@ -31,7 +31,7 @@ impl Studio {
             view_formats: &[],
         });
         let screen = Screen::new(d, &self.pipes, size[0], size[1]);
-        let cam = Camera { center, zoom, alpha, screen: size.map(|s| s as f32), time, selected: u32::MAX, focus: u32::MAX, ..bytemuck::Zeroable::zeroed() };
+        let cam = Camera { center, zoom, alpha, screen: size.map(|s| s as f32), time, selected: u32::MAX, focus: u32::MAX, food: 1, ..bytemuck::Zeroable::zeroed() };
         let mut enc = d.create_command_encoder(&Default::default());
         view.draw(&self.soak.queue, &mut enc, &self.pipes, &screen, world, cam, false, &target.create_view(&Default::default()));
         self.soak.queue.submit([enc.finish()]);
@@ -130,6 +130,9 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
 
     if only == "cost" {
         return cost(&s, new(cells, Start::Full), warm, size, dir);
+    }
+    if only == "food" {
+        return food(&s, new(cells, Start::Full), warm, size, dir);
     }
     if only.starts_with("film") {
         return film(&s, new(cells, Start::Full), warm, size, dir, only.trim_start_matches("film").parse().unwrap_or(1));
@@ -239,6 +242,50 @@ pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32;
                 shoot(name, &w, &v, if zoom == fit { [w.size[0] / 2.0, w.size[1] / 2.0] } else { best.0 }, zoom * scale, time)?;
             }
         }
+    }
+    Ok(())
+}
+
+/// Food at work: watches a busy place for ten seconds, so that cells eat and die in view, and then looks closer.
+fn food(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path) -> Result<(), String> {
+    s.soak.steps(&mut w, warm, 1);
+    let v = View::new(&s.soak.device, &s.pipes, &w);
+    v.beat.set(Some(1.0 / 30.0));
+    let read = |w: &World| -> Vec<Cell> { bytemuck::pod_collect_to_vec(&s.read(w.cells.size(), |enc, buf| enc.copy_buffer_to_buffer(&w.cells, 0, buf, 0, w.cells.size()))) };
+    let all = read(&w);
+    let near = |a: &Cell| all.iter().filter(|o| o.alive == 1 && o.org[12] > 0 && (o.pos[0] - a.pos[0]).abs() < 30.0 && (o.pos[1] - a.pos[1]).abs() < 16.0).count();
+    let mut died = [0.0; 2];
+    let center = all.iter().filter(|c| c.alive == 1 && c.pos[1] > 14.0).step_by(11).max_by_key(|c| near(c)).map_or([w.size[0] / 2.0, 20.0], |c| c.pos);
+    for n in 0..300 {
+        if n == 200 {
+            // Some of them die, so that there are pieces to see.
+            let mut all = read(&w);
+            let here = |c: &&mut Cell| c.alive == 1 && (c.pos[0] - center[0]).abs() < 24.0 && (c.pos[1] - center[1]).abs() < 13.0;
+            all.iter_mut().filter(here).step_by(9).for_each(|c| c.health = -1.0);
+            died = all.iter().filter(|c| c.health < 0.0 && c.org[2] > 0).max_by(|a, b| a.pos[1].total_cmp(&b.pos[1])).map_or(center, |c| c.pos);
+            s.soak.queue.write_buffer(&w.cells, 0, bytemuck::cast_slice(&all));
+        }
+        w.steps(&s.soak.device, &s.soak.queue, &s.soak.pipes, 1, 1.0);
+        drop(s.shot(&w, &v, center, 6.0, 0.0, 1.0, [480, 270]));
+    }
+    // Where the most food is in the water, and what is usual.
+    let raw = s.read(w.water.size(), |enc, buf| enc.copy_buffer_to_buffer(&w.water, 0, buf, 0, w.water.size()));
+    let water: Vec<i32> = bytemuck::pod_collect_to_vec(&raw);
+    let [wide, high] = w.water_size().map(|n| n as usize);
+    let (per, first) = (water.len() / 2 / (wide * high), w.water_offset() as usize);
+    for (name, k) in [("sugar", 3), ("dead matter", 4), ("oxygen", 1)] {
+        let mut a: Vec<i32> = (0..wide * high).map(|i| water[(first + i) * per + k]).collect();
+        a.sort_unstable();
+        println!("{name}: {:?} at 10, 50, 90, 99 and 100 percent", [10, 50, 90, 99, 100].map(|p| a[(a.len() - 1) * p / 100]));
+    }
+    let cells = read(&w);
+    let seen = |c: &&Cell| c.alive == 1 && (c.pos[0] - center[0]).abs() < 38.0 && (c.pos[1] - center[1]).abs() < 21.0;
+    let eater = cells.iter().filter(seen).max_by_key(|c| c.gut_c * 100 / c.body().max(1)).map_or(center, |c| c.pos);
+    let plant = cells.iter().filter(seen).filter(|c| c.org[9] > 0).max_by(|a, b| a.light.total_cmp(&b.light)).map_or(center, |c| c.pos);
+    let scale = size[0] as f32 / 1920.0;
+    for (name, at, zoom) in [("eater", eater, 260.0), ("meal", eater, 90.0), ("bubbles", plant, 60.0), ("died", died, 70.0), ("near", center, 24.0), ("far", center, 9.0), ("sea", [w.size[0] / 2.0, w.size[1] / 2.0], size[0] as f32 / w.size[0] / scale)] {
+        let t = s.shot(&w, &v, at, zoom * scale, 0.0, 1.0, size);
+        s.save(&t, &dir.join(format!("food-{name}.png")))?;
     }
     Ok(())
 }

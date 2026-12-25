@@ -38,11 +38,14 @@ const BRINE: usize = 5;
 const CAVES: usize = 6;
 
 pub const ROCK: u32 = 1 << 28;
+/// With `ROCK`: crumbly rock. Without: a white vent. `KIND_B` with `ROCK`: rock full of minerals. Neither: hard rock, black vents.
+pub const KIND_A: u32 = 1 << 27;
+pub const KIND_B: u32 = 1 << 31;
 /// Set by the player: keeps most light from what lies below, or lets it in anew.
 pub const SHADE: u32 = 1 << 29;
 pub const LAMP: u32 = 1 << 30;
 
-/// One number for each patch of water: light (bits 0 to 7), warmth (8 to 15), vent (16 to 23), area (24 to 27), rock (28),
+/// One number for each patch of water: light (bits 0 to 7), warmth (8 to 15), vent (16 to 23), area (24 to 26), rock (28), its kind (27 and 31),
 /// and the player's shade (29) and light (30).
 pub struct Map {
     pub ground: Vec<u32>,
@@ -122,7 +125,7 @@ pub fn light_up(ground: &mut [u32], w: usize) {
             let (l, r) = (old[(x + w - 1) % w], old[(x + 1) % w]);
             let through = if g & ROCK == 0 {
                 1.0
-            } else if g >> 24 & 15 == ICE as u32 {
+            } else if g >> 24 & 7 == ICE as u32 {
                 0.93
             } else {
                 0.0
@@ -248,23 +251,27 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
             }
             rock[y * w as usize + x] = solid;
             let mut vent = 0.0f32;
+            let mut mild = 0.0f32;
             for (cx, s) in &chimneys {
                 let top = floor[(*cx as usize).min(w as usize - 1)];
                 let up = (top + 0.02 - v) * hf;
                 if up > 0.0 {
                     let wide = 2.5 + up * 0.22;
-                    vent += s * (-(across(x as f32, *cx) / wide).powi(2)).exp() * (-up / (hf * 0.16)).exp();
+                    let hot = s * (-(across(x as f32, *cx) / wide).powi(2)).exp() * (-up / (hf * 0.16)).exp();
+                    vent += hot;
+                    mild += if Dice(seed ^ cx.to_bits()).roll() < 0.45 { hot } else { 0.0 };
                 }
             }
+            let white = mild > vent * 0.5;
             let vent = vent.min(1.0);
             let warm = match zone {
                 SHALLOWS => 1.15,
                 DEEP => 0.75,
                 ICE => 0.6,
                 _ => 1.05 - 0.25 * v,
-            } + 0.5 * vent;
+            } + if white { 0.2 } else { 0.5 } * vent;
             let byte = |f: f32| (f.clamp(0.0, 1.0) * 255.0) as u32;
-            ground[y * w as usize + x] = byte(warm / 2.0) << 8 | byte(vent) << 16 | (zone as u32) << 24 | (solid as u32) << 28;
+            ground[y * w as usize + x] = byte(warm / 2.0) << 8 | byte(vent) << 16 | (zone as u32) << 24 | (solid as u32) << 28 | if white { KIND_A } else { 0 };
         }
     }
     // Round off corners: a patch follows the majority of its neighbours.
@@ -273,7 +280,7 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
         for y in 1..h as usize - 1 {
             for x in 0..w as usize {
                 let i = y * w as usize + x;
-                if ground[i] >> 24 & 15 == ICE as u32 {
+                if ground[i] >> 24 & 7 == ICE as u32 {
                     continue;
                 }
                 let mut near = 0;
@@ -286,6 +293,15 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
                 ground[i] = ground[i] & !(1 << 28) | (rock[i] as u32) << 28;
             }
         }
+    }
+    // The rock has layers and lumps of different kinds.
+    for (i, g) in ground.iter_mut().enumerate().filter(|(_, g)| **g & ROCK != 0) {
+        let (x, y) = (i % w as usize, i / w as usize);
+        // Bent, so that the lumps are round and not boxes.
+        let bend = |k: u32| (noise(seed + k, x as f32 / wf * 64.0, y as f32 / hf * 20.0, 64) - 0.5) * 1.3;
+        let lump = noise(seed + 31, x as f32 / wf * 32.0 + bend(32), y as f32 / hf * 10.0 + bend(33), 32);
+        let kind = if *g >> 24 & 7 == ICE as u32 { 0 } else if lump > 0.64 { KIND_A } else if lump < 0.32 { KIND_B } else { 0 };
+        *g = *g & !(KIND_A | KIND_B) | kind;
     }
     light_up(&mut ground, w as usize);
     has[ICE - 1] = iced;

@@ -1,8 +1,10 @@
 //! The field book: a page for every species, the food web, and the life stories of watched cells.
+use std::f32::consts::TAU;
 use super::cell::fine_percent;
 use super::*;
 use crate::census::MAP_SIZE;
 use crate::groups::{Group, SOURCES};
+use crate::types::{became_complex, Type};
 use crate::drops::{paint, place, Look};
 use crate::lang::{cells, thousands};
 use crate::species::{Genes, ORGANELLES, PARTS};
@@ -31,6 +33,8 @@ pub struct Book {
     pub line: Option<usize>,
     /// The list shows species that died out.
     pub gone: bool,
+    /// The species with the most cysts come first.
+    pub by_cysts: bool,
     pub life: Option<usize>,
     pub name: Option<String>,
     /// Which cells are compared, counted from the one that was chosen last.
@@ -132,6 +136,18 @@ pub fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
     }
 }
 
+/// The colors of the diet bar, in the order of `SOURCES`.
+const SOURCE_COLORS: [Color32; 8] = [
+    Color32::from_rgb(240, 214, 110),
+    Color32::from_rgb(232, 138, 76),
+    Color32::from_rgb(205, 195, 235),
+    Color32::from_rgb(160, 140, 120),
+    Color32::from_rgb(92, 214, 150),
+    Color32::from_rgb(92, 170, 236),
+    Color32::from_rgb(232, 96, 170),
+    Color32::from_rgb(228, 84, 84),
+];
+
 impl App {
     /// Opens the page of a species.
     pub(super) fn open_species(&mut self, line: usize) {
@@ -187,11 +203,13 @@ impl App {
         let mut chosen = self.menus.book.line;
         let live = self.live.as_ref().unwrap();
         let tree = &live.world.tree;
+        let cysts = |n: usize| live.now.as_ref().map_or(0, |s| s.cysts_of(&tree.lines[n]));
+        let by_cysts = self.menus.book.by_cysts && !gone;
         let mut list: Vec<usize> = (0..tree.lines.len()).filter(|n| if gone { !tree.lines[*n].alive() && tree.lines[*n].notable() && tree.lines[*n].peak > 0 } else { tree.lines[*n].now > 0 }).collect();
         if gone {
             list.sort_by(|a, b| tree.lines[*b].ended.total_cmp(&tree.lines[*a].ended));
         } else {
-            list.sort_by_key(|n| std::cmp::Reverse(tree.lines[*n].now));
+            list.sort_by_key(|n| std::cmp::Reverse((if by_cysts { cysts(*n) } else { 0 }, tree.lines[*n].now)));
         }
         chosen = chosen.filter(|n| *n < tree.lines.len()).or(list.first().copied());
         let mut side = None;
@@ -203,8 +221,19 @@ impl App {
                 side = Some(is);
             }
         }
-        let area = Rect::from_min_max(pos2(90.0, 166.0), pos2(410.0, k.size.y - 30.0));
-        const ROW: f32 = 34.0;
+        let mut order = by_cysts;
+        if !gone {
+            let mut x = 90.0;
+            for (is, t) in [(false, tr("Most cells")), (true, tr("Most cysts"))] {
+                let a = k.pill(("order", is), pos2(x, 160.0), t, 16.0, by_cysts == is);
+                x = a.rect.right() + 4.0;
+                if a.clicked() {
+                    order = is;
+                }
+            }
+        }
+        let area = Rect::from_min_max(pos2(90.0, if gone { 166.0 } else { 194.0 }), pos2(410.0, k.size.y - 30.0));
+        const ROW: f32 = 40.0;
         k.ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
             egui::ScrollArea::vertical().id_salt(("species", gone)).auto_shrink([false, false]).show(ui, |ui| {
                 for n in &list {
@@ -220,7 +249,12 @@ impl App {
                     }
                     ui.painter().circle_filled(pos2(r.left() + 18.0, r.center().y), 6.0, KINDS[l.genes.kind as usize % 4]);
                     let right = if gone { clock(l.ended) } else { thousands(l.now) };
-                    let end = ui.painter().text(pos2(r.right() - 12.0, r.center().y), RIGHT, right, bold(16.0), SOFT);
+                    let resting = if gone { 0 } else { cysts(*n) };
+                    let up = if resting > 0 { 8.0 } else { 0.0 };
+                    let mut end = ui.painter().text(pos2(r.right() - 12.0, r.center().y - up), RIGHT, right, bold(16.0), SOFT);
+                    if resting > 0 {
+                        end = end.union(ui.painter().text(pos2(r.right() - 12.0, r.center().y + 9.0), RIGHT, fill("{} in cysts", &[&thousands(resting)]), text(14.0), faint(SOFT, 0.85)));
+                    }
                     let name = ui.painter().layout_no_wrap(l.name().to_string(), italic(20.0), BONE);
                     let clip = Rect::from_min_max(r.min, pos2(end.left() - 8.0, r.max.y));
                     ui.painter().with_clip_rect(clip).galley(pos2(r.left() + 34.0, r.center().y - name.size().y / 2.0), name, BONE);
@@ -237,6 +271,7 @@ impl App {
             self.menus.book.name = None;
         }
         self.menus.book.line = chosen;
+        self.menus.book.by_cysts = order;
         if let Some(is) = side {
             self.menus.book.gone = is;
             self.menus.book.line = None;
@@ -281,7 +316,14 @@ impl App {
             }
         }
         k.dot(pos2(left + 7.0, 196.0), 6.0, KINDS[kind]);
-        let state = if l.alive() { cells(l.now) } else { fill("died out at {}", &[&clock(l.ended)]) };
+        let resting = live.now.as_ref().map_or(0, |s| s.cysts_of(l));
+        let state = if !l.alive() {
+            fill("died out at {}", &[&clock(l.ended)])
+        } else if resting > 0 {
+            format!("{}, {}", cells(l.now), fill("{} in cysts", &[&thousands(resting)]))
+        } else {
+            cells(l.now)
+        };
         k.words(pos2(left + 22.0, 196.0), LEFT, format!("{}, {state}", tr(live.world.tale.group(tree, n).name())), text(20.0), BONE);
 
         // The portrait, and below it where the species lives.
@@ -358,6 +400,14 @@ impl App {
             }
         }
         y += 44.0;
+        let kind_of = Type::of(&l.genes);
+        k.words(pos2(right, y), LEFT, tr(kind_of.name()), jost(24.0), BONE);
+        let mut t = Type::why(&l.genes).join(" ");
+        if let Some(first) = became_complex(tree, n) {
+            t += " ";
+            t += &fill("Its family became complex at {}, with {}.", &[&clock(tree.lines[first].born), &tree.lines[first].name()]);
+        }
+        y = k.lines(pos2(right, y + 20.0), 400.0, t, text(17.0), SOFT, Align::Min).bottom() + 28.0;
         if let Some(e) = &folk.end {
             k.words(pos2(right, y), LEFT, tr("Why it died out"), jost(24.0), BONE);
             let mut t = why(tree, n, e);
@@ -372,10 +422,22 @@ impl App {
         if !diet.is_empty() {
             k.words(pos2(right, y), LEFT, tr("What it lives from"), jost(24.0), BONE);
             y += 30.0;
+            // One bar for all of it, and below it the largest sources by name.
+            let all: f32 = folk.diet.iter().sum();
+            let mut x = right;
+            for (source, share) in folk.diet.iter().enumerate() {
+                let wide = 400.0 * share / all;
+                if wide > 0.0 {
+                    k.line(vec![pos2(x, y), pos2(x + wide, y)], 12.0, SOURCE_COLORS[source]);
+                    x += wide;
+                }
+            }
+            y += 24.0;
             for (source, share) in diet.into_iter().take(4) {
-                k.words(pos2(right, y), LEFT, tr(SOURCES[source]), text(18.0), SOFT);
+                k.dot(pos2(right + 6.0, y), 5.0, SOURCE_COLORS[source]);
+                k.words(pos2(right + 20.0, y), LEFT, tr(SOURCES[source]), text(18.0), SOFT);
                 k.words(pos2(end, y), RIGHT, whole_percent(share), bold(18.0), BONE);
-                y += 26.0;
+                y += 24.0;
             }
             y += 14.0;
         }
@@ -527,6 +589,18 @@ impl App {
         for (eater, prey, w) in &links {
             let ((a, ra), (b, rb)) = (spots[prey], spots[eater]);
             let on = hot.is_none_or(|h| h == *eater || h == *prey);
+            if eater == prey {
+                // Who eats its own kind gets a loop on its side.
+                let mid = a + vec2(-ra, -ra) * 0.8;
+                let points: Vec<Pos2> = (0..=24).map(|i| mid + vec2((i as f32 / 24.0 * TAU).cos(), (i as f32 / 24.0 * TAU).sin()) * (10.0 + ra * 0.3)).collect();
+                let color = KINDS[tree.lines[*prey as usize].genes.kind as usize % 4];
+                let share = (w / most).sqrt();
+                k.line(points.clone(), 1.0 + 5.0 * share, faint(color, if on { 0.12 + 0.12 * share } else { 0.04 }));
+                if on {
+                    k.flow(&points, 1.4 + 2.2 * share, faint(color, 0.35 + 0.6 * share));
+                }
+                continue;
+            }
             let share = (w / most).sqrt();
             let d = (b - a).normalized();
             // Bent a little, so lines between the same rows stay apart.
@@ -557,7 +631,8 @@ impl App {
                 _ => (vec2(0.0, r + 18.0), vec2(0.0, r + 38.0), MID),
             };
             k.words(*p + name, side, l.name(), italic(18.0), faint(BONE, bright));
-            k.words(*p + count, side, thousands(l.now), bold(16.0), faint(SOFT, bright));
+            let group = tale.group(tree, *n as usize).name();
+            k.words(*p + count, side, format!("{}, {}", thousands(l.now), tr(group)), bold(16.0), faint(SOFT, bright));
             if a.clicked() {
                 go = Some(*n as usize);
             }
@@ -645,6 +720,11 @@ pub fn changes(a: &Genes, b: &Genes) -> Vec<(&'static str, String, String)> {
     if a.kind != b.kind {
         all.push((9.0, tr("Way of life"), tr(Group::likely(a).name()).into(), tr(Group::likely(b).name()).into()));
     }
+    if Type::of(a) != Type::of(b) {
+        all.push((8.0, tr("Type"), tr(Type::of(a).name()).into(), tr(Type::of(b).name()).into()));
+    }
+    // A new version of a part counts more than one that only grew or shrank.
+    all.extend(crate::parts::VERSIONS.iter().map(|v| (v, (v.of)(a), (v.of)(b))).filter(|(_, x, y)| (x - y).abs() > 0.1).map(|(v, x, y)| ((x - y).abs() * if x.min(y) < 0.05 { 0.4 } else { 0.15 }, tr(v.name), crate::app::cell::percent(x), crate::app::cell::percent(y))));
     all.retain(|c| c.0 > 0.012);
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     all.into_iter().take(5).map(|c| (c.1, c.2, c.3)).collect()

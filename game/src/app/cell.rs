@@ -1,6 +1,7 @@
 //! Looking into one cell: how it is, what it is made of, and its chemistry.
 use super::*;
 use crate::groups::{self, Group};
+use crate::types::Type;
 use crate::lang::{german, tenths, thousands};
 use crate::species::{JOBS, LESSONS, ORGANELLES};
 use crate::ui::{bold, faint, icons, italic, jost, text, way, BONE, KINDS, LEFT, RIGHT, SOFT, TROUBLE};
@@ -46,7 +47,7 @@ pub const SENSES: [&str; 16] = [
     "Always on", "Light", "Light to one side", "Light ahead", "Food to one side", "Food ahead", "Prey to one side", "Prey ahead", "Enemy to one side", "Enemy ahead", "Energy", "Touch", "Sugar", "Food here", "Inner clock", "Chance",
 ];
 /// The senses in signals 32 to 42.
-pub const MORE_SENSES: [&str; 11] = ["Warmth", "Salt", "Sourness", "Oxygen", "Movement nearby", "Up to one side", "Up ahead", "Own kind", "Flashes", "Broken DNA", "Stress"];
+pub const MORE_SENSES: [&str; 13] = ["Warmth", "Salt", "Sourness", "Oxygen", "Movement nearby", "Up to one side", "Up ahead", "Own kind", "Flashes", "Broken DNA", "Stress", "Smell of its kind", "Its kind to one side"];
 /// What signals 20 to 31 make a cell do.
 pub const DEEDS: [&str; 12] = ["Alarm", "Stretch", "Smell", "Flash", "Sink", "Grip", "Grow", "Rest", "Swim", "Turn", "Eat", "Divide"];
 
@@ -55,7 +56,7 @@ pub(super) fn signal_name(n: usize) -> &'static str {
     match n {
         0..16 => tr(SENSES[n]),
         20..32 => tr(DEEDS[n - 20]),
-        32..43 => tr(MORE_SENSES[n - 32]),
+        32..45 => tr(MORE_SENSES[n - 32]),
         _ => tr("Own signal"),
     }
 }
@@ -72,7 +73,7 @@ fn sign() -> &'static str {
     if german() { "\u{a0}%" } else { "%" }
 }
 
-fn live_name(live: Option<&Live>) -> Option<String> {
+pub(super) fn live_name(live: Option<&Live>) -> Option<String> {
     live?.world.tale.pet.as_ref().map(|p| p.name.clone())
 }
 
@@ -125,34 +126,39 @@ impl App {
         k.dot(pos2(108.0, 119.0), 6.0, KINDS[kind]);
         k.words(pos2(124.0, 119.0), LEFT, fill("{}, generation {}, {} old", &[&tr(Group::of(&groups::remembered(c.food), &close.genes).name()), &thousands(c.generation), &clock(c.age as f64)]), text(20.0), BONE);
         let b = c.body().max(1) as f32;
+        let food = super::meals::eating(self.live.as_ref().unwrap(), &close);
         let doing = if c.rest > 0.0 {
             tr("Resting in a cyst until food comes")
         } else if c.divide > 0.0 {
             tr("Dividing")
         } else if c.atp <= b * 0.02 {
             tr("Starving")
-        } else if c.gut_c as f32 > b * 0.1 {
-            tr("Digesting a meal")
+        } else if let Some(food) = &food {
+            food
         } else if c.thrust > 0.4 {
             tr("Swimming")
         } else {
             tr("Drifting")
         };
-        k.words(pos2(102.0, 147.0), LEFT, doing, text(19.0), SOFT);
-        let mut x = 102.0;
-            k.glow(pos2(290.0, 190.0), vec2(480.0, 84.0), faint(INK, 0.95), Color32::TRANSPARENT);
+        let r = k.words(pos2(102.0, 147.0), LEFT, format!("{doing}  \u{b7}  "), text(19.0), SOFT);
+        // What type of cell it is. The reasons show when the mouse rests on it.
+        let r = k.words(pos2(r.right(), 147.0), LEFT, tr(Type::of(&close.genes).name()), text(19.0), BONE);
+        k.ui.interact(r.expand(4.0), egui::Id::unique("type of cell"), egui::Sense::hover()).on_hover_text(Type::why(&close.genes).join("\n"));
+        // Further left than the name, so that long words don't reach the ring.
+        let mut x = 60.0;
+        k.glow(pos2(290.0, 190.0), vec2(480.0, 84.0), faint(INK, 0.95), Color32::TRANSPARENT);
         for (n, t) in [tr("Life"), tr("Organelles"), tr("Chemistry"), tr("Genes"), tr("Story")].into_iter().enumerate() {
             let on = self.menus.tab == n;
-            let w = k.wide(t, jost(19.5));
+            let w = k.wide(t, jost(18.5));
             let a = k.press(("tab", n), Rect::from_min_size(pos2(x - 8.0, 170.0), vec2(w + 16.0, 44.0)));
-            k.words(pos2(x, 190.0), LEFT, t, jost(19.5), if on || a.hovered() { BONE } else { SOFT });
+            k.words(pos2(x, 190.0), LEFT, t, jost(18.5), if on || a.hovered() { BONE } else { SOFT });
             if on {
                 k.line(vec![pos2(x, 209.0), pos2(x + w, 209.0)], 2.0, BONE);
             }
             if a.clicked() {
                 self.menus.tab = n;
             }
-            x += w + 15.0;
+            x += w + 14.0;
         }
         if self.menus.tab != 3 {
             self.deeds(k);
@@ -261,14 +267,16 @@ impl App {
             k.words(pos2(right - 222.0, y), LEFT, name, text(19.0), BONE);
             k.words(pos2(right, y), RIGHT, v, bold(19.0), BONE);
         }
-        self.brain(k, close);
+        self.brain(k, close, false);
     }
 
     /// The cell's own network: what it senses on the left, and what it does with that on the right.
-    fn brain(&self, k: &mut Kit, close: &Closeup) {
+    /// `large` is for the screen where there is more room for it.
+    pub(super) fn brain(&self, k: &mut Kit, close: &Closeup, large: bool) {
         let right = k.size.x;
-        let (x0, x1) = (right - 206.0, right - 132.0);
-        let top = middle(k.size.y) - 150.0;
+        let (x0, x1) = (right - if large { 300.0 } else { 206.0 }, right - 132.0);
+        let top = middle(k.size.y) - if large { 190.0 } else { 150.0 };
+        let (gap, far) = if large { (18.0, 31.0) } else { (15.6, 27.0) };
         // All senses stand in one row, the later ones below the first.
         const ROWS: usize = SENSES.len() + MORE_SENSES.len();
         let sense = |n: usize| if n < 16 { n } else { n - 16 };
@@ -280,7 +288,7 @@ impl App {
         let mut links: Vec<_> = close.links.iter().filter(|l| !(16..32).contains(&l.0) && l.1 >= 16).copied().collect();
         links.sort_by(|a, b| force(a).total_cmp(&force(b)));
         let strong = links.len().saturating_sub(9);
-        let dot = |n: usize| if (16..32).contains(&n) { pos2(x1, top + (n - 16) as f32 * 27.0) } else { pos2(x0, top + sense(n) as f32 * 15.6) };
+        let dot = |n: usize| if (16..32).contains(&n) { pos2(x1, top + (n - 16) as f32 * far) } else { pos2(x0, top + sense(n) as f32 * gap) };
         for (i, l) in links.iter().enumerate() {
             let (a, b) = (dot(l.0), dot(l.1));
             let f = force(l);

@@ -3,17 +3,20 @@ use crate::species::Genes;
 
 /// One version of an organelle, and how much of it a cell has, from 0 to 1.
 pub struct Version {
-    /// Its number in `ORGANELLES`.
+    /// Its number in `ORGANELLES`, or `WHOLE` if it belongs to the cell as a whole.
     pub part: usize,
     pub name: &'static str,
     pub about: &'static str,
     pub of: fn(&Genes) -> f32,
 }
+pub const WHOLE: usize = usize::MAX;
+/// Where the ones begin that lie in `Genes::kinds`, in the same order.
+pub const COPIES: usize = 10;
 /// How much of each kind the wall holds, if there is one.
 fn wall(g: &Genes, kind: usize) -> f32 {
     if g.want[1] > 0.0 { g.wall_kinds()[kind] } else { 0.0 }
 }
-pub const VERSIONS: [Version; 10] = [
+pub const VERSIONS: [Version; 39] = [
     Version { part: 0, name: "Soft skin", about: "Stays supple in the cold, but melts sooner in the heat and lets more salt through", of: |g| g.skin[0] },
     Version { part: 0, name: "Stiff skin", about: "Holds together in the heat and is harder to grip, but takes up less", of: |g| g.skin[1] },
     Version { part: 0, name: "Double skin", about: "A second membrane keeps poison out. It costs energy, and less food gets through", of: |g| g.skin[2] },
@@ -24,4 +27,33 @@ pub const VERSIONS: [Version; 10] = [
     Version { part: 1, name: "Chitin", about: "Tough but flexible, as in mushrooms and beetles", of: |g| wall(g, 2) },
     Version { part: 1, name: "Glass", about: "The hardest wall, as in diatoms. It is heavy, so the cell sinks", of: |g| wall(g, 3) },
     Version { part: 9, name: "Nitroplasts", about: "Turn nitrogen from the air into ammonium, which is food for building proteins. That costs much energy", of: |g| g.nitro },
+    Version { part: 20, name: "Whip tail", about: "Beats like a whip instead of turning like a screw. Good for large cells, bad for small ones", of: |g| g.kinds[0] },
+    Version { part: 20, name: "Wavy skin", about: "The tail bends the whole skin in waves. Slower, but it steers well", of: |g| g.kinds[1] },
+    Version { part: 21, name: "Hairs in rows", about: "Cilia beat in rows, like oars. Faster, but hungry", of: |g| g.kinds[2] },
+    Version { part: 21, name: "Hair legs", about: "Cilia fused into little legs. They walk on rock and on others, and swim worse", of: |g| g.kinds[3] },
+    Version { part: 22, name: "Cup eye", about: "The eye lies in a cup, so it tells much better where light comes from", of: |g| g.kinds[4] },
+    Version { part: 19, name: "Armor plates", about: "Plates under the skin. Hard to swallow, but too stiff to crawl well", of: |g| g.kinds[5] },
+    Version { part: 2, name: "Large second nucleus", about: "A small nucleus keeps the genes, a large one works. Large cells grow faster, but copying the DNA takes longer", of: |g| g.kinds[6] },
+    Version { part: 2, name: "Many nuclei", about: "For giant cells: faster growth and spare copies of every gene, but much more DNA to copy", of: |g| g.kinds[7] },
+    Version { part: 8, name: "Thrifty mitochondria", about: "Slower, but they get more out of every bite and make less peroxide", of: |g| g.kinds[8] },
+    Version { part: 14, name: "Many small pumps", about: "Many bubbles instead of one. They get rid of more water, for more energy", of: |g| g.kinds[9] },
+    Version { part: 13, name: "Oil stores", about: "Keeps more fat, which gives more energy in bad times", of: |g| g.kinds[10] },
+    Version { part: 13, name: "Nitrogen stores", about: "Hoards ammonium for times when there is none", of: |g| g.kinds[11] },
+    Version { part: WHOLE, name: "Breathes nitrate", about: "Breathes without oxygen wherever there is nitrogen in the water, which then goes into the air", of: |g| g.kinds[12] },
+    Version { part: WHOLE, name: "Breathes sulfate", about: "Breathes without oxygen and leaves sulfide behind. Works anywhere, but gives less", of: |g| g.kinds[13] },
+    Version { part: WHOLE, name: "Makes alcohol", about: "Ferments faster, and stands what others leave behind", of: |g| g.kinds[14] },
+    Version { part: WHOLE, name: "Makes gas", about: "Fermenting gives more energy, but only while others take the leftovers away", of: |g| g.kinds[15] },
+    Version { part: WHOLE, name: "Thorough feeding", about: "Finds food even in poor water, but is slow in rich water", of: |g| g.kinds[16] },
+    Version { part: WHOLE, name: "Exact sugar maker", about: "Catches carbon dioxide even where it is rare, but works more slowly", of: |g| g.kinds[17] },
+    Version { part: 10, name: "Protein enzymes", about: "Digest flesh faster and plants more slowly", of: |g| g.kinds[18] },
+    Version { part: 10, name: "Fat enzymes", about: "Get more fat and energy out of food", of: |g| g.kinds[19] },
+    Version { part: WHOLE, name: "Tough spore", about: "Its cyst is a spore that outlasts heat, cold, acid and hunger", of: |g| g.kinds[20] },
+    Version { part: 16, name: "Careful division", about: "Divides slowly and makes fewer copying mistakes", of: |g| g.kinds[21] },
+    Version { part: 16, name: "Hasty division", about: "Divides fast and makes more copying mistakes", of: |g| g.kinds[22] },
+    Version { part: WHOLE, name: "Small brain", about: "Uses fewer links, which saves energy. A big brain can do more", of: |g| g.kinds[23] },
+    Version { part: WHOLE, name: "Clock for day and night", about: "Its inner clock follows the day and runs a little ahead, so it is ready before the light changes", of: |g| g.kinds[24] },
+    Version { part: WHOLE, name: "Learns from fear", about: "What it did just before it got hurt, it does less", of: |g| g.kinds[25] },
+    Version { part: WHOLE, name: "Glides on slime", about: "Slides over rock and other cells, even with a wall", of: |g| g.kinds[26] },
+    Version { part: 18, name: "Inching", about: "Long cells crawl like an inchworm, which is faster", of: |g| g.kinds[27] },
+    Version { part: WHOLE, name: "Lives on leftovers", about: "Feeds on the acids and alcohol that fermenting cells leave behind. It needs oxygen for that", of: |g| g.leftover },
 ];

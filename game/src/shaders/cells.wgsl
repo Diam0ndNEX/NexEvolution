@@ -122,6 +122,7 @@ struct Body {
   @location(4) @interpolate(flat) b: vec4f,                       // chloroplasts, mitochondria, lysosomes, their size
   @location(5) @interpolate(flat) c: vec4f,                       // radius in pixels, light, rest, wall
   @location(6) @interpolate(flat) soft_a: vec4f, @location(7) @interpolate(flat) soft_b: vec4f,
+  @location(8) @interpolate(flat) prey: vec4f,                    // its colour, and the size of its bubble
 }
 fn body_vs(v: u32, id: u32, slot: u32) -> Body {
   var units = 1;
@@ -138,7 +139,7 @@ fn body_vs(v: u32, id: u32, slot: u32) -> Body {
   return Body(clip(p), q, vec2u(id, slot), body_color(TABLE + id),
     vec4f(shown[id].energy, nucleus_of(cells[id].org[NUCLEUS], b), t, b),
     vec4f(f32(cells[id].org[CHLOROPLASTS]) / unit, f32(cells[id].org[MITOCHONDRIA]) / unit, f32(cells[id].org[LYSOSOMES]) / (unit * 0.9), 1.22 * sqrt(0.42 * unit / b)),
-    vec4f(r * C.zoom, cells[id].light, cells[id].rest, clamp(f32(cells[id].org[WALL]) / b * 14.0, 0.0, 1.0)), soft_a, soft_b);
+    vec4f(r * C.zoom, cells[id].light, cells[id].rest, clamp(f32(cells[id].org[WALL]) / b * 14.0, 0.0, 1.0)), soft_a, soft_b, prey_of(id, b));
 }
 @vertex fn mid_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Body { return body_vs(v, in_list(n, 1u), 0u); }
 @vertex fn near_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Body { return body_vs(v, in_list(n, 2u), n); }
@@ -194,6 +195,10 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
     o = mix(o, VIOLET * (0.24 + 0.3 * smoothstep(0.4, 0.95, e)) + vec3f(0.5, 0.15, 0.5) * exp(-e * e * 7.0) * 0.7, body * 0.9);
   } else {
     o += VIOLET * exp(-dot(u, u) * 14.0) * 0.4;
+  }
+  if (in.prey.w > 0.0) {
+    let e = length(u - way(0.95) * 0.5) / in.prey.w;
+    o = mix(o, in.prey.rgb * (0.35 + 0.6 * smoothstep(0.35, 0.85, e)) + CRUMB * 0.12, (1.0 - smoothstep(0.85, 1.15, e)) * 0.9);
   }
   let chalk = clamp(5.0 * f32(cells[in.id.x].shell) / in.a.w, 0.0, 1.0);
   o = mix(o, vec3f(0.62, 0.6, 0.52) * g, chalk * (1.0 - smoothstep(0.08, 0.16, deep)) * 0.8);
@@ -518,7 +523,7 @@ fn eyespot(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
   return Ink(c, cup * 0.97, around(r, vec3f(0.9, 0.08, 0.01) * 0.34, 3.0));
 }
 
-fn paint(part: Part, p0: vec2f) -> Ink {
+fn paint(part: Part, p0: vec2f, bite: Bite) -> Ink {
   let q = transpose(rot(part.angle)) * (p0 - part.at) / part.size;
   let r = length(q);
   let p = px / part.size;
@@ -532,7 +537,7 @@ fn paint(part: Part, p0: vec2f) -> Ink {
     case K_SMOOTH: { if (r < 1.0) { ink = smooth_er(q, r, p, part); } }
     case K_SPINDLE: { ink = spindle(p0, part); }
     case K_STORE: { ink = store(q, r, p, part); }
-    case K_FOOD: { ink = food(q, r, p, part); }
+    case K_FOOD: { if (bite.full > 0.0) { ink = prey(q, r, p, part, bite.color, bite.green > 0.02); } else { ink = food(q, r, p, part); } }
     case K_GOLGI: { if (r < 1.5) { ink = golgi(q, r, p, part); } }
     case K_NUCLEUS: { ink = nucleus(q, r, p, part); }
     case K_LOOSE_DNA: { if (r < 1.0) { ink = loose_dna(q, r, p, part); } }
@@ -607,6 +612,21 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let rod = line(abs(x), 0.009, px) * smoothstep(fly - 0.16, fly - 0.02, d) * (1.0 - smoothstep(fly, fly + 0.015, d));
     rgb += mix(vec3f(1.1, 0.9, 0.55), vec3f(0.5, 1.3, 0.2), clamp(arms.y * 2.0, 0.0, 1.0)) * rod * step(rnd(h + 1u), 0.3 + arms.x) * min(fires * 4.0, 1.0) * (1.0 - fly * 1.8);
   }
+  // Slime: a soft, cloudy coat around the skin.
+  let kinds = species[TABLE + id].skin;
+  if (kinds.w > 0.03 && d > 0.0 && d < 0.3) {
+    let thick = 0.08 + 0.18 * kinds.w;
+    let swirl = 0.55 + 0.45 * cloud(vec2f(turn * 6.0 + sf, d * 14.0 - C.time * 0.1));
+    rgb += (base * 0.6 + vec3f(0.10, 0.16, 0.14)) * smoothstep(thick, thick * 0.4, d) * swirl * kinds.w * 0.32 * g * (1.0 - inside) * calm;
+    rgb += (base + 0.1) * line(abs(d - thick * 0.85), 0.005, px) * kinds.w * 0.16 * (1.0 - inside) * calm;
+  }
+  // A lance at the front, for piercing others and sucking them out.
+  let lance = species[TABLE + id].eat.x * (1.0 - cells[id].rest) * (1.0 - t);
+  if (lance > 0.05 && in.p.x > 0.0) {
+    let tip = 1.12 + 0.26 * lance;
+    let body_ = line(abs(in.p.y), 0.022 * clamp((tip - in.p.x) * 4.0, 0.1, 1.0), px) * smoothstep(0.9, 1.0, in.p.x) * (1.0 - smoothstep(tip - 0.02, tip, in.p.x));
+    rgb += mix(warm, vec3f(0.9), 0.5) * body_ * (1.0 - inside) * g;
+  }
   if (inside <= 0.0) { return tint(in, near_blend(in, vec4f(rgb, 0.0))); }
 
   // Cell fluid: dark and clear, a little brighter where it is thin, with fine grain.
@@ -669,6 +689,8 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   let tile = vec2u(clamp(floor((in.p + room) / (2.0 * room) * f32(TILES)), vec2f(0.0), vec2f(f32(TILES) - 1.0)));
   var some = tiles[in.id.y * TILES * TILES + tile.y * TILES + tile.x];
   let shade = 0.5 + 0.5 * g;
+  var bite: Bite;
+  if (in.prey.w > 0.0) { bite = bites[id]; }
   var solid = 0.0;
   for (var w = 0u; w < 3u; w++) {
     var bits = some[w];
@@ -676,7 +698,7 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
       let i = firstTrailingBit(bits);
       bits &= bits - 1u;
       let part = parts[in.id.y * PER_CELL + w * 32u + i];
-      let ink = paint(part, in.p);
+      let ink = paint(part, in.p, bite);
       let a = ink.a * part.fade;
       o = o * (1.0 - a) + ink.c * a * shade + ink.glow * part.fade * shade * (1.0 - a);
       solid = max(solid, a);
@@ -692,6 +714,8 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   let skin = clamp(f32(cells[id].org[MEMBRANE]) / b * 9.0, 0.4, 1.2);
   o += base * (exp(-below * 26.0) * 0.5 + 0.07 * exp(-below * 8.0)) * step(skin_at - 0.01, deep) * g * lit_side;
   o += warm * (bilayer * 0.85 + tails_of_fat * 0.18) * g * skin * lit_side;
+  // A second membrane inside the first.
+  if (kinds.z > 0.05) { o += warm * (line(abs(deep - skin_at - 0.075), 0.0055, px) + 0.7 * line(abs(deep - skin_at - 0.096), 0.005, px)) * g * kinds.z * lit_side * 0.7; }
   // Ion pumps: each push sends a spark through the skin.
   let pumps = f32(cells[id].org[PUMPS]) / b;
   if (pumps > 0.0 && abs(deep - skin_at - 0.013) < 0.09) {
@@ -748,8 +772,17 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let y = deep / skin_at;
     let weave = 0.66 + 0.15 * sin(turn * 60.0 + y * 7.0 + 3.0 * fog) * sin(turn * 47.0 - y * 9.0) * seen(28.0, px) + 0.25 * (cloud(vec2f(turn * 60.0 + 200.0, y * 3.0)) - 0.5) * seen(20.0, px);
     let layers = 0.72 + 0.28 * sin(y * 25.0) * seen(4.0 / skin_at, px);
-    let c = (base * 0.55 + vec3f(0.10, 0.13, 0.07)) * weave * layers * (0.30 + 0.5 * pow(abs(y * 2.0 - 1.0), 3.0)) * g * lit_side;
-    o = mix(o, c, stiff * 0.95);
+    // Cellulose is greenish, the mesh of bacteria bluish, chitin amber, and glass clear, with rows of fine pores.
+    let made = wall_kinds(species[TABLE + id].walls);
+    let tone = mat4x3f(vec3f(0.10, 0.13, 0.07), vec3f(0.05, 0.12, 0.24), vec3f(0.42, 0.22, 0.05), vec3f(0.30, 0.42, 0.46)) * made;
+    let c = (base * 0.55 * (1.0 - 0.6 * made.z - 0.5 * made.w) + tone) * weave * layers * (0.30 + 0.5 * pow(abs(y * 2.0 - 1.0), 3.0)) * g * lit_side;
+    o = mix(o, c, stiff * (0.95 - 0.35 * made.w - 0.2 * made.y));
+    if (made.w > 0.05) {
+      let k = turn * 36.0 / 6.2831853;
+      let rows = vec2f((fract(k) - 0.5) / 36.0 * 6.2831853, (fract(y * 2.0) - 0.5) * 0.5 * skin_at);
+      let glint = pow(max(dot(normalize(in.p + 1e-5), lamp), 0.0), 6.0);
+      o += (vec3f(0.45, 0.75, 0.85) * (edge(abs(length(rows) - 0.016) - 0.004, px) * seen(16.0, px) * 0.5 + 0.10) + vec3f(1.0) * glint * 0.45) * made.w * stiff * g * calm;
+    }
   }
   // A shell of chalk: overlapping plates with a rib in the middle of each.
   let chalk = clamp(5.0 * f32(cells[id].shell) / b, 0.0, 1.0);

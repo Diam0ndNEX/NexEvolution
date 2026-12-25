@@ -38,6 +38,8 @@ impl Vigil {
 pub struct Morning {
     night: Night,
     fates: Fates,
+    /// The pet of that night, as it was in the morning.
+    pet: Option<crate::tale::Pet>,
     script: Vec<(Part, f32)>,
     seas: Vec<Option<Arc<Sea>>>,
     at: f32,
@@ -220,8 +222,11 @@ impl App {
             return self.go(Page::World);
         }
         let fates = night::fates(&live.world.tree, &night);
-        let script = night::script(night.sights.len(), &fates);
-        self.menus.morning = Some(Morning { seas: vec![None; night.sights.len()], night, fates, script, at: 0.0, playing: true, saving: false });
+        // The newest one, if there were several.
+        let tale = &live.world.tale;
+        let pet = tale.pet.iter().chain(tale.pets.iter().rev()).find(|p| p.since < night.to && p.until.is_none_or(|u| u >= night.from)).cloned();
+        let script = night::script(night.sights.len(), &fates, pet.is_some());
+        self.menus.morning = Some(Morning { seas: vec![None; night.sights.len()], night, fates, pet, script, at: 0.0, playing: true, saving: false });
         self.go(Page::Morning);
     }
     /// The last night of this world, if there was one and it still fits: the player may have gone back in time since.
@@ -332,6 +337,7 @@ impl App {
             Part::Title => title(k, &m.night, share),
             Part::Sea => self.sea_scene(k, &mut m, share),
             Part::Change(n) => self.change_scene(k, &m, n, share),
+            Part::Pet => self.pet_scene(k, &m, share),
             Part::News => self.news_scene(k, &m),
             Part::End => end_scene(k, &m),
         }
@@ -362,7 +368,7 @@ impl App {
             if k.knob("play morning", pos2(100.0, y), 24.0, if playing && !over { icons::PAUSE } else { icons::PLAY }, Fill::Solid, "").clicked() {
                 m.pause();
             }
-            save = k.act("save morning", pos2(k.size.x - 100.0, k.size.y - 120.0), icons::SAVE, tr("Save as video"), false).clicked();
+            save = k.act("save morning", pos2(k.size.x - 100.0, 84.0), icons::SAVE, tr("Save as video"), false).clicked();
         }
         let back = k.back(tr("Good morning")) || part == Part::End && !saving && k.bar("keep watching", Rect::from_center_size(pos2(k.size.x / 2.0, k.size.y - 112.0), vec2(260.0, 58.0)), tr("Keep watching")).clicked();
         if save {
@@ -464,6 +470,43 @@ impl App {
         }
         if c.steps > 1 {
             k.words(pos2(x, y + 12.0), LEFT, fill("{} new species, one after the other", &[&c.steps]), text(20.0), faint(SOFT, ease((share - 0.7) / 0.1)));
+        }
+    }
+
+    /// The pet: how it looks, and what it did last.
+    fn pet_scene(&mut self, k: &mut Kit, m: &Morning, share: f32) {
+        let (Some(live), Some(p)) = (&self.live, &m.pet) else { return };
+        let tree = &live.world.tree;
+        let rows: Vec<String> = p.life.moments.iter().filter(|x| x.age >= m.night.from && x.age <= m.night.to).rev().take(6).map(|x| format!("{}   {}", clock(x.age), book::tell_moment(tree, x))).collect();
+        let low = (k.size.y - LEAST.y) * 0.5;
+        let at = pos2(k.size.x * 0.36, 440.0 + low);
+        if let Some(g) = crate::paper::pet_genes(tree, &p.life) {
+            k.glow(at, vec2(720.0, 560.0), faint(KINDS[g.kind as usize % 4], 0.16), Color32::TRANSPARENT);
+            self.pose(0, g, p.life.seed);
+            if let Some(o) = &mut self.menus.portraits[0] {
+                o.scale = 0.7;
+                o.float(k, at, 430.0, 0.72);
+            }
+        }
+        let x = k.size.x * 0.62;
+        let mut y = at.y - 190.0;
+        k.words(pos2(x, y), LEFT, tr("Your pet"), text(22.0), SOFT);
+        k.words(pos2(x, y + 46.0), LEFT, &p.name, jost(56.0), BONE);
+        // Only what was true in the morning: the film can be seen again later.
+        let (t, color) = match p.until.filter(|u| *u <= m.night.to) {
+            Some(_) if p.life.over => (tr("did not live to see the morning"), TROUBLE),
+            Some(_) => (tr("free again"), SOFT),
+            None => (tr("is alive and well"), KINDS[0]),
+        };
+        k.words(pos2(x, y + 96.0), LEFT, t, text(25.0), color);
+        y += 160.0;
+        // The latest is at the bottom, as in a diary.
+        for (i, t) in rows.iter().rev().enumerate() {
+            k.words(pos2(x, y), LEFT, t, text(21.0), faint(BONE, ease((share - 0.12 - 0.06 * i as f32) / 0.1)));
+            y += 36.0;
+        }
+        if rows.is_empty() {
+            k.words(pos2(x, y), LEFT, tr("A quiet night. Nothing happened to it."), text(21.0), BONE);
         }
     }
 

@@ -290,8 +290,11 @@ fn the_card_follows_the_children_of_a_pet() {
     let mut w = world(&s, 4000, false, Start::Full, 3);
     s.count(&mut w);
     let mut divided = 0;
-    // One of a few cells will have children before it dies.
-    for slot in 0..12 {
+    // Many die early, and no two runs are the same, so it goes on until there were enough children.
+    for slot in 0..80 {
+        if divided > 3 {
+            break;
+        }
         w.ask_cell(&s.device, &s.queue, slot, [0.0; 2]);
         s.wait();
         let c = w.cell().unwrap().cell;
@@ -316,7 +319,7 @@ fn the_card_follows_the_children_of_a_pet() {
             assert_eq!(c.alive == 1 && c.seed == l.seed, !l.over);
         }
     }
-    assert!(divided > 2, "only {divided} divisions");
+    assert!(divided > 3, "only {divided} divisions");
 }
 
 #[test]

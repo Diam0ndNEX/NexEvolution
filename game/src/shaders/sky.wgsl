@@ -71,7 +71,9 @@ fn sky(p: vec2f) -> vec3f {
   let thin = 1.0 - smoothstep(0.55, 1.35, t);
 
   // Without oxygen a haze of methane hangs in the air. Green life turns it blue.
-  let blue = smoothstep(0.12, 0.75, sea[C.water_w * C.water_h + C.water_w].shown.x);
+  // Much methane paints even a sky with oxygen orange.
+  let gases = sea[C.water_w * C.water_h + C.water_w];
+  let blue = smoothstep(0.12, 0.75, gases.shown.x) * (1.0 - 0.75 * gases.heat / (gases.heat + 1.0));
   let low = mix(vec3f(0.27, 0.115, 0.04), vec3f(0.055, 0.17, 0.27), blue);
   let top = mix(vec3f(0.06, 0.02, 0.012), vec3f(0.006, 0.035, 0.11), blue);
   var c = mix(top, low, exp(-3.2 * t)) * (0.03 + 0.72 * lit) * thin;

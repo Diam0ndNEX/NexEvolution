@@ -22,7 +22,10 @@ pub const S_CYSTS: usize = 16896;
 const _: () = assert!(S_STRAY_GENES + 7 * size_of::<crate::species::Genes>() / 4 <= S_CYSTS);
 /// What the sea and the air hold, see `Sea` in world.rs.
 pub const S_SEA: usize = S_CYSTS + crate::species::TABLE;
-pub const S_END: usize = S_SEA + 16;
+/// The latest patches of chalk that cells have dug into: how many there ever were, then a ring of them.
+pub const S_DUG: usize = S_SEA + 16;
+pub const DUG: usize = 63;
+pub const S_END: usize = S_DUG + 1 + DUG;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 /// Behind them sits the pet, and then its children, which the card enters by itself.

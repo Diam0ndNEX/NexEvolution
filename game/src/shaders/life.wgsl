@@ -39,6 +39,7 @@ const SPREAD = 0.04;
 // Behind the genes of new species: how many cells of each species rest in cysts.
 const S_CYSTS = 16896u;
 const S_SEA = 17408u;              // what the sea and the air hold, right behind the cysts
+const S_DUG = 17424u; const DUG = 63u; // the latest patches of chalk that cells have dug into, see `bore`
 const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u; const ACID = 11u; const WEATHER = 8u; const BROKEN = 9u; const VENOMOUS = 10u;
 const BORN = 12u; const FED = 13u; const JOINED = 14u; const LYSED = 15u; const CHILD = 16u;
 
@@ -1547,8 +1548,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // The brine that drips from the ice freezes everyone it touches. Whoever lives through it wakes up when it is gone.
   if (stuff(ground[patch_of(c.pos)]) == ICICLE) { c.rest = 1.0; c.health -= dt * 0.004; }   // cause of death: heat or cold
 
+  // Waves shake those that can glow, and at night a stormy sea lights up.
+  let tossed = sp.glow > 0.05 && P.day < 0.7 && roll() < (1.0 - exp(-P.dt * 1.2 * sp.glow)) * smoothstep(0.15, 0.6, P.storm) * exp(-9.0 * c.pos.y / P.world.y);
   // Flashing, changing its smell and floating or sinking on purpose cost energy too.
-  c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && (flashes(act_a.w) || (c.spark > 0.5 && sp.glow > 0.05)));
+  c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && (flashes(act_a.w) || (c.spark > 0.5 && sp.glow > 0.05) || tossed));
   spent += dt * awake * bf * (0.03 * f32(c.flash > 0.5) + 0.003 * abs(act_a.y) + 0.004 * abs(act_a.z));
 
   // Everything costs energy: staying alive, and swimming most of all.
@@ -1648,6 +1651,19 @@ fn way_out(p: vec2f) -> vec2f {
     }
   }
   return vec2f(0.0, select(-1.0, 1.0, icy));
+}
+// Some cells dig homes in chalk: those that dissolve things outside their body, and those that hold on to rock by a stalk.
+// Dug chalk is full of pores that only small cells fit into. Later it falls apart and leaves open water. The ground itself
+// changes in world.rs, which reads the patches that are noted here. Chalk is stone and isn't counted as matter.
+fn bore(p: vec2f, wall: vec2f, skill: f32) {
+  var at = patch_of(p);
+  let home = stuff(ground[at]) == CHALKY && crumbly(ground[at]);
+  // From inside it mostly digs on, and now and then its own home breaks.
+  if (!home || roll() < 0.8) { at = patch_of(p + wall); }
+  let g = ground[at];
+  if (stuff(g) != CHALKY || roll() > skill * P.dt * select(0.002, 0.0005, crumbly(g))) { return; }
+  let n = atomicAdd(&stats[S_DUG], 1u);
+  atomicStore(&stats[S_DUG + 1u + n % DUG], at | (u32(crumbly(g)) << 31u));
 }
 // Which way a cell leans against rock or the seabed (xy), and how deep that presses into it (z).
 fn leaning(p: vec2f, r: f32) -> vec3f {
@@ -1749,6 +1765,12 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
     anchor = vec2f(clamp(anchor.x - P.world.x * floor(anchor.x / P.world.x), 0.0, P.world.x), clamp(anchor.y, 0.1, P.world.y));
   }
   cells[id.x].anchor_x = anchor.x; cells[id.x].anchor_y = anchor.y;
+  let digs = (species[g_at].outside + 0.5 * coat.w) * awake * strong;
+  if (digs > 0.1) {
+    var wall = ground_at.xy;
+    if (ground_at.z <= 0.0) { let a = roll() * 6.2831853; wall = vec2f(cos(a), sin(a)); }
+    bore(c.pos, wall * (c.radius + 1.0), digs);
+  }
   if (c.pos.y < 4.0 || c.pos.y > P.world.y - 4.0) {
     let home = vec2f(0.0, P.world.y * 0.5 - c.pos.y);
     turn += min(4.0 * P.dt, 1.0) * (fwd.x * home.y - fwd.y * home.x) / max(abs(home.y), 1.0);

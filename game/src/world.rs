@@ -3,7 +3,7 @@ use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::nature::{FLOATS, Fresh, Nature, Sites, State, Weather, Wild};
 use crate::species::{Genes, Start, GENES_3, GENES_4, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
-use crate::tale::{Life, Tale, PET, SEATS, S_CYSTS, S_MEALS, S_SEA, S_WATCHED};
+use crate::tale::{Life, Tale, DUG, PET, SEATS, S_CYSTS, S_DUG, S_MEALS, S_SEA, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::{mpsc, Arc}, thread::JoinHandle, time::Instant};
@@ -586,6 +586,8 @@ pub struct World {
     pub weather: Weather,
     /// What drifts on the sea, as it was in the last step: which one it is, and where.
     drifts: Vec<(u32, f32)>,
+    /// How many patches of chalk the cells had dug into when the stats were last read.
+    dug: u32,
     /// How much harsh light the air would let through with a strong magnetic field.
     ozone: f32,
     /// How the changing parts lie in `land`, and the next ones, which are worked out beside the game.
@@ -767,6 +769,7 @@ impl World {
             sites: Arc::new(map.sites),
             weather: Weather::default(),
             drifts: Vec::new(),
+            dug: 0,
             ozone: 1.0,
             state: None,
             fresh: None,
@@ -891,6 +894,33 @@ impl World {
             ("world.ice", share(&self.land[..w.min(self.land.len())], &ice)),
             ("world.vents", share(&self.land, &|g| g & crate::map::ROCK == 0 && g >> 16 & 255 > 12)),
         ]
+    }
+
+    /// Opens the chalk that cells have dug into since the last time: first to pores, then to water.
+    fn dig(&mut self, ring: &[u32]) {
+        let new = ring[0].wrapping_sub(self.dug).min(DUG as u32);
+        self.dug = ring[0];
+        let w = self.params.water_w as usize;
+        if new == 0 || self.base.is_empty() || self.recipe.map.wild == Wild::Off {
+            return;
+        }
+        let base = Arc::make_mut(&mut self.base);
+        for n in ring[0].wrapping_sub(new)..ring[0] {
+            let note = ring[1 + n as usize % DUG];
+            let i = (note & 0x7fff_ffff) as usize;
+            // The seabed itself stays, and what the player built.
+            if i + 2 * w >= base.len() || base[i] & crate::map::ROCK == 0 || base[i] & 1 != 0 {
+                continue;
+            }
+            base[i] &= !(crate::map::KIND_A | crate::map::KIND_B);
+            if note >> 31 == 0 {
+                base[i] |= crate::map::KIND_A;
+            } else {
+                base[i] &= !crate::map::ROCK;
+            }
+            // The ground is laid out anew the next time.
+            self.state = None;
+        }
     }
 
     /// Lets the sea change by itself, as far as it has not yet at this age. With `wait`, all of it is done at once.
@@ -1406,6 +1436,7 @@ impl World {
         self.tale.follow(&mut self.tree);
         let sea: Sea = bytemuck::pod_read_unaligned(bytemuck::cast_slice(&v[S_SEA..S_SEA + size_of::<Sea>() / 4]));
         self.breathe([v[S_BORN + 6], v[S_BORN + 7], sea.air_methane]);
+        self.dig(&v[S_DUG..S_DUG + 1 + DUG]);
         Some(Stats {
             tick: self.stats_back.tag,
             alive: v[0],

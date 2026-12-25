@@ -112,6 +112,8 @@ pub struct Sites {
     /// Rock full of uranium, and the middle of it.
     pub ore: Vec<u32>,
     pub ore_at: Option<[f32; 2]>,
+    /// Soft white rock, built by the shells of long dead cells. Some cells dig into it.
+    pub chalk: Vec<u32>,
     /// The columns of the sea that are open at the surface, from left to right. What drifts goes around the islands
     /// between them.
     pub lanes: Vec<u32>,
@@ -158,7 +160,6 @@ impl State {
 /// What sits at a patch besides rock and water. Shaders read it from bits 29 and 30 of the finished ground.
 /// In rock: ore, chalk and mud. In water: next to ore, a lamp (`LAMP` stays as it is), and an icicle of brine.
 pub const ORE: u32 = 1 << 29;
-#[allow(dead_code)] // for the borers
 pub const CHALKY: u32 = 2 << 29;
 pub const MUD: u32 = 3 << 29;
 pub const RAYS: u32 = 1 << 29;
@@ -783,9 +784,15 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
     for (i, what) in stuff {
         ground[i] |= what;
     }
+    for i in sites.chalk.iter().map(|i| *i as usize) {
+        // Not where lava or mud lies over it.
+        if ground[i] & (ROCK | STUFF) == ROCK && base[i] & (ROCK | KIND_A | KIND_B) == ground[i] & (ROCK | KIND_A | KIND_B) {
+            ground[i] |= CHALKY;
+        }
+    }
     for i in sites.ore.iter().map(|i| *i as usize) {
         if ground[i] & ROCK != 0 {
-            ground[i] |= ORE;
+            ground[i] = ground[i] & !STUFF | ORE;
         }
     }
     if let (Some([x, y]), false) = (sites.ore_at, sites.ore.is_empty()) {
@@ -869,6 +876,9 @@ pub fn find_sites(base: &[u32], w: usize, seed: u32, sites: &mut Sites) {
             break;
         }
     }
+    // Hills and cliffs of chalk, in the upper half where shells once rained down.
+    let n = |i: usize, size: f32| crate::map::noise(seed ^ 0xc4a1, (i % w) as f32 / wf * (wf / size).round().max(2.0), (i / w) as f32 / size, (wf / size).round().max(2.0) as i32);
+    sites.chalk = (0..w * (h * 6 / 10)).filter(|i| base[*i] & ROCK != 0 && !taken[*i] && n(*i, hf * 0.3) + 0.2 * (n(*i, 9.0) - 0.5) > 0.58).map(|i| i as u32).collect();
 }
 
 /// The ground as it is at some age, and what is worked out from it.

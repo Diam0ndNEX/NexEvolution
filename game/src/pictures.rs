@@ -131,7 +131,7 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
     let (nature, sites, wide) = (w.nature, w.sites.clone(), w.water_size()[0] as usize);
     // Lowest when the ice is thickest.
     let winter = |age: f64| ((age / crate::world::DAY / crate::world::YEAR - 0.1) * std::f64::consts::TAU).sin() as f32;
-    let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 16] = [
+    let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 17] = [
         ("calm", &|t, a| day(t, a) - a.storm * 9.0 - a.rain * 9.0 - a.dust * 9.0 - a.climate.abs() * 9.0),
         ("storm", &|_, a| a.storm),
         ("rainbow", &|t, a| if a.storm < 0.12 && (0.3..0.36).contains(&sky(t, a).hour) { a.rain } else { 0.0 }),
@@ -147,6 +147,7 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
         ("reactor", &|_, a| a.reactor),
         ("poles", &|t, a| 4.0 * (1.0 - a.magnet) - day(t, a) - 3.0 * a.storm),
         ("icicles", &|t, _| nature.state(&sites, wide, t).icicle_sum()),
+        ("chalk", &|t, a| day(t, a) - a.storm * 9.0 - a.dust * 9.0 - a.climate.abs() * 9.0),
         ("raft", &|t, a| nature.drifting(&sites, wide, t).iter().filter(|d| d.0 >> 24 == 1).map(|d| d.1[1]).sum::<f32>() + 3.0 * day(t, a)),
     ];
     for (name, how) in list.into_iter().filter(|l| only.is_empty() || only.contains(l.0)) {
@@ -166,6 +167,8 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
         let close = match name {
             "landslide" => Some([a.slide_at[0] * 2.0, a.slide_at[1] * 2.0]),
             "reactor" => w.sites.ore_at.map(|p| p.map(|v| v * 2.0)),
+            // Where it meets the water.
+            "chalk" => w.sites.chalk.iter().map(|i| *i as usize).filter(|i| *i > wide * 20 && w.land[*i - wide] & crate::map::ROCK == 0).min_by_key(|i| (*i % wide).abs_diff(wide / 2)).map(|i| [(i % wide) as f32 * 2.0, (i / wide) as f32 * 2.0]),
             "icicles" => w.sites.ice.map(|i| [i.0 * 2.0, w.size[1] * 0.12]),
             "raft" => w.nature.drifting(&w.sites, w.water_size()[0] as usize, age).iter().find(|d| d.0 >> 24 == 1).map(|d| [d.1[0] * 2.0, 10.0]),
             _ => None,

@@ -61,6 +61,7 @@ fn heat_color(v: f32) -> vec3f {
   return mix(c, vec3f(0.62, 0.52, 0.14), clamp(k - 3.0, 0.0, 1.0));
 }
 fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
+fn tint_at(x: i32, y: i32) -> vec2f { let s = sea[patch_id(x, y)]; return vec2f(s.heat, s.pad); }
 // What the chosen map shows in the air, where that says anything: how much, and whether it blows.
 fn air_map(p: vec2f) -> vec2f {
   let gases = sea[C.water_w * C.water_h + C.water_w];
@@ -159,6 +160,14 @@ fn arrows(p: vec2f) -> f32 {
     c += vec3f(0.02, 0.015, 0.003) * w.y;
     c += vec3f(0.0, 0.014, 0.012) * w.x;
   }
+  // What is in the water gives it a color: a bloom turns it green, rust red, and chalk milky.
+  if (C.map == 0u) {
+    let v = mix(mix(tint_at(i.x, i.y), tint_at(i.x + 1, i.y), t.x), mix(tint_at(i.x, i.y + 1), tint_at(i.x + 1, i.y + 1), t.x), t.y);
+    let soft = 0.7 + 0.6 * cloud(in.p * 0.05 + vec2f(C.time * 0.03, 0.0));
+    c = mix(c, vec3f(0.004, 0.034, 0.012) * (0.12 + sun), 0.75 * smoothstep(0.35, 0.95, v.x * soft));
+    c = mix(c, vec3f(0.05, 0.014, 0.006) * (0.15 + sun), 0.8 * smoothstep(0.12, 0.8, -v.y * soft));
+    c = mix(c, vec3f(0.04, 0.075, 0.08) * (0.12 + sun), 0.8 * smoothstep(0.12, 0.8, v.y * soft));
+  }
   let e = mix(mix(ground_at(i.x, i.y), ground_at(i.x + 1, i.y), t.x), mix(ground_at(i.x, i.y + 1), ground_at(i.x + 1, i.y + 1), t.x), t.y);
   c *= 0.25 + 0.75 * e.y;
   // Hot vents shimmer, and brine lies like a second, heavier sea.
@@ -244,6 +253,10 @@ fn arrows(p: vec2f) -> f32 {
     let vein = smoothstep(0.07, 0.0, abs(cloud(in.p * vec2f(0.16, 0.3) + 7.0) - 0.5));
     let glint = smoothstep(0.93, 1.0, speck) * smoothstep(0.5, 0.1, length(fract(in.p * 1.5) - 0.5)) * smoothstep(5.0, 12.0, C.zoom);
     stone += (vec3f(0.03, 0.022, 0.004) + vec3f(-0.022, 0.016, 0.012) * cloud(in.p * 0.07)) * (vein + 3.0 * glint) * (0.5 + sun) * rich;
+    // Chalk is pale and soft, in even layers. Where cells dug into it, it is full of holes.
+    let chalk = smoothstep(0.3, 0.7, much_of(i, t, CHALKY) / max(e.x, 0.01));
+    let pale = vec3f(0.05, 0.05, 0.044) * (0.75 + 0.2 * sin(in.p.y * 0.9 + 6.0 * cloud(in.p * 0.03)) + 0.35 * lumps + 0.12 * speck) * (0.35 + 0.9 * sun);
+    stone = mix(stone, mix(pale, vec3f(0.004, 0.006, 0.007), 0.85 * hole * soft), chalk);
     // Mud is brown and smooth, in thin wavy layers.
     let mud = smoothstep(0.3, 0.7, much_of(i, t, MUD) / max(e.x, 0.01));
     stone = mix(stone, vec3f(0.021, 0.0135, 0.0085) * (0.8 + 0.12 * sin(in.p.y * 1.7 + 9.0 * cloud(in.p * 0.05)) + 0.4 * lumps + 0.15 * speck) * (0.55 + sun), mud);

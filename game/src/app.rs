@@ -60,6 +60,8 @@ const SPEEDS: [(u32, f32); 5] = [(1, 1.0), (4, 1.0), (16, 4.0), (50, 8.0), (100,
 /// As fast as the card can go, with only a few pictures a second.
 /// Slow motion, for hunts and divisions.
 const SLOW: [f64; 2] = [0.1, 0.5];
+/// How much sky can be seen above the sea, compared to its depth. It matches `air_high` in sky.wgsl.
+const SKY: f32 = 0.3;
 const TURBO: u32 = u32::MAX;
 const HISTORY: usize = 600;
 /// Seconds between two saves of a world.
@@ -1110,8 +1112,10 @@ impl App {
             self.hold = None;
             // The world stays in view: it can be moved a little past its surface and seabed, not away from them.
             let view = g.config.height as f32 / self.zoom;
+            // Above the surface there is as much sky to see as `air_high` in sky.wgsl says.
             let room = (size[1] / 2.0 - view * 0.25).max(0.0);
-            self.center[1] = self.center[1].clamp(size[1] / 2.0 - room, size[1] / 2.0 + room);
+            let top = (view / 2.0 - size[1] * SKY).min(size[1] / 2.0 - room);
+            self.center[1] = self.center[1].clamp(top, size[1] / 2.0 + room);
         }
         // Never show the same place twice.
         self.goal = self.goal.max(g.config.width as f32 / size[0]);

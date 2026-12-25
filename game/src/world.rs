@@ -1,7 +1,7 @@
 //! The living world on the graphics card.
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
-use crate::species::{Genes, Start, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
+use crate::species::{Genes, Start, GENES_3, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
 use crate::tale::{Tale, S_MEALS, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
@@ -14,6 +14,7 @@ const MAX_CELLS: u32 = 1 << 18;
 const STATS: u64 = crate::tale::S_END as u64;
 const S_SPECIES: usize = 16;
 const S_BORN: usize = 528;
+use crate::tale::S_STRAY_GENES;
 const S_STRAYS: usize = 536;
 const STRAYS: usize = 7;
 /// The most steps that go to the card at once.
@@ -600,6 +601,10 @@ impl World {
         queue.write_buffer(&self.species, (TABLE * size_of::<Genes>()) as u64, bytemuck::cast_slice(&genes));
     }
 
+    #[cfg(test)]
+    pub fn water_cells(&self) -> usize {
+        (self.params.water_w * self.params.water_h) as usize
+    }
     pub fn capacity(&self) -> u32 {
         self.params.capacity
     }
@@ -810,13 +815,14 @@ impl World {
         let whole4 = parts.iter().map(|p| p.2).sum::<u64>() as usize;
         // Before version 4 the water held fewer substances, and there was no air above it.
         let patches = (w.params.water_w * w.params.water_h) as usize;
-        let whole = whole4 - AIR as usize - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4;
-        let mut older = Vec::new();
         let count = w.params.capacity as usize;
+        let more_genes = size_of::<Genes>() - GENES_3;
+        let whole = whole4 - AIR as usize - patches * (CHANNELS as usize - OLDER_CHANNELS) * 4 - (TABLE + count) * more_genes;
+        let mut older = Vec::new();
         // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
         let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_3, OLDER_SIGNALS * 4);
         let (cell3, inner3) = (size_of::<Cell>(), SIGNALS * 4);
-        let genes = (TABLE + count) * size_of::<Genes>();
+        let genes = (TABLE + count) * GENES_3;
         let between = whole - count * (cell3 + inner3) - genes;
         let whole2 = count * (cell2 + inner2) + between + (TABLE + count) * OLDER_GENES;
         if tree.lines.is_empty() {
@@ -855,7 +861,7 @@ impl World {
             new.extend(widen(cells, cell2, &[0; NEW_IN_3]));
             new.extend(widen(inner, inner2, &[0; (SIGNALS - OLDER_SIGNALS) * 4]));
             new.extend_from_slice(same);
-            new.extend(widen(genes, OLDER_GENES, bytemuck::bytes_of(&PLAIN)));
+            new.extend(widen(genes, OLDER_GENES, &bytemuck::bytes_of(&PLAIN)[..GENES_3 - OLDER_GENES]));
             older = new;
         }
         if older.len().max(raw.len()) == whole {
@@ -865,8 +871,9 @@ impl World {
             let (water, rest) = rest.split_at(patches * OLDER_CHANNELS * 4);
             // No sulfide yet, some iron, and average warmth. The rest settles within seconds.
             let more: [i32; 4] = [0, 8, 1000, 0xcc00_0000u32 as i32];
+            let (same, all) = rest.split_at(rest.len() - genes);
             let air = [112, 100, 100, 0].map(|n| n * patches as i32);
-            older = [cells, &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), rest, bytemuck::bytes_of(&air)].concat();
+            older = [cells, &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, &widen(all, GENES_3, &vec![0; more_genes]), bytemuck::bytes_of(&air)].concat();
         }
         let raw = if older.is_empty() { raw } else { &older };
         if raw.len() != whole4 {
@@ -920,7 +927,7 @@ impl World {
         let raw = self.stats_back.finish()?;
         let v: Vec<u32> = bytemuck::pod_collect_to_vec(&raw);
         let counts = &v[S_SPECIES..S_SPECIES + TABLE];
-        let strays: Vec<Stray> = v[S_STRAYS + 4..]
+        let strays: Vec<Stray> = v[S_STRAY_GENES..]
             .chunks_exact(4 + size_of::<Genes>() / 4)
             .take(STRAYS.min(v[S_STRAYS] as usize))
             .map(|s| Stray { slot: s[0], genes: bytemuck::pod_read_unaligned(bytemuck::cast_slice(&s[4..])) })

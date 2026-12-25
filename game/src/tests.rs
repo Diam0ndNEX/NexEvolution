@@ -5,9 +5,9 @@ use crate::{
     god::{Act, Cells, Who},
     map::{generate, MapPlan, Wish},
     soak::Soak,
-    species::{Genes, Start, ESSENTIAL, LINKS, OLDER_GENES, TABLE},
+    species::{Genes, Start, ESSENTIAL, GENES_3, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{Cell, Recipe, Sky, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
+    world::{Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, OLDER_SIGNALS, SIGNALS, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -57,12 +57,29 @@ fn a_saved_world_goes_on_as_before() {
     assert!(World::restore(&s.device, &s.queue, &s.pipes, w.recipe, 0.0, 0, w.tree.clone(), &raw[4..]).is_none());
 }
 
+/// A saved world as version 3 kept it: less in the water, no air above it, and fewer genes.
+fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
+    let (n, patches) = (w.capacity() as usize, w.water_cells());
+    let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
+    let (water, rest) = rest.split_at(patches * 16 * 4);
+    let (same, genes) = rest[..rest.len() - 16].split_at(rest.len() - 16 - (TABLE + n) * size_of::<Genes>());
+    let mut old = cells.to_vec();
+    old.extend(water.chunks(16 * 4).flat_map(|c| &c[..12 * 4]));
+    old.extend_from_slice(same);
+    old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| &c[..GENES_3]));
+    old
+}
+/// What must stay the same when an older world gets its air and its iron.
+fn older_matter(s: &Stats) -> [u32; 4] {
+    [s.carbon - s.air[0], s.phosphorus, s.sodium, s.potassium]
+}
+
 /// A saved world as version 2 kept it, with `less` bytes missing from every cell.
 fn shrunk(w: &World, raw: &[u8], less: usize) -> Vec<u8> {
     let (n, size) = (w.capacity() as usize, size_of::<Cell>());
     let (cells, rest) = raw.split_at(n * size);
     let (signals, rest) = rest.split_at(n * SIGNALS * 4);
-    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_3);
     // Shells of chalk came later, so their carbon dioxide goes back into the cell.
     let before = |c: &[u8]| {
         let mut c: Cell = bytemuck::pod_read_unaligned(c);
@@ -72,7 +89,7 @@ fn shrunk(w: &World, raw: &[u8], less: usize) -> Vec<u8> {
     let mut old: Vec<u8> = cells.chunks(size).flat_map(before).collect();
     old.extend(signals.chunks(SIGNALS * 4).flat_map(|c| c[..OLDER_SIGNALS * 4].to_vec()));
     old.extend_from_slice(same);
-    old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| c[..OLDER_GENES].to_vec()));
+    old.extend(genes.chunks(GENES_3).flat_map(|c| c[..OLDER_GENES].to_vec()));
     old
 }
 
@@ -85,13 +102,20 @@ fn worlds_saved_before_gene_switches_open() {
     let copy = w.export(&s.device, &s.queue, &s.pipes);
     s.wait();
     let raw = copy.read().unwrap();
-    let old = shrunk(&w, &raw, NEW_IN_3);
+    let old = shrunk(&w, &before_the_air(&w, &raw), NEW_IN_3);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
     let b = s.count(&mut back);
-    assert_eq!((a.matter(), a.alive, a.kinds, a.species), (b.matter(), b.alive, b.kinds, b.species));
+    assert_eq!((older_matter(&a), a.alive, a.kinds, a.species), (older_matter(&b), b.alive, b.kinds, b.species));
     s.steps(&mut back, 300, 1);
     let c = s.count(&mut back);
-    assert!(c.matter() == a.matter() && c.alive > a.alive / 2);
+    assert!(c.matter() == b.matter() && c.alive > a.alive / 2);
+    // And one from before there was air above the sea.
+    let old = before_the_air(&w, &raw);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((older_matter(&a), a.alive, a.kinds, a.species), (older_matter(&b), b.alive, b.kinds, b.species));
+    s.steps(&mut back, 300, 1);
+    assert_eq!(s.count(&mut back).matter(), b.matter());
 }
 
 #[test]
@@ -104,11 +128,11 @@ fn worlds_saved_before_evolution_open() {
     s.wait();
     let raw = copy.read().unwrap();
     // Those worlds had smaller cells, fewer signals and counters, and no genes for each cell.
-    let old = shrunk(&w, &raw, NEW_IN_3 + NEWER_CELL);
+    let old = shrunk(&w, &before_the_air(&w, &raw), NEW_IN_3 + NEWER_CELL);
     let old = &old[..old.len() - (TABLE + w.capacity() as usize) * OLDER_GENES - 16];
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), Tree::default(), old).unwrap();
     let b = s.count(&mut back);
-    assert_eq!((a.matter(), a.alive, a.species), (b.matter(), b.alive, b.species));
+    assert_eq!((older_matter(&a), a.alive, a.species), (older_matter(&b), b.alive, b.species));
 }
 
 #[test]

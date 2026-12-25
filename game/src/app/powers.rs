@@ -393,6 +393,7 @@ impl App {
             if let Some(t) = row(k, right, y(2), tr("DNA repair"), percent(g.repair), g.repair, 108, false) {
                 g.repair = t;
             }
+            several(k, 602.0, 109, &mut [("Nitroplasts", "Turn nitrogen from the air into ammonium, which is food for building proteins. That costs much energy", &mut g.nitro)]);
             // What its gene switches do, in words.
             k.words(pos2(right + 146.0, 650.0 + low), RIGHT, tr("Gene switches"), jost(24.0), BONE);
             let on: Vec<_> = g.switches.iter().filter(|s| s.signal != 0.0 && s.change.abs() > 0.05).collect();

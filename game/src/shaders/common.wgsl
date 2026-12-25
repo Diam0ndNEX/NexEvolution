@@ -65,6 +65,7 @@ struct Species {
   spikes: f32,                     // hard to swallow, from 0 to 1
   nitro: f32,                      // nitroplasts, which make ammonium from the nitrogen of the air
   cannibal: f32,                   // above a half it also swallows its own species
+  later: array<vec4f, 8>,          // for genes that are still to come. Zero means nothing special
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;

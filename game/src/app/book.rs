@@ -57,6 +57,7 @@ pub fn cause(k: usize) -> &'static str {
         tale::WEATHER => tr("Heat or cold"),
         tale::BROKEN => tr("Broken DNA"),
         tale::VENOM => tr("Venom"),
+        tale::ACID => tr("Sour water"),
         _ => tr("Other causes"),
     }
 }
@@ -87,6 +88,7 @@ pub fn why(tree: &Tree, n: usize, e: &End) -> String {
         tale::SUNBURN => tr("The harsh light near the surface burned its cells.").to_string(),
         tale::WEATHER => tr("The water got too warm or too cold for it.").to_string(),
         tale::BROKEN => tr("Its DNA broke faster than its cells could mend it.").to_string(),
+        tale::ACID => tr("Carbon dioxide made the water too sour for it.").to_string(),
         tale::VENOM => tr("The venom of its enemies killed its cells.").to_string(),
         _ => tr("Many things came together.").to_string(),
     };
@@ -123,6 +125,7 @@ fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
         tale::SUNBURN => tr("Burned by the harsh light at the surface").into(),
         tale::WEATHER => tr("Died of heat or cold").into(),
         tale::BROKEN => tr("Died of broken DNA").into(),
+        tale::ACID => tr("Died of sour water").into(),
         tale::VENOM => tr("Killed by venom").into(),
         _ => tr("Died").into(),
     }

@@ -149,9 +149,13 @@ pub struct Genes {
     pub nitro: f32,
     /// Above a half it also swallows its own species.
     pub cannibal: f32,
+    /// For genes that are still to come.
+    pub later: [f32; 32],
 }
 /// How many bytes of the genes came before the switches, as in saves of version 2.
 pub const OLDER_GENES: usize = 128;
+/// The same for saves of version 3.
+pub const GENES_3: usize = 256;
 
 /// Makes a cell build more or less of one organelle while a signal is strong or weak enough.
 #[repr(C)]
@@ -178,7 +182,7 @@ impl Switch {
     }
 }
 /// How cells react that were saved before they could.
-pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, spikes: 0.0, nitro: 0.0, cannibal: 0.0 };
+pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, spikes: 0.0, nitro: 0.0, cannibal: 0.0, later: [0.0; 32] };
 /// The end of `Genes`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -196,6 +200,7 @@ pub struct Reactions {
     /// Nitroplasts, which make ammonium from the nitrogen of the air.
     pub nitro: f32,
     pub cannibal: f32,
+    pub later: [f32; 32],
 }
 impl Genes {
     /// Reads genes that an earlier version may have saved, when there were fewer of them.
@@ -266,6 +271,7 @@ impl Genes {
         self.nitro = number(self.nitro).clamp(0.0, 1.0);
         self.spikes = number(self.spikes).clamp(0.0, 1.0);
         self.cannibal = number(self.cannibal).clamp(0.0, 1.0);
+        self.later = self.later.map(|v| number(v).clamp(0.0, 1.0));
         self.home = -1.0;
         self
     }
@@ -487,7 +493,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.35 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0 },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.35 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, later: [0.0; 32] },
                 links,
             });
         }

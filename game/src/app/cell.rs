@@ -400,7 +400,7 @@ fn chemistry(k: &mut Kit, close: &Closeup) {
     k.words(pos2(x + 22.0, 316.0 + low), RIGHT, tr("Fuel"), jost(26.0), BONE);
     let first = if plant { (tr("Light"), (c.light * 300.0) as i32, Some(percent(c.light.min(1.0)))) } else { (tr("Food"), c.gut_c, None) };
     chain(k, x, 372.0 + low, 88.0, KINDS[1], true, &[first, (tr("Sugar"), c.sugar, None), (tr("Pyruvate"), c.pyruvate, None), (tr("Energy (ATP)"), c.atp as i32, None)]);
-    for (n, (name, v)) in [(tr("Starch"), c.starch), (tr("Fat"), c.lipid), (tr("Lactate"), c.lactate), (tr("Phosphate"), c.phosphate), (tr("Ammonium"), c.ammonium), (tr("Damaged proteins"), c.waste)].into_iter().enumerate() {
+    for (n, (name, v)) in [(tr("Starch"), c.starch), (tr("Fat"), c.lipid), (tr("Lactate"), c.lactate), (tr("Phosphate"), c.phosphate), (tr("Ammonium"), c.ammonium), (tr("Iron"), c.iron), (tr("Damaged proteins"), c.waste)].into_iter().enumerate() {
         let y = 714.0 + low + 30.0 * n as f32;
         let r = k.words(pos2(x + 22.0, y), RIGHT, number(v), bold(19.0), BONE);
         k.words(pos2(r.left().min(x - 14.0) - 10.0, y), RIGHT, name, text(19.0), SOFT);

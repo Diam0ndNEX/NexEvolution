@@ -14,7 +14,9 @@ const S_NOTES: usize = 9232;
 const NOTES: usize = 512;
 const S_OWN_NOTES: usize = 13328;
 const OWN_NOTES: usize = 64;
-pub const S_END: usize = S_OWN_NOTES + OWN_NOTES * 8;
+/// Where the genes of new species are, in world.rs.
+pub const S_STRAY_GENES: usize = 15400;
+pub const S_END: usize = S_STRAY_GENES + 7 * 100;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 
@@ -31,6 +33,7 @@ pub const SUNBURN: usize = 7;
 pub const WEATHER: usize = 8;
 pub const BROKEN: usize = 9;
 pub const VENOM: usize = 10;
+pub const ACID: usize = 11;
 pub const BORN: usize = 12;
 #[allow(dead_code)] // the card counts them, and the tests check them
 pub const FED: usize = 13;

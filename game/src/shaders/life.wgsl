@@ -24,7 +24,7 @@ const LINKS = 128u;
 const S_KINDS = 11u; const S_SPECIES = 16u;
 const S_BORN = 528u; const S_STARVED = 529u; const S_EATEN = 530u; const S_OLD = 531u; const S_JOINED = 532u;
 // Cells that no longer fit their species: how many, then the slot of the old species and the genes.
-const S_STRAYS = 536u; const STRAYS = 7u;
+const S_STRAYS = 536u; const STRAYS = 7u; const S_STRAY_GENES = 15400u;
 const SPLIT = 0.35;
 const S_AIR = 534u;               // carbon dioxide and oxygen in the air
 // Notes for the watching tools, see notes.rs. Behind the counts lie the seeds of the cells that the player
@@ -70,6 +70,8 @@ fn solid(p: vec2f) -> bool {
 fn burns(p: vec2f, wall: f32, cover: f32) -> f32 {
   return ultraviolet(p.y / P.world.y, P.day) * shade_of(ground[patch_of(p)]) * (1.0 - 0.8 * clamp(wall * 12.0 + cover, 0.0, 1.0));
 }
+// How much the acid of carbon dioxide harms here: above 1 it kills.
+fn sourness(at: u32) -> f32 { return clamp(look(at, CO2) / 350.0 - 1.8, 0.0, 2.0); }
 // Where the air lies in the water buffer.
 fn air() -> u32 { return 2u * patches() * CHANNELS; }
 fn sun(p: vec2f) -> f32 { return light_at(p, P.world, P.time) * shade_of(ground[patch_of(p)]) + 0.0001; }
@@ -972,7 +974,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   spent += dt * pace * bf * (0.001 * (sp.form.x + sp.form.y + sp.coat.y + sp.coat.z) + 0.002 * (sp.coat.w + sp.spikes));
 
   // Much carbon dioxide makes water sour. Pumps fight the acid, chalk dissolves in it, and too much of it kills.
-  let sour = clamp(look(at, CO2) / 350.0 - 1.8, 0.0, 2.0);
+  let sour = sourness(at);
   let gone = some(c.shell, whole(dt * 0.01 * sour * f32(c.shell)));
   c.shell -= gone; c.co2 += gone;
   spent += dt * pace * bf * 0.006 * sour;
@@ -1376,7 +1378,7 @@ fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
     // Nobody like it yet: tell the tree of life.
     let n = atomicAdd(&stats[S_STRAYS], 1u);
     if (n < STRAYS) {
-      let at = S_STRAYS + 4u + n * 68u;
+      let at = S_STRAY_GENES + n * 100u;
       atomicStore(&stats[at], mother);
       for (var k = 0u; k < PARTS; k++) { atomicStore(&stats[at + 4u + k], bitcast<u32>((*g).want[k / 4u][k % 4u])); }
       atomicStore(&stats[at + 28u], bitcast<u32>((*g).size)); atomicStore(&stats[at + 29u], bitcast<u32>((*g).hue));
@@ -1390,6 +1392,7 @@ fn sort_out(g: ptr<function, Species>, mother: u32) -> u32 {
       for (var k = 0u; k < 4u; k++) { atomicStore(&stats[at + 56u + k], bitcast<u32>((*g).form[k])); atomicStore(&stats[at + 60u + k], bitcast<u32>((*g).coat[k])); }
       let last = vec4f((*g).rear, (*g).spikes, (*g).nitro, (*g).cannibal);
       for (var k = 0u; k < 4u; k++) { atomicStore(&stats[at + 64u + k], bitcast<u32>(last[k])); }
+      for (var k = 0u; k < 32u; k++) { atomicStore(&stats[at + 68u + k], bitcast<u32>((*g).later[k / 4u][k % 4u])); }
     }
   }
   return best;
@@ -1503,6 +1506,7 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   else if (old) { cause = OLD_AGE; }
   else if (c.venom > 0.2) { cause = VENOMOUS; }
   else if (c.atp <= 0.0) { cause = STARVED; }
+  else if (sourness(at) > 1.0) { cause = ACID; }
   else if (c.volume / b > 1.45 && c.rest == 0.0) { cause = BURST; }
   else if (c.peroxide / b > 0.03) { cause = POISONED; }
   else if (burns(c.pos, f32(c.org[WALL]) / b, c.rest + 4.0 * f32(c.shell) / b + species[TABLE + id.x].coat.z) > 0.3) { cause = SUNBURN; }
@@ -1516,10 +1520,10 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
 // ---- what the player does, see god.rs ----
 // The tray lies where the links of the first cells were: what to do and to whom, a place, genes, then links.
 const HEAL = 1u; const BREED = 2u; const REMOVE = 3u; const EDIT = 4u; const COPY = 5u;
-const TRAY_HEAD = 36u;
+const TRAY_HEAD = 52u;
 fn tray_genes() -> Species {
-  var v: array<f32, 64>;
-  for (var n = 0u; n < 32u; n++) { let q = founder_links[4u + n]; v[n * 2u] = bitcast<f32>(q.x); v[n * 2u + 1u] = bitcast<f32>(q.y); }
+  var v: array<f32, 96>;
+  for (var n = 0u; n < 48u; n++) { let q = founder_links[4u + n]; v[n * 2u] = bitcast<f32>(q.x); v[n * 2u + 1u] = bitcast<f32>(q.y); }
   var g: Species;
   for (var n = 0u; n < 6u; n++) { g.want[n] = vec4f(v[n * 4u], v[n * 4u + 1u], v[n * 4u + 2u], v[n * 4u + 3u]); }
   g.size = v[24]; g.hue = v[25]; g.life = v[26]; g.kind = bitcast<u32>(v[27]);
@@ -1529,6 +1533,7 @@ fn tray_genes() -> Species {
   g.arms = vec4f(v[48], v[49], v[50], v[51]);
   g.form = vec4f(v[52], v[53], v[54], v[55]); g.coat = vec4f(v[56], v[57], v[58], v[59]);
   g.rear = v[60]; g.spikes = v[61]; g.nitro = v[62]; g.cannibal = v[63];
+  for (var n = 0u; n < 8u; n++) { g.later[n] = vec4f(v[64u + n * 4u], v[65u + n * 4u], v[66u + n * 4u], v[67u + n * 4u]); }
   return g;
 }
 @compute @workgroup_size(64)

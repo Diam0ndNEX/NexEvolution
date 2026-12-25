@@ -1,7 +1,7 @@
 //! Worlds on disk. Every world has a folder with the moments it can be rewound to.
 use crate::{
     map::{MapPlan, Wish},
-    species::{Reactions, Start, OLDER_GENES, PLAIN},
+    species::{Genes, Start, GENES_3, OLDER_GENES, PLAIN},
     tale::Tale,
     tree::{Event, Line, Tree},
     world::{Balance, Export, Recipe, MUTATION},
@@ -326,15 +326,18 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
     let (h, more, recipe) = begin(&mut f)?;
     let history: Vec<Count> = list(&mut f, h.history)?;
     let events: Vec<Event> = list(&mut f, h.events)?;
-    let lines: Vec<Line> = if h.version > 2 {
+    let lines: Vec<Line> = if h.version > 3 {
         list(&mut f, more.lines)?
     } else {
-        // Species had no gene switches yet.
-        let size = size_of::<Line>() - size_of::<Reactions>();
+        // Species had fewer genes, and before version 3 no gene switches.
+        let had = if h.version == 3 { GENES_3 } else { OLDER_GENES };
+        let missing = size_of::<Genes>() - had;
+        let size = size_of::<Line>() - missing;
         let mut old = Vec::new();
         f.by_ref().take(more.lines as u64 * size as u64).read_to_end(&mut old)?;
-        let upto = std::mem::offset_of!(Line, genes) + OLDER_GENES;
-        let new: Vec<u8> = old.chunks_exact(size).flat_map(|l| [&l[..upto], bytemuck::bytes_of(&PLAIN), &l[upto..]].concat()).collect();
+        let upto = std::mem::offset_of!(Line, genes) + had;
+        let plain = bytemuck::bytes_of(&PLAIN);
+        let new: Vec<u8> = old.chunks_exact(size).flat_map(|l| [&l[..upto], &plain[plain.len() - missing..], &l[upto..]].concat()).collect();
         bytemuck::pod_collect_to_vec(&new)
     };
     let mut bytes = Vec::new();

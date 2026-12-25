@@ -657,6 +657,8 @@ pub fn changes(a: &Genes, b: &Genes) -> Vec<(&'static str, String, String)> {
     if Type::of(a) != Type::of(b) {
         all.push((8.0, tr("Type"), tr(Type::of(a).name()).into(), tr(Type::of(b).name()).into()));
     }
+    // A new version of a part counts more than one that only grew or shrank.
+    all.extend(crate::parts::VERSIONS.iter().map(|v| (v, (v.of)(a), (v.of)(b))).filter(|(_, x, y)| (x - y).abs() > 0.1).map(|(v, x, y)| ((x - y).abs() * if x.min(y) < 0.05 { 0.4 } else { 0.15 }, tr(v.name), crate::app::cell::percent(x), crate::app::cell::percent(y))));
     all.retain(|c| c.0 > 0.012);
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
     all.into_iter().take(5).map(|c| (c.1, c.2, c.3)).collect()

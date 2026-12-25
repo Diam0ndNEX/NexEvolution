@@ -62,11 +62,16 @@ fn a_saved_world_goes_on_as_before() {
 fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
     let (n, patches) = (w.capacity() as usize, w.water_cells());
     let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
-    let (water, rest) = rest.split_at(patches * 16 * 4);
+    let (water, rest) = rest.split_at(patches * crate::world::CHANNELS as usize * 4);
     let rest = &rest[..rest.len() - 16 - patches * 4];
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
     let mut old = cells.to_vec();
-    old.extend(water.chunks(16 * 4).flat_map(|c| &c[..12 * 4]));
+    // What fermenting left and the fibers of walls are newer, too. They count as scraps here.
+    old.extend(water.chunks(crate::world::CHANNELS as usize * 4).flat_map(|c| {
+        let mut v: Vec<i32> = bytemuck::pod_collect_to_vec(c);
+        v[4] += v[15] + v[16];
+        bytemuck::pod_collect_to_vec::<i32, u8>(&v[..12])
+    }));
     old.extend_from_slice(same);
     old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| &c[..GENES_3]));
     old

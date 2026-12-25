@@ -648,6 +648,15 @@ fn able(have: i32, share: f32, bf: f32) -> f32 {
 // How much of `n` a pool can really give.
 fn some(pool: i32, n: i32) -> i32 { return clamp(n, 0, max(pool, 0)); }
 
+// Starving: lysosomes digest the cell's own parts (autophagy), first those it has most of.
+fn digest_self(c: ptr<function, Cell>, want: i32) {
+  var most = 0u;
+  var size = 0;
+  for (var k = 0u; k < PARTS; k++) { if ((*c).org[k] > size) { size = (*c).org[k]; most = k; } }
+  let n = clamp(want, 0, size - 1);
+  (*c).org[most] -= n; (*c).lipid += n * 2; (*c).amino += n;
+}
+
 @compute @workgroup_size(64)
 fn live(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
@@ -907,18 +916,27 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.sugar -= excess;
   give(at, SUGAR, excess);
 
-  // Hungry cells do what real ones do: they form a cyst and rest, almost without cost.
+  // Hungry cells do what real ones do. First they live on their own body and go on looking for food.
+  // Only when they have grown thin, they form a cyst and rest, almost without cost.
   // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
   var prey = false;
   if (sp.kind == 1u) { prey = look(at, SCENT_PLANT) > P.prey_smell; }
   // Hunters are large, so a chase only pays off where grazers are many.
   if (sp.kind == 2u) { prey = look(at, SCENT_GRAZER) > 1.6 * P.prey_smell; }
+  // Light and dissolved sugar keep others awake, or wake them, where these bring in more than staying alive costs.
+  let upkeep = 0.045 * bf * select(1.0, P.cost[hunts], animal);
+  let fare = 14.0 * skin * drive * sug / (40.0 + sug) + 1.7 * work * co2 / (0.12 + co2);
+  let earns = fare + 4.2 * min(fare, 1.1 * breath * oxy / (0.08 + oxy));
+  let starving = c.divide <= 0.0 && c.gut_c < 8 && f32(c.sugar) < bf * 0.05 && c.atp < atp_max * 0.2;
+  // Hunters wait for prey without growing thin: a small one could not swallow any.
+  let waits = sp.kind == 2u && !prey;
   // The network can hold out longer, or rest before it has to.
   let sleepy = signals[own + REST];
   if (c.rest <= 0.0) {
     if (c.divide <= 0.0 && sleepy > 0.6) { c.rest = 1.0; }
-    else if (!prey && sleepy > -0.6 && c.divide <= 0.0 && c.gut_c < 8 && f32(c.sugar) < bf * 0.05 && c.atp < atp_max * 0.2) { c.rest = 1.0; }
-  } else if (sleepy < 0.55 && (c.atp > 0.35 * atp_max || prey)) { c.rest = 0.0; }
+    else if (starving && bf > 0.42 * sp.size && !waits) { digest_self(&c, whole(dt * bf * 0.006)); }
+    else if (starving && !prey && (animal || earns < upkeep) && sleepy > -0.6) { c.rest = 1.0; }
+  } else if (sleepy < 0.55 && (c.atp > 0.35 * atp_max || prey || (!animal && earns > 1.5 * upkeep))) { c.rest = 0.0; }
 
   // Flashing, changing its smell and floating or sinking on purpose cost energy too.
   c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && signals[own + FLASH] > 0.6);
@@ -931,22 +949,19 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.atp = 0.0;
     // The cysts of animals outlast long times without prey, as those of real amoebas and ciliates do.
     c.health -= dt * select(0.12, select(0.012, 0.003, animal), c.rest > 0.0);
-    // Starving: lysosomes digest the cell's own parts (autophagy).
-    var most = 0u;
-    var size = 0;
-    for (var k = 0u; k < PARTS; k++) { if (c.org[k] > size) { size = c.org[k]; most = k; } }
-    let n = clamp(whole(dt * bf * 0.006 * pace * pace), 0, size - 1);
-    c.org[most] -= n; c.lipid += n * 2; c.amino += n;
+    digest_self(&c, whole(dt * bf * 0.006 * pace * pace));
   } else if (c.atp > 0.25 * atp_max) {
     c.health = min(c.health + dt * 0.02, 1.0);
   }
   c.atp = min(c.atp, atp_max);
-  c.age += dt * pace;
+  // Time wears on cysts too, so that they don't wait for ever.
+  c.age += dt * max(pace, 0.25);
   if (c.age > sp.life) { c.health -= dt * 0.05; }
   // In a sea that is nearly full, waste and touch wear everyone down, and the hungriest first.
   let packed = 1.0 - clamp(f32(atomicLoad(&free[0])) / (0.12 * f32(P.capacity)), 0.0, 1.0);
+  // A shell keeps out only half of that, or cysts would be all that is left in the end.
   // Animals live thinly spread, so it hardly reaches them.
-  c.health -= dt * 0.05 * packed * (0.35 + hungry) * pace * select(1.0, 0.2, animal);
+  c.health -= dt * 0.05 * packed * (0.35 + hungry) * max(pace, 0.5) * select(1.0, 0.2, animal);
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
   if (c.divide > 0.0) { c.divide += dt / 5.0 * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }

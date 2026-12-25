@@ -161,8 +161,7 @@ impl Census {
                 let n = c[0];
                 // What one unit of each sum stands for.
                 const UNIT: [f32; TRAITS] = [1.0, 0.01, 0.001, 0.001, 0.0001, 0.0001, 0.001, 1.0];
-                let food: f32 = c[FOOD..].iter().map(|v| *v as f32).sum::<f32>().max(1.0);
-                (n > 0).then(|| Measure { count: n, traits: std::array::from_fn(|k| c[k + 1] as f32 / n as f32 * UNIT[k]), range: [c[RANGE], c[RANGE + 1], c[RANGE + 2]], diet: std::array::from_fn(|k| c[FOOD + k] as f32 / food) })
+                (n > 0).then(|| Measure { count: n, traits: std::array::from_fn(|k| c[k + 1] as f32 / n as f32 * UNIT[k]), range: [c[RANGE], c[RANGE + 1], c[RANGE + 2]], diet: crate::groups::shares(std::array::from_fn(|k| c[FOOD + k]), n) })
             })
             .collect();
         let picks = std::array::from_fn(|n| {

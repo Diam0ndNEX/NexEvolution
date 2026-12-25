@@ -426,7 +426,7 @@ impl Tale {
         for (n, l) in tree.lines.iter().enumerate().filter(|l| l.1.slot != NONE) {
             let (Some(f), Some(Some(m))) = (self.folks.get_mut(n), all.get(l.slot as usize)) else { continue };
             f.range = m.range;
-            // One look may come before anyone has eaten.
+            // In the first minute nobody knows yet what they live from.
             if m.diet.iter().sum::<f32>() > 0.0 {
                 f.diet = m.diet;
                 // A handful of cells is too few to name a new way of life.

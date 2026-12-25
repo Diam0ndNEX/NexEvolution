@@ -3,16 +3,7 @@
 use crate::species::Genes;
 
 /// Where carbon can come from, in the order of `ate` in life.wgsl.
-pub const SOURCES: [&str; 8] = [
-    "Light",
-    "Chemicals from hot vents",
-    "Dissolved sugar",
-    "Scraps of dead cells",
-    "Plants and simple cells",
-    "Plant eaters",
-    "Hunters",
-    "Its own species",
-];
+pub const SOURCES: [&str; 8] = ["Light", "Chemicals from hot vents", "Dissolved sugar", "Scraps of dead cells", "Plants and simple cells", "Plant eaters", "Hunters", "Its own species"];
 /// The share of each of the `SOURCES`. All zero means that nobody knows yet.
 pub type Diet = [f32; 8];
 
@@ -36,22 +27,7 @@ pub enum Group {
 impl Group {
     pub const ALL: [Group; 14] = {
         use Group::*;
-        [
-            Plant,
-            LightCatcher,
-            ChemicalEater,
-            SugarDrinker,
-            Scavenger,
-            FilterFeeder,
-            Grazer,
-            Hunter,
-            TopHunter,
-            Omnivore,
-            GreenGrazer,
-            GreenHunter,
-            Cannibal,
-            Unknown,
-        ]
+        [Plant, LightCatcher, ChemicalEater, SugarDrinker, Scavenger, FilterFeeder, Grazer, Hunter, TopHunter, Omnivore, GreenGrazer, GreenHunter, Cannibal, Unknown]
     };
     pub fn name(self) -> &'static str {
         match self {
@@ -137,8 +113,17 @@ impl Group {
 /// Reads what a cell remembers of its food: eight numbers of one byte each.
 pub fn remembered(food: [u32; 2]) -> Diet {
     let bytes: [u8; 8] = bytemuck::cast(food);
-    let all = bytes.iter().map(|b| *b as f32).sum::<f32>().max(1.0);
-    bytes.map(|b| b as f32 / all)
+    shares(bytes.map(u32::from), 1)
+}
+/// The same for many cells together. While they have taken in very little, as in the first minute of a world,
+/// nobody knows yet: a grazer that has met no prey is no sugar drinker.
+pub fn shares(sums: [u32; 8], cells: u32) -> Diet {
+    const ENOUGH: u32 = 60;
+    let all: u32 = sums.iter().sum();
+    if all < ENOUGH * cells {
+        return [0.0; 8];
+    }
+    sums.map(|v| v as f32 / all as f32)
 }
 
 #[cfg(test)]
@@ -153,26 +138,12 @@ mod tests {
         assert_eq!(of([0.0; 8]), Group::Grazer, "a guess from the genes");
         assert_eq!(of([0.0, 0.0, 0.1, 0.1, 0.8, 0.0, 0.0, 0.0]), Group::Grazer);
         assert_eq!(of([0.0, 0.0, 0.0, 0.1, 0.0, 0.8, 0.1, 0.0]), Group::Hunter);
-        assert_eq!(
-            of([0.0, 0.0, 0.0, 0.0, 0.1, 0.3, 0.6, 0.0]),
-            Group::TopHunter
-        );
-        assert_eq!(
-            of([0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0]),
-            Group::Omnivore
-        );
-        assert_eq!(
-            of([0.5, 0.0, 0.0, 0.0, 0.1, 0.4, 0.0, 0.0]),
-            Group::GreenHunter
-        );
-        assert_eq!(
-            of([0.0, 0.0, 0.0, 0.0, 0.3, 0.3, 0.0, 0.4]),
-            Group::Cannibal
-        );
+        assert_eq!(of([0.0, 0.0, 0.0, 0.0, 0.1, 0.3, 0.6, 0.0]), Group::TopHunter);
+        assert_eq!(of([0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0]), Group::Omnivore);
+        assert_eq!(of([0.5, 0.0, 0.0, 0.0, 0.1, 0.4, 0.0, 0.0]), Group::GreenHunter);
+        assert_eq!(of([0.0, 0.0, 0.0, 0.0, 0.3, 0.3, 0.0, 0.4]), Group::Cannibal);
         assert_eq!(of([0.1, 0.3, 0.3, 0.3, 0.0, 0.0, 0.0, 0.0]), Group::Unknown);
-        assert_eq!(
-            remembered([0xff, 0]),
-            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-        );
+        assert_eq!(remembered([0xff, 0]), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(remembered([9 << 16, 0]), [0.0; 8], "too little to tell");
     }
 }

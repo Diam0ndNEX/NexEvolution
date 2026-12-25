@@ -70,7 +70,11 @@ struct Species {
   skin: vec4f,                     // its membrane: soft, stiff, double, slimy
   ether: f32,                      // the tough lipids of archaea
   outside: f32,                    // digests scraps outside its body, as fungi do
-  later_a: vec2f, later: array<vec4f, 7>,   // for genes that are still to come. Zero means nothing special
+  leftover: f32,                   // how well it lives from what others leave when they ferment
+  later: f32,                      // for a gene that is still to come. Zero means nothing special
+  // Second versions of parts: a gene was copied by mistake, and the copy changed. Each is the share of the new version,
+  // from 0 to 1. See `V_` below and parts.rs.
+  kinds: array<vec4f, 7>,
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;
@@ -92,22 +96,36 @@ struct Params {
   season: f32,                     // how warm this time of the year is: 1 is the average
   sink: f32,                       // how much more dead matter spreads down than up, from 0 to 1
 }
-// Water channels. Each patch of water holds 16 numbers. After both copies of the water comes the air, which
+// Water channels. Each patch of water holds 18 numbers. After both copies of the water comes the air, which
 // holds carbon dioxide, oxygen and nitrogen in the same order.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;
 const DEBRIS_C = 4u; const DEBRIS_N = 5u; const PHOSPHATE = 6u; const SALT = 7u;
 const POTASSIUM = 8u; const SCENT_PLANT = 9u; const SCENT_GRAZER = 10u; const SCENT_HUNTER = 11u;
 const SULFIDE = 12u; const IRON = 13u;
 const HEAT = 14u;                 // 1000 is the average sea
-const WAYS = 15u;                 // how the water moves here, see `ways_at` in life.wgsl
-const CHANNELS = 16u;
+const BROTH = 15u;                // what fermenting leaves behind: acids and alcohol
+const FIBER = 16u;                // tough fibers of dead walls
+const WAYS = 17u;                 // how the water moves here, see `ways_at` in life.wgsl
+const CHANNELS = 18u;
 const PATCH_VOLUME = 600.0;       // turns amounts in a patch into concentrations
 
-// Units of DNA in one full set of genes: every part needs its own. The same sum as `Genes::genome` in species.rs.
-fn genome_of(want: array<vec4f, 6>) -> i32 {
+// Which number of `kinds` stands for what, in the order of `VERSIONS` in parts.rs.
+const V_WHIP = 0u; const V_WAVE = 1u; const V_ROWS = 2u; const V_LEGS = 3u;               // tails and hairs
+const V_CUP = 4u; const V_PLATES = 5u; const V_SECOND = 6u; const V_MANY = 7u;            // eye, armour, nuclei
+const V_THRIFTY = 8u; const V_BUBBLES = 9u; const V_OIL = 10u; const V_HOARD = 11u;       // mitochondria, water pumps, stores
+const V_NITRATE = 12u; const V_SULFATE = 13u; const V_ALCOHOL = 14u; const V_GAS = 15u;   // breathing and fermenting
+const V_THOROUGH = 16u; const V_EXACT = 17u; const V_PROTEIN = 18u; const V_FAT = 19u;    // feeding
+const V_SPORE = 20u; const V_CAREFUL = 21u; const V_HASTY = 22u; const V_SMALL = 23u;     // resting, dividing, small brain
+const V_CLOCK = 24u; const V_FEAR = 25u; const V_GLIDE = 26u; const V_INCH = 27u;         // mind, crawling
+
+// Units of DNA in one full set of genes: every part needs its own, and so does every second version of one. More
+// nuclei hold more copies of it. The same sum as `Genes::genome` in species.rs.
+fn genome_of(want: array<vec4f, 6>, kinds: array<vec4f, 7>) -> i32 {
   var n = 0.0;
   for (var k = 0u; k < 6u; k++) { n += dot(vec4f(want[k] > vec4f(0.0)), vec4f(1.0)); }
-  return 4 + 2 * i32(n);
+  var more = 0.0;
+  for (var k = 0u; k < 7u; k++) { more += dot(vec4f(kinds[k] > vec4f(0.0)), vec4f(1.0)); }
+  return 4 + 2 * i32(n) + i32(more) + i32(8.0 * kinds[1].z + 16.0 * kinds[1].w);
 }
 
 // What each kind of wall holds out against someone without its enzyme.

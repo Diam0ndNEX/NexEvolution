@@ -161,8 +161,12 @@ pub struct Genes {
     pub ether: f32,
     /// Digests scraps outside its body, as fungi do.
     pub outside: f32,
-    /// For genes that are still to come.
-    pub later: [f32; 30],
+    /// How well it lives from what others leave when they ferment.
+    pub leftover: f32,
+    /// For a gene that is still to come.
+    pub later: f32,
+    /// Second versions of parts, in the order of `parts::VERSIONS` behind the first ten. Each is a share from 0 to 1.
+    pub kinds: [f32; 28],
 }
 /// How many bytes of the genes came before the switches, as in saves of version 2.
 pub const OLDER_GENES: usize = 128;
@@ -194,7 +198,7 @@ impl Switch {
     }
 }
 /// How cells react that were saved before they could.
-pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, spikes: 0.0, nitro: 0.0, cannibal: 0.0, eat: [0.0; 4], walls: [0.0; 4], cut: [0.0; 4], skin: [0.0; 4], ether: 0.0, outside: 0.0, later: [0.0; 30] };
+pub const PLAIN: Reactions = Reactions { switches: [Switch::NONE; 3], warm: 1.0, helper: 0.15, repair: 0.3, glow: 0.0, arms: [0.0; 4], form: [0.0; 4], coat: [0.0; 4], rear: 0.0, spikes: 0.0, nitro: 0.0, cannibal: 0.0, eat: [0.0; 4], walls: [0.0; 4], cut: [0.0; 4], skin: [0.0; 4], ether: 0.0, outside: 0.0, leftover: 0.0, later: 0.0, kinds: [0.0; 28] };
 /// The end of `Genes`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -218,7 +222,9 @@ pub struct Reactions {
     pub skin: [f32; 4],
     pub ether: f32,
     pub outside: f32,
-    pub later: [f32; 30],
+    pub leftover: f32,
+    pub later: f32,
+    pub kinds: [f32; 28],
 }
 /// Enzymes that common eaters have: most against cellulose, some against the mesh of bacteria.
 const ENZYMES: [f32; 4] = [0.6, 0.35, 0.0, 0.0];
@@ -241,7 +247,7 @@ impl Genes {
     }
     /// Units of DNA in one full set of its genes. The same sum as `genome_of` in common.wgsl.
     pub fn genome(&self) -> i32 {
-        4 + 2 * self.want.iter().filter(|w| **w > 0.0).count() as i32
+        4 + 2 * self.want.iter().filter(|w| **w > 0.0).count() as i32 + self.kinds.iter().filter(|v| **v > 0.0).count() as i32 + (8.0 * self.kinds[6] + 16.0 * self.kinds[7]) as i32
     }
     /// The shares of each kind in its cell wall.
     pub fn wall_kinds(&self) -> [f32; 4] {
@@ -276,6 +282,8 @@ impl Genes {
         g.skin = std::array::from_fn(|n| mix(self.skin[n], to.skin[n]));
         g.ether = mix(self.ether, to.ether);
         g.outside = mix(self.outside, to.outside);
+        g.leftover = mix(self.leftover, to.leftover);
+        g.kinds = std::array::from_fn(|n| mix(self.kinds[n], to.kinds[n]));
         g
     }
     /// Makes genes livable, whatever was asked for: every cell needs a membrane and ribosomes, all shares
@@ -313,10 +321,9 @@ impl Genes {
         self.nitro = number(self.nitro).clamp(0.0, 1.0);
         self.spikes = number(self.spikes).clamp(0.0, 1.0);
         self.cannibal = number(self.cannibal).clamp(0.0, 1.0);
-        for v in [&mut self.eat, &mut self.walls, &mut self.cut, &mut self.skin].into_iter().flatten().chain([&mut self.ether, &mut self.outside]) {
+        for v in [&mut self.eat, &mut self.walls, &mut self.cut, &mut self.skin].into_iter().flatten().chain([&mut self.ether, &mut self.outside, &mut self.leftover, &mut self.later]).chain(&mut self.kinds) {
             *v = number(*v).clamp(0.0, 1.0);
         }
-        self.later = self.later.map(|v| number(v).clamp(0.0, 1.0));
         self.home = -1.0;
         self
     }
@@ -370,7 +377,8 @@ pub fn distance(a: &Genes, b: &Genes) -> f32 {
     let react = a.switches.iter().zip(&b.switches).map(|(a, b)| 0.04 * (a.change - b.change).abs()).sum::<f32>() + 0.15 * (a.warm - b.warm).abs() + 0.06 * ((a.helper - b.helper).abs() + (a.repair - b.repair).abs())
         + 0.06 * (a.arms.iter().zip(&b.arms).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.glow - b.glow).abs())
         + 0.06 * (a.form.iter().chain(&a.coat).zip(b.form.iter().chain(&b.coat)).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.rear - b.rear).abs() + (a.spikes - b.spikes).abs())
-        + 0.05 * ([(a.eat, b.eat), (a.walls, b.walls), (a.cut, b.cut), (a.skin, b.skin)].iter().flat_map(|(a, b)| a.iter().zip(b)).map(|(a, b)| (a - b).abs()).sum::<f32>() + 2.0 * (a.ether - b.ether).abs() + (a.outside - b.outside).abs());
+        + 0.05 * ([(a.eat, b.eat), (a.walls, b.walls), (a.cut, b.cut), (a.skin, b.skin)].iter().flat_map(|(a, b)| a.iter().zip(b)).map(|(a, b)| (a - b).abs()).sum::<f32>() + 2.0 * (a.ether - b.ether).abs() + (a.outside - b.outside).abs() + (a.leftover - b.leftover).abs())
+        + 0.04 * a.kinds.iter().zip(&b.kinds).map(|(a, b)| (a - b).abs()).sum::<f32>();
     let food = 0.3 * (a.taste - b.taste).abs() + 0.15 * (a.cannibal - b.cannibal).abs();
     parts + react + food + 0.5 * (a.size.max(1.0) / b.size.max(1.0)).ln().abs() + 0.5 * ((a.skin_light - b.skin_light).abs() + (a.skin_vent - b.skin_vent).abs()) + life
 }
@@ -479,6 +487,39 @@ fn outfit(kind: Kind, n: usize) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
     }
 }
 
+/// Second versions of parts that the first species have, as their real relatives do. The numbers are those of `V_` in common.wgsl.
+fn second(kind: Kind, n: usize, vents: bool, fungus: bool) -> [f32; 28] {
+    let has: &[(usize, f32)] = match (kind, n) {
+        (Kind::Plant, 0) => &[(0, 0.8), (17, 0.5)],
+        (Kind::Plant, 1) => &[(16, 0.6), (24, 0.6)],
+        (Kind::Plant, 3) => &[(0, 0.7), (10, 0.8)],
+        (Kind::Plant, 5) => &[(2, 0.6)],
+        // Like Paramecium: two nuclei and hairs in rows.
+        (Kind::Grazer, 0) => &[(2, 0.7), (6, 0.8), (18, 0.4)],
+        // Like Euglena and its relatives, with plates under the skin.
+        (Kind::Grazer, 1) => &[(0, 0.7), (5, 0.5)],
+        (Kind::Grazer, 3) => &[(4, 0.5), (0, 0.6)],
+        (Kind::Hunter, 0) => &[(0, 0.8), (4, 0.6), (18, 0.5)],
+        // Like Stylonychia, which walks on bundles of hairs.
+        (Kind::Hunter, 1) => &[(3, 0.5), (6, 0.8), (18, 0.5)],
+        // Like the giant amoeba Chaos.
+        (Kind::Hunter, 2) => &[(7, 0.6), (19, 0.5)],
+        (Kind::Simple, 0) if fungus => &[(14, 0.8)],
+        (Kind::Simple, _) if fungus => &[(20, 0.7)],
+        (Kind::Simple, 0) if vents => &[(13, 0.8), (23, 0.7)],
+        (Kind::Simple, _) if vents => &[(15, 0.8), (23, 0.7)],
+        (Kind::Simple, 0) => &[(23, 0.7), (22, 0.5)],
+        (Kind::Simple, 1) => &[(23, 0.7), (26, 0.7)],
+        (Kind::Simple, 3) => &[(23, 0.7), (12, 0.8)],
+        (Kind::Simple, 4) => &[(23, 0.7), (20, 0.7)],
+        (Kind::Simple, _) => &[(23, 0.7)],
+        _ => &[],
+    };
+    let mut all = [0.0; 28];
+    has.iter().for_each(|(n, v)| all[*n] = *v);
+    all
+}
+
 /// How long the spikes of the n-th species of a kind are.
 fn thorny(kind: Kind, n: usize) -> f32 {
     match (kind, n) {
@@ -563,7 +604,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.35 + 0.3 * i as f32 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, later: PLAIN.later },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.35 + 0.3 * i as f32 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, later: 0.0, kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) } },
                 links,
             });
         }

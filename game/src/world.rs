@@ -28,7 +28,7 @@ const SLOT: u64 = 256;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and one spare number.
 const AIR: u64 = 16;
 /// Numbers in each patch of water.
-pub const CHANNELS: u64 = 16;
+pub const CHANNELS: u64 = 18;
 /// The same in saves before version 4.
 const OLDER_CHANNELS: usize = 12;
 
@@ -888,8 +888,8 @@ impl World {
             let before = count * (cell3 + inner3 + LINKS * 8);
             let (cells, rest) = raw.split_at(before);
             let (water, rest) = rest.split_at(patches * OLDER_CHANNELS * 4);
-            // No sulfide yet, some iron, and average warmth. The rest settles within seconds.
-            let more: [i32; 4] = [0, 8, 1000, 0xcc00_0000u32 as i32];
+            // No sulfide yet, some iron, average warmth, and nothing fermented or fibrous. The rest settles within seconds.
+            let more: [i32; 6] = [0, 8, 1000, 0, 0, 0xcc00_0000u32 as i32];
             let (same, all) = rest.split_at(rest.len() - genes);
             let mut all: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(all, GENES_3, &vec![0; more_genes]));
             all.iter_mut().for_each(|g| *g = g.with_enzymes());

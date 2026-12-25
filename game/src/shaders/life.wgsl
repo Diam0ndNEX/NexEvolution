@@ -648,6 +648,8 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
     if (green && species[e].want[2].y == 0.0) { species[e].want[2].y = 0.04; atomicAdd(&stats[S_JOINED], 1u); log_it(JOINED, eater - 1u, cells[eater - 1u].seed, winner, id.x, c.seed, c.species, c.pos); }
     else if (breathes && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.04; atomicAdd(&stats[S_JOINED], 1u); log_it(JOINED, eater - 1u, cells[eater - 1u].seed, winner, id.x, c.seed, c.species, c.pos); }
   }
+  // The drawing shows the prey inside its eater.
+  cells[id.x].touched = f32(eater);
   release_slot(id.x);
 }
 

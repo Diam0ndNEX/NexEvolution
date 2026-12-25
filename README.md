@@ -23,6 +23,7 @@ cargo run --release -p nexevolution
 | Scroll with a brush | Change the size of the ring |
 | F | Follow the chosen cell |
 | H | Go through the heat maps |
+| E | Show the food in the water, or keep the sea clear |
 | Space | Pause |
 | Tab | Hide or show the menus |
 | P | Take a picture |
@@ -40,6 +41,8 @@ Speeds go from 1x to 100x. Turbo runs as fast as the graphics card can and draws
 The game is in English and German. A world saves itself every two minutes and when you leave it. The colored layers at the bottom are its history: click them to see the saved moments and go back to one. Saves are in `%LOCALAPPDATA%\NexEvolution`. After turbo or a longer break, a recap shows what you missed.
 
 The powers are on the tool wheel and on the page of each cell: heal, divide, copy, remove, and change its genes. A cell with new genes rebuilds itself as its old parts wear out, and a big change starts a new species. Added cells bring their own matter, so the count of atoms starts anew from there. The gene bank keeps saved genes for all worlds, in `genes.txt` beside the saves, and can bring back every species of a world, also after all life died.
+
+Food is easy to see: sugar as soft green clouds, dead matter as golden crumbs that sink, oxygen as bubbles rising from plants, dead cells falling to pieces, and prey inside its eater until it is digested. E keeps the sea clear.
 
 The heat maps color the water by food, oxygen, light, warmth, nitrogen, or the smell of plants, grazers or hunters.
 

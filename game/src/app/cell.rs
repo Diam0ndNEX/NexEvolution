@@ -45,7 +45,7 @@ pub const SENSES: [&str; 16] = [
     "Always on", "Light", "Light to one side", "Light ahead", "Food to one side", "Food ahead", "Prey to one side", "Prey ahead", "Enemy to one side", "Enemy ahead", "Energy", "Touch", "Sugar", "Food here", "Inner clock", "Chance",
 ];
 
-pub(super) fn percent(v: f32) -> String {
+pub fn percent(v: f32) -> String {
     format!("{:.0}{}", v * 100.0, sign())
 }
 /// The same with one decimal, for small shares.

@@ -147,6 +147,16 @@ impl App {
                 mix.volume = [0.0; 2];
             }
         }
+        // Somebody sleeps here.
+        if self.menus.vigil.is_some() {
+            mix.volume = [0.0; 2];
+        }
+        if let (Page::Morning, Some(m)) = (self.page, &self.menus.morning) {
+            mix.life = 0.2 + 0.8 * m.share();
+            if m.saving {
+                mix.volume = [0.0; 2];
+            }
+        }
         // While the narrator talks, the music steps back.
         let quiet = if crate::voice::speaking() { 0.45 } else { 1.0 };
         h.hush += (quiet - h.hush) * (1.0 - (-dt / 0.35).exp());

@@ -11,8 +11,8 @@ pub struct Tour {
     target: Option<wgpu::Texture>,
 }
 
-const STEPS: [&str; 54] = [
-    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-abilities", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "film-start", "film-later", "film-saved", "poster", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
+const STEPS: [&str; 63] = [
+    "main-menu", "new-world", "type-code", "own-pick", "challenges", "division", "world", "world-counts", "narrator", "hint", "red-green", "goal", "maps", "map-food", "camera-menu", "stained", "dark-field", "x-ray", "documentary", "filming", "wheel", "brush", "gene-bank", "cell-life", "cell-organelles", "cell-chemistry", "cell-genes", "cell-abilities", "genes-changed", "cell-lesson", "cell-stained", "cell-story", "book-species", "book-web", "book-stories", "book-compare", "book-traits", "book-records", "book-finds", "book-bets", "book-race", "film-start", "film-later", "film-saved", "poster", "newspaper", "newspaper-first", "overnight", "asleep", "night-title", "night-sea", "night-change", "night-news", "night-end", "history", "history-earlier", "family-tree", "story-over", "book-gone", "away", "main-menu-again", "your-worlds", "settings",
 ];
 /// Pictures until everything has faded in and all answers of the card have arrived.
 const SETTLE: u32 = 14;
@@ -298,6 +298,37 @@ impl App {
                 self.menus.print = true;
                 self.show(Page::Poster);
             }
+            "newspaper" => {
+                self.menus.print = true;
+                self.open_paper();
+                self.show(Page::Paper);
+            }
+            "overnight" => self.show(Page::Night),
+            "asleep" => {
+                self.begin_night(8);
+                // A very short night.
+                for _ in 0..24 {
+                    let (g, l) = (self.gfx.as_ref().unwrap(), self.live.as_mut().unwrap());
+                    l.world.steps(&g.device, &g.queue, &g.life, 5, 8.0);
+                    let _ = g.device.poll(wgpu::PollType::wait_indefinitely());
+                    self.listen();
+                    self.hurry_night();
+                    self.watch_over();
+                }
+            }
+            "night-title" => {
+                self.end_night();
+                self.show(Page::Morning);
+                self.menus.morning.as_mut().unwrap().play_to(0.06);
+            }
+            "night-sea" => self.menus.morning.as_mut().unwrap().show_part(|s| s == crate::night::Scene::Sea, 0.6),
+            "night-change" => self.menus.morning.as_mut().unwrap().show_part(|s| matches!(s, crate::night::Scene::Change(_)), 0.8),
+            "night-news" => self.menus.morning.as_mut().unwrap().show_part(|s| s == crate::night::Scene::News, 0.5),
+            "night-end" => {
+                self.menus.morning.as_mut().unwrap().play_to(1.0);
+                self.paused = true;
+            }
+            "newspaper-first" => self.leaf(-1000),
             "book-stories" => self.menus.book.tab = book::Tab::Stories,
             "film-saved" => {
                 self.menus.evolution.as_mut().unwrap().play_from_start();

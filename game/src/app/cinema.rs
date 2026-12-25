@@ -87,6 +87,9 @@ impl App {
 
     /// Moves the film on. While it is saved, the disk sets the pace.
     pub(super) fn play(&mut self, dt: f32) {
+        if let (Page::Morning, Some(m)) = (self.page, &mut self.menus.morning) {
+            m.play(dt.min(0.1));
+        }
         let Some(e) = &mut self.menus.evolution else { return };
         if self.page == Page::Film && e.playing && !e.saving {
             e.at = (e.at + dt.min(0.1)).min(e.long());
@@ -95,6 +98,9 @@ impl App {
 
     /// Stops the film for a moment, goes on with it, or starts it again after its end.
     pub(super) fn pause_film(&mut self) {
+        if let (Page::Morning, Some(m)) = (self.page, &mut self.menus.morning) {
+            return m.pause();
+        }
         match &mut self.menus.evolution {
             Some(e) if e.saving => {}
             Some(e) if e.at >= e.long() => e.play_from_start(),
@@ -189,9 +195,16 @@ impl App {
             (e.saving, e.playing) = (false, false);
             self.stop_recording();
         }
+        if let Some(m) = self.menus.morning.as_mut().filter(|m| m.saving) {
+            m.saving = false;
+            self.stop_recording();
+        }
     }
     /// Moves the film that is being saved to its next picture. Returns its number, or none after the last.
     pub(super) fn next_picture(&mut self) -> Option<u32> {
+        if self.page == Page::Morning {
+            return self.menus.morning.as_mut()?.next_picture();
+        }
         let e = self.menus.evolution.as_mut()?;
         let n = (e.at * crate::film::RATE as f32).round() as u32;
         if e.at > e.long() {

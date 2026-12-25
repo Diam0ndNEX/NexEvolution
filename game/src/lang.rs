@@ -562,7 +562,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Saving the film: {}", "Der Film wird gespeichert: {}"),
     ("Save as video", "Als Video sichern"),
     ("It has not changed into anything new yet. Come back when its line has grown.", "Sie hat sich noch nicht verändert. Komm wieder, wenn ihre Linie gewachsen ist."),
-    ("{}: from {} to {}", "{}: von {} auf {}"),
+    ("{}: from {} to {}", "{}: erst {}, jetzt {}"),
     ("New: {}", "Neu: {}"),
     ("Its family", "Ihre Familie"),
     ("From the world {}, at {}", "Aus der Welt {}, bei {}"),

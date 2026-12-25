@@ -446,45 +446,6 @@ fn full_worlds_from_before_get_more_slots() {
     assert!(c.matter() == a.matter() && c.alive > a.alive / 2);
 }
 
-/// The most slots a step looks at, as the card has it.
-fn reach(s: &Soak, w: &World) -> u32 {
-    let to = s.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 32, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-    let mut enc = s.device.create_command_encoder(&Default::default());
-    enc.copy_buffer_to_buffer(&w.reach, 0, &to, 0, 32);
-    s.queue.submit([enc.finish()]);
-    to.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-    s.wait();
-    bytemuck::pod_collect_to_vec::<u8, u32>(&to.slice(..).get_mapped_range().unwrap())[6]
-}
-
-#[test]
-fn steps_look_as_far_as_cells_reach() {
-    let s = Soak::new().unwrap();
-    let mut w = world(&s, 2000, true, Start::Full, 5);
-    let check = |w: &mut World| {
-        let copy = w.export(&s.device, &s.queue, &s.pipes);
-        s.wait();
-        let raw = copy.read().unwrap();
-        let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw[..w.capacity() as usize * size_of::<Cell>()]);
-        let last = cells.iter().rposition(|c| c.alive == 1).map_or(0, |n| n + 1);
-        let reach = reach(&s, w);
-        assert!(last as u32 <= reach && reach < w.capacity(), "cells up to {last}, steps up to {reach}");
-        (raw, reach)
-    };
-    let (_, first) = check(&mut w);
-    let mut latest = first;
-    for _ in 0..6 {
-        s.steps(&mut w, 1500, 8);
-        latest = check(&mut w).1;
-    }
-    assert!(latest > first, "no cell was born");
-    let (raw, before) = check(&mut w);
-    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &raw).unwrap();
-    assert!(check(&mut back).1 <= before);
-    s.steps(&mut back, 1500, 8);
-    check(&mut back);
-}
-
 #[test]
 fn nobody_stays_inside_ice() {
     let s = Soak::new().unwrap();

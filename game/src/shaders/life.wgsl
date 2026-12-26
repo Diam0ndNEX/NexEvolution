@@ -1,70 +1,6 @@
-@group(0) @binding(0) var<uniform> P: Params;
-@group(0) @binding(1) var<storage, read_write> cells: array<Cell>;
-@group(0) @binding(2) var<storage, read_write> push: array<vec4f>;      // three per cell: push xy, touch, eater slot + 1; then dents; then where prey, enemies, flashes and touch are
-@group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
-@group(0) @binding(4) var<storage, read_write> starts: array<u32>;
-@group(0) @binding(5) var<storage, read_write> sorted: array<vec4u>;    // what neighbours need to know of a cell, see `scatter`
-@group(0) @binding(6) var<storage, read_write> signals: array<f32>;     // 80 per cell
-@group(0) @binding(7) var<storage, read_write> links: array<vec2u>;     // 128 per cell: from|to|strength, learned
+// Many cells drink from the same patch at once, so here the water only changes in ways that can't get in each other's way.
 @group(0) @binding(8) var<storage, read_write> water: array<atomic<i32>>;
-@group(0) @binding(9) var<storage, read_write> meals: array<atomic<i32>>; // eight per slot: carbon, nitrogen, phosphorus and sorts of what it swallowed | parasites that ask for food, the slot + 1 of one of them, 0, scratch
-@group(0) @binding(10) var<storage, read_write> free: array<atomic<i32>>; // [0] how many, then empty slots
-@group(0) @binding(11) var<storage, read_write> stats: array<atomic<u32>>;
-@group(0) @binding(12) var<storage, read_write> species: array<Species>;
-@group(0) @binding(13) var<storage, read_write> founder_links: array<vec2u>;
-@group(0) @binding(14) var<storage, read_write> ground: array<u32>;
-
-// Signals 0 to 15 are senses, 16 to 31 are worked out by the network, 32 to 55 are more senses, and 56 to 63 are
-// worked out by the network too. 45 to 47 are no senses: the first two keep what learning compares with, and the last
-// is a mark that children inherit, with which `brain_test` in tests.rs follows two families. 64 to 75 are senses again,
-// and 76 to 79 are free.
-const SIGNALS = 80u;
-// What the network can do besides swim (28), turn (29) and eat (30). At 0 the body follows its reflexes.
-const FIRE = 20u; const STRETCH = 21u; const SMELL = 22u; const FLASH = 23u; const DIVE = 24u;
-const GRIP = 25u; const GROW = 26u; const REST = 27u; const SPLIT_NOW = 31u;
-const LINKS = 128u;
-const HAD_ENERGY = 45u; const HAD_DANGER = 46u;
-// Counts: 0 to 10 matter, 11 to 14 kinds, then every species, then what lasts for the whole life of a world.
-const S_KINDS = 11u; const S_SPECIES = 16u;
-const S_BORN = 528u; const S_STARVED = 529u; const S_EATEN = 530u; const S_OLD = 531u; const S_JOINED = 532u; const S_MATED = 533u;
-// Cells that no longer fit their species: how many, then the slot of the old species and the genes.
-const S_STRAYS = 536u; const STRAYS = 6u; const S_STRAY_GENES = 15400u;
-const SPLIT = 0.35;
-const S_AIR = 534u;               // carbon dioxide and oxygen in the air
-// Notes for the watching tools, see notes.rs. Behind the counts lie the seeds of the cells that the player
-// watches, then for every species how its cells died and how many were born, then the notes themselves:
-// meals of anyone, and everything that happens to watched cells.
-const S_MEALS = 1024u; const S_OWN = 1025u; const S_FATES = 1040u;
-const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES = 13328u; const OWN_NOTES = 256u;
-// The seeds of the watched cells. After those of the player come the pet and its children, which the card enters itself.
-const S_WATCHED = 15376u; const PET = 8u; const WATCHED = 16u;
-// How easily viruses find a cell: large ones more easily, and all of them more easily where many live close together.
-const SPREAD = 0.04;
-// Behind the genes of new species: how many cells of each species rest in cysts.
-const S_CYSTS = 16896u;
-const S_SEA = 17408u;              // what the sea and the air hold, right behind the cysts
-const S_DUG = 17424u; const DUG = 63u; // the latest patches of chalk that cells have dug into, see `bore`
-// What genes did for those who had them, by the four kinds of life and by how a life ended: divided, eaten, starved, old,
-// virus, poison, body, other. First how many, then the sum of every gene, then for each kind the sum of all squares.
-const S_PICK = 17490u; const ENDS = 8u; const S_PICK_SUM = 17522u; const GENES = 136u; const S_PICK_SQUARE = 21874u;
-// For each kind how many divided, the sum of their ages, and of the energy spent for each part of the body.
-const S_GREW = 22418u;
-const S_SILICA = 22430u; const S_LODGERS = 22431u; // silica in the world and parasites inside cells, at each count
-const S_TRADED = 17488u;           // how often partners gave each other something
-const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u; const ACID = 11u; const WEATHER = 8u; const BROKEN = 9u; const VENOMOUS = 10u;
-const BORN = 12u; const FED = 13u; const JOINED = 14u; const LYSED = 15u; const CHILD = 16u;
-
-// What the network wants, kept in the cell itself: living and swimming need it in every step, and fetching it from
-// the signals takes much longer. Two numbers of four bytes each: how to stretch, smell, dive, and flash or fire | grip,
-// grow, rest and divide.
-fn pack_acts(base: u32) -> vec2u {
-  let a = vec4f(signals[base + STRETCH], signals[base + SMELL], signals[base + DIVE], 0.6 * f32(signals[base + FLASH] > 0.6) + 0.3 * f32(signals[base + FIRE] > 0.6));
-  let b = vec4f(signals[base + GRIP], signals[base + GROW], signals[base + REST], signals[base + SPLIT_NOW]);
-  return vec2u(pack4x8snorm(a), pack4x8snorm(b));
-}
-fn flashes(both: f32) -> bool { return both > 0.45; }
-fn fires(both: f32) -> bool { return both > 0.75 || (both > 0.15 && both < 0.45); }
-
+fn wet(i: u32) -> i32 { return atomicLoad(&water[i]); }
 // All genes in a row, as `Genes` in species.rs has them.
 fn in_a_row(g: ptr<function, Species>) -> array<f32, GENES> {
   var v: array<f32, GENES>;
@@ -84,71 +20,6 @@ fn in_a_row(g: ptr<function, Species>) -> array<f32, GENES> {
   }
   return v;
 }
-var<private> dice: u32;
-fn roll() -> f32 { dice = pcg(dice); return f32(dice >> 8u) / 16777216.0; }
-// Turns a rate into whole atoms, right on average.
-fn whole(x: f32) -> i32 { return i32(floor(max(x, 0.0) + roll())); }
-
-fn body(c: ptr<function, Cell>) -> i32 {
-  var b = 0;
-  for (var k = 0u; k < PARTS; k++) { b += (*c).org[k]; }
-  return b;
-}
-// A glass wall is only as good as the silica that the cell could find for it.
-fn glazed(c: ptr<function, Cell>, walls: vec4f) -> f32 {
-  let need = 0.5 * wall_kinds(walls).w * f32((*c).org[WALL]);
-  return 0.2 + 0.8 * clamp(f32((*c).glass) / max(need, 1.0), 0.0, 1.0);
-}
-fn radius_of(b: i32) -> f32 { return clamp(0.045 * sqrt(f32(max(b, 1))), 0.25, 1.59); }
-
-// How many times deeper than a small sea this one is, and how deep a place lies: 1 is the seabed of a small sea. Light,
-// wind and waves reach as deep in every sea.
-fn sea_side() -> f32 { return bitcast<f32>(P.deep.y); }
-fn depth_of(y: f32) -> f32 { return y / P.world.y * sea_side(); }
-fn patches() -> u32 { return P.water_w * P.water_h; }
-fn patch_of(p: vec2f) -> u32 {
-  // The left and right edges of the sea are joined.
-  let q = p / P.world;
-  let f = vec2f(min(fract(q.x), 0.99999), clamp(q.y, 0.0, 0.99999)) * vec2f(f32(P.water_w), f32(P.water_h));
-  return u32(f.y) * P.water_w + u32(f.x);
-}
-fn spot(p: vec2f) -> u32 { return (P.water_side * patches() + patch_of(p)) * CHANNELS; }
-// Rock with rounded corners: the same shape that is drawn.
-const PORE = 0.5;                  // the radius of the biggest cells that fit into the pores of crumbly rock
-var<private> slim: bool = false;   // whether this cell does
-fn rock_at(x: i32, y: i32) -> f32 {
-  let w = i32(P.water_w);
-  let g = ground[u32(clamp(y, 0, i32(P.water_h) - 1) * w + (x + w) % w)];
-  return select(rock_of(g), 0.0, slim && crumbly(g));
-}
-fn solid(p: vec2f) -> bool {
-  let f = p * 0.5 - 0.5;
-  let i = vec2i(floor(f));
-  let t = fract(f);
-  return mix(mix(rock_at(i.x, i.y), rock_at(i.x + 1, i.y), t.x), mix(rock_at(i.x, i.y + 1), rock_at(i.x + 1, i.y + 1), t.x), t.y) > 0.5;
-}
-// How strongly the light burns a cell there. A wall keeps most of it out, and so does any other cover.
-fn burns(p: vec2f, wall: f32, cover: f32) -> f32 {
-  // Rust in the water is red and swallows it, and so does the ozone that oxygen makes high up in the air.
-  return ultraviolet(depth_of(p.y), P.day) * P.uv / (1.0 + look(spot(p), RUST) / 12.0) * shade_of(ground[patch_of(p)]) * (1.0 - 0.8 * clamp(wall * 12.0 + cover, 0.0, 1.0));
-}
-// How much the acid of carbon dioxide harms here: above 1 it kills. Chalk in the water takes some of the acid away.
-fn sourness(at: u32) -> f32 { return clamp((look(at, CO2) - 0.5 * min(look(at, CHALK), 400.0)) / 350.0 - 1.8, 0.0, 2.0); }
-// Where the air lies in the water buffer.
-fn air() -> u32 { return 2u * patches() * CHANNELS; }
-const AIR_METHANE = 3u;
-fn sun(p: vec2f) -> f32 { return light_at(p, P.world, P.time) * shade_of(ground[patch_of(p)]) + 0.0001; }
-fn look(at: u32, what: u32) -> f32 { return f32(max(atomicLoad(&water[at + what]), 0)); }
-// How well a mouth with this taste takes plants (x) and animals (y). Who eats both is a little worse at each.
-fn diet(taste: f32) -> vec2f { let meat = smoothstep(0.25, 0.75, taste); return vec2f(1.0 - meat * meat, meat * (2.0 - meat)); }
-fn prey_at(at: u32, likes: vec2f) -> f32 { return look(at, SCENT_PLANT) * likes.x + look(at, SCENT_GRAZER) * likes.y; }
-// How much the water there smells like a cell with this odor: 1 for its own kind only, below 0 for strangers only.
-fn familiar(at: u32, odor: f32) -> f32 {
-  let all = look(at, SCENT_PLANT) + look(at, SCENT_GRAZER) + look(at, SCENT_HUNTER);
-  return clamp(1.0 - 4.0 * abs(look(at, ODOR) / max(all, 1.0) - odor), -1.0, 1.0) * all / (all + 20.0);
-}
-// Viruses are too small to count as matter.
-fn viruses_at(at: u32) -> vec2f { let v = bitcast<u32>(atomicLoad(&water[at + VIRUS])); let n = f32(v & 0xffffu); return vec2f(n, f32(v >> 16u) / max(n, 1.0)); }
 fn give(at: u32, what: u32, n: i32) { if (n > 0) { atomicAdd(&water[at + what], n); } }
 // Takes up to n atoms. Safe when many cells drink from one patch: nothing is lost or made.
 fn take(at: u32, what: u32, n: i32) -> i32 {
@@ -217,7 +88,7 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(256)
 fn init_water(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= patches()) { return; }
-  let a = (P.water_side * patches() + id.x) * CHANNELS;
+  let a = start_of(id.x);
   dice = pcg(id.x + 99u);
   let g = ground[id.x];
   if (closed(g)) { return; }
@@ -554,531 +425,9 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
 // A direction and how strong it is, in one number. It never comes near the bits that stand for no number.
 fn short_way(v: vec2f) -> f32 { return bitcast<f32>(pack2x16snorm(v / max(length(v), 1.0) * 0.9)); }
 
-// ---- 3. the water ----
-// Slow swirls carry everything along, up to the light and down again. Whole waves fit around the world.
-// The numbers say how fast two layers of swirls turn, across and down.
-fn swirls() -> vec4f {
-  let lap = 6.2831853 / P.world.x;
-  return vec4f(lap * max(round(0.045 / lap), 1.0), 0.045, lap * max(round(0.0167 / lap), 1.0), 0.0184);
-}
-// Storms stir the upper water. Tides move all of it to and fro in two large rings.
-fn stirred(y: f32) -> f32 { return 0.9 * (1.0 + 1.8 * P.storm * exp(-7.0 * depth_of(y))); }
-fn tides() -> vec2f { return vec2f(12.5663706 / P.world.x, 3.1415927 / P.world.y); }
-// The swirls as hills and valleys: water runs along lines of equal height, so as much flows into any place as
-// flows out. The hills end at rock and at the seabed. The second half of `ground` says how near those are.
-// A landslide: how far a place is from it, compared with its size.
-fn from_slide(p: vec2f) -> vec2f { return vec2f(p.x - P.slide.x - P.world.x * round((p.x - P.slide.x) / P.world.x), p.y - P.slide.y) / P.slide.w; }
-fn hill(x: u32, y: u32) -> f32 {
-  if (y >= P.water_h) { return 0.0; }
-  let k = swirls();
-  let t = P.time * 0.02;
-  let p = vec2f(f32(x), f32(y)) * 2.0;
-  let calm = f32(ground[patches() + y * P.water_w + x % P.water_w] & 0xffffu) / 65535.0;
-  // Warm water floats on the cold deep, and hardly any stream crosses the border. Only storms break through.
-  let to_deep = (f32(y) - f32(P.deep.x)) / 14.0;
-  let border = 1.0 - (0.95 - 0.5 * P.storm) * exp(-to_deep * to_deep);
-  let far = tides();
-  let off = from_slide(p);
-  let rush = P.slide.z * P.slide.w * off.x * exp(-dot(off, off));
-  // The river pushes fresh water out along the surface.
-  let out = vec2f(p.x - P.river.x - P.world.x * round((p.x - P.river.x) / P.world.x), p.y - P.river.y) / P.river.w;
-  let push = -P.river.z * P.river.w * out.y * exp(-dot(out, out));
-  return -calm * border * (rush + push + stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
-    + 0.7 * P.tide * sin(p.x * far.x) * sin(p.y * far.y) / max(far.x, far.y)
-    - 0.8 * p.y * exp(-p.y / wind_deep(P.world, sea_side())) * wind_over(p.x, P.world, P.wind, P.wind_at));
-}
-// How the water leaves a patch, in one number: 6 bits each for how fast it streams out to the left, right, up
-// and down, up to one patch a second, and 4 bits each for how much it mixes up and down.
-// Warm water floats on cold and hardly mixes with it. Cold water on warm sinks, and brings food up.
-fn ways_at(x: u32, y: u32, warmer: vec2i) -> u32 {
-  let a = hill(x, y); let b = hill(x + 1u, y); let c = hill(x, y + 1u); let d = hill(x + 1u, y + 1u);
-  let out = vec4u(clamp(vec4f(a - c, d - b, b - a, c - d) * 0.25 * 63.0, vec4f(0.0), vec4f(63.0)));
-  let mix_ = vec2u(clamp(12 + warmer / 4, vec2i(0), vec2i(15)));
-  return out.x | (out.y << 6u) | (out.z << 12u) | (out.w << 18u) | (mix_.x << 24u) | (mix_.y << 28u);
-}
-// Every patch sends a share of what it holds to each side, in whole atoms. The shares for left, right and up are laid end
-// to end, in 1/65536, and the one for down ends where all ends. This says where the first three end and the last begins.
-// All of it is worked out in whole numbers, because the sender and the receiver must get the very same result. Together they
-// must never be more than all, or a patch would send what it doesn't have. So strong streams get weaker where storms and
-// tides meet. `mixes` says how much goes up and down without a stream. The other side must use the same number, or stripes
-// would grow out of nothing.
-// Heavy things go down more than up: `light` of 65536 parts still go up.
-fn ends(ways: u32, mixes: vec2u, light: u32) -> vec4u {
-  let each = u32(P.leak * 65536.0);
-  let drift = u32(P.drift * 65536.0);
-  let up_down = each * mixes / 50u + each * 13u / 25u;
-  let wish = min((vec4u(ways, ways >> 6u, ways >> 12u, ways >> 18u) & vec4u(63u)) * drift / 63u, vec4u(4900u));
-  let room = 65500u - 2u * each - 2u * (each * 28u / 25u + 1u);
-  let all = wish.x + wish.y + wish.z + wish.w;
-  let stream = select(wish, wish * room / max(all, 1u), all > room);
-  let heavy = 65536u - light;
-  let l = each + stream.x;
-  let r = l + each + stream.y;
-  let up = ((up_down.x + stream.z) * light) >> 16u;
-  let down = up_down.y + stream.w + (((each + stream.z) * heavy) >> 16u);
-  return vec4u(l, r, r + up, 65536u - down);
-}
-// How much a patch mixes with the one above (x) and below (y), from 0 to 30.
-fn mix_of(ways: u32) -> vec2u { return 2u * (vec2u(ways >> 24u, ways >> 28u) & vec2u(15u)); }
-// One throw of the dice for each patch, moved on by the golden ratio for each substance.
-fn throw_of(patch_id: u32) -> u32 { return pcg(patch_id * 18u + P.tick * 7919u) >> 8u; }
-fn luck_of(thrown: u32, what: u32) -> u32 { return (thrown + what * 40503u) & 0xffffu; }
-// Salts and solid flakes only move in every second step, half of them in each. That spares many looks at the water around.
-const SLOW = (1u << PHOSPHATE) | (1u << DEBRIS_N) | (1u << SALT) | (1u << POTASSIUM) | (1u << IRON) | (1u << BROTH) | (1u << FIBER) | (1u << NITRATE) | (1u << METHANE) | (1u << RUST) | (1u << CHALK) | (1u << SILICA);
-// What goes from one patch to a side whose share lies between these two ends. The sides round up at different
-// times, so a patch never sends more than it has, and matter only moves.
-fn share(have: i32, luck: u32, from_: u32, to: u32) -> i32 {
-  let n = u32(clamp(have, 0, 60000));
-  return i32(((luck + n * to) >> 16u) - ((luck + n * from_) >> 16u));
-}
-// The ends of the shares that matter to a patch: its own, and those of its neighbours toward it.
-struct Trade { own: vec4u, left: vec2u, right: vec2u, above: vec2u, below: vec2u }
-fn trade(own: u32, left: u32, right: u32, above: u32, below: u32, mixes: vec2u, light: u32) -> Trade {
-  return Trade(ends(own, mixes, light), ends(left, mixes, light).xy, vec2u(0u, ends(right, mixes, light).x), vec2u(ends(above, mixes.yx, light).w, 65536u), ends(below, mixes.yx, light).yz);
-}
-// What water can't get through.
-fn closed(g: u32) -> bool { return rock_of(g) > 0.0 && !crumbly(g); }
-// Rock stops everything, unless it is full of pores. Brine is heavy, so its salt stays in its pool, and no oxygen gets in.
-fn joined(a: u32, b: u32, what: u32) -> bool {
-  if (closed(a) || closed(b)) { return false; }
-  return what != SALT || (area_of(a) == AREA_BRINE) == (area_of(b) == AREA_BRINE);
-}
-// The dark water far below moves slowly, so its streams take their turn in two of eight steps. Nothing crosses the border
-// to it in between. What happens inside each patch goes four times as fast in those two, so it is right on average.
-fn asleep(y: u32) -> bool { return y >= P.deep.x && ((P.tick >> 1u) & 3u) != 0u; }
-@compute @workgroup_size(256)
-fn flow(@builtin(global_invocation_id) id: vec3u) {
-  let n = patches();
-  if (id.x >= n) { return; }
-  let w = P.water_w;
-  let x = id.x % w;
-  let y = id.x / w;
-  let base = P.water_side * n;
-  let g = ground[id.x];
-  // Nothing moves in hard rock and in water that sleeps.
-  if (closed(g) || asleep(y)) {
-    let from_ = (base + id.x) * CHANNELS;
-    let to = ((1u - P.water_side) * n + id.x) * CHANNELS;
-    for (var k = 0u; k < CHANNELS; k++) { atomicStore(&water[to + k], atomicLoad(&water[from_ + k])); }
-    return;
-  }
-  let stride = P.stride * select(1.0, 4.0, y >= P.deep.x);
-  let hop = P.hop;
-  let left = y * w + (x + w - hop) % w;
-  let right = y * w + (x + hop) % w;
-  let up = y >= hop;
-  let down = y + hop < P.water_h && !asleep(y + hop);
-  let above = select(id.x, id.x - hop * w, up);
-  let below = select(id.x, id.x + hop * w, down);
-  // Halfway points of a longer jump. For a jump of one they are the patch itself.
-  let ml = ground[y * w + (x + w - hop / 2u) % w];
-  let mr = ground[y * w + (x + hop / 2u) % w];
-  let ma = ground[select(id.x, id.x - hop / 2u * w, up)];
-  let mb = ground[select(id.x, id.x + hop / 2u * w, down)];
-  let gl = ground[left]; let gr = ground[right]; let ga = ground[above]; let gb = ground[below];
-  let open_all = vec4<bool>(joined(g, ml, CO2) && joined(ml, gl, CO2), joined(g, mr, CO2) && joined(mr, gr, CO2), up && joined(g, ma, CO2) && joined(ma, ga, CO2), down && joined(g, mb, CO2) && joined(mb, gb, CO2));
-  let open_salt = vec4<bool>(joined(g, ml, SALT) && joined(ml, gl, SALT), joined(g, mr, SALT) && joined(mr, gr, SALT), up && joined(g, ma, SALT) && joined(ma, ga, SALT), down && joined(g, mb, SALT) && joined(mb, gb, SALT));
-  let here = (base + id.x) * CHANNELS;
-  let sides = (vec4u(left, right, above, below) + base) * CHANNELS;
-  let own_way = u32(atomicLoad(&water[here + WAYS]));
-  let their = vec4u(u32(atomicLoad(&water[sides.x + WAYS])), u32(atomicLoad(&water[sides.y + WAYS])), u32(atomicLoad(&water[sides.z + WAYS])), u32(atomicLoad(&water[sides.w + WAYS])));
-  // Both sides of a border must use the same number, so they take the middle of what each of them says.
-  // In a jump over a patch, that patch alone says how much mixes.
-  var mixes = (mix_of(own_way) + vec2u(mix_of(their.z).y, mix_of(their.w).x)) / 2u;
-  if (hop == 2u) {
-    let over = mix_of(u32(atomicLoad(&water[(select(id.x, id.x - w, up) + base) * CHANNELS + WAYS])));
-    let under = mix_of(u32(atomicLoad(&water[(select(id.x, id.x + w, down) + base) * CHANNELS + WAYS])));
-    mixes = vec2u(over.x + over.y, under.x + under.y) / 2u;
-  }
-  let plain = trade(own_way, their.x, their.y, their.z, their.w, mixes, 65536u);
-  let scraps = trade(own_way, their.x, their.y, their.z, their.w, mixes, u32((1.0 - P.sink) * 65536.0));
-  // Salty water is a little heavier. After rain it is fresher at the top.
-  let brine = trade(own_way, their.x, their.y, their.z, their.w, mixes, 65536u - u32((0.12 + 0.3 * P.storm) * 65536.0) / P.water_h);
-  // Iron sinks only a little, or none would be left in the light.
-  let metal = trade(own_way, their.x, their.y, their.z, their.w, mixes, 65536u - 65536u / P.water_h);
-  var v: array<i32, CHANNELS>;
-  let thrown = throw_of(id.x);
-  let theirs = vec4u(throw_of(left), throw_of(right), throw_of(above), throw_of(below));
-  for (var k = 0u; k < VIRUS; k++) {
-    let had = max(atomicLoad(&water[here + k]), 0);
-    if (((SLOW >> k) & 1u) == 1u && ((P.tick ^ k) & 1u) == 0u) { v[k] = had; continue; }
-    var a = had;
-    let luck = luck_of(thrown, k);
-    let open = select(open_all, open_salt, k == SALT || k == OXYGEN);
-    var t = plain;
-    if (k == DEBRIS_C || k == FIBER || k == RUST || k == CHALK) { t = scraps; } else if (k == IRON) { t = metal; } else if (k == SALT) { t = brine; }
-    if (open.x) { a += share(atomicLoad(&water[sides.x + k]), luck_of(theirs.x, k), t.left.x, t.left.y) - share(had, luck, 0u, t.own.x); }
-    if (open.y) { a += share(atomicLoad(&water[sides.y + k]), luck_of(theirs.y, k), t.right.x, t.right.y) - share(had, luck, t.own.x, t.own.y); }
-    if (open.z) { a += share(atomicLoad(&water[sides.z + k]), luck_of(theirs.z, k), t.above.x, t.above.y) - share(had, luck, t.own.y, t.own.z); }
-    if (open.w) { a += share(atomicLoad(&water[sides.w + k]), luck_of(theirs.w, k), t.below.x, t.below.y) - share(had, luck, t.own.w, 65536u); }
-    v[k] = a;
-  }
-  // Two numbers share this one, so each half is shared out by itself.
-  let brood = array<u32, 5>(bitcast<u32>(atomicLoad(&water[here + VIRUS])), bitcast<u32>(atomicLoad(&water[sides.x + VIRUS])), bitcast<u32>(atomicLoad(&water[sides.y + VIRUS])), bitcast<u32>(atomicLoad(&water[sides.z + VIRUS])), bitcast<u32>(atomicLoad(&water[sides.w + VIRUS])));
-  var both = vec2i(0);
-  if ((brood[0] | brood[1] | brood[2] | brood[3] | brood[4]) != 0u) {
-    for (var h = 0u; h < 2u; h++) {
-      let had = i32((brood[0] >> (16u * h)) & 0xffffu);
-      let luck = luck_of(thrown, VIRUS);
-      var a = had;
-      if (open_all.x) { a += share(i32((brood[1] >> (16u * h)) & 0xffffu), luck_of(theirs.x, VIRUS), plain.left.x, plain.left.y) - share(had, luck, 0u, plain.own.x); }
-      if (open_all.y) { a += share(i32((brood[2] >> (16u * h)) & 0xffffu), luck_of(theirs.y, VIRUS), plain.right.x, plain.right.y) - share(had, luck, plain.own.x, plain.own.y); }
-      if (open_all.z) { a += share(i32((brood[3] >> (16u * h)) & 0xffffu), luck_of(theirs.z, VIRUS), plain.above.x, plain.above.y) - share(had, luck, plain.own.y, plain.own.z); }
-      if (open_all.w) { a += share(i32((brood[4] >> (16u * h)) & 0xffffu), luck_of(theirs.w, VIRUS), plain.below.x, plain.below.y) - share(had, luck, plain.own.w, 65536u); }
-      both[h] = a;
-    }
-  }
-  v[WAYS] = i32(own_way);
-  if (hop == 1u && (P.tick & 7u) == 0u) {
-    let warm = vec3i(atomicLoad(&water[here + HEAT]), atomicLoad(&water[sides.z + HEAT]), atomicLoad(&water[sides.w + HEAT]));
-    v[WAYS] = i32(ways_at(x, y, vec2i(warm.x - warm.y, warm.z - warm.x) * vec2i(i32(open_all.z), i32(open_all.w))));
-  }
-  // Decay: dead matter dissolves, and part of it burns with oxygen.
-  dice = pcg(id.x * 31u + P.tick * 104729u);
-  // Tough fibers fall apart slowly, and what fermenting left burns wherever there is oxygen.
-  let frayed = min(whole(f32(v[FIBER]) * 0.0006 * stride), v[FIBER]);
-  v[FIBER] -= frayed; v[4] += frayed;
-  let stale = min(min(whole(f32(v[BROTH]) * 0.002 * stride), v[BROTH]), v[1]);
-  v[BROTH] -= stale; v[1] -= stale; v[0] += stale;
-  // On rock full of minerals it goes faster.
-  let help = select(1.0, 4.0, mineral(gl) || mineral(gr) || mineral(ga) || mineral(gb));
-  let soft = min(whole(f32(v[4]) * 0.0025 * help * stride), v[4]);
-  v[4] -= soft; v[3] += soft;
-  let freed = min(whole(f32(v[5]) * 0.004 * help * stride), v[5]);
-  v[5] -= freed; v[2] += freed;
-  let burn = min(min(whole(f32(v[4]) * 0.0015 * stride), v[4]), v[1]);
-  v[4] -= burn; v[1] -= burn; v[0] += burn;
-  let burn2 = min(min(whole(f32(v[3]) * 0.0008 * stride), v[3]), v[1]);
-  v[3] -= burn2; v[1] -= burn2; v[0] += burn2;
-  // Viruses fall apart, faster in harsh light. Those that are left keep their mean strain.
-  if (both.x > 0) {
-    let spoilt = min(whole(f32(both.x) * (0.001 + 0.002 * ultraviolet(depth_of(2.0 * f32(y)), P.day) * shade_of(g)) * stride), both.x);
-    let last = min(both.x - spoilt, 30000);
-    v[VIRUS] = last | (clamp(i32(f32(both.y) * f32(last) / f32(both.x) + roll()), 0, last) << 16u);
-  } else { v[VIRUS] = 0; }
-  // Scents fade. They are signals, not matter.
-  v[ALARM] -= min(whole(f32(v[ALARM]) * 0.08 * stride), v[ALARM]);
-  v[ODOR] -= min(whole(f32(v[ODOR]) * 0.05 * stride), v[ODOR]);
-  for (var k = SCENT_PLANT; k <= SCENT_HUNTER; k++) { v[k] -= min(whole(f32(v[k]) * 0.05 * stride), v[k]); }
-  if (!closed(g)) {
-    // Heat comes from the sun and the ground, and leaves again.
-    let sunny = 1.0 + 0.06 * (P.day - 1.0) * exp(-12.0 * depth_of(2.0 * f32(y)));
-    v[HEAT] += i32(floor((1000.0 * warmth_of(g) * P.season * P.green * sunny - f32(v[HEAT])) * 0.0015 * stride + roll()));
-    // An icicle of brine is far colder than ice, and ore that works heats the water around it.
-    let more = stuff(g);
-    if (more == ICICLE) { v[HEAT] -= whole(max(f32(v[HEAT]) - 200.0, 0.0) * 0.03 * min(stride, 8.0)); }
-    if (more == RAYS) { v[HEAT] += whole(0.7 * P.reactor * stride); }
-    // A meteor glows so hot that it turns the air into simple food, and its blast dissolves the rust below.
-    if (P.fall.y > 0.0) {
-      let off = (f32(x) * 2.0 - P.fall.x - P.world.x * round((f32(x) * 2.0 - P.fall.x) / P.world.x)) / P.fall.z;
-      let near = P.fall.y * exp(-off * off);
-      if (y < 4u && near > 0.02) {
-        let made = take(air(), CO2, whole(4.0 * near * stride)); v[SUGAR] += made; v[OXYGEN] += made;
-        v[NITROGEN] += take(air(), NITROGEN, whole(1.2 * near * stride));
-      }
-      let bare = min(whole(f32(v[RUST]) * 0.02 * near * stride), v[RUST]); v[RUST] -= bare; v[IRON] += bare;
-    }
-    // A dead giant falls apart: its flesh comes from far away, which is the air as far as this sea is concerned.
-    if (P.giant.z > 0.0) {
-      let off = vec2f(f32(x) * 2.0 - P.giant.x - P.world.x * round((f32(x) * 2.0 - P.giant.x) / P.world.x), f32(y) * 2.0 - P.giant.y + 6.0) / vec2f(34.0, 11.0);
-      if (dot(off, off) < 1.0) {
-        let meat = take(air(), CO2, whole(0.5 * P.giant.z * stride)); v[DEBRIS_C] += meat; give(air(), OXYGEN, meat);
-        v[DEBRIS_N] += take(air(), NITROGEN, whole(0.12 * P.giant.z * stride));
-      }
-    }
-    // The river brings what rain washed off the land.
-    if (y < 5u && P.river.z != 0.0) {
-      let off = f32(x) * 2.0 - P.river.x - P.world.x * round((f32(x) * 2.0 - P.river.x) / P.world.x);
-      if (abs(off) < 0.4 * P.river.w) {
-        let much = 0.2 * abs(P.river.z) * stride;
-        let leaves = take(air(), CO2, whole(0.3 * much)); v[DEBRIS_C] += leaves; give(air(), OXYGEN, leaves);
-        v[NITROGEN] += take(air(), NITROGEN, whole(0.12 * much));
-      }
-    }
-    // Cold seeps: old methane bubbles out of the seabed, with some sulfide.
-    let note = ground[n + id.x];
-    if ((note & SEEP) != 0u) {
-      let gas = take(air(), CO2, whole(0.5 * stride)); v[METHANE] += gas; give(air(), OXYGEN, gas);
-      v[NITROGEN] += take(air(), NITROGEN, whole(0.02 * stride));
-      v[SULFIDE] += whole(0.5 * stride);
-    }
-    // Where many shells pile up in the light, they grow together to a reef. The ground changes in world.rs.
-    if (v[CHALK] > 40 && y > 4u && closed(gb) && shade_of(g) > 0.2 && roll() < 0.00004 * stride * f32(min(v[CHALK], 400)) / 100.0) {
-      let n_ = atomicAdd(&stats[S_DUG], 1u);
-      atomicStore(&stats[S_DUG + 1u + n_ % DUG], id.x | 0x40000000u);
-    }
-    // Vents give off sulfide, and so does rot where no oxygen is left. Oxygen turns it back into harmless sulfate,
-    // of which the sea has more than enough, so sulfur isn't counted as matter.
-    let rot = (1.0 - min(f32(v[OXYGEN]) / 60.0, 1.0)) * min(f32(v[DEBRIS_C]) / 60.0, 1.0);
-    v[SULFIDE] += whole((select(2.5, 0.8, white(g)) * vent_of(g) + 0.4 * rot) * stride);
-    // In the rock under white vents, water and carbon dioxide turn into simple food by themselves, and into some methane.
-    if (white(g)) {
-      let made = min(whole(0.5 * vent_of(g) * stride), v[0]); v[0] -= made; v[1] += made; v[BROTH] += made;
-      let gas = min(whole(0.12 * vent_of(g) * stride), v[0]); v[0] -= gas; v[1] += gas; v[METHANE] += gas;
-    }
-    v[SULFIDE] -= min(whole(f32(v[SULFIDE]) * 0.004 * stride * (0.1 + f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 150.0))), v[SULFIDE]);
-    // Everywhere in the water live microbes too small to show. With oxygen some of them turn ammonium into nitrate, but
-    // not in bright light. Without it others breathe that nitrate, and its nitrogen goes into the air.
-    let fresh = f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 150.0);
-    let foul = 1.0 - min(f32(v[OXYGEN]) / 60.0, 1.0);
-    let dim = 1.0 - 0.8 * shade_of(g) * exp(-3.0 * depth_of(2.0 * f32(y)));
-    let salted = min(min(whole(f32(v[NITROGEN]) * 0.00012 * fresh * dim * stride), v[NITROGEN]), v[OXYGEN]);
-    v[NITROGEN] -= salted; v[OXYGEN] -= salted; v[NITRATE] += salted;
-    let lost = min(min(whole(f32(v[NITRATE]) * 0.003 * rot * stride), v[NITRATE]), v[DEBRIS_C]);
-    if (lost > 0) { v[NITRATE] -= lost; v[DEBRIS_C] -= lost; v[CO2] += lost; give(air(), NITROGEN, lost); }
-    // Where nothing else is left to breathe, acids turn into methane. It rises, and burns wherever it meets oxygen.
-    let bubbles = min(whole(f32(v[BROTH]) * 0.0006 * foul * stride), v[BROTH]);
-    v[BROTH] -= bubbles; v[METHANE] += bubbles;
-    let flame = min(min(whole(f32(v[METHANE]) * 0.0012 * fresh * stride), v[METHANE]), v[OXYGEN]);
-    v[METHANE] -= flame; v[OXYGEN] -= flame; v[CO2] += flame;
-    // Water with oxygen holds little iron: the rest rusts and sinks. Black vents and foul water dissolve the rust again.
-    let holds = 6.0 + 60.0 * foul;
-    let rusting = min(whole(max(f32(v[IRON]) - holds, 0.0) * 0.0008 * fresh * stride), v[IRON]);
-    let thawed = min(whole(f32(v[RUST]) * (0.0004 * max(1.0 - f32(v[IRON]) / holds, 0.0) + 0.002 * foul + 0.01 * vent_of(g) * f32(!white(g))) * stride), v[RUST]);
-    v[IRON] += thawed - rusting; v[RUST] += rusting - thawed;
-    // Chalk lies on the bottom for ages, unless the water is sour or a black vent melts it.
-    let etched = min(whole(f32(v[CHALK]) * (0.00004 + 0.0006 * clamp(f32(v[CO2]) / 350.0 - 1.2, 0.0, 2.0) + 0.004 * vent_of(g) * f32(!white(g))) * stride), v[CHALK]);
-    v[CHALK] -= etched; v[CO2] += etched;
-    // The surface breathes: gases pass until the water holds as much as fits the air.
-    if (y == 0u) {
-      for (var k = CO2; k <= OXYGEN; k++) {
-        // Cold water holds more gas.
-        let gap = look(air(), k) / (0.25 * f32(n)) * clamp(1.25 - 0.25 * f32(v[HEAT]) / 1000.0, 0.8, 1.2) - f32(v[k]);
-        // Waves mix more air into the water.
-        let much = whole(abs(gap) * 0.02 * (1.0 + 2.5 * P.storm) * stride);
-        if (gap > 0.0) { v[k] += take(air(), k, much); } else { let out = min(much, v[k]); v[k] -= out; give(air(), k, out); }
-      }
-      // Hardly any methane stays in the water.
-      let bubble = min(whole(f32(v[METHANE]) * 0.04 * (1.0 + P.storm) * stride), v[METHANE]);
-      v[METHANE] -= bubble; give(air(), AIR_METHANE, bubble);
-      // Lightning burns the nitrogen of the air to nitrate, and rain washes it into the sea.
-      if (P.storm > 0.3) {
-        let struck = min(whole(0.015 * P.storm * stride), v[OXYGEN]);
-        let got = take(air(), NITROGEN, struck);
-        v[OXYGEN] -= got; v[NITRATE] += got;
-      }
-    }
-  }
-  // In the air methane burns within some hours, faster with much oxygen.
-  if (id.x == 0u) {
-    let some_ = look(air(), AIR_METHANE) * 0.00001 * stride * min(look(air(), OXYGEN) / (50.0 * f32(n)), 2.0);
-    let burnt = take(air(), AIR_METHANE, min(whole(some_), i32(look(air(), OXYGEN) * 0.01)));
-    let with_ = take(air(), OXYGEN, burnt);
-    give(air(), CO2, with_); give(air(), AIR_METHANE, burnt - with_);
-  }
-  let o = ((1u - P.water_side) * n + id.x) * CHANNELS;
-  for (var k = 0u; k < CHANNELS; k++) { atomicStore(&water[o + k], v[k]); }
-}
-
-// ---- 4. chemical signals: how a cell decides ----
-// How much a cell finds here that it can live from: the chemicals its enzymes are for, each counted against the amount
-// that feeds it half as fast as can be, and for plants the salts they grow from.
-fn usable(at: u32, fuel: vec4f, soup: f32, green: f32) -> f32 {
-  let chem = vec4f(look(at, SULFIDE), look(at, METHANE), look(at, NITROGEN), look(at, IRON));
-  return dot(fuel, chem) + soup * look(at, BROTH) + green * (look(at, NITROGEN) + look(at, NITRATE)) / 50.0;
-}
-// How much harms it here: sour water, too much ammonium, viruses, harsh light, warmth it isn't made for, and for those
-// who breathe, water without oxygen. From 1 on it is in real trouble.
-fn danger(at: u32, p: vec2f, breathes: f32, warm: f32) -> f32 {
-  let sick = viruses_at(at).x;
-  return sourness(at) + max(look(at, NITROGEN) / 450.0 - 1.0, 0.0) + sick / (sick + 20.0) + 2.0 * burns(p, 0.0, 0.0)
-    + max(abs(look(at, HEAT) / 1000.0 - warm) - 0.25, 0.0) + breathes * max(1.0 - look(at, OXYGEN) / 60.0, 0.0);
-}
-// The second part of `links` holds a short copy of every link, two in a pair: where it starts and ends,
-// and how strong it is with all it has learned. Deciding reads only these, which is half as much.
-fn short(q: vec2u, learned: f32) -> u32 {
-  let strength = f32(bitcast<i32>(q.x) >> 16u) * (2.0 / 32767.0) + learned * 0.3;
-  return (q.x & 0x3f7fu) | (pack2x16snorm(vec2f(0.0, strength / 2.4)) & 0xffff0000u);
-}
-fn shorten(i: u32) {
-  for (var n = 0u; n < LINKS; n += 2u) {
-    let a = links[i * LINKS + n]; let b = links[i * LINKS + n + 1u];
-    links[(P.capacity * 2u + i) * (LINKS / 2u) + n / 2u] = vec2u(short(a, unpack2x16snorm(a.y).x), short(b, unpack2x16snorm(b.y).x));
-  }
-}
 @compute @workgroup_size(64)
 fn shorten_all(@builtin(global_invocation_id) id: vec3u) { if (id.x < P.capacity) { shorten(id.x); } }
 
-// The twelve signals that neither sense nor move anything.
-fn is_thought(n: u32) -> bool { return n < 20u || n >= 56u; }
-// A thought comes up at once, and fades after a time that its link to itself sets: not at all without one, and after a
-// minute with the strongest. The brain page shows the same time, see `remembers` in cell.rs.
-fn fades(was: f32, now: f32, hold: f32, settles: f32, since: f32) -> f32 {
-  if (hold <= 0.0 || abs(now) >= abs(was)) { return settles; }
-  return min(settles, 1.0 - exp(-since / max(exp(4.1 * hold) - 1.0, 0.01)));
-}
-@compute @workgroup_size(64)
-fn decide(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= P.capacity) { return; }
-  // In the longest steps each cell decides in every second one, 64 neighbours in the list together, because deciding
-  // takes long. In between, it goes on with what it was doing.
-  let halves = P.stride > 4.0;
-  if (halves && (((id.x >> 6u) + P.tick) & 1u) == 1u) { return; }
-  let since = P.dt * select(1.0, 2.0, halves);
-  var c = cells[id.x];
-  if (c.alive == 0u) { return; }
-  if (c.rest > 0.0) {
-    cells[id.x].thrust = 0.0; cells[id.x].turn = 0.0; cells[id.x].mouth = -1.0;
-    // The wish to rest fades, so nobody sleeps for ever.
-    signals[id.x * SIGNALS + REST] *= exp(-0.03 * since);
-    cells[id.x].acts = pack_acts(id.x * SIGNALS);
-    return;
-  }
-  dice = pcg(c.seed ^ (P.tick * 2654435769u));
-  let b = f32(max(body(&c), 1));
-  let base = id.x * SIGNALS;
-  var s: array<f32, SIGNALS>;
-  for (var n = 16u; n < 32u; n++) { s[n] = signals[base + n]; }
-  for (var n = 56u; n < 64u; n++) { s[n] = signals[base + n]; }
-  let fwd = vec2f(cos(c.angle), sin(c.angle));
-  let side = vec2f(-fwd.y, fwd.x);
-  let reach = c.radius + 2.5;
-  let pl = c.pos + (fwd + side) * reach;
-  let pr = c.pos + (fwd - side) * reach;
-  let here = spot(c.pos); let l = spot(pl); let r = spot(pr);
-  let seen = species[TABLE + id.x].kinds[1]; let mind = species[TABLE + id.x].kinds[6]; let small_brain = species[TABLE + id.x].kinds[5].w;
-  // An eye that lies in a cup tells directions better than a flat spot.
-  let eye = clamp(f32(c.org[EYESPOT]) / b * 100.0, 0.0, 1.0) * (1.0 + 1.5 * seen.x);
-  let light = sun(c.pos);
-  let ll = sun(pl) / light - 1.0;
-  let lr = sun(pr) / light - 1.0;
-  let steep = P.world.y * 0.1;
-  let food = look(here, SUGAR) + look(here, DEBRIS_C);
-  let fl = look(l, SUGAR) + look(l, DEBRIS_C); let fr = look(r, SUGAR) + look(r, DEBRIS_C);
-  // Everyone follows the smell of what it eats, plants, animals or both, and notices who hunts it.
-  let kind = species[TABLE + id.x].kind;
-  let likes = diet(species[TABLE + id.x].taste);
-  let foe = select(SCENT_HUNTER, SCENT_GRAZER, kind == 0u || kind == 3u);
-  let gh = prey_at(here, likes); let gl = prey_at(l, likes); let gr = prey_at(r, likes);
-  let hh = look(here, foe); let hl = look(l, foe); let hr = look(r, foe);
-  s[0] = 1.0;
-  // Night falls on everyone, so cells can feel the time of day here too.
-  s[1] = light * 2.0 - 1.0 + 0.3 * (P.day - 1.0);
-  s[2] = clamp((ll - lr) * steep, -1.0, 1.0) * eye;
-  s[3] = clamp((ll + lr) * steep * 0.5, -1.0, 1.0) * eye;
-  s[4] = clamp((fl - fr) / (fl + fr + 12.0) * 3.0, -1.0, 1.0);
-  s[5] = clamp((fl + fr - 2.0 * food) / (fl + fr + 24.0) * 2.0, -1.0, 1.0);
-  s[6] = clamp((gl - gr) / (gl + gr + 30.0) * 3.0, -1.0, 1.0);
-  s[7] = clamp((gl + gr - 2.0 * gh) / (gl + gr + 45.0) * 2.0, -1.0, 1.0);
-  s[8] = clamp((hl - hr) / (hl + hr + 6.0) * 3.0, -1.0, 1.0);
-  s[9] = clamp((hl + hr - 2.0 * hh) / (hl + hr + 12.0) * 2.0, -1.0, 1.0);
-  s[10] = clamp(c.atp / b, 0.0, 1.0) * 2.0 - 1.0;
-  s[11] = min(c.touched, 1.0);
-  s[12] = clamp(f32(c.sugar) / b, 0.0, 1.0) * 2.0 - 1.0;
-  s[13] = clamp(food / 60.0, 0.0, 1.0);
-  // The inner clock ticks fast in everyone, until it learns to follow day and night. Then it runs a little ahead.
-  s[14] = select(sin(P.time * 1.7 + f32(c.seed & 1023u) * 0.0061), sin(P.time * (6.2831853 / 180.0) + 0.5), mind.x > 0.3);
-  s[15] = roll() * 2.0 - 1.0;
-  s[32] = clamp((look(here, HEAT) / 1000.0 - 1.0) * 1.5, -1.0, 1.0);
-  s[33] = clamp(look(here, SALT) / 300.0 - 1.0, -1.0, 1.0);
-  // Carbon dioxide makes water sour.
-  s[34] = clamp(look(here, CO2) / 450.0 - 1.0, -1.0, 1.0);
-  s[35] = clamp(look(here, OXYGEN) / 400.0 - 1.0, -1.0, 1.0);
-  s[36] = c.shaken;
-  // Heavy grains inside the cell show it which way is up.
-  s[37] = -side.y;
-  s[38] = -fwd.y;
-  s[39] = c.kin;
-  s[40] = c.seen;
-  s[41] = min(c.harm, 1.0);
-  s[42] = clamp(c.stress * 3.0, -1.0, 1.0);
-  // The smell of its own kind, here and more to one side.
-  let odor = species[TABLE + id.x].odor;
-  s[43] = familiar(here, odor);
-  s[44] = clamp((familiar(l, odor) - familiar(r, odor)) * 3.0, -1.0, 1.0);
-  // What it can live from in the water, and what harms it there. Each cell smells both by what its own genes make of
-  // them, here, to the left and to the right. So the same senses serve on every kind of water.
-  let green = f32(c.org[CHLOROPLASTS] > 0);
-  let fuel = vec4f(species[TABLE + id.x].skin_vent / 60.0, species[TABLE + id.x].bond.y / 8.0, species[TABLE + id.x].bond.z / 50.0, species[TABLE + id.x].bond.w / 6.0);
-  let soup = species[TABLE + id.x].leftover / 40.0;
-  let uh = usable(here, fuel, soup, green); let ul = usable(l, fuel, soup, green); let ur = usable(r, fuel, soup, green);
-  s[48] = uh / (1.0 + uh);
-  s[49] = clamp((ul - ur) / (ul + ur + 0.4) * 3.0, -1.0, 1.0);
-  s[50] = clamp((ul + ur - 2.0 * uh) / (ul + ur + 0.8) * 2.0, -1.0, 1.0);
-  let breathes = f32(c.org[MITOCHONDRIA] > 0);
-  let made_for = species[TABLE + id.x].warm;
-  let dh = danger(here, c.pos, breathes, made_for); let dl = danger(l, pl, breathes, made_for); let dr = danger(r, pr, breathes, made_for);
-  s[51] = min(dh, 1.0);
-  s[52] = clamp((dl - dr) / (dl + dr + 0.2) * 3.0, -1.0, 1.0);
-  s[53] = clamp((dl + dr - 2.0 * dh) / (dl + dr + 0.4) * 2.0, -1.0, 1.0);
-  // Storms churn the upper water.
-  s[54] = clamp(P.storm * exp(-7.0 * depth_of(c.pos.y)) * 1.5, 0.0, 1.0);
-  // Poison of others in its body.
-  s[55] = min(c.venom, 1.0);
-  // Eyes see who is near, as long as there is some light: prey and enemies, to one side and ahead. A cup sees sharper.
-  let whom = push[id.x * 3u + 2u];
-  let lit = eye * min(light * 4.0 + c.seen, 1.0);
-  let food_at = unpack2x16snorm(bitcast<u32>(whom.x)) * lit; let foe_at = unpack2x16snorm(bitcast<u32>(whom.y)) * lit;
-  s[64] = clamp(dot(food_at, side), -1.0, 1.0); s[65] = clamp(dot(food_at, fwd), -1.0, 1.0);
-  s[66] = clamp(dot(foe_at, side), -1.0, 1.0); s[67] = clamp(dot(foe_at, fwd), -1.0, 1.0);
-  // Everyone notices where a flash comes from, and where something touches the skin.
-  let flash_at = unpack2x16snorm(bitcast<u32>(whom.z)); let touch_at = unpack2x16snorm(bitcast<u32>(whom.w));
-  s[68] = dot(flash_at, side); s[69] = dot(flash_at, fwd);
-  s[70] = dot(touch_at, side); s[71] = dot(touch_at, fwd);
-  // The alarm of others, the pressure of the deep, and parasites inside.
-  let ah = look(here, ALARM); let al = look(l, ALARM); let ar = look(r, ALARM);
-  s[72] = ah / (ah + 10.0);
-  s[73] = clamp((al - ar) / (al + ar + 4.0) * 3.0, -1.0, 1.0);
-  s[74] = clamp(depth_of(c.pos.y) - 1.0, -1.0, 1.0);
-  s[75] = min(c.lodgers * 0.5, 1.0);
-  var acc: array<f32, 64>;
-  // A link from a thought to itself says how long the thought remembers, see `fades`.
-  var hold: array<f32, 64>;
-  let first = id.x * LINKS;
-  // A small brain uses only the first of its links.
-  let used = LINKS - u32(small_brain * 6.8) * 16u;
-  // Links learn on every eighth step, and eight times as much at once.
-  // Cells that the card works on side by side take their turn together, or nothing would be saved.
-  if ((((id.x >> 6u) + P.tick) & 7u) == 0u) {
-    // What it did is kept up when things got better since it last learned: more energy than before, or less harm
-    // around it. When they got worse, it is weakened. Being well fed counts a little by itself, and what hurts teaches
-    // those who can be afraid.
-    let energy = c.atp / b;
-    let harm = min(dh, 2.0);
-    let better = clamp((energy - signals[base + HAD_ENERGY]) * 12.0, -1.0, 1.0) + clamp((signals[base + HAD_DANGER] - harm) * 6.0, -1.0, 1.0);
-    signals[base + HAD_ENERGY] = energy;
-    signals[base + HAD_DANGER] = harm;
-    let mood = (1.0 + 2.0 * species[TABLE + id.x].lodge.y) * (0.04 * clamp(better, -1.0, 1.0) + 0.004 * clamp(energy - 0.4, -1.0, 1.0) - 0.04 * mind.y * min(c.spark + 2.0 * c.venom, 1.0));
-    for (var n = first; n < first + used; n++) {
-      let q = links[n];
-      let learned = unpack2x16snorm(q.y);
-      let dst = (q.x >> 8u) & 63u;
-      let src = q.x & 127u;
-      let v = s[min(src, SIGNALS - 1u)];
-      let strength = unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3;
-      if (src == dst && is_thought(dst)) { hold[dst] = max(hold[dst], abs(strength) / 2.4); } else { acc[dst] += strength * v; }
-      let trace = learned.y * 0.43 + 0.57 * v * s[dst];
-      links[n].y = pack2x16snorm(vec2f(clamp(learned.x * 0.992 + mood * trace, -1.0, 1.0), trace));
-    }
-    shorten(id.x);
-  } else {
-    let at = (P.capacity * 2u + id.x) * (LINKS / 2u);
-    for (var n = at; n < at + used / 2u; n++) {
-      let q = links[n];
-      let src = q & vec2u(127u); let dst = (q >> vec2u(8u)) & vec2u(63u);
-      let strength = vec2f(bitcast<vec2i>(q) >> vec2u(16u)) / 32767.0;
-      if (src.x == dst.x && is_thought(dst.x)) { hold[dst.x] = max(hold[dst.x], abs(strength.x)); } else { acc[dst.x] += 2.4 * strength.x * s[min(src.x, SIGNALS - 1u)]; }
-      if (src.y == dst.y && is_thought(dst.y)) { hold[dst.y] = max(hold[dst.y], abs(strength.y)); } else { acc[dst.y] += 2.4 * strength.y * s[min(src.y, SIGNALS - 1u)]; }
-    }
-  }
-  // Senses are only kept for gene switches and for those who watch. In long steps, each cell writes them down
-  // in every eighth step, 64 neighbours in the list at once, because writing takes long.
-  if (P.stride < 2.0 || (((id.x >> 6u) + P.tick) & 7u) == 0u) {
-    for (var n = 0u; n < 16u; n++) { signals[base + n] = s[n]; }
-    for (var n = 32u; n < 45u; n++) { signals[base + n] = s[n]; }
-    for (var n = 48u; n < 56u; n++) { signals[base + n] = s[n]; }
-    for (var n = 64u; n < 76u; n++) { signals[base + n] = s[n]; }
-  }
-  let settles = min(0.5 * P.stride, 1.0);
-  for (var n = 16u; n < 32u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), fades(s[n], tanh(acc[n]), hold[n], settles, since)); }
-  for (var n = 56u; n < 64u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), fades(s[n], tanh(acc[n]), hold[n], settles, since)); }
-  cells[id.x].acts = pack_acts(base);
-  // Flagella and cilia need a moment to change their beat.
-  let ready = 1.0 - exp(-8.0 * since);
-  cells[id.x].thrust = mix(c.thrust, clamp(signals[base + 28u], 0.0, 1.0), ready);
-  cells[id.x].turn = mix(c.turn, clamp(signals[base + 29u], -1.0, 1.0), ready);
-  cells[id.x].mouth = signals[base + 30u] + 0.3;
-}
 
 // ---- 5. swallowed cells: all their matter goes to the eater ----
 fn moving(c: ptr<function, Cell>) -> i32 { return (*c).amino + (*c).raw + (*c).folded + (*c).packed + (*c).waste; }
@@ -2803,16 +2152,16 @@ fn pour(@builtin(global_invocation_id) id: vec3u) {
   let much = 1.0 - dot(d, d) / pow(bitcast<f32>(founder_links[3].x), 2.0);
   if (much <= 0.0) { return; }
   dice = pcg(P.tick * 7919u + id.x);
-  let at = (P.water_side * patches() + id.x) * CHANNELS;
+  let at = start_of(id.x);
   for (var k = 0u; k < WAYS; k++) {
     let n = bitcast<i32>(founder_links[4u + k / 2u][k % 2u]);
     if (k == VIRUS) {
       // Two numbers in one: how many, and the sum of the marks that they fit.
       let many = min(whole(f32(n & 0xffff) * much), 20000);
-      if (n > 0 && atomicLoad(&water[at + k]) < 0x10000 * 20000) { atomicAdd(&water[at + k], many | (i32(f32(many) * f32(n >> 16u) / 1000.0) << 16u)); }
+      if (n > 0 && wet(at + k) < 0x10000 * 20000) { atomicAdd(&water[at + k], many | (i32(f32(many) * f32(n >> 16u) / 1000.0) << 16u)); }
       continue;
     }
-    let had = max(atomicLoad(&water[at + k]), 0);
+    let had = max(wet(at + k), 0);
     var more = f32(n) * much;
     if (founder_links[0].y == 1u) { more = select(f32(n - had) * 0.35 * much, 0.0, n < 0); }
     atomicStore(&water[at + k], max(had + i32(floor(more + roll())), 0));
@@ -2906,30 +2255,30 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(256)
 fn stats_water(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) n: vec3u) {
   if (id.x >= patches()) { return; }
-  let a = (P.water_side * patches() + id.x) * CHANNELS;
-  atomicAdd(&stats[1], u32(atomicLoad(&water[a + CO2]) + atomicLoad(&water[a + SUGAR]) + atomicLoad(&water[a + DEBRIS_C]) + atomicLoad(&water[a + BROTH]) + atomicLoad(&water[a + FIBER]) + atomicLoad(&water[a + METHANE]) + atomicLoad(&water[a + CHALK])));
-  atomicAdd(&stats[2], u32(atomicLoad(&water[a + NITROGEN]) + atomicLoad(&water[a + DEBRIS_N]) + atomicLoad(&water[a + NITRATE])));
-  atomicAdd(&stats[3], u32(atomicLoad(&water[a + OXYGEN]) + atomicLoad(&water[a + CO2]) + atomicLoad(&water[a + NITRATE]) + atomicLoad(&water[a + CHALK])));
-  atomicAdd(&stats[5], u32(atomicLoad(&water[a + OXYGEN])));
-  atomicAdd(&stats[8], u32(atomicLoad(&water[a + PHOSPHATE])));
-  atomicAdd(&stats[9], u32(atomicLoad(&water[a + SALT])));
-  atomicAdd(&stats[10], u32(atomicLoad(&water[a + POTASSIUM])));
-  atomicAdd(&stats[6], u32(atomicLoad(&water[a + NITROGEN])));
-  atomicAdd(&stats[15], u32(atomicLoad(&water[a + IRON]) + atomicLoad(&water[a + RUST])));
-  atomicAdd(&stats[S_SILICA], u32(atomicLoad(&water[a + SILICA]))); atomicAdd(&stats[S_SILICA + 2u], u32(atomicLoad(&water[a + SILICA])));
+  let a = start_of(id.x);
+  atomicAdd(&stats[1], u32(wet(a + CO2) + wet(a + SUGAR) + wet(a + DEBRIS_C) + wet(a + BROTH) + wet(a + FIBER) + wet(a + METHANE) + wet(a + CHALK)));
+  atomicAdd(&stats[2], u32(wet(a + NITROGEN) + wet(a + DEBRIS_N) + wet(a + NITRATE)));
+  atomicAdd(&stats[3], u32(wet(a + OXYGEN) + wet(a + CO2) + wet(a + NITRATE) + wet(a + CHALK)));
+  atomicAdd(&stats[5], u32(wet(a + OXYGEN)));
+  atomicAdd(&stats[8], u32(wet(a + PHOSPHATE)));
+  atomicAdd(&stats[9], u32(wet(a + SALT)));
+  atomicAdd(&stats[10], u32(wet(a + POTASSIUM)));
+  atomicAdd(&stats[6], u32(wet(a + NITROGEN)));
+  atomicAdd(&stats[15], u32(wet(a + IRON) + wet(a + RUST)));
+  atomicAdd(&stats[S_SILICA], u32(wet(a + SILICA))); atomicAdd(&stats[S_SILICA + 2u], u32(wet(a + SILICA)));
   // What the sea is like, in the order of `Sea` in world.rs.
   if (!closed(ground[id.x])) {
     var all = array<u32, 8>(CO2, NITRATE, METHANE, RUST, CHALK, SULFIDE, IRON, BROTH);
-    for (var k = 0u; k < 8u; k++) { atomicAdd(&stats[S_SEA + k], u32(max(atomicLoad(&water[a + all[k]]), 0))); }
-    atomicAdd(&stats[S_SEA + 8u], u32(max(atomicLoad(&water[a + HEAT]), 0)) / 10u);
+    for (var k = 0u; k < 8u; k++) { atomicAdd(&stats[S_SEA + k], u32(max(wet(a + all[k]), 0))); }
+    atomicAdd(&stats[S_SEA + 8u], u32(max(wet(a + HEAT), 0)) / 10u);
     atomicAdd(&stats[S_SEA + 9u], 1u);
     atomicAdd(&stats[S_SEA + 10u], u32(sourness(a) > 0.0));
     atomicAdd(&stats[S_SEA + 11u], u32(look(a, OXYGEN) < 60.0));
-    if (id.x < P.water_w) { atomicAdd(&stats[S_SEA + 12u], u32(max(atomicLoad(&water[a + HEAT]), 0)) / 10u); atomicAdd(&stats[S_SEA + 13u], 1u); }
+    if (id.x < P.water_w) { atomicAdd(&stats[S_SEA + 12u], u32(max(wet(a + HEAT), 0)) / 10u); atomicAdd(&stats[S_SEA + 13u], 1u); }
   }
   if (id.x == 0u) {
-    let co2 = u32(atomicLoad(&water[air() + CO2])); let o2 = u32(atomicLoad(&water[air() + OXYGEN])); let n2 = u32(atomicLoad(&water[air() + NITROGEN]));
-    let gas = u32(atomicLoad(&water[air() + AIR_METHANE]));
+    let co2 = u32(wet(air() + CO2)); let o2 = u32(wet(air() + OXYGEN)); let n2 = u32(wet(air() + NITROGEN));
+    let gas = u32(wet(air() + AIR_METHANE));
     atomicStore(&stats[S_SEA + 14u], n2); atomicStore(&stats[S_SEA + 15u], gas);
     atomicAdd(&stats[1], co2 + gas); atomicAdd(&stats[2], n2); atomicAdd(&stats[3], co2 + o2);
     atomicStore(&stats[S_AIR], co2); atomicStore(&stats[S_AIR + 1u], o2);

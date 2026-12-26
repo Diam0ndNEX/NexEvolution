@@ -67,7 +67,7 @@ impl Ears {
         let cs = wgpu::ShaderStages::COMPUTE;
         let entries = [uniform(cs), storage(1, true, cs), storage(2, true, cs), storage(3, false, cs), storage(4, false, cs), storage(5, false, cs)];
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("ears"), entries: &entries });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("ears"), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{}", include_str!("../shaders/ears.wgsl")).into()) });
+        let module = crate::world::shader(device, "ears", format!("{COMMON}\n{}", include_str!("../shaders/ears.wgsl")));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipes = ["listen", "vents"].map(|entry| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&pl), module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: None })

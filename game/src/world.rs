@@ -121,7 +121,7 @@ struct Params {
     magnet: f32,
     slide: [f32; 4],
     fall: [f32; 4],
-    /// The first row of the deep water. Then, as the bits of a float: how many times deeper than a small sea it is, and
+    /// The first row of the deep water, far below the ground in seas without it. Then, as the bits of a float: how many times deeper than a small sea it is, and
     /// where the first cells start, see `home`.
     deep: [u32; 4],
     giant: [f32; 4],
@@ -399,6 +399,9 @@ pub fn storage(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::
 pub fn uniform(vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry { binding: 0, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }
 }
+pub fn shader(device: &wgpu::Device, label: &str, text: String) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) })
+}
 pub fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu::Buffer]) -> wgpu::BindGroup {
     let entries: Vec<_> = bufs.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() }).collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
@@ -418,7 +421,7 @@ pub async fn best_adapter(instance: &wgpu::Instance, backends: wgpu::Backends, s
 }
 pub async fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
     let limits = adapter.limits();
-    if limits.max_storage_buffers_per_shader_stage < 14 {
+    if limits.max_storage_buffers_per_shader_stage < 15 {
         return Err(format!("{} cannot run this game.", adapter.get_info().name));
     }
     // Clocks on the card, for measuring.
@@ -473,18 +476,27 @@ impl LifePipelines {
         // Many steps go to the card at once, each with its own numbers.
         let mut per_step = uniform(cs);
         per_step.ty = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: None };
-        let entries: Vec<_> = std::iter::once(per_step).chain((1..=14).map(|i| storage(i, false, cs))).collect();
+        let entries: Vec<_> = std::iter::once(per_step).chain((1..=15).map(|i| storage(i, false, cs))).collect();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("life"), entries: &entries });
-        let module =
-            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("life"), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{life}").into()) });
+        // What all cells can only change together goes through atomics, which is slow. The two parts that take longest don't need
+        // them for the water, so they see it in another way than the rest does.
+        const BASE: &str = include_str!("shaders/base.wgsl");
+        let life = shader(device, "life", format!("{COMMON}\n{BASE}\n{life}"));
+        let water = shader(device, "water", format!("{COMMON}\n{BASE}\n{}", include_str!("shaders/water.wgsl")));
+        let decide = shader(device, "decide", format!("{COMMON}\n{BASE}\n{}", include_str!("shaders/decide.wgsl")));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let make = |entry: &'static str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pl),
-                module: &module,
+                module: match entry {
+                    "flow" => &water,
+                    "decide" => &decide,
+                    _ => &life,
+                },
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
+                // Every cell fills its room in the memory that a group shares before it reads it.
+                compilation_options: wgpu::PipelineCompilationOptions { zero_initialize_workgroup_memory: false, ..Default::default() },
                 cache: None,
             })
         };
@@ -492,7 +504,7 @@ impl LifePipelines {
         // How far the cells reach, see extent.wgsl. It writes the numbers that other passes are started with,
         // so it has a group of its own.
         let extent_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("extent"), entries: &[storage(0, true, cs), storage(1, false, cs)] });
-        let extent_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("extent"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/extent.wgsl").into()) });
+        let extent_module = shader(device, "extent", include_str!("shaders/extent.wgsl").into());
         let extent_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&extent_layout)], immediate_size: 0 });
         let extent = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("extent"), layout: Some(&extent_pl), module: &extent_module, entry_point: Some("extent_of"), compilation_options: Default::default(), cache: None });
         Self {
@@ -512,8 +524,33 @@ impl LifePipelines {
 /// How many numbers count.wgsl notes about a cell that lost carbon.
 pub const SLIP: u64 = 80;
 
-/// Parts of a step that share their settings, and where those are.
-type Work<'a> = (u32, &'a [(&'static str, wgpu::ComputePipeline)]);
+/// Where the air lies in the water buffer, in numbers of 4 bytes: behind both sides, where a binding may begin. The same as
+/// `air_start` in common.wgsl.
+fn air_at(patches: u64) -> u64 {
+    (patches * CHANNELS * 2).next_multiple_of(64)
+}
+/// Which sides of the water change when it flows: the upper water always does, and the deep only when it is awake. See
+/// `asleep` in water.wgsl.
+fn turned(tick: u32) -> u32 {
+    if tick >> 1 & 3 == 0 { 3 } else { 1 }
+}
+
+/// Parts of a step that share their settings.
+#[derive(Clone, Copy)]
+struct Work<'a> {
+    /// Where the settings are.
+    slot: u32,
+    /// The sides of the water that change in it, see `turned`.
+    turned: u32,
+    parts: &'a [(&'static str, wgpu::ComputePipeline)],
+}
+
+impl<'a> Work<'a> {
+    /// Each part by itself.
+    fn single(self) -> impl Iterator<Item = Work<'a>> {
+        self.parts.iter().map(move |one| Work { parts: std::slice::from_ref(one), ..self })
+    }
+}
 
 /// A buffer copied back to the processor without making the picture wait.
 pub struct Readback {
@@ -784,7 +821,7 @@ impl World {
         let signals = buf("signals", n * SIGNALS as u64 * 4, st);
         // The links, then a short copy of each, see `short` in life.wgsl.
         let links = buf("links", n * LINKS as u64 * 12, st);
-        let water = buf("water", w * CHANNELS * 4 * 2 + AIR, st);
+        let water = buf("water", air_at(w) * 4 + AIR, st);
         let meals = buf("meals", n * 32, st);
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", STATS * 4, st);
@@ -797,7 +834,7 @@ impl World {
         let (co2, o2) = if start == Start::Early { (120, 20) } else { (112, 100) };
         let t = plan.planet.traits();
         let air = [co2 as f32 * t.air[0], o2 as f32 * t.air[1], 100.0, 100.0 * t.air[2]].map(|n| (n * w as f32) as i32);
-        queue.write_buffer(&water, w * CHANNELS * 8, bytemuck::cast_slice(&air));
+        queue.write_buffer(&water, air_at(w) * 4, bytemuck::cast_slice(&air));
         let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
         // The table of species, then the genes of each cell.
         let species = buf("species", (TABLE as u64 + n) * size_of::<Genes>() as u64, st);
@@ -812,6 +849,7 @@ impl World {
         }];
         let rest = [&cells, &push, &counts, &starts, &sorted, &signals, &links, &water, &meals, &free, &stats, &species, &founder_links, &ground];
         entries.extend(rest.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32 + 1, resource: b.as_entire_binding() }));
+        entries.push(wgpu::BindGroupEntry { binding: 15, resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &water, offset: air_at(w) * 4, size: wgpu::BufferSize::new(AIR) }) });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("life"), layout: &p.layout, entries: &entries });
         let reach = device.create_buffer(&wgpu::BufferDescriptor { label: Some("reach"), size: 32, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
         let reach_group = bind(device, &p.extent_layout, &[&free, &reach]);
@@ -854,7 +892,7 @@ impl World {
             fall: [0.0, 0.0, 1.0, 0.0],
             giant: [0.0; 4],
             river: [0.0; 4],
-            deep: [plan.size.deep().filter(|_| !plan.classic).map_or(u32::MAX / 2, |d| (d * water_h as f32) as u32), side.to_bits(), home[0].to_bits(), home[1].to_bits()],
+            deep: [plan.size.deep().filter(|_| !plan.classic).map_or(4 * water_h, |d| (d * water_h as f32) as u32), side.to_bits(), home[0].to_bits(), home[1].to_bits()],
             floats: [[0.0; 4]; FLOATS],
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
@@ -943,7 +981,7 @@ impl World {
         queue.write_buffer(&self.founder_links, 0, bytemuck::cast_slice(tray));
         self.put(queue, 0);
         let mut enc = device.create_command_encoder(&Default::default());
-        self.passes(&mut enc.begin_compute_pass(&Default::default()), 0, std::slice::from_ref(&p.god[pass]));
+        self.passes(&mut enc.begin_compute_pass(&Default::default()), Work { slot: 0, turned: 0, parts: std::slice::from_ref(&p.god[pass]) });
         queue.submit([enc.finish()]);
     }
 
@@ -963,8 +1001,14 @@ impl World {
     pub fn water_size(&self) -> [u32; 2] {
         [self.params.water_w, self.params.water_h]
     }
-    pub fn water_offset(&self) -> u32 {
-        self.params.water_side * self.params.water_w * self.params.water_h
+    /// Where the water of a patch lies now, counted in patches.
+    pub fn water_at(&self, patch: u32) -> u64 {
+        let side = self.params.water_side >> (patch / self.params.water_w >= self.params.deep[0]) as u32 & 1;
+        (side * self.params.water_w * self.params.water_h + patch) as u64
+    }
+    /// The same in one number for other shaders, see `water_start` in common.wgsl.
+    pub fn water_code(&self) -> u32 {
+        self.params.deep[0] << 2 | self.params.water_side & 3
     }
     /// Seconds that have passed inside the world.
     pub fn age(&self) -> f64 {
@@ -1123,13 +1167,13 @@ impl World {
         queue.write_buffer(&self.params_buf, slot as u64 * SLOT, bytemuck::bytes_of(&self.params));
     }
 
-    fn passes(&self, pass: &mut wgpu::ComputePass, slot: u32, passes: &[(&'static str, wgpu::ComputePipeline)]) {
+    fn passes(&self, pass: &mut wgpu::ComputePass, Work { slot, turned, parts }: Work) {
         let squares = self.params.grid_w * self.params.grid_h;
         let l1 = squares.div_ceil(256);
         let l2 = l1.div_ceil(256);
-        let water = (self.params.water_w * self.params.water_h).div_ceil(256);
+        let water = |rows: u32| (self.params.water_w * rows.min(self.params.water_h)).div_ceil(256);
         pass.set_bind_group(0, &self.group, &[slot * SLOT as u32]);
-        for (name, pipe) in passes {
+        for (name, pipe) in parts {
             // These only go as far as cells have ever been.
             let from = match *name {
                 "grid_count" | "scatter" | "contacts" => Some(12),
@@ -1141,7 +1185,9 @@ impl World {
                 "sum2" | "scan1" => l2.div_ceil(64),
                 "scan2" | "add_cells" => 1,
                 "stats_clear" => 5,
-                "flow" | "stats_water" | "pour" => water,
+                // The deep comes last, so nobody has to look at it while it sleeps.
+                "flow" if turned == 1 => water(self.params.deep[0]),
+                "flow" | "stats_water" | "pour" => water(self.params.water_h),
                 _ => self.params.capacity.div_ceil(64),
             };
             pass.set_pipeline(pipe);
@@ -1171,19 +1217,19 @@ impl World {
         if self.halfway {
             self.half_step(device, queue, p);
         }
-        let work: Vec<_> = (0..n * 2).flat_map(|i| self.half(queue, p, i * SLOTS, stride)).flat_map(|(slot, parts)| parts.iter().map(move |one| (slot, one))).collect();
+        let work: Vec<_> = (0..n * 2).flat_map(|i| self.half(queue, p, i * SLOTS, stride)).flat_map(Work::single).collect();
         let count = work.len() as u32 * 2;
         let marks = device.create_query_set(&wgpu::QuerySetDescriptor { label: None, ty: wgpu::QueryType::Timestamp, count });
         let buf = |usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size: count as u64 * 8, usage, mapped_at_creation: false });
         let (raw, back) = (buf(wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC), buf(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST));
         let mut enc = device.create_command_encoder(&Default::default());
-        for (i, (slot, one)) in work.iter().enumerate() {
+        for (i, one) in work.iter().enumerate() {
             let i = i as u32 * 2;
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: None,
                 timestamp_writes: Some(wgpu::ComputePassTimestampWrites { query_set: &marks, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }),
             });
-            self.passes(&mut pass, *slot, std::slice::from_ref(*one));
+            self.passes(&mut pass, *one);
         }
         enc.resolve_query_set(&marks, 0..count, &raw, 0);
         enc.copy_buffer_to_buffer(&raw, 0, &back, 0, count as u64 * 8);
@@ -1194,10 +1240,10 @@ impl World {
         let times: Vec<u64> = bytemuck::pod_collect_to_vec(&raw[..]);
         let ms = |from: u64, to: u64| to.wrapping_sub(from) as f64 * queue.get_timestamp_period() as f64 / 1e6;
         sums.resize(work.len() / n as usize, ("", 0.0, 0.0));
-        for (i, ((_, one), t)) in work.iter().zip(times.chunks(2)).enumerate() {
+        for (i, (one, t)) in work.iter().zip(times.chunks(2)).enumerate() {
             let sum = &mut sums[i % (work.len() / n as usize)];
             let next = times.get(i * 2 + 2).map_or(0.0, |next| ms(t[1], *next));
-            *sum = (one.0, sum.1 + ms(t[0], t[1]), sum.2 + next);
+            *sum = (one.parts[0].0, sum.1 + ms(t[0], t[1]), sum.2 + next);
         }
         ms(times[0], times[times.len() - 1])
     }
@@ -1233,9 +1279,9 @@ impl World {
             // Other numbers for the dice.
             self.params.tick = !tick;
             self.put(queue, slot);
-            first = Some((slot, &p.flow[..]));
+            first = Some(Work { slot, turned: turned(!tick), parts: &p.flow });
             self.params.tick = tick;
-            self.params.water_side ^= 1;
+            self.params.water_side ^= turned(!tick);
             self.params.hop = 1;
         }
         self.params.stride = stride / if stride <= 1.0 { 1.0 } else { 2.0 };
@@ -1252,7 +1298,7 @@ impl World {
             self.params.dt = stride / STEPS_PER_SECOND as f32;
         }
         self.put(queue, slot);
-        let rest = (slot, if self.halfway { &p.second[..] } else { &p.first[..] });
+        let rest = if self.halfway { Work { slot, turned: 0, parts: &p.second } } else { Work { slot, turned: turned(self.params.tick), parts: &p.first } };
         if self.halfway {
             self.params.tick += 1;
             self.age += self.params.stride as f64 / STEPS_PER_SECOND;
@@ -1260,14 +1306,14 @@ impl World {
             self.params.time = (self.age % 100_000.0) as f32;
             self.look_up();
         } else {
-            self.params.water_side ^= 1;
+            self.params.water_side ^= rest.turned;
         }
         self.halfway = !self.halfway;
         first.into_iter().chain([rest])
     }
     fn run<'a>(&self, pass: &mut wgpu::ComputePass, work: impl Iterator<Item = Work<'a>>) {
-        for (slot, parts) in work {
-            self.passes(pass, slot, parts);
+        for one in work {
+            self.passes(pass, one);
         }
     }
 
@@ -1276,14 +1322,14 @@ impl World {
     pub fn traced_steps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, n: u32, stride: f32, mut before: impl FnMut(&'static str), mut after: impl FnMut(&'static str, f64)) {
         for _ in 0..n * 2 {
             let work: Vec<_> = self.half(queue, p, 0, stride).collect();
-            for (slot, one) in work.iter().flat_map(|(slot, parts)| parts.iter().map(move |one| (*slot, one))) {
-                before(one.0);
+            for one in work.into_iter().flat_map(Work::single) {
+                before(one.parts[0].0);
                 let clock = std::time::Instant::now();
                 let mut enc = device.create_command_encoder(&Default::default());
-                self.passes(&mut enc.begin_compute_pass(&Default::default()), slot, std::slice::from_ref(one));
+                self.passes(&mut enc.begin_compute_pass(&Default::default()), one);
                 queue.submit([enc.finish()]);
                 let _ = device.poll(wgpu::PollType::wait_indefinitely());
-                after(one.0, clock.elapsed().as_secs_f64() * 1000.0);
+                after(one.parts[0].0, clock.elapsed().as_secs_f64() * 1000.0);
             }
         }
     }
@@ -1297,23 +1343,23 @@ impl World {
             let flows = !self.halfway;
             let work: Vec<_> = self.half(queue, p, 0, stride).collect();
             let runs = work.len();
-            let parts: Vec<_> = work.iter().enumerate().flat_map(|(n, (slot, parts))| parts.iter().map(move |one| (n, *slot, one))).collect();
-            for (k, (n, slot, one)) in parts.iter().enumerate() {
+            let parts: Vec<_> = work.iter().enumerate().flat_map(|(n, all)| all.single().map(move |one| (n, one))).collect();
+            for (k, (n, one)) in parts.iter().enumerate() {
                 // Water only counts once all of it has moved to the other side.
                 let done = parts.get(k + 1).is_none_or(|next| next.0 != *n);
                 let look = !flows || done;
                 let kept = self.params.water_side;
                 if flows && *n + 1 < runs {
-                    self.params.water_side ^= 1;
+                    self.params.water_side ^= work[*n + 1].turned;
                 }
                 self.put(queue, OWN);
                 self.params.water_side = kept;
                 let mut enc = device.create_command_encoder(&Default::default());
                 {
                     let mut pass = enc.begin_compute_pass(&Default::default());
-                    self.passes(&mut pass, *slot, std::slice::from_ref(*one));
+                    self.passes(&mut pass, *one);
                     if look {
-                        self.passes(&mut pass, OWN, &p.count);
+                        self.passes(&mut pass, Work { slot: OWN, turned: 0, parts: &p.count });
                     }
                 }
                 // What `counting` has noted, see count.wgsl.
@@ -1328,7 +1374,7 @@ impl World {
                     back.slice(..).map_async(wgpu::MapMode::Read, |_| {});
                     let _ = device.poll(wgpu::PollType::wait_indefinitely());
                     let v: Vec<u32> = bytemuck::pod_collect_to_vec(&back.slice(..).get_mapped_range().expect("a mapped buffer"));
-                    found(one.0, [v[1], v[2], v[8], v[9], v[10], v[3], v[15]], &v[17..][..(v[16] as usize).min(4) * SLIP as usize]);
+                    found(one.parts[0].0, [v[1], v[2], v[8], v[9], v[10], v[3], v[15]], &v[17..][..(v[16] as usize).min(4) * SLIP as usize]);
                 }
             }
         }
@@ -1357,16 +1403,21 @@ impl World {
     }
 
     /// What makes up a living world between two steps: the buffer, where to start and how much.
-    fn parts(&self) -> [(&wgpu::Buffer, u64, u64); 9] {
-        let water = (self.water.size() - AIR) / 2;
+    fn parts(&self) -> [(&wgpu::Buffer, u64, u64); 10] {
+        // The upper water and the deep each lie on a side of their own.
+        let Params { water_w, water_h, deep: [deep, ..], .. } = self.params;
+        let patches = (water_w * water_h) as u64;
+        let high = (water_w * deep.min(water_h)) as u64;
+        let line = CHANNELS * 4;
+        let side = |bit: u32| (self.params.water_side >> bit & 1) as u64 * patches;
         let all = |b| (b, 0, wgpu::Buffer::size(b));
         // The stats count births and deaths, and the last parts are the air and the ground.
-        [all(&self.cells), all(&self.signals), (&self.links, 0, self.links.size() / 3 * 2), (&self.water, water * self.params.water_side as u64, water), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species), (&self.water, water * 2, AIR), (&self.ground, 0, self.ground.size() / 2)]
+        [all(&self.cells), all(&self.signals), (&self.links, 0, self.links.size() / 3 * 2), (&self.water, side(0) * line, high * line), (&self.water, (side(1) + high) * line, (patches - high) * line), all(&self.free), (&self.stats, S_BORN as u64 * 4, 32), all(&self.species), (&self.water, air_at(patches) * 4, AIR), (&self.ground, 0, self.ground.size() / 2)]
     }
 
     /// Where the genes of all single cells lie in an export.
     pub fn genes_in_export(&self) -> std::ops::Range<usize> {
-        let end = self.parts()[..7].iter().map(|p| p.2).sum::<u64>() as usize;
+        let end = self.parts()[..8].iter().map(|p| p.2).sum::<u64>() as usize;
         end - self.params.capacity as usize * size_of::<Genes>()..end
     }
 
@@ -1618,8 +1669,8 @@ impl World {
             queue.write_buffer(to, start, &raw[at..at + size as usize]);
             at += size as usize;
         }
-        let free = parts[..4].iter().map(|p| p.2).sum::<u64>() as usize;
-        set_reach(queue, &w.reach, high_of(&raw[free..][..parts[4].2 as usize]), w.params.capacity);
+        let free = parts[..5].iter().map(|p| p.2).sum::<u64>() as usize;
+        set_reach(queue, &w.reach, high_of(&raw[free..][..parts[5].2 as usize]), w.params.capacity);
         w.land = bytemuck::pod_collect_to_vec(&raw[at - patches * 4..]);
         w.lay_ground(queue, true);
         let [wide, high] = w.water_size().map(|n| n as usize);
@@ -1654,7 +1705,7 @@ impl World {
         self.params.pick = pick.unwrap_or([-1e6; 2]);
         self.put(queue, 0);
         let mut enc = device.create_command_encoder(&Default::default());
-        self.passes(&mut enc.begin_compute_pass(&Default::default()), 0, &p.count);
+        self.passes(&mut enc.begin_compute_pass(&Default::default()), Work { slot: 0, turned: 0, parts: &p.count });
         enc.copy_buffer_to_buffer(&self.stats, 0, &self.stats_back.buf, 0, STATS * 4);
         // Room for the next strays.
         enc.clear_buffer(&self.stats, S_STRAYS as u64 * 4, Some(4));
@@ -1768,7 +1819,7 @@ impl World {
         enc.copy_buffer_to_buffer(&self.links, slot as u64 * links, &self.cell_back.buf, size + inner + genes, links);
         let [w, h] = self.water_size();
         let patch = (at[1].max(0.0) as u32 / 2).min(h - 1) * w + (at[0].max(0.0) as u32 / 2).min(w - 1);
-        enc.copy_buffer_to_buffer(&self.water, (self.water_offset() + patch) as u64 * CHANNELS * 4, &self.cell_back.buf, size + inner + genes + links, CHANNELS * 4);
+        enc.copy_buffer_to_buffer(&self.water, self.water_at(patch) * CHANNELS * 4, &self.cell_back.buf, size + inner + genes + links, CHANNELS * 4);
         queue.submit([enc.finish()]);
         self.cell_back.start(slot);
     }

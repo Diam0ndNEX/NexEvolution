@@ -560,7 +560,7 @@ fn scraps_sink_at_every_speed() {
         s.queue.write_buffer(&w.ground, 0, &vec![0x80ff_u32; (wide * high) as usize].iter().flat_map(|g| g.to_le_bytes()).collect::<Vec<_>>());
         let row = high / 4;
         for x in 0..wide {
-            s.queue.write_buffer(&w.water, (((w.water_offset() + row * wide + x) as u64 * CHANNELS + 4) * 4) as u64, &300i32.to_le_bytes());
+            s.queue.write_buffer(&w.water, ((w.water_at(row * wide + x) * CHANNELS + 4) * 4) as u64, &300i32.to_le_bytes());
         }
         let before = s.count(&mut w).matter();
         s.steps(&mut w, 240, stride);

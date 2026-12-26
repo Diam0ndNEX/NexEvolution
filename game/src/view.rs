@@ -6,6 +6,8 @@ use std::cell::Cell;
 use std::time::Instant;
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// For what lies in the ground, see relief.wgsl.
+const LOOKS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const GLOW_LEVELS: usize = 6;
 const PARTS: &str = include_str!("shaders/parts.wgsl");
 const COLORS: &str = include_str!("shaders/colors.wgsl");
@@ -46,7 +48,7 @@ pub struct Camera {
     pub capacity: u32,
     pub water_w: u32,
     pub water_h: u32,
-    pub water_offset: u32,
+    pub water_code: u32,
     pub selected: u32,
     /// Filled in by `View::draw`.
     pub ease: f32,
@@ -142,6 +144,11 @@ pub struct ViewPipelines {
     lock_layout: wgpu::BindGroupLayout,
     sea_layout: wgpu::BindGroupLayout,
     sea: wgpu::ComputePipeline,
+    relief_layout: wgpu::BindGroupLayout,
+    /// The random numbers, then the ground.
+    relief: [wgpu::ComputePipeline; 2],
+    ground_sampler: wgpu::Sampler,
+    noise_sampler: wgpu::Sampler,
     lock: [wgpu::ComputePipeline; 2],
     cull: [wgpu::ComputePipeline; 3],
     water: wgpu::RenderPipeline,
@@ -166,19 +173,24 @@ impl ViewPipelines {
         let vf = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let layout = |entries: &[wgpu::BindGroupLayoutEntry]| device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries });
         let cull_layout = layout(&[uniform(cs), storage(1, true, cs), storage(2, false, cs), storage(3, false, cs), storage(4, false, cs), storage(5, false, cs), storage(6, false, cs), storage(7, true, cs), storage(8, false, cs), storage(9, false, cs)]);
-        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=10).map(|i| storage(i, true, vf))).collect::<Vec<_>>());
         let tex = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
             count: None,
         };
+        let sampler = |binding| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None };
+        let mut layers = tex(12);
+        if let wgpu::BindingType::Texture { view_dimension, .. } = &mut layers.ty {
+            *view_dimension = wgpu::TextureViewDimension::D2Array;
+        }
+        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=10).map(|i| storage(i, true, vf))).chain([tex(11), layers, sampler(13), tex(14), sampler(15)]).collect::<Vec<_>>());
         let post_layout = layout(&[
             tex(0),
-            wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+            sampler(1),
             tex(2),
         ]);
-        let module = |label, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let module = |label, src: String| crate::world::shader(device, label, src);
         let pl = |l: &wgpu::BindGroupLayout| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(l)], immediate_size: 0 });
         let cull_m = module("cull", format!("{COMMON}\n{PARTS}\n{COLORS}\n{}", include_str!("shaders/cull.wgsl")));
         let cull_pl = pl(&cull_layout);
@@ -212,6 +224,19 @@ impl ViewPipelines {
             entry_point: Some("flow"),
             compilation_options: Default::default(),
             cache: None,
+        });
+        let image = |binding, format, view_dimension| wgpu::BindGroupLayoutEntry { binding, visibility: cs, ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format, view_dimension }, count: None };
+        let relief_layout = layout(&[uniform(cs), storage(1, true, cs), image(2, HDR, wgpu::TextureViewDimension::D2), image(3, LOOKS, wgpu::TextureViewDimension::D2Array), image(4, HDR, wgpu::TextureViewDimension::D2)]);
+        let relief_m = module("relief", format!("{COMMON}\n{}", include_str!("shaders/relief.wgsl")));
+        let relief = ["scatter", "relief"].map(|entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pl(&relief_layout)),
+                module: &relief_m,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
         });
         let render = |m: &wgpu::ShaderModule, l: &wgpu::PipelineLayout, vs: &str, fs: &str, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -252,6 +277,11 @@ impl ViewPipelines {
             finish: ["finish", "stained", "dark_field", "x_ray"].map(|f| render(&post_m, &post_pl, "vs", f, format, None)),
             senses: render(&post_m, &sense_pl, "vs", "senses", format, None),
             sense_layout,
+            relief_layout,
+            relief,
+            // The sea is joined at its sides.
+            ground_sampler: device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: wgpu::AddressMode::Repeat, mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
+            noise_sampler: device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             lock_layout,
             sea_layout,
@@ -335,6 +365,10 @@ pub struct View {
     /// The water as it is drawn, see sea.wgsl.
     pub sea: wgpu::Buffer,
     flow: wgpu::BindGroup,
+    /// How the ground looks, see relief.wgsl: its settings, and the next row to work out, or none yet.
+    relief: wgpu::BindGroup,
+    rows: wgpu::Buffer,
+    next_row: Cell<Option<u32>>,
     meter: Option<Meter>,
     cull: wgpu::BindGroup,
     draw: wgpu::BindGroup,
@@ -354,14 +388,40 @@ impl View {
         let scraps = buf(SCRAPS as u64 * SCRAP_BYTES, wgpu::BufferUsages::STORAGE);
         let bites = buf(w.capacity() as u64 * BITE_BYTES, wgpu::BufferUsages::STORAGE);
         let args = buf(96, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
+        let texture = |[width, height]: [u32; 2], format, layers, dimension| {
+            let size = wgpu::Extent3d { width, height, depth_or_array_layers: layers };
+            let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;
+            let t = device.create_texture(&wgpu::TextureDescriptor { label: Some("relief"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[] });
+            t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() })
+        };
+        let shape = texture([sea_w, sea_h], HDR, 1, wgpu::TextureViewDimension::D2);
+        let looks = texture([sea_w, sea_h], LOOKS, 4, wgpu::TextureViewDimension::D2Array);
+        let noise = texture([256; 2], HDR, 1, wgpu::TextureViewDimension::D2);
+        let rows = buf(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        let bufs = [&camera, &w.cells, &list, &sea, &w.species, &w.ground, &parts, &tiles, &shown, &scraps, &bites];
+        let mut entries: Vec<_> = bufs.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() }).collect();
+        entries.extend([wgpu::BindingResource::TextureView(&shape), wgpu::BindingResource::TextureView(&looks), wgpu::BindingResource::Sampler(&p.ground_sampler), wgpu::BindingResource::TextureView(&noise), wgpu::BindingResource::Sampler(&p.noise_sampler)].into_iter().zip(11..).map(|(resource, binding)| wgpu::BindGroupEntry { binding, resource }));
         Self {
+            relief: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("relief"),
+                layout: &p.relief_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: rows.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: w.ground.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&shape) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&looks) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&noise) },
+                ],
+            }),
+            rows,
+            next_row: Cell::new(None),
             sense: bind(device, &p.sense_layout, &[&sensed]),
             sensed,
             senses: Cell::new(None),
             focus: Readback::new(device, PART_BYTES),
             lock: bind(device, &p.lock_layout, &[&camera, &w.cells, &shown]),
             cull: bind(device, &p.cull_layout, &[&camera, &w.cells, &list, &args, &parts, &tiles, &shown, &w.species, &scraps, &bites]),
-            draw: bind(device, &p.draw_layout, &[&camera, &w.cells, &list, &sea, &w.species, &w.ground, &parts, &tiles, &shown, &scraps, &bites]),
+            draw: device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &p.draw_layout, entries: &entries }),
             flow: bind(device, &p.sea_layout, &[&camera, &w.water, &sea, &w.ground]),
             sea,
             camera,
@@ -406,7 +466,7 @@ impl View {
         cam.capacity = w.capacity();
         [cam.water_w, cam.water_h] = w.water_size();
         cam.more[0] = w.side;
-        cam.water_offset = w.water_offset();
+        cam.water_code = w.water_code();
         let (now, age) = (Instant::now(), w.age());
         let mut pace = self.pace.get().unwrap_or(Pace { drawn: now, age, rate: 1.0, calm: cam.time as f64 });
         let dt = self.beat.get().unwrap_or((now - pace.drawn).as_secs_f64());
@@ -459,9 +519,27 @@ impl View {
         // Fast-forward needs the card for the world itself, and fine billows would only be a blur.
         cam.detail = (1.0 - (pace.rate as f32 - 8.0) / 12.0).clamp(0.0, 1.0);
         self.pace.set(Some(pace));
+        // The rows of water in view. A locked camera only knows how far it is from its cell, so then it is all of them.
+        let row = |side: f32| ((cam.center[1] + side * cam.screen[1] * 0.5 / cam.zoom) * 0.5 + side * 3.0).clamp(0.0, cam.water_h as f32) as u32;
+        let (top, last) = if lock { (0, cam.water_h) } else { (row(-1.0), row(1.0)) };
+        cam.more[3] = top as f32;
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&cam));
+        // All of the ground for the first picture, then a sixteenth for each.
+        let fresh = self.next_row.get().is_none();
+        let first = self.next_row.get();
+        let many = first.map_or(cam.water_h, |_| cam.water_h.div_ceil(64) * 4);
+        let first = first.unwrap_or(0);
+        self.next_row.set(Some(if first + many >= cam.water_h { 0 } else { first + many }));
+        queue.write_buffer(&self.rows, 0, bytemuck::cast_slice(&[first, cam.water_w, cam.water_h, 0]));
         {
             let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_bind_group(0, &self.relief, &[]);
+            if fresh {
+                pass.set_pipeline(&p.relief[0]);
+                pass.dispatch_workgroups(16, 16, 1);
+            }
+            pass.set_pipeline(&p.relief[1]);
+            pass.dispatch_workgroups(cam.water_w.div_ceil(16), many.div_ceil(4), 1);
             if lock {
                 pass.set_bind_group(0, &self.lock, &[]);
                 pass.set_pipeline(&p.lock[0]);
@@ -469,7 +547,7 @@ impl View {
             }
             pass.set_bind_group(0, &self.flow, &[]);
             pass.set_pipeline(&p.sea);
-            pass.dispatch_workgroups((cam.water_w + 1).div_ceil(64), cam.water_h + 1, 1);
+            pass.dispatch_workgroups((cam.water_w + 1).div_ceil(64), last - top + 1, 1);
             pass.set_bind_group(0, &self.cull, &[]);
             pass.set_pipeline(&p.cull[0]);
             pass.dispatch_workgroups(1, 1, 1);

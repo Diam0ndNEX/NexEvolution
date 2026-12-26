@@ -7,6 +7,12 @@
 @group(0) @binding(6) var<storage, read> parts: array<Part>;
 @group(0) @binding(7) var<storage, read> tiles: array<vec4u>;
 @group(0) @binding(8) var<storage, read> shown: array<Shown>;
+// How the ground looks, see relief.wgsl: rounded rock, how much of it is around, daylight and brine. Then what lies where.
+@group(0) @binding(11) var shape: texture_2d<f32>;
+@group(0) @binding(12) var looks: texture_2d_array<f32>;
+@group(0) @binding(13) var smooth_: sampler;
+@group(0) @binding(14) var noise: texture_2d<f32>;
+@group(0) @binding(15) var around_: sampler;
 
 fn corner(v: u32) -> vec2f {
   return vec2f(f32((0x1au >> v) & 1u), f32((0x34u >> v) & 1u)) * 2.0 - 1.0;
@@ -18,10 +24,8 @@ fn clip(p: vec2f) -> vec4f {
 // ---- water ----
 // Soft clouds from 0 to 1.
 fn cloud(p: vec2f) -> f32 {
-  let i = vec2i(floor(p)); let t = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
-  let a = vec2u(i + 40000);
-  let h = vec4f(rnd(a.x * 7919u + a.y), rnd((a.x + 1u) * 7919u + a.y), rnd(a.x * 7919u + a.y + 1u), rnd((a.x + 1u) * 7919u + a.y + 1u));
-  return mix(mix(h.x, h.y, t.x), mix(h.z, h.w, t.x), t.y);
+  let i = floor(p);
+  return textureSampleLevel(noise, around_, (i + smoothstep(vec2f(0.0), vec2f(1.0), p - i) + 0.5) / 256.0, 0.0).x;
 }
 struct Bg { @builtin(position) clip: vec4f, @location(0) p: vec2f }
 @vertex fn water_vs(@builtin(vertex_index) v: u32) -> Bg {
@@ -32,26 +36,14 @@ fn patch_id(x: i32, y: i32) -> u32 {
   let w = i32(C.water_w);
   return u32(clamp(y, 0, i32(C.water_h) - 1) * w + (x % w + w) % w);
 }
-// Rock, light, vent and brine of a patch.
-fn ground_at(x: i32, y: i32) -> vec4f {
-  let g = ground[patch_id(x, y)];
-  return vec4f(rock_of(g), max(shade_of(g), rock_of(g) * 0.35), vent_of(g), f32(area_of(g) == AREA_BRINE));
-}
-// How crumbly the ground of a patch is, and how rich in minerals.
-fn kind_at(x: i32, y: i32) -> vec2f {
-  let g = ground[patch_id(x, y)];
-  return vec2f(f32(crumbly(g)), f32(mineral(g)));
-}
-// Crystals in caves far below, and lights that the player set.
-fn lamp_at(x: i32, y: i32) -> f32 { return f32(stuff(ground[patch_id(x, y)]) == LAMP); }
-fn stuff_at(x: i32, y: i32, what: u32) -> f32 { return f32(stuff(ground[patch_id(x, y)]) == what); }
-fn much_of(i: vec2i, t: vec2f, what: u32) -> f32 {
-  return mix(mix(stuff_at(i.x, i.y, what), stuff_at(i.x + 1, i.y, what), t.x), mix(stuff_at(i.x, i.y + 1, what), stuff_at(i.x + 1, i.y + 1, what), t.x), t.y);
-}
-// The same for the notes in the second number of each patch.
-fn note_at(x: i32, y: i32, what: u32) -> f32 { return f32((ground[C.water_w * C.water_h + patch_id(x, y)] & what) != 0u); }
-fn notes_of(i: vec2i, t: vec2f, what: u32) -> f32 {
-  return mix(mix(note_at(i.x, i.y, what), note_at(i.x + 1, i.y, what), t.x), mix(note_at(i.x, i.y + 1, what), note_at(i.x + 1, i.y + 1, what), t.x), t.y);
+fn shape_at(p: vec2f) -> vec4f { return textureSampleLevel(shape, smooth_, p / C.world, 0.0); }
+fn looks_at(p: vec2f, layer: i32) -> vec4f { return textureSampleLevel(looks, smooth_, p / C.world, layer, 0.0); }
+// Two layers of soft noise, turned against each other, so that no straight edges show.
+fn mist(p: vec2f) -> f32 { return 0.62 * cloud(rot(0.6) * p) + 0.38 * cloud(rot(1.9) * p * 2.3 + 17.0); }
+// Layers of stone that were laid down one after the other: each has its own thickness and shade, and all of them bend.
+fn strata(p: vec2f) -> f32 {
+  let bend = 9.0 * cloud(p * 0.013 + 5.0) + 2.5 * cloud(p * 0.06 + 9.0);
+  return 0.65 * cloud(vec2f(p.x * 0.006, p.y * 0.16 + bend)) + 0.35 * cloud(vec2f(p.x * 0.012 + 30.0, p.y * 0.55 + 2.6 * bend));
 }
 // The dead giant: its color, and how much of it covers this place. First it is all flesh, and in the end only bones.
 fn giant_at(p: vec2f, light: f32) -> vec4f {
@@ -82,10 +74,6 @@ fn giant_at(p: vec2f, light: f32) -> vec4f {
   let c = mix(skin, vec3f(0.17, 0.165, 0.14) * (0.75 + 0.4 * lumps), bone * (1.0 - 0.92 * flesh));
   return vec4f(c * (0.35 + 1.2 * light), max(flesh * 0.96, bone * smoothstep(0.0, 0.03, left)));
 }
-// How much sugar and dead matter show in a patch, from 0 to 1.
-fn patch_at(x: i32, y: i32) -> vec2f {
-  return 1.0 - sea[patch_id(x, y)].shown;
-}
 // Dark for little, bright for much. The same colours as HEAT in watch.rs.
 fn heat_color(v: f32) -> vec3f {
   let k = clamp(v, 0.0, 1.0) * 4.0;
@@ -95,7 +83,6 @@ fn heat_color(v: f32) -> vec3f {
   return mix(c, vec3f(0.62, 0.52, 0.14), clamp(k - 3.0, 0.0, 1.0));
 }
 fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
-fn tint_at(x: i32, y: i32) -> vec2f { let s = sea[patch_id(x, y)]; return vec2f(s.heat, s.pad); }
 // What the chosen map shows in the air, where that says anything: how much, and whether it blows.
 fn air_map(p: vec2f) -> vec2f {
   let gases = sea[C.water_w * C.water_h + C.water_w];
@@ -158,10 +145,46 @@ fn arrows(p: vec2f) -> f32 {
   let head = smoothstep(wide, 0.0, abs(v.y) - 0.45 * (long + 0.1 - v.x)) * smoothstep(long - 0.07 - wide, long - 0.07, v.x) * smoothstep(long + 0.1, long + 0.1 - wide, v.x);
   return max(shaft, head) * sin(3.1415927 * go) * (0.35 + 0.65 * min(fast, 1.0));
 }
-fn rock_near(p: vec2f) -> f32 {
+// The drawn water between four patches: how much sugar and dead matter show, from 0 to 1, then the two numbers of the map.
+fn sea_at(p: vec2f) -> vec4f {
   let f = p * 0.5 - 0.5;
   let i = vec2i(floor(f)); let t = smoothstep(vec2f(0.0), vec2f(1.0), fract(f));
-  return mix(mix(ground_at(i.x, i.y).x, ground_at(i.x + 1, i.y).x, t.x), mix(ground_at(i.x, i.y + 1).x, ground_at(i.x + 1, i.y + 1).x, t.x), t.y);
+  let a = sea[patch_id(i.x, i.y)]; let b = sea[patch_id(i.x + 1, i.y)]; let c = sea[patch_id(i.x, i.y + 1)]; let d = sea[patch_id(i.x + 1, i.y + 1)];
+  return mix(mix(vec4f(1.0 - a.shown, a.heat, a.pad), vec4f(1.0 - b.shown, b.heat, b.pad), t.x), mix(vec4f(1.0 - c.shown, c.heat, c.pad), vec4f(1.0 - d.shown, d.heat, d.pad), t.x), t.y);
+}
+// Round holes in crumbly rock, some large and some small: how far this place is from the edge of the nearest (x, below 0
+// inside), and whether it lies on its lower side (y).
+fn pits(p: vec2f) -> vec2f {
+  let i = vec2i(floor(p));
+  var best = vec2f(9.0, 0.0);
+  for (var k = 0; k < 9; k++) {
+    let c = i + vec2i(k % 3 - 1, k / 3 - 1);
+    let h = pcg(u32(c.x + 40000) * 7919u + u32(c.y + 40000));
+    let v = p - vec2f(c) - 0.5 - (vec2f(rnd(h), rnd(h + 1u)) - 0.5) * 0.7;
+    let d = length(v * vec2f(0.85, 1.1)) - (0.12 + 0.34 * rnd(h + 2u) * rnd(h + 2u));
+    if (d < best.x) { best = vec2f(d, clamp(v.y * 4.0, 0.0, 1.0)); }
+  }
+  return best;
+}
+// Tiny things that drift in the water, nearer and further away than the cells. They keep their size on the screen.
+fn drifting(p: vec2f, layer: f32) -> f32 {
+  let size = 34.0 * exp2(ceil(log2(max(1.0 / C.zoom, 0.0001)))) * (1.0 + 0.6 * layer);
+  // Further away they move less when the view does.
+  let q = (p - C.center * (0.25 + 0.2 * layer) + vec2f(0.35 * sin(C.time * 0.21 + layer), 0.5 * C.time * (0.4 + 0.3 * layer))) / size + 311.0 * layer;
+  let i = vec2i(floor(q));
+  let h = pcg(u32(i.x + 90000) * 7919u + u32(i.y + 90000));
+  let v = fract(q) - 0.5 - (vec2f(rnd(h), rnd(h + 1u)) - 0.5) * 0.8;
+  let d = length(v) * size * C.zoom;
+  let r = 0.7 + 1.3 * rnd(h + 2u) * rnd(h + 3u);
+  return (exp(-d * d / (r * r)) + 0.12 * exp(-d * d / (r * r * 14.0))) * (0.3 + 0.7 * rnd(h + 4u)) * (0.75 + 0.25 * sin(C.time * 0.8 + 6.28 * rnd(h + 5u)));
+}
+// Hills of rock far behind, in the haze: they move only half as much as the view, which makes the sea look deep.
+fn hills(p: vec2f, far: f32) -> f32 {
+  let k = 6.2831853 / (0.5 * C.world.x);
+  let x = (p.x - 0.5 * C.center.x) * k + far * 2.1;
+  let y = (p.y - 0.25 * (C.center.y - 0.5 * C.world.y)) / C.world.y;
+  let top = 0.62 + 0.12 * far + 0.09 * sin(3.0 * x + 1.0) + 0.06 * sin(7.0 * x + 2.0 * far) + 0.018 * sin(13.0 * x + 4.0) + 0.004 * sin(31.0 * x + far);
+  return smoothstep(top - 0.012, top + 0.03, y);
 }
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
   var uv = in.p / C.world;
@@ -184,60 +207,80 @@ fn rock_near(p: vec2f) -> f32 {
   }
   if (uv.y > 1.0) { return vec4f(0.004, 0.0035, 0.004, 1.0); }
   let f = uv * vec2f(f32(C.water_w), f32(C.water_h)) - 0.5;
-  let i = vec2i(floor(f));
-  let t = smoothstep(vec2f(0.0), vec2f(1.0), fract(f));
-  let w = mix(mix(patch_at(i.x, i.y), patch_at(i.x + 1, i.y), t.x), mix(patch_at(i.x, i.y + 1), patch_at(i.x + 1, i.y + 1), t.x), t.y);
+  let place = uv * C.world;
+  let seen_ = sea_at(place);
+  let w = seen_.xy;
+  let e = shape_at(place);
+  let px = 1.0 / C.zoom;
+  // The rock is rounded, and rough where one looks closely.
+  let near_rock = e.x > 0.02 && e.x < 0.98;
+  var rough = 0.0;
+  if (near_rock) {
+    rough = (cloud(in.p * 0.42 + 3.0) - 0.5) * 0.26 + (cloud(in.p * 1.3 + 8.0) - 0.5) * 0.12 * smoothstep(1.5, 5.0, C.zoom) + (cloud(in.p * 4.1) - 0.5) * 0.06 * smoothstep(5.0, 14.0, C.zoom);
+  }
+  let body = e.x + rough;
+  let cover = smoothstep(-1.0, 1.0, (body - 0.46) / clamp(0.2 * px, 0.012, 0.25));
   // At night only a little moonlight is left, and the sea turns a deeper blue.
   let bright = clamp(0.16 + 0.74 * C.day, 0.0, 1.45);
   let sun = exp(-2.2 * uv.y) * bright;
-  var c = mix(vec3f(0.0008, 0.0025, 0.009), vec3f(0.002, 0.018, 0.034), sun);
+  var c = mix(vec3f(0.0011, 0.0045, 0.0165), vec3f(0.002, 0.02, 0.038), sun);
   // Other suns and other air color the light in the water.
   let tint = array(vec3f(1.0), vec3f(0.75, 1.0, 1.25), vec3f(1.5, 0.95, 0.5), vec3f(2.6, 0.62, 0.62), vec3f(1.3, 1.1, 0.95), vec3f(1.8, 0.85, 0.6), vec3f(0.7, 1.25, 1.0))[u32(C.more.y)];
   c *= mix(vec3f(1.0), tint, min(sun * 1.5, 1.0));
-  // Whole waves around the world, so nothing jumps at the seam.
-  let slant = uv.x * 6.2831853 * 5.0 + uv.y * 3.5;
-  let rays = pow(0.5 + 0.5 * sin(slant + C.time * 0.12), 6.0) + 0.6 * pow(0.5 + 0.5 * sin(slant * 2.0 - C.time * 0.09), 8.0);
-  c += vec3f(0.006, 0.02, 0.024) * tint * rays * sun * sun / max(bright, 1.0);
+  // Haze far away, with hills in it. It is lighter near the surface.
+  if (cover < 1.0) {
+    let haze = vec3f(0.004, 0.017, 0.032) * tint * (0.3 + sun);
+    c = mix(c, haze * 0.95, 0.75 * hills(in.p, 0.0));
+    c = mix(c, haze * 0.28, 0.8 * hills(in.p, 1.0));
+    // Beams of light, wide and narrow ones. Whole waves around the world, so nothing jumps at the seam.
+    let slant = uv.x * 6.2831853 + uv.y * 0.7;
+    let sway = 0.35 * sin(slant * 3.0 + C.time * 0.05);
+    let wide = pow(0.5 + 0.5 * sin(slant * 5.0 + C.time * 0.12 + sway), 5.0) + 0.6 * pow(0.5 + 0.5 * sin(slant * 11.0 - C.time * 0.09), 6.0);
+    let fine = pow(0.5 + 0.5 * sin(slant * 37.0 + C.time * 0.21 + 3.0 * sway), 3.0) * (0.5 + 0.5 * sin(slant * 23.0 - C.time * 0.16));
+    // Under a roof of rock there are none.
+    let clear_ = smoothstep(0.25, 0.95, e.z);
+    c += vec3f(0.0055, 0.021, 0.026) * tint * (wide + 0.55 * max(fine, 0.0) * exp(-3.0 * uv.y)) * sun * sun / max(bright, 1.0) * clear_;
+    // Right under the surface the light is strongest.
+    c += vec3f(0.006, 0.03, 0.036) * tint * bright * exp(-uv.y * C.world.y / 26.0) * e.z;
+  }
   if (C.food == 0u) {
     c += vec3f(0.02, 0.015, 0.003) * w.y;
     c += vec3f(0.0, 0.014, 0.012) * w.x;
   }
   // What is in the water gives it a color: a bloom turns it green, rust red, and chalk milky.
   if (C.map == 0u) {
-    let v = mix(mix(tint_at(i.x, i.y), tint_at(i.x + 1, i.y), t.x), mix(tint_at(i.x, i.y + 1), tint_at(i.x + 1, i.y + 1), t.x), t.y);
+    let v = seen_.zw;
     let soft = 0.7 + 0.6 * cloud(in.p * 0.05 + vec2f(C.time * 0.03, 0.0));
     c = mix(c, vec3f(0.004, 0.034, 0.012) * (0.12 + sun), 0.75 * smoothstep(0.35, 0.95, v.x * soft));
     c = mix(c, vec3f(0.05, 0.014, 0.006) * (0.15 + sun), 0.8 * smoothstep(0.12, 0.8, -v.y * soft));
     c = mix(c, vec3f(0.04, 0.075, 0.08) * (0.12 + sun), 0.8 * smoothstep(0.12, 0.8, v.y * soft));
   }
-  let e = mix(mix(ground_at(i.x, i.y), ground_at(i.x + 1, i.y), t.x), mix(ground_at(i.x, i.y + 1), ground_at(i.x + 1, i.y + 1), t.x), t.y);
-  c *= 0.25 + 0.75 * e.y;
-  // Hot vents shimmer, and brine lies like a second, heavier sea.
-  let rising = vec2f(in.p.x * 0.3, in.p.y * 0.13 + C.time * 0.7);
-  let shimmer = 0.35 + 0.9 * cloud(rising + cloud(rising * 2.1)) * (0.6 + 0.6 * cloud(rising * 3.0));
-  let here = ground[patch_id(i32(round(f.x)), i32(round(f.y)))];
-  c += select(vec3f(0.16, 0.045, 0.012), vec3f(0.075, 0.09, 0.1), white(here)) * e.z * shimmer;
-  // Close to a hot opening the rock itself glows, and sparks fly up.
-  if (e.z > 0.5 && !white(here)) {
-    let hot = smoothstep(0.5, 1.0, e.z);
-    let q = vec2f(in.p.x * 0.9, in.p.y * 0.5 + C.time * 5.0);
-    let ember = smoothstep(0.35, 0.0, length(fract(q) - vec2f(0.5) - 0.3 * vec2f(sin(C.time * 2.0 + floor(q.y)), 0.0))) * f32(rnd(pcg(u32(i32(floor(q.x)) + 9000) * 31u + u32(i32(floor(q.y)) + 90000))) > 0.86);
-    c += vec3f(0.42, 0.1, 0.015) * hot * hot * (0.7 + 0.3 * shimmer) + vec3f(1.0, 0.45, 0.1) * ember * hot;
-  }
-  let lamp = mix(mix(lamp_at(i.x, i.y), lamp_at(i.x + 1, i.y), t.x), mix(lamp_at(i.x, i.y + 1), lamp_at(i.x + 1, i.y + 1), t.x), t.y);
-  // Water next to working ore shines blue, as in the pool of a reactor.
-  let blue = much_of(i, t, RAYS);
-  if (blue > 0.0) {
-    // Brightest at the ore, and gone where the rays end.
-    var close = 0.0;
-    for (var k = 0; k < 12; k++) {
-      let way = vec2f(cos(f32(k) * 0.5236), sin(f32(k) * 0.5236));
-      for (var far = 2.0; far < 9.0; far += 3.0) { let q = vec2i(round(f + way * far)); close = max(close, stuff_at(q.x, q.y, ORE) * (1.0 - far / 10.0)); }
+  c *= (0.25 + 0.75 * e.z) * (1.0 - 0.45 * smoothstep(0.1, 0.7, e.y));
+  // Hot vents shimmer. Their clouds billow, so they have no straight edges.
+  let warp = vec2f(mist(vec2f(in.p.x * 0.07, in.p.y * 0.05 + C.time * 0.25)), mist(vec2f(in.p.x * 0.07 + 40.0, in.p.y * 0.05 + C.time * 0.25))) - 0.5;
+  let cave = looks_at(place + warp * vec2f(16.0, 9.0), 0);
+  let heat = cave.xy;
+  if (heat.x + heat.y > 0.004) {
+    let rising = vec2f(in.p.x * 0.3, in.p.y * 0.13 + C.time * 0.7) + 1.5 * warp;
+    let shimmer = 0.25 + 1.0 * cloud(rising + cloud(rising * 2.1)) * (0.5 + 0.8 * cloud(rising * 3.0));
+    let soft = heat * smoothstep(vec2f(0.0), vec2f(0.12), heat);
+    c += (vec3f(0.16, 0.045, 0.012) * soft.x + vec3f(0.06, 0.082, 0.095) * soft.y) * shimmer;
+    // Close to a hot opening the rock itself glows, and sparks fly up.
+    if (heat.x > 0.4) {
+      let hot = smoothstep(0.4, 0.9, heat.x);
+      let row = floor(in.p.y * 0.5 + C.time * 5.0);
+      let q = vec2f(in.p.x * 0.9 + 7.0 * rnd(pcg(u32(i32(row) + 90000))), in.p.y * 0.5 + C.time * 5.0);
+      let ember = smoothstep(0.35, 0.0, length(fract(q) - vec2f(0.5) - 0.3 * vec2f(sin(C.time * 2.0 + floor(q.y)), 0.0))) * f32(rnd(pcg(u32(i32(floor(q.x)) + 9000) * 31u + u32(i32(floor(q.y)) + 90000))) > 0.86);
+      c += vec3f(0.42, 0.1, 0.015) * hot * hot * (0.7 + 0.3 * shimmer) + vec3f(1.0, 0.45, 0.1) * ember * hot;
     }
-    c += vec3f(0.004, 0.045, 0.1) * C.reactor * blue * close * close * (0.7 + 0.5 * cloud(in.p * 0.15 + vec2f(0.0, C.time * 0.3)));
   }
+  let plain_cave = looks_at(place, 0);
+  let lamp = plain_cave.z;
+  let extra = looks_at(place, 2);
+  // Water next to working ore shines blue, as in the pool of a reactor.
+  if (extra.w > 0.004) { c += vec3f(0.004, 0.045, 0.1) * C.reactor * extra.w * (0.7 + 0.5 * cloud(in.p * 0.15 + vec2f(0.0, C.time * 0.3))); }
   // An icicle of brine: a white crust around a thin stream.
-  let icicle = much_of(i, t, ICICLE);
+  let icicle = plain_cave.w;
   if (icicle > 0.02) { c = mix(c, vec3f(0.16, 0.26, 0.3) * (0.35 + 0.5 * bright) * (0.7 + 0.5 * cloud(in.p * vec2f(1.6, 0.35))), smoothstep(0.25, 0.6, icicle)); }
   // A landslide drags a cloud of mud along.
   if (C.slide.z > 0.01) {
@@ -247,8 +290,7 @@ fn rock_near(p: vec2f) -> f32 {
   }
   // Bubbles of methane from a cold seep, larger near the surface.
   // They thin out towards the sides and the top.
-  let spread = notes_of(i, t, GAS);
-  let gas = spread * (notes_of(i - vec2i(0, 6), t, GAS) + notes_of(i - vec2i(0, 12), t, GAS) + notes_of(i - vec2i(0, 18), t, GAS) + notes_of(i - vec2i(2, 0), t, GAS) + notes_of(i + vec2i(2, 0), t, GAS)) / 5.0;
+  let gas = extra.z;
   if (gas > 0.01) {
     let size = 0.55;
     let q = vec2f(in.p.x + 0.8 * sin(in.p.y * 0.35 + C.time), in.p.y + C.time * 5.0) * size;
@@ -256,7 +298,7 @@ fn rock_near(p: vec2f) -> f32 {
     let r = 0.1 + 0.2 * rnd(h);
     let d = length(fract(q) - 0.5 - (vec2f(rnd(h + 1u), rnd(h + 2u)) - 0.5) * 0.4);
     let px = size / C.zoom;
-    let there = gas * f32(rnd(h + 3u) > 1.0 - 0.6 * gas);
+    let there = smoothstep(0.0, 0.35, gas) * gas * f32(rnd(h + 3u) > 1.0 - 0.6 * gas);
     c += there * (vec3f(0.1, 0.16, 0.17) * smoothstep(0.05 + px, 0.02, abs(d - r)) + vec3f(0.012, 0.022, 0.025) * smoothstep(r + px, r, d));
     c += vec3f(0.006, 0.014, 0.016) * gas * gas * gas;
   }
@@ -280,10 +322,20 @@ fn rock_near(p: vec2f) -> f32 {
     let tint = mix(vec3f(0.03, 0.2, 0.24), vec3f(0.14, 0.07, 0.26), smoothstep(0.35, 0.65, cloud(in.p * 0.02 + 11.0)));
     c += tint * smoothstep(0.1, 0.9, lamp) * (0.55 + 1.5 * facet * smoothstep(0.2, 0.9, lamp + 0.4 * shard)) * (0.8 + 0.2 * sin(C.time * 0.5 + shard * 6.28));
   }
-  c = mix(c, vec3f(0.012, 0.045, 0.04) + 0.012 * sin(in.p.y * 2.0 + sin(in.p.x * 0.6 + C.time * 0.4)) * smoothstep(2.0, 6.0, C.zoom), smoothstep(0.45, 0.55, e.w) * 0.75);
+  // Brine lies like a second, heavier sea: with a skin that shines, slow billows, and dark at its bottom.
+  if (e.w > 0.02) {
+    let lap = 0.05 * sin(in.p.x * 0.35 + C.time * 0.5) + 0.03 * sin(in.p.x * 0.83 - C.time * 0.7);
+    let salty = smoothstep(0.42, 0.5, e.w + lap * f32(e.x < 0.1));
+    let over = shape_at(place - vec2f(0.0, 3.0));
+    let far_over = shape_at(place - vec2f(0.0, 16.0));
+    let skin = salty * smoothstep(0.75, 0.3, over.w) * f32(over.x < 0.3);
+    let billow = mist(in.p * vec2f(0.05, 0.09) + vec2f(C.time * 0.03, 0.0));
+    let brew = mix(vec3f(0.003, 0.014, 0.019), vec3f(0.012, 0.052, 0.045), clamp(0.25 + 0.55 * billow + 0.4 * (1.0 - far_over.w), 0.0, 1.0));
+    c = mix(c, brew, salty * 0.85) + vec3f(0.03, 0.14, 0.12) * skin * (0.7 + 0.5 * billow);
+  }
   if (C.map > 0u) {
-    var v = mix(mix(heat_at(i.x, i.y), heat_at(i.x + 1, i.y), t.x), mix(heat_at(i.x, i.y + 1), heat_at(i.x + 1, i.y + 1), t.x), t.y);
-    if (C.map == 3u) { v = C.day * e.y * caught(uv.y, 0.0) / 1.5; }
+    var v = seen_.z;
+    if (C.map == 3u) { v = C.day * e.z * caught(uv.y, 0.0) / 1.5; }
     if (C.map == 13u) { v = 0.7 * length(stream(in.p)); }
     // Where the wind reaches down, it stirs the water.
     if (C.map == 14u) { v = 0.8 * abs(wind_over(in.p.x, C.world, C.wind, C.wind_at)) * exp(-in.p.y / wind_deep(C.world, C.more.x)); }
@@ -292,7 +344,7 @@ fn rock_near(p: vec2f) -> f32 {
   }
   // Scraps of dead matter drift as faint specks when you look closely.
   let near = smoothstep(6.0, 16.0, C.zoom);
-  if (C.food == 1u) { if (e.x < 0.52) { c += food_light(in.p, w); } }
+  if (C.food == 1u) { if (cover < 1.0) { c += food_light(in.p, w); } }
   else if (near > 0.0) {
     let g = in.p * 1.6 + vec2f(sin(C.time * 0.1 + in.p.y * 0.2), cos(C.time * 0.08 + in.p.x * 0.2)) * 0.25;
     let id = vec2u(vec2i(floor(g)) + 4096);
@@ -302,58 +354,105 @@ fn rock_near(p: vec2f) -> f32 {
     let there = smoothstep(0.0, 0.06, dirt);
     c += vec3f(0.14, 0.1, 0.045) * near * there * (1.0 - smoothstep(0.03, 0.09, d));
   }
-  if (e.x > 0.45) {
-    // Rock: layered stone with a lit edge. Ice is rock that lets light through.
-    let icy = area_of(ground[patch_id(i32(round(f.x)), i32(round(f.y)))]) == AREA_ICE && uv.y < 0.3;
-    // Layers bend with the noise, so no two places look the same.
-    let grain = 0.5 + 0.5 * sin(in.p.y * 0.55 + 9.0 * cloud(in.p * 0.035) + 2.0 * cloud(in.p * 0.2));
-    let lumps = cloud(in.p * 0.12) * 0.6 + cloud(in.p * 0.5) * 0.4;
-    let speck = rnd(pcg(u32(i32(floor(in.p.x * 1.5)) + 9000) * 7919u + u32(i32(floor(in.p.y * 1.5)) + 9000)));
-    var stone = vec3f(0.0075, 0.0085, 0.012) * (0.55 + 0.25 * grain + 0.7 * lumps + 0.15 * speck) * (0.6 + 1.0 * sun);
+  if (cover < 1.0) {
+    // Dust in the light. In fast-forward nobody could follow it.
+    if (C.detail > 0.0) {
+      let dust = drifting(in.p, 0.0) + 0.7 * drifting(in.p, 1.0);
+      c += C.detail * vec3f(0.035, 0.075, 0.08) * tint * dust * (0.1 + 0.9 * sun * e.z) * select(1.0, 0.3, C.map > 0u);
+    }
+    // Lightning lights up the upper water, and rain rings its surface.
+    c += vec3f(0.05, 0.08, 0.11) * flash().x * exp(-uv.y * 9.0);
+    c += vec3f(0.02, 0.05, 0.06) * C.rain * exp(-under * 0.8) * rnd(pcg(u32(i32(floor(in.p.x * 1.5)) + 9000) + u32(C.time * 9.0) * 7919u));
+    // The rim of the water catches the light.
+    c += vec3f(0.03, 0.11, 0.13) * (0.15 + bright) * exp(-under * 1.6);
+  }
+  if (cover > 0.0) {
+    // Rock: layered stone, lit from above. Ice is rock that lets light through.
+    let icy = smoothstep(0.35, 0.65, looks_at(place, 3).x) * f32(uv.y < 0.3);
+    // The kinds of rock run into each other in tongues.
+    let tongue = (vec2f(mist(in.p * 0.09 + 70.0), mist(in.p * 0.09 + 90.0)) - 0.5) * 15.0;
+    let kind = looks_at(place + tongue, 1);
+    let speck = rnd(pcg(u32(i32(floor(in.p.x * 1.5)) + 9000) * 7919u + u32(i32(floor(in.p.y * 1.5)) + 9000))) * smoothstep(2.0, 6.0, C.zoom);
+    let grain = strata(in.p);
+    let lumps = mist(in.p * 0.16) * 0.65 + cloud(in.p * 0.55) * 0.35;
+    // How the surface leans: down to the open water at its edge, and up and down with its lumps.
+    let wide_ = 2.4;
+    let right = shape_at(place + vec2f(wide_, 0.0)); let left = shape_at(place - vec2f(wide_, 0.0));
+    let below = shape_at(place + vec2f(0.0, wide_)); let above_ = shape_at(place - vec2f(0.0, wide_));
+    let bump = vec2f(mist((in.p + vec2f(1.6, 0.0)) * 0.16) * 0.65 + cloud((in.p + vec2f(0.5, 0.0)) * 0.55) * 0.35, mist((in.p + vec2f(0.0, 1.6)) * 0.16) * 0.65 + cloud((in.p + vec2f(0.0, 0.5)) * 0.55) * 0.35) - lumps;
+    let high = vec2f(right.x - left.x, below.x - above_.x) * 0.55 + vec2f(right.y - left.y, below.y - above_.y) * 2.2;
+    let lean = -high - bump * 1.6 - vec2f(0.0, 0.5 * (strata(in.p + vec2f(0.0, 1.2)) - grain));
+    let normal = normalize(vec3f(lean, 0.75));
+    // Light falls from above, and a little of it comes back from below.
+    let lit = max(dot(normal, vec3f(-0.33, -0.76, 0.56)), 0.0);
+    let relief_ = (0.32 + 1.25 * lit) * mix(1.12, 0.6, smoothstep(0.45, 1.0, e.y));
+    var stone = mix(vec3f(0.0042, 0.0062, 0.0105), vec3f(0.0175, 0.0145, 0.0135), smoothstep(0.25, 0.75, grain)) * (0.6 + 0.8 * lumps + 0.15 * speck) * (0.6 + 1.0 * sun);
     // Bright sand covers the shallows.
-    stone = mix(stone, vec3f(0.05, 0.038, 0.02) * (0.6 + 0.5 * lumps + 0.3 * speck), 0.55 * sun * (1.0 - smoothstep(0.4, 0.62, uv.y + 0.08 * lumps)));
+    stone = mix(stone, vec3f(0.05, 0.038, 0.02) * (0.35 + 0.6 * grain + 0.45 * lumps + 0.3 * speck), 0.55 * sun * (1.0 - smoothstep(0.4, 0.62, uv.y + 0.08 * lumps)));
     // Crumbly rock is lighter and full of holes, and minerals glint in green and gold. The kinds run into each other.
-    let kinds = mix(mix(kind_at(i.x, i.y), kind_at(i.x + 1, i.y), t.x), mix(kind_at(i.x, i.y + 1), kind_at(i.x + 1, i.y + 1), t.x), t.y);
-    let soft = smoothstep(0.35, 0.65, kinds.x + 0.3 * (lumps - 0.5));
-    // From afar the holes melt into one shade.
-    let hole = mix(0.35, smoothstep(0.5, 0.6, cloud(in.p * 0.8 + 40.0)), smoothstep(3.0, 9.0, C.zoom));
-    stone = mix(stone, mix(stone * 1.7 + vec3f(0.005, 0.0035, 0.001), vec3f(0.0015, 0.004, 0.007), hole), soft);
+    let kinds = kind.xy;
+    let soft = smoothstep(0.3, 0.6, kinds.x + 0.3 * (lumps - 0.5));
+    // From afar the holes melt into one shade. Near, each is a pit with a dark roof and a bright lower lip.
+    var hole = 0.0; var lip = 0.0;
+    if (soft > 0.0) {
+      let far = smoothstep(2.5, 8.0, C.zoom);
+      let pit = pits(in.p * 0.55);
+      hole = mix(0.3, smoothstep(0.05, -0.05, pit.x), far);
+      lip = far * smoothstep(0.16, 0.02, abs(pit.x - 0.03)) * pit.y;
+    }
+    stone = mix(stone, mix(stone * 1.7 + vec3f(0.005, 0.0035, 0.001), vec3f(0.0015, 0.004, 0.007), hole) * (1.0 + 0.8 * lip), soft);
     let rich = smoothstep(0.35, 0.65, kinds.y + 0.3 * (lumps - 0.5));
-    let vein = smoothstep(0.07, 0.0, abs(cloud(in.p * vec2f(0.16, 0.3) + 7.0) - 0.5));
+    let bend = 9.0 * cloud(in.p * 0.013 + 5.0) + 2.5 * cloud(in.p * 0.06 + 9.0);
+    let vein = smoothstep(0.045, 0.0, abs(cloud(vec2f(in.p.x * 0.035, in.p.y * 0.14 + 0.9 * bend) + 7.0) - 0.5)) * smoothstep(0.35, 0.6, cloud(in.p * 0.11 + 50.0)) * mix(0.35, 1.0, smoothstep(1.5, 5.0, C.zoom));
     let glint = smoothstep(0.93, 1.0, speck) * smoothstep(0.5, 0.1, length(fract(in.p * 1.5) - 0.5)) * smoothstep(5.0, 12.0, C.zoom);
     stone += (vec3f(0.03, 0.022, 0.004) + vec3f(-0.022, 0.016, 0.012) * cloud(in.p * 0.07)) * (vein + 3.0 * glint) * (0.5 + sun) * rich;
     // Chalk is pale and soft, in even layers. Where cells dug into it, it is full of holes.
-    let chalk = smoothstep(0.3, 0.7, much_of(i, t, CHALKY) / max(e.x, 0.01));
-    let pale = vec3f(0.05, 0.05, 0.044) * (0.75 + 0.2 * sin(in.p.y * 0.9 + 6.0 * cloud(in.p * 0.03)) + 0.35 * lumps + 0.12 * speck) * (0.35 + 0.9 * sun);
+    let chalk = smoothstep(0.3, 0.7, kind.z + 0.35 * (lumps - 0.5));
+    let pale = vec3f(0.05, 0.05, 0.044) * (0.35 + 0.8 * smoothstep(0.2, 0.8, grain) + 0.4 * lumps + 0.12 * speck) * (0.35 + 0.9 * sun);
     stone = mix(stone, mix(pale, vec3f(0.004, 0.006, 0.007), 0.85 * hole * soft), chalk);
     // A reef: knobs and folds in the colors of what grows on it.
-    let reef = notes_of(i, t, REEF) / max(e.x, 0.01);
+    let reef = extra.x;
     if (reef > 0.1) {
       let tone = cloud(in.p * 0.06 + 31.0);
       var coral = mix(vec3f(0.16, 0.035, 0.06), vec3f(0.17, 0.075, 0.02), smoothstep(0.35, 0.5, tone));
       coral = mix(coral, vec3f(0.07, 0.035, 0.15), smoothstep(0.52, 0.66, tone));
-      let fold = abs(sin(in.p.x * 1.1 + 5.0 * cloud(in.p * 0.3)) * sin(in.p.y * 1.2 + 4.0 * cloud(in.p * 0.27 + 9.0)));
+      let knob = max(pits(in.p * 0.5 + 0.8 * cloud(in.p * 0.3)).x, 0.0);
+      let fold = clamp(1.0 - 2.2 * knob, 0.0, 1.0);
       let polyp = smoothstep(0.3, 0.12, length(fract(in.p * 1.3) - 0.5)) * smoothstep(5.0, 12.0, C.zoom);
       stone = mix(stone, coral * (0.35 + 0.75 * sqrt(fold) + 0.5 * polyp) * (0.3 + 0.9 * sun), smoothstep(0.1, 0.6, reef));
     }
     // The dust of the last meteor: a thin dark line with metal in it, which follows the ground of that time.
     if (C.layer > 0.0) {
       let up = in.p.y - C.layer * (0.85 + 0.3 * cloud(in.p * vec2f(0.05, 0.0) + 3.0));
-      let film = smoothstep(0.4, 0.55, rock_near(vec2f(in.p.x, up + 0.35))) * smoothstep(0.6, 0.45, rock_near(vec2f(in.p.x, up - 0.35)));
+      let film = smoothstep(0.4, 0.55, shape_at(vec2f(in.p.x, up + 0.35)).x) * smoothstep(0.6, 0.45, shape_at(vec2f(in.p.x, up - 0.35)).x);
       stone = mix(stone, vec3f(0.0012, 0.001, 0.0014) + vec3f(0.12, 0.11, 0.14) * f32(speck > 0.965), 0.9 * film);
     }
     // Mud is brown and smooth, in thin wavy layers.
-    let mud = smoothstep(0.3, 0.7, much_of(i, t, MUD) / max(e.x, 0.01));
-    stone = mix(stone, vec3f(0.021, 0.0135, 0.0085) * (0.8 + 0.12 * sin(in.p.y * 1.7 + 9.0 * cloud(in.p * 0.05)) + 0.4 * lumps + 0.15 * speck) * (0.55 + sun), mud);
+    let mud = smoothstep(0.3, 0.7, kind.w + 0.3 * (lumps - 0.5));
+    stone = mix(stone, vec3f(0.021, 0.0135, 0.0085) * (0.7 + 0.35 * grain + 0.4 * lumps + 0.15 * speck) * (0.55 + sun), mud);
     // Ore has yellow veins that glow green while its reactor works.
-    let ore = smoothstep(0.3, 0.7, much_of(i, t, ORE) / max(e.x, 0.01));
+    let ore = smoothstep(0.3, 0.7, extra.y);
     if (ore > 0.0) {
-      let thread = smoothstep(0.09, 0.0, abs(cloud(in.p * 0.33 + 21.0) - 0.5)) + 0.6 * smoothstep(0.06, 0.0, abs(cloud(in.p * 0.7 + 3.0) - 0.5));
+      let thread = smoothstep(0.09, 0.0, abs(mist(in.p * 0.2 + 21.0) - 0.5)) + 0.6 * smoothstep(0.06, 0.0, abs(mist(in.p * 0.45 + 3.0) - 0.5));
       stone = mix(stone, stone * 0.8 + thread * (vec3f(0.05, 0.042, 0.006) + C.reactor * vec3f(0.05, 0.3, 0.09) * (0.8 + 0.2 * sin(C.time * 1.7 + in.p.x * 0.4))), ore);
     }
-    if (icy) { stone = vec3f(0.07, 0.16, 0.2) * (0.8 + 0.3 * grain) * (0.25 + 0.75 * min(bright, 1.0)); }
-    let edge = 1.0 - smoothstep(0.5, 0.78, e.x);
-    stone += select(vec3f(0.006, 0.03, 0.03), vec3f(0.08, 0.16, 0.18), icy) * edge * (0.25 + sun);
+    stone *= relief_;
+    // Sunlight that waves have bent plays on whatever faces up.
+    let net = 1.0 - abs(mist(in.p * 0.11 + vec2f(C.time * 0.09, 0.03 * C.time)) - mist(in.p * 0.1 + vec2f(9.0 - C.time * 0.07, 4.0))) * 5.0;
+    let up_ = smoothstep(0.15, 0.7, -normal.y);
+    stone += stone * 1.6 * pow(clamp(net, 0.0, 1.0), 3.0) * up_ * sun * exp(-uv.y * 3.0) * e.z;
+    if (icy > 0.0) {
+      // Ice glows from within, most where it is thin, and cracks run through it.
+      let crack = smoothstep(0.05, 0.0, abs(mist(in.p * vec2f(0.05, 0.09) + 60.0) - 0.5)) * (0.4 + 0.6 * cloud(in.p * 0.08));
+      let thin = 1.0 - smoothstep(0.35, 1.0, e.y);
+      let glass = mix(vec3f(0.028, 0.095, 0.135), vec3f(0.10, 0.23, 0.27), thin) * (0.7 + 0.45 * lumps + 0.25 * grain) * (0.75 + 0.5 * lit) + vec3f(0.10, 0.15, 0.16) * crack;
+      stone = mix(stone, glass * (0.25 + 0.75 * min(bright, 1.0)), icy);
+    }
+    // A thin bright line where the rock meets the water, brighter on top.
+    let rim = (1.0 - smoothstep(0.46, 0.72, body)) * (0.35 + 0.9 * lit);
+    stone += mix(vec3f(0.006, 0.026, 0.027), vec3f(0.08, 0.16, 0.18), icy) * rim * (0.25 + sun);
+    // Hot openings and working ore throw their light on the rock around them.
+    stone += vec3f(0.11, 0.028, 0.006) * heat.x * (0.3 + lit) + stone * 2.0 * heat.y * lit;
     // Snow lies on the ice.
     let snow = max(land.y, 0.0) * (1.0 - smoothstep(0.3, 0.55, under / (under - in.p.y + 0.01) + 0.15 * lumps));
     stone = mix(stone, vec3f(0.3, 0.36, 0.42) * (0.1 + 0.62 * bright) * (0.85 + 0.3 * lumps), snow);
@@ -365,13 +464,7 @@ fn rock_near(p: vec2f) -> f32 {
       stone += vec3f(0.1, 0.085, 0.06) * bright * exp(-under * 0.9);
       stone = mix(stone, vec3f(0.3, 0.36, 0.42) * (0.1 + 0.62 * bright), max(C.climate, 0.0) * exp(-under * 0.35) * 0.9);
     }
-    c = mix(c, stone, smoothstep(0.485, 0.515, e.x));
-  } else {
-    // Lightning lights up the upper water, and rain rings its surface.
-    c += vec3f(0.05, 0.08, 0.11) * flash().x * exp(-uv.y * 9.0);
-    c += vec3f(0.02, 0.05, 0.06) * C.rain * exp(-under * 0.8) * rnd(pcg(u32(i32(floor(in.p.x * 1.5)) + 9000) + u32(C.time * 9.0) * 7919u));
-    // The rim of the water catches the light.
-    c += vec3f(0.03, 0.11, 0.13) * (0.15 + bright) * exp(-under * 1.6);
+    c = mix(c, stone, cover);
   }
   return vec4f(mix(c, air, open) * (1.0 - 0.5 * C.lit), 1.0);
 }

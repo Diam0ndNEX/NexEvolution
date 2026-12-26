@@ -2,7 +2,7 @@
 // are worth a visit. It only reads the world and runs between steps, about once a second.
 struct Ask {
   capacity: u32, phase: u32, wish: u32, rare: u32,       // wish: the species whose places are drawn in detail
-  world: vec2f, luck: u32, offset: u32,                  // offset: where the water of this step begins
+  world: vec2f, luck: u32, code: u32,                  // code: where the water of this step begins
   water: vec2u,
 }
 @group(0) @binding(0) var<uniform> A: Ask;
@@ -102,7 +102,7 @@ fn taste(@builtin(global_invocation_id) id: vec3u) {
   if (any(p >= A.water)) { return; }
   let i = p.y * A.water.x + p.x;
   if (rock_of(ground[i]) > 0.0) { return; }
-  let a = (A.offset + i) * CHANNELS;
+  let a = water_start(i, A.water.x, A.water.y, A.code);
   let part = here((vec2f(p) + 0.5) / vec2f(A.water));
   atomicAdd(&out[part + 6u], 1u);
   atomicAdd(&out[part + 7u], u32(clamp(water[a + HEAT], 0, 4000)));

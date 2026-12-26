@@ -30,7 +30,7 @@ struct V { @builtin(position) clip: vec4f, @location(0) uv: vec2f }
   return vec4f(c / 12.0 * 0.8, 1.0);
 }
 fn seen(uv: vec2f) -> vec3f {
-  return textureSampleLevel(src, smp, uv, 0.0).rgb + textureSampleLevel(glow, smp, uv, 0.0).rgb * 0.055;
+  return textureSampleLevel(src, smp, uv, 0.0).rgb + textureSampleLevel(glow, smp, uv, 0.0).rgb * 0.062;
 }
 // Brightness is squeezed as a whole, so strong light keeps its colour and only the very brightest turns white.
 fn tone(light: vec3f) -> vec3f {
@@ -43,7 +43,15 @@ fn print(c: vec3f, at: vec4f) -> vec4f {
   let n = fract(sin(dot(at.xy, vec2f(12.9898, 78.233))) * 43758.547) - 0.5;
   return vec4f(pow(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2)) + n / 255.0, 1.0);
 }
-@fragment fn finish(in: V) -> @location(0) vec4f { return print(tone(seen(in.uv)), in.clip); }
+// A little more depth and colour, and corners that are a bit darker, as in a good lens.
+fn graded(light: vec3f, uv: vec2f) -> vec3f {
+  let off = uv - 0.5;
+  let c = tone(light * (1.0 - 0.42 * dot(off, off)));
+  let grey = dot(c, vec3f(0.3, 0.55, 0.15));
+  let rich = max(mix(vec3f(grey), c, 1.13), vec3f(0.0));
+  return mix(rich, rich * rich * (3.0 - 2.0 * rich), 0.12);
+}
+@fragment fn finish(in: V) -> @location(0) vec4f { return print(graded(seen(in.uv), in.uv), in.clip); }
 
 // ---- looks of real microscopes ----
 fn bright(c: vec3f) -> f32 { return dot(c, vec3f(0.3, 0.5, 0.2)); }

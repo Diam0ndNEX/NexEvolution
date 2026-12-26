@@ -79,7 +79,7 @@ struct Ask {
     rare: u32,
     world: [f32; 2],
     luck: u32,
-    offset: u32,
+    code: u32,
     water: [u32; 2],
     pad: [u32; 2],
 }
@@ -125,7 +125,7 @@ impl CensusPipelines {
         let cs = wgpu::ShaderStages::COMPUTE;
         let entries = [uniform(cs), storage(1, true, cs), storage(2, true, cs), storage(3, true, cs), storage(4, false, cs), storage(5, true, cs), storage(6, true, cs)];
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("census"), entries: &entries });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("census"), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{}", include_str!("shaders/census.wgsl")).into()) });
+        let module = crate::world::shader(device, "census", format!("{COMMON}\n{}", include_str!("shaders/census.wgsl")));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipe = |entry| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&pl), module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: None });
         Self { clear: pipe("clear"), look: pipe("look"), find: pipe("find"), taste: pipe("taste"), layout }
@@ -167,7 +167,7 @@ impl Census {
             self.asked = self.wish;
             self.looks += 1;
         }
-        let ask = Ask { capacity: w.capacity(), phase: self.phase, wish: self.asked, rare: self.rare, world: w.size, luck: self.looks.wrapping_mul(2654435761), offset: w.water_offset(), water: w.water_size(), pad: [0; 2] };
+        let ask = Ask { capacity: w.capacity(), phase: self.phase, wish: self.asked, rare: self.rare, world: w.size, luck: self.looks.wrapping_mul(2654435761), code: w.water_code(), water: w.water_size(), pad: [0; 2] };
         queue.write_buffer(&self.ask[n], 0, bytemuck::bytes_of(&ask));
         let mut enc = device.create_command_encoder(&Default::default());
         {

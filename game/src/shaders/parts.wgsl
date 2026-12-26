@@ -16,7 +16,7 @@ const K_HYDRO = 19u; const K_CHROMA = 20u; const K_NITRO = 21u; const K_MITOSOME
 
 struct Camera {
   center: vec2f, zoom: f32, alpha: f32, screen: vec2f, world: vec2f,
-  time: f32, capacity: u32, water_w: u32, water_h: u32, water_offset: u32,
+  time: f32, capacity: u32, water_w: u32, water_h: u32, water_code: u32,
   selected: u32,
   ease: f32,                       // how far each picture moves towards the newest state
   passed: f32,                     // calm time since the last picture
@@ -44,7 +44,7 @@ struct Camera {
   layer: f32,                      // how deep the dark film of the last meteor lies under the seabed by now, or below 0
   slide: vec4f,                    // a landslide: where it is, how strong, and how far it reaches
   spot: array<vec4u, 4>,           // one bit for each place in the table of species
-  more: vec4f,                     // how many times deeper than a small sea it is, then room for more
+  more: vec4f,                     // how many times deeper than a small sea it is, the planet, its noon, and the first row of water in view
   giant: vec4f,                    // a dead giant: where it is, how much of it is left, and a number of its own
   river: vec4f,                    // the mouth of a river: where, how strongly it pushes to the right, and how far
 }

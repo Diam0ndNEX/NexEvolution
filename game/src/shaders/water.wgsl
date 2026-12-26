@@ -95,7 +95,7 @@ fn joined(a: u32, b: u32, what: u32) -> bool {
 // The dark water far below moves slowly, so its streams take their turn in two of eight steps. Nothing crosses the border
 // to it in between. What happens inside each patch goes four times as fast in those two, so it is right on average.
 fn asleep(y: u32) -> bool { return y >= P.deep.x && ((P.tick >> 1u) & 3u) != 0u; }
-fn risen(iron: i32, y: u32) -> u32 { return select(65536u, 98304u, iron > 4 && y > P.water_h / 8u); }
+fn risen(iron: i32, y: u32) -> u32 { return select(65536u, 98304u, iron > 4 && y > P.water_h / 16u); }
 @compute @workgroup_size(256)
 fn flow(@builtin(global_invocation_id) id: vec3u) {
   let n = patches();

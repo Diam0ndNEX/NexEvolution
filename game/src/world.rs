@@ -1283,7 +1283,7 @@ impl World {
         }
         let all: u32 = self.tree.lines.iter().map(|l| l.now).sum();
         // Who eats needs someone to eat.
-        let food = [all, now[0] * 2, now[1] * 20];
+        let food = [all, all, now[1] * 20];
         for kind in (0..3).filter(|k| food[*k] > 1000 && now[*k] < all / 200) {
             let mut dice = crate::species::Dice((self.recipe.seed ^ (self.age / HATCH_EVERY) as u32).wrapping_mul(2654435761).wrapping_add(kind as u32));
             let had: Vec<usize> = (0..self.tree.lines.len()).filter(|n| self.tree.lines[*n].genes.kind as usize == kind && self.tree.lines[*n].notable()).collect();

@@ -88,7 +88,7 @@ const DEATHS: [(usize, &str, &str); 13] = [
 const WAY: [&str; 14] = ["way.plant", "way.light", "way.chemical", "way.sugar", "way.scavenger", "way.filter", "way.grazer", "way.hunter", "way.top", "way.omnivore", "way.green-grazer", "way.green-hunter", "way.cannibal", "way.unknown"];
 /// In the order of `tale::TRAITS`.
 const TRAIT: [&str; tale::TRAITS] = ["trait.size", "trait.speed", "trait.armor", "trait.depth", "trait.light", "trait.eyes", "trait.energy", "trait.generation"];
-const TRAITS: [(&str, &str); tale::TRAITS] = [
+pub const TRAITS: [(&str, &str); tale::TRAITS] = [
     ("Size", "How large the average cell is"),
     ("Top speed", "How fast the average cell can swim"),
     ("Armor", "How well the average cell is protected"),

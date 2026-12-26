@@ -72,7 +72,11 @@ impl App {
             // Behind the last wanted screen there is nothing to hurry through.
             let n = STEPS.len();
             let more = STEPS[t.step % n..].iter().any(|s| self.options.only.split(',').any(|w| s.contains(w)));
-            (t.step, t.drawn) = (if more { t.step + 1 } else { (t.step / n + 1) * n }, 0);
+            // The book needs nothing of the screens before it but the world.
+            let here = t.step % n;
+            let book = STEPS.iter().position(|s| *s == "book-species").unwrap_or(0);
+            let skip = *name == "chosen" && !STEPS[here..book].iter().any(|s| self.options.only.split(',').any(|w| s.contains(w)));
+            (t.step, t.drawn) = (if skip { t.step - here + book } else if more { t.step + 1 } else { (t.step / n + 1) * n }, 0);
         } else if t.drawn >= SETTLE && t.began.is_some_and(|b| b.elapsed().as_secs_f32() > 1.5) && self.next.is_none() {
             let mut enc = g.device.create_command_encoder(&Default::default());
             let mut shot = Shot::new(&g.device, &mut enc, &target, 0);

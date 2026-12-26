@@ -516,6 +516,14 @@ impl App {
                 }
             }
         }
+        // What is left of the height tells how it does among the others, and how many there were.
+        let mut spot = super::facts::Spot { x: right, wide: 400.0, y: y - 8.0 };
+        if l.alive() && spot.y + 290.0 < k.size.y {
+            spot.abilities(k, tree, &l.genes, KINDS[kind]);
+        }
+        if spot.y + 130.0 < k.size.y {
+            spot.numbers(k, &folk, l.now, kind);
+        }
         if l.alive() && k.act("visit", pos2(right - 90.0, 846.0 + low), crate::ui::icons::FOLLOW, tr("Visit one"), false).clicked() {
             if let Some(f) = fine.and_then(|m| m.pick(crate::census::Pick::Wish)).copied() {
                 self.visit(f.slot, f.seed, 45.0);
@@ -724,7 +732,15 @@ impl App {
         if k.quiet("its species", pos2(r.right() + 28.0, 150.0), LEFT, tr("Its species"), 18.0, SOFT).clicked() {
             return self.open_species(line);
         }
-        tell_story(k, tree, &life, pos2(left, 250.0), k.size.y - 60.0);
+        let genes = life.body.as_ref().and_then(|b| b.genes()).unwrap_or(species.genes);
+        let end = tell_story(k, tree, &life, pos2(left, 250.0), k.size.y - 60.0);
+        let mut spot = super::facts::Spot { x: left + 8.0, wide: 520.0, y: end + 40.0 };
+        if spot.y + 290.0 < k.size.y {
+            spot.abilities(k, tree, &genes, KINDS[kind]);
+        }
+        if let Some(f) = tale.folks.get(line).filter(|_| spot.y + 220.0 < k.size.y) {
+            spot.sums(k, f, species.peak);
+        }
         self.sit(line);
         if let Some(p) = &self.menus.portraits[0] {
             p.show(k, pos2(k.size.x - 300.0, 420.0 + (k.size.y - LEAST.y) * 0.4), 215.0);

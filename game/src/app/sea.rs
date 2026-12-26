@@ -6,6 +6,7 @@ use super::*;
 use crate::drops::{paint, place, place_under, Look};
 use crate::god::{Act, Cells, Who};
 use crate::groups::{self, Group};
+use crate::hall::FINDS;
 use crate::lang::{cells, german, thousands};
 use crate::planet::Planet;
 use crate::shape::Shape;
@@ -66,6 +67,8 @@ pub struct Hud {
     pub find: super::find::Find,
     pub until: Option<(Until, String, u32)>,
     pub undo: Option<Undo>,
+    /// Whether the story shows more than its newest lines.
+    pub old_news: bool,
     /// The place that was asked about with the right mouse button, and its water once that is known.
     /// When the sea was last clicked, to tell a double click.
     pub clicked: Option<Instant>,
@@ -509,8 +512,10 @@ impl App {
         k.scroll("ways", area, |k, r| {
             let mut y = k.lines(r.min + vec2(4.0, 0.0), r.width() - 8.0, tr("What everyone lives from right now. Click one to see its species."), text(17.0), SOFT, Align::Min).bottom() + 10.0;
             for (g, count, species, kind) in &all {
-                let r = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 58.0));
+                let t = k.ui.painter().layout(tr(g.about()).into(), text(16.0), SOFT, r.width() - 24.0);
+                let r = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 64.0 + t.size().y));
                 let (a, _) = k.row(("way", *g as usize), r, false);
+                k.ui.painter().galley(pos2(r.left() + 12.0, y + 54.0), t, SOFT);
                 k.plain(pos2(r.left() + 12.0, y + 17.0), LEFT, tr(g.name()), text(18.0), BONE);
                 let many = if *species == 1 { tr("1 species").to_string() } else { fill("{} species", &[species]) };
                 k.plain(pos2(r.right() - 12.0, y + 17.0), RIGHT, format!("{}, {many}", thousands(*count)), text(16.0), SOFT);
@@ -518,15 +523,23 @@ impl App {
                 if a.clicked() {
                     chosen = Some(*g);
                 }
-                y += 60.0;
+                y = r.bottom() + 4.0;
             }
+            let mut spot = super::facts::Spot { x: r.left() + 12.0, wide: r.width() - 24.0, y };
+            spot.all_food(k, tree, tale);
+            spot.food_chain(k, tree, tale);
             if !missing.is_empty() {
-                y += 16.0;
-                k.head(pos2(r.left() + 4.0, y), tr("Nobody lives like this now"));
-                let names: Vec<&str> = missing.iter().map(|g| tr(g.name())).collect();
-                y = k.lines(pos2(r.left() + 4.0, y + 14.0), r.width() - 8.0, names.join(", "), text(17.0), faint(BONE, 0.7), Align::Min).bottom() + 10.0;
+                spot.title(k, tr("Nobody lives like this now"));
+                for g in &missing {
+                    k.plain(pos2(spot.x, spot.y), LEFT, tr(g.name()), text(18.0), BONE);
+                    if let Some(t) = tale.firsts.get(*g as usize).copied().flatten() {
+                        k.plain(pos2(spot.x + spot.wide, spot.y), RIGHT, fill("first seen at {}", &[&clock(t)]), text(16.0), SOFT);
+                    }
+                    spot.y += 24.0;
+                    spot.words(k, tr(g.about()));
+                }
             }
-            y
+            spot.y
         });
         if chosen.is_some() {
             (self.menus.hud.group, self.menus.hud.life) = (chosen, 0);
@@ -604,7 +617,29 @@ impl App {
             if k.button("statistics", Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 44.0)), Some(icons::CLOCK), tr("All statistics"), false).clicked() {
                 open = Some(None);
             }
-            y += 58.0;
+            let mut spot = super::facts::Spot { x: r.left() + 4.0, wide: r.width() - 12.0, y: y + 50.0 };
+            spot.all_deaths(k, &live.world.tale);
+            if let Some(m) = live.world.tale.mean {
+                spot.title(k, tr("The average cell"));
+                for n in [0, 1, 2, 3, 4, 7] {
+                    spot.row(k, tr(crate::ledger::TRAITS[n].0), super::annals::trait_value(n, m[n]));
+                }
+            }
+            spot.title(k, tr("Since the beginning"));
+            let fates = &live.world.tale.fates;
+            let many = |v: u64| thousands(v.min(u32::MAX as u64) as u32);
+            spot.row(k, tr("Born"), many(fates[crate::tale::BORN]));
+            spot.row(k, tr("Died"), many(fates.iter().enumerate().filter(|f| crate::tale::deadly(f.0)).map(|f| f.1).sum()));
+            spot.row(k, tr("Genes swapped by partners"), thousands(s.mated));
+            spot.row(k, tr("Guests that moved in for good"), thousands(s.joined));
+            spot.row(k, tr("Parasites inside others now"), thousands(s.lodgers));
+            spot.title(k, tr("The sea right now"));
+            let n = s.sea.patches.max(1) as f32;
+            let part = |v: u32| super::cell::fine_percent(v as f32 / n);
+            spot.row(k, tr("Water with hardly any oxygen"), part(s.sea.airless));
+            spot.row(k, tr("Water so sour that it harms"), part(s.sea.sour));
+            spot.row(k, tr("Warmth at the surface"), format!("{}\u{b0}", crate::lang::tenths(s.sea.top_heat as f32 / s.sea.top.max(1) as f32 / 100.0)));
+            y = spot.y + 14.0;
             let (t, c) = if same { (tr("Matter: every atom accounted for"), SOFT) } else { (tr("Matter: the count has changed"), TROUBLE) };
             k.lines(pos2(r.left() + 4.0, y), r.width() - 8.0, t, text(16.0), c, Align::Min).bottom() + 6.0
         });
@@ -637,11 +672,22 @@ impl App {
                 }
             }
         }
-        let tree = &self.live.as_ref().unwrap().world.tree;
-        let list: Vec<&tree::Event> = tree.events.iter().rev().take(80).collect();
+        let weather = self.weather_words();
+        let coming = self.almanac();
+        let world = &self.live.as_ref().unwrap().world;
+        let (tree, tale) = (&world.tree, &world.tale);
+        let some = if self.menus.hud.old_news { 80 } else { 9 };
+        let list: Vec<&tree::Event> = tree.events.iter().rev().take(some).collect();
         let (mut chosen, mut spot) = (None, None);
+        let (mut more, mut open) = (false, None);
         k.scroll("events", Rect::from_min_max(pos2(area.left(), area.top() + 112.0), area.max), |k, r| {
             let mut y = r.top();
+            if let Some(t) = &weather {
+                k.head(pos2(r.left() + 4.0, y + 8.0), tr("Right now"));
+                y = k.lines(pos2(r.left() + 4.0, y + 20.0), r.width() - 8.0, t, text(18.0), BONE, Align::Min).bottom() + 18.0;
+            }
+            k.head(pos2(r.left() + 4.0, y + 8.0), tr("What happened"));
+            y += 22.0;
             for (n, e) in list.iter().enumerate() {
                 let line = e.line().and_then(|n| tree.lines.get(n));
                 let color = match e.what {
@@ -664,10 +710,63 @@ impl App {
                 y = r.bottom() + 2.0;
             }
             if list.is_empty() {
-                y = k.lines(r.min + vec2(4.0, 6.0), r.width() - 8.0, tr("Nothing has happened yet. Let time run for a while."), text(18.0), SOFT, Align::Min).bottom();
+                y = k.lines(pos2(r.left() + 4.0, y), r.width() - 8.0, tr("Nothing has happened yet. Let time run for a while."), text(18.0), SOFT, Align::Min).bottom();
+                y += 8.0;
             }
-            y
+            if list.len() == 9 && tree.events.len() > 9 {
+                more = k.button("old news", Rect::from_min_size(pos2(r.left(), y + 6.0), vec2(r.width(), 40.0)), None, tr("Show older news"), false).clicked();
+                y += 50.0;
+            }
+            let mut at = super::facts::Spot { x: r.left() + 4.0, wide: r.width() - 12.0, y: y + 4.0 };
+            if !coming.is_empty() {
+                at.title(k, tr("What is to come"));
+                for (what, when) in &coming {
+                    at.row(k, what, when.clone());
+                }
+            }
+            // The newest inventions, and a few that are still missing.
+            at.title(k, tr("Discoveries"));
+            k.meter(Rect::from_min_size(pos2(at.x, at.y - 4.0), vec2(at.wide * 0.7, 8.0)), tale.finds.len() as f32 / FINDS as f32, GOLD);
+            k.plain(pos2(at.x + at.wide, at.y), RIGHT, fill("{} of {}", &[&tale.finds.len(), &FINDS]), bold(17.0), BONE);
+            at.y += 26.0;
+            for f in tale.finds.iter().rev().take(4) {
+                at.row(k, super::annals::discovery(f.what).0, clock(f.age));
+            }
+            let missing: Vec<usize> = (0..FINDS).filter(|n| !tale.finds.iter().any(|f| f.what == *n)).take(3).collect();
+            if !missing.is_empty() {
+                at.y += 8.0;
+                k.head(pos2(at.x, at.y), tr("Still to be invented"));
+                at.y += 26.0;
+                for n in missing {
+                    let (name, about) = super::annals::discovery(n);
+                    k.plain(pos2(at.x, at.y), LEFT, name, text(18.0), faint(BONE, 0.75));
+                    at.y += 24.0;
+                    at.words(k, about);
+                }
+            }
+            if tale.records.iter().flatten().next().is_some() {
+                at.title(k, tr("Records of this world"));
+                for (n, r) in tale.records.iter().enumerate().filter_map(|r| Some((r.0, r.1.as_ref()?))) {
+                    if k.press(("story record", n), Rect::from_min_size(pos2(at.x, at.y - 13.0), vec2(at.wide, 27.0))).clicked() {
+                        open = Some(n);
+                    }
+                    at.row(k, super::annals::record_name(n), super::annals::record_value(n, r.value));
+                }
+            }
+            if let Some(b) = &tale.bet {
+                at.title(k, tr("Your prediction"));
+                let name = tree.lines.get(b.line as usize).map_or("?", |l| l.name());
+                at.words(k, fill("You chose {}. Generation {} of {}.", &[&name, &thousands((tale.passed() as u32).min(b.goal)), &thousands(b.goal)]));
+            }
+            at.y
         });
+        if more {
+            self.menus.hud.old_news = true;
+        }
+        if let Some(n) = open {
+            (self.menus.book.tab, self.menus.book.record) = (super::book::Tab::Records, n);
+            self.go(Page::Book);
+        }
         if let Some(p) = spot {
             self.go_to(p);
         }

@@ -479,6 +479,7 @@ impl App {
         let all = flows(c, g);
         let (mut flow, now) = (self.menus.body.flow, k.time);
         let (mut chosen, mut change) = (self.menus.organelle, None);
+        let tree = &self.live.as_ref().unwrap().world.tree;
         k.scroll("cell body", Rect::from_min_max(area.min, area.max + vec2(12.0, 0.0)), |k, r| {
             // What type of cell it is, and why.
             let why = Type::why(g).join(" ");
@@ -488,6 +489,9 @@ impl App {
             k.plain(card.min + vec2(18.0, 24.0), LEFT, tr(Type::of(g).name()), jost(22.0), BONE);
             k.ui.painter().galley(card.min + vec2(18.0, 42.0), words, SOFT);
             let mut y = card.bottom() + 20.0;
+            let mut spot = super::facts::Spot { x: r.left() + 4.0, wide: r.width() - 8.0, y: y - 12.0 };
+            spot.abilities(k, tree, g, KINDS[g.kind as usize % 4]);
+            y = spot.y;
             // What goes on inside.
             k.plain(pos2(r.left() + 2.0, y + 8.0), LEFT, tr("Watch it work"), jost(22.0), BONE);
             y += 28.0;

@@ -47,7 +47,7 @@ const GROUPS: [(&str, Icon); 10] = [
     ("Children", icons::DIVIDE),
 ];
 /// What the bars at the bottom stand for.
-const POINTS: [&str; 6] = ["Speed", "Energy need", "Bite", "Protection", "Finding food", "Offspring"];
+pub(super) const POINTS: [&str; 6] = ["Speed", "Energy need", "Bite", "Protection", "Finding food", "Offspring"];
 /// The largest share of the body that one organelle can get.
 const LARGEST: f32 = 0.6;
 

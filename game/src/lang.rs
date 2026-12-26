@@ -1334,8 +1334,6 @@ const WORDS: &[(&str, &str)] = &[
     ("In this world", "In dieser Welt"),
     ("In all your worlds", "In all deinen Welten"),
     ("nobody yet", "noch niemand"),
-    ("Most numerous species: {}, once {}", "Häufigste Art: {}, einmal {}"),
-    ("Longest-lived species: {}, for {}", "Langlebigste Art: {}, {} lang"),
     ("This world has invented {} of {} things. In all your worlds it is {}.", "Diese Welt hat {} von {} Dingen erfunden. In all deinen Welten sind es {}."),
     ("already in {}", "schon in {}"),
     ("Compare", "Vergleich"),
@@ -2238,6 +2236,53 @@ const WORDS: &[(&str, &str)] = &[
     ("In numbers", "In Zahlen"),
     ("How many there were", "Wie viele es waren"),
     ("Energy spent in this life", "Energie, in diesem Leben verbraucht"),
+    ("Among the species", "Unter den Arten"),
+    ("Ate the most", "Hat am meisten gefressen"),
+    ("Genes swapped by partners", "Gentausch zwischen Partnern"),
+    ("Guests that moved in for good", "Gäste, die für immer eingezogen sind"),
+    ("How cells die here", "Woran Zellen hier sterben"),
+    ("Lived the longest", "Lebte am längsten"),
+    ("Most new species from it", "Die meisten neuen Arten daraus"),
+    ("Most numerous ever", "Häufigste aller Zeiten"),
+    ("Most numerous now", "Jetzt am häufigsten"),
+    ("Most widely spread", "Am weitesten verbreitet"),
+    ("Parasites inside others now", "Parasiten gerade in anderen"),
+    ("Records of this world", "Rekorde dieser Welt"),
+    ("Right now", "Gerade jetzt"),
+    ("Show older news", "Ältere Nachrichten zeigen"),
+    ("Since the beginning", "Seit dem Anfang"),
+    ("Still to be invented", "Noch zu erfinden"),
+    ("The average cell", "Die durchschnittliche Zelle"),
+    ("The line marks the average of all living cells. On the right is how many of them have less.", "Der Strich zeigt den Durchschnitt aller lebenden Zellen. Rechts steht, wie viele von ihnen weniger haben."),
+    ("The sea right now", "Das Meer gerade jetzt"),
+    ("Warmth at the surface", "Wärme an der Oberfläche"),
+    ("Water so sour that it harms", "Wasser, das so sauer ist, dass es schadet"),
+    ("Water with hardly any oxygen", "Wasser mit kaum Sauerstoff"),
+    ("What all of them together live from", "Wovon sie alle zusammen leben"),
+    ("What happened", "Was passiert ist"),
+    ("What is to come", "Was bevorsteht"),
+    ("What it can do", "Was sie kann"),
+    ("What its species live from", "Wovon die Arten hier leben"),
+    ("Who eats whom lately", "Wer zuletzt wen frisst"),
+    ("Your prediction", "Deine Vorhersage"),
+    ("first seen at {}", "zuerst gesehen bei {}"),
+    ("in {} of the sea", "in {} des Meeres"),
+    ("more than {}", "mehr als {}"),
+    ("{} of {}", "{} von {}"),
+    ("Chloroplasts make sugar from sunlight. Everyone else lives from them in the end.", "Chloroplasten machen aus Sonnenlicht Zucker. Am Ende leben alle anderen davon."),
+    ("No nucleus, but colors in the skin that catch light", "Kein Zellkern, aber Farbstoffe in der Haut, die Licht fangen"),
+    ("Burns sulfide, methane or iron from the vents, even without sun", "Verbrennt Sulfid, Methan oder Eisen aus den Schloten, auch ohne Sonne"),
+    ("Soaks up sugar that others lose, through its skin", "Saugt durch die Haut Zucker auf, den andere verlieren"),
+    ("Lives from the scraps of the dead", "Lebt von den Resten der Toten"),
+    ("Beating hairs drive scraps from the water into its mouth", "Schlagende Härchen treiben Reste aus dem Wasser in ihren Mund"),
+    ("Swallows plants and simple cells", "Verschluckt Pflanzen und einfache Zellen"),
+    ("Swallows those who eat plants", "Verschluckt die, die Pflanzen fressen"),
+    ("Lives mostly from other hunters", "Lebt vor allem von anderen Jägern"),
+    ("Eats plants and animals, whatever comes along", "Frisst Pflanzen und Tiere, was gerade kommt"),
+    ("Catches light and eats plants as well", "Fängt Licht und frisst auch Pflanzen"),
+    ("Catches light and hunts as well", "Fängt Licht und jagt auch"),
+    ("Eats its own species too", "Frisst auch die eigene Art"),
+    ("It has not eaten enough yet to tell", "Sie hat noch nicht genug gefressen, um es zu sagen"),
 ];
 
 #[cfg(test)]
@@ -2310,7 +2355,7 @@ mod tests {
         }
         assert!(wanted.len() > 40, "only {} texts found", wanted.len());
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&LESSONS).chain(&AREAS).chain(&ABOUT));
-        wanted.extend(crate::groups::Group::ALL.map(|g| g.name()).into_iter().chain(crate::groups::SOURCES));
+        wanted.extend(crate::groups::Group::ALL.iter().flat_map(|g| [g.name(), g.about()]).chain(crate::groups::SOURCES));
         wanted.extend(crate::library::texts());
         wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&NEW_SENSES).chain(&SIGHTS).chain(&THOUGHTS).chain(&DEEDS));
         wanted.extend(crate::app::watch::MAPS);
@@ -2331,7 +2376,7 @@ mod tests {
         let mut left = Vec::new();
         for (en, _) in WORDS {
             let shown = en.replace('\u{2082}', "\\u{2082}");
-            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || crate::groups::Group::ALL.iter().any(|g| g.name() == *en) || crate::groups::SOURCES.contains(en) || crate::app::watch::MAPS.contains(en) || crate::app::nature::texts().contains(en) || crate::shape::Shape::ALL.iter().any(|s| [s.words().0, s.words().1].contains(en));
+            let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || crate::groups::Group::ALL.iter().any(|g| [g.name(), g.about()].contains(en)) || crate::groups::SOURCES.contains(en) || crate::app::watch::MAPS.contains(en) || crate::app::nature::texts().contains(en) || crate::shape::Shape::ALL.iter().any(|s| [s.words().0, s.words().1].contains(en));
             if !there {
                 left.push(*en);
             }

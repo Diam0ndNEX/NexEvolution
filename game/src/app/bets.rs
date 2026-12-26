@@ -97,13 +97,16 @@ impl App {
                 k.ui.painter().rect_stroke(r, 26.0, egui::Stroke::new(2.0, BONE), egui::StrokeKind::Inside);
             }
             let color = KINDS[l.genes.kind as usize % 4];
-            let c = pos2(r.left() + 58.0, r.center().y);
-            k.glow(c, vec2(52.0, 52.0), faint(color, 0.4), Color32::TRANSPARENT);
-            k.dot(c, 24.0, faint(INK, 0.85));
-            k.ring(c, 24.0, 2.5, color);
-            k.dot(c, 8.0, color);
-            k.words(pos2(r.left() + 104.0, c.y - 14.0), LEFT, l.name(), italic(25.0), BONE);
-            k.words(pos2(r.left() + 104.0, c.y + 16.0), LEFT, format!("{}, {}", tr(live.world.tale.group(&live.world.tree, *n).name()), cells(l.now)), text(18.0), SOFT);
+            let c = pos2(r.left() + 62.0, r.center().y);
+            self.menus.library.gallery.show(k, &l.genes, c, 50.0, color);
+            // How its number went until now.
+            if let Some(f) = tale.folks.get(*n) {
+                let mut v: Vec<f32> = f.samples.iter().map(|s| s.count as f32).collect();
+                v.push(l.now as f32);
+                k.graph(Rect::from_min_max(pos2(r.left() + 130.0, r.bottom() - 48.0), pos2(r.right() - 28.0, r.bottom() - 16.0)), &v, color);
+            }
+            k.words(pos2(r.left() + 130.0, r.top() + 34.0), LEFT, l.name(), italic(25.0), BONE);
+            k.words(pos2(r.left() + 130.0, r.top() + 64.0), LEFT, format!("{}, {}", tr(tale.group(tree, *n).name()), cells(l.now)), text(18.0), SOFT);
             if a.clicked() {
                 pick = Some(*n);
             }

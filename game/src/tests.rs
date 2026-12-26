@@ -305,7 +305,7 @@ fn every_diet_is_possible() {
     // Who takes both bites plants less well, and most walls need a strong bite.
     omnivore.want[10] += 0.08;
     let mut green = Genes { hue: 0.6, ..grazer };
-    green.want[9] = 0.35;
+    green.want[9] = 0.14;
     green.want[10] += 0.12;
     green.want[12] += 0.04;
     let top = Genes { size: 1150.0, hue: 0.5, ..hunter };
@@ -778,7 +778,7 @@ fn small_cells_live_in_crumbly_rock() {
     // Cells that have this kind of rock on all sides, because its corners are round.
     let inside = |kind: u32| -> Vec<&Cell> {
         let rock = |x: f32, y: f32| w.land.get((y / 2.0) as usize * wide + (x / 2.0) as usize % wide).is_some_and(|g| g & KINDS == kind);
-        cells.iter().filter(|c| c.alive == 1 && c.pos[0] > 2.0 && [-1.5, 1.5].iter().all(|dy| [-1.5, 1.5].iter().all(|dx| rock(c.pos[0] + dx, c.pos[1] + dy)))).collect()
+        cells.iter().filter(|c| c.alive == 1 && c.pos[0] > 2.0 && rock(c.pos[0], c.pos[1]) && [-1.5, 1.5].iter().all(|dy| [-1.5, 1.5].iter().all(|dx| rock(c.pos[0] + dx, c.pos[1] + dy)))).collect()
     };
     let pores = inside(ROCK | KIND_A);
     println!("{} cells in crumbly rock", pores.len());

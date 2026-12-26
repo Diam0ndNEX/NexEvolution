@@ -76,7 +76,11 @@ Options: `--cells 100000`, `--planet 3` (0 to 6), `--sea large` (small, large, h
 - Each cell tracks 22 substances. Osmosis, ion pumps and voltage, breathing, fermentation, photosynthesis, DNA to RNA to protein, folding, vesicles and recycling move them around.
 - Amounts are tracked, not single molecules: that would take days for one cell.
 - Fast speeds use longer steps, each standing for up to 8 normal ones.
-- Energy comes from light and from hot vents, and is lost as cells live.
+- Energy comes from light and from hot vents, and is lost as cells live. Large bodies need less of it for each part (Kleiber's law).
+- Sulfide, ammonium and dissolved iron hold little energy, so cells that live from them use up much of it (`FUEL` in life.wgsl) and crowd where it comes from.
+- Whoever makes its own food and has a mouth as well is worse at both (`torn` in life.wgsl). Whether a cell counts as plant, eater or simple follows from its parts: an eater has twice as much mouth as food makers. `settle` in life.wgsl and `Genes::tidy` have the same rule.
+- Bites work by degrees: a mouth just strong enough often slips, so each bit of bite or defence counts and none makes a cell safe.
+- A starving cell shuts itself into a cyst before the water bursts it.
 - A day lasts 3 minutes and a year 12 days. Nights are dark and summers are warmer, so chemistry runs faster. On average the sea gets as much light and warmth as without them. `Sky` in `world.rs` works both out.
 - Red light fades within the shallows and blue light reaches deep, so purple and red plants do better further down and green ones near the surface.
 - Harsh light just under the surface burns cells by day and breaks their DNA. A cell wall or a cyst protects.
@@ -135,6 +139,8 @@ To run a world without a window and record how life does, for example for an hou
 ```
 cargo run --release -p nexevolution -- --soak 60 --cells 100000 --stride 8 --out result.txt
 ```
+
+`--weigh 10,8,6` finds out what each gene is worth: it lets a world grow for 10 minutes, gives every cell one change by lot, and counts after 8 more minutes how many descendants each change has, against cells without one. It does so in 6 worlds. The "nothing" rows show how large luck is. Use it after every change of costs or benefits: a gene far above 2 in all ways of life is too good.
 
 To search for a steadier food chain for 15 minutes, use `--tune 15 --cells 20000 --stride 6 --out tune.txt`.
 

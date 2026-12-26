@@ -154,6 +154,8 @@ pub const BALANCE: Balance = [1.05, 0.75, 0.03, 0.12, 100.0, 60.0, 50.0, 150.0];
 /// Seconds from one midnight to the next, and days in a year.
 pub const DAY: f64 = 180.0;
 pub const YEAR: f64 = 12.0;
+/// After how many seconds spores may hatch, see `hatch`.
+const HATCH_EVERY: f64 = 600.0;
 /// How much more dead matter spreads down than up in a normal step.
 const SINK: f32 = 0.28;
 /// What share of a patch moves on in a normal step where the water streams one patch a second.
@@ -1266,6 +1268,34 @@ impl World {
         }
     }
 
+    /// In real seas, spores of species that seem to have died out sleep in the mud for a very long time, and some hatch. So when
+    /// hardly anyone is left who truly lives from light, from plants or from animals, someone who once did comes back. Nothing
+    /// hatches that this world has never had.
+    fn hatch(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines) {
+        let pure = |g: &crate::species::Genes| match g.kind {
+            0 => true,
+            1 | 2 => g.want[9] == 0.0 && g.skin_light.max(g.skin_vent).max(g.bond[1]).max(g.bond[2]).max(g.bond[3]) < 0.05,
+            _ => false,
+        };
+        let mut now = [0; 4];
+        for l in self.tree.lines.iter().filter(|l| l.alive() && pure(&l.genes)) {
+            now[l.genes.kind as usize] += l.now;
+        }
+        let all: u32 = self.tree.lines.iter().map(|l| l.now).sum();
+        // Who eats needs someone to eat.
+        let food = [all, all, now[1] * 20];
+        let Some(kind) = (0..3).find(|k| food[*k] > 1000 && now[*k] < all / 400) else { return };
+        let of_kind = |l: &&(usize, &Line)| l.1.genes.kind as usize == kind && pure(&l.1.genes) && l.1.notable();
+        let lines: Vec<_> = self.tree.lines.iter().enumerate().collect();
+        let mut dice = crate::species::Dice(self.recipe.seed ^ (self.age / HATCH_EVERY) as u32);
+        let fit = lines.iter().filter(of_kind).count();
+        let Some(line) = lines.iter().filter(of_kind).nth((dice.roll() * fit as f32) as usize).map(|l| l.0) else { return };
+        // A current carries them up to where the light and most of the others are.
+        let at = [dice.roll(), 0.08 + 0.2 * dice.roll()];
+        self.tree.events.push(crate::tree::Event { age: self.age, what: crate::tree::HATCH, species: crate::tree::place(at[0], at[1]) });
+        self.act(device, queue, p, crate::god::Act::Hatch { line, at: [at[0] * self.size[0], at[1] * self.size[1]], radius: 20.0, count: 30 });
+    }
+
     /// Lets the sea change by itself, as far as it has not yet at this age. With `wait`, all of it is done at once.
     pub fn change(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, wait: bool) {
         let [w, h] = self.water_size().map(|n| n as usize);
@@ -1276,6 +1306,9 @@ impl World {
                 let radius = (self.size[1] * 0.17).min(120.0);
                 self.act(device, queue, p, crate::god::Act::Remove(crate::god::Cells::Around { at: [at[0] * self.size[0], 0.0], radius }));
             }
+        }
+        if self.recipe.map.wild != Wild::Off && (from / HATCH_EVERY).floor() < (self.age / HATCH_EVERY).floor() {
+            self.hatch(device, queue, p);
         }
         if self.base.is_empty() || self.recipe.map.wild == Wild::Off {
             return;

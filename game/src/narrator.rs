@@ -188,6 +188,7 @@ impl Narrator {
                 tree::AGE_OVER => Some(tr("The climate settles. The sea looks almost like it used to.")),
                 tree::SLIDE | tree::CALL_SLIDE => Some(tr("A slope gives way. Mud buries whoever lives below, and feeds the deep.")),
                 tree::GIANT => Some(tr("Something huge has died far away, and now it sinks past us into the dark. Down there, its body is a feast that lasts for days.")),
+                tree::HATCH => Some(tr("They were thought to be gone for good. But some of them had slept in the mud, and now they are back.")),
                 tree::FLIP => Some(tr("North becomes south. While the sky has no shield, children will differ more from their mothers.")),
                 _ => Some(tr("A stone from the sky has hit the sea. Dust will dim the sun for days, and the plants will feel it first.")),
             };

@@ -46,6 +46,8 @@ pub enum Act {
     /// Puts new cells with these genes within `radius` of a place. `parent` is the line in the tree
     /// of life that they come from, if they do. Without a `brain`, they get the instincts of their kind.
     Place { genes: Genes, brain: Vec<u32>, parent: Option<usize>, at: [f32; 2], radius: f32, count: u32 },
+    /// The same for the species of this line in the tree of life, but the cells take what they are made of from the water.
+    Hatch { line: usize, at: [f32; 2], radius: f32, count: u32 },
 }
 /// Most cells that one act can add.
 pub const MOST: u32 = 200;
@@ -101,6 +103,15 @@ impl World {
                 place(&mut tray, at, radius, count);
                 write_genes(&mut tray, &genes);
                 write_brain(&mut tray, &genes, &brain);
+                (6, true)
+            }
+            Act::Hatch { line, at, radius, count } => {
+                let genes = self.tree.lines[line].genes.tidy();
+                let Some(species) = self.settle(queue, &genes, Some(line)) else { return };
+                (tray[0][1], tray[1][1]) = (1, species);
+                place(&mut tray, at, radius, count);
+                write_genes(&mut tray, &genes);
+                write_brain(&mut tray, &genes, &[]);
                 (6, true)
             }
         };

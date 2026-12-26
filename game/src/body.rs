@@ -131,10 +131,10 @@ pub fn growing(g: &Genes) -> f32 {
     let w = &g.want;
     let k = &g.kinds;
     let genome = g.genome() as f32;
-    let far = if eats(g) { 1.0 } else { (240.0 / g.size.max(40.0)).powf(0.9).min(1.1) };
+    let far = if eats(g) { 1.0 } else { (300.0 / g.size.max(40.0)).powf(0.9).min(1.15) };
     let packed = if g.want[2] > 0.0 { 1.0 } else { 1.5 };
     let quick = (400.0 / g.life.max(60.0)).powf(0.15) * (1.0 - genome * packed / g.size.max(40.0)).max(0.3).powi(2) * far / slowed(g);
-    let build = 0.5 / (0.95 * w[RIBOSOMES].max(0.01) * 0.35 * quick);
+    let build = 0.5 / (1.2 * w[RIBOSOMES].max(0.01) * 0.35 * quick);
     let copy = genome / (3.5 * (1.0 + 0.6 * k[22] - 0.15 * k[21]));
     let split = 5.0 / (1.0 + 0.9 * k[22] - 0.4 * k[21]);
     // Without power stations there is less energy to build with.

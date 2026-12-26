@@ -1198,17 +1198,17 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // up for that with what they swallow.
     // Loose DNA takes more room than DNA that a nucleus packs.
     let spare_room = max(1.0 - f32(genome) * select(1.5, 1.0, c.org[NUCLEUS] > 0) / bf, 0.3);
-    slow *= spare_room * spare_room * select(min(pow(240.0 / bf, 0.9), 1.1), 1.0, animal);
+    slow *= spare_room * spare_room * select(min(pow(300.0 / bf, 0.9), 1.15), 1.0, animal);
     // Animals grow slower where their own kind is crowded.
     if (animal) { slow /= 1.0 + max(mix(look(at, SCENT_GRAZER), look(at, SCENT_HUNTER), meat) - bf * 0.2, 0.0) / mix(P.crowd.x, P.crowd.y, meat); }
-    let tr = some(c.nucleo, whole(dt * 0.02 * bf * able(c.org[NUCLEUS], 0.08, bf) * (1.0 + 0.3 * k1.z * min(bf / 400.0, 1.5) + 0.6 * k1.w * min(bf / 500.0, 1.5)) * slow * f32(c.dna) / f32(genome)));
+    let tr = some(c.nucleo, whole(dt * 0.025 * bf * able(c.org[NUCLEUS], 0.08, bf) * (1.0 + 0.3 * k1.z * min(bf / 400.0, 1.5) + 0.6 * k1.w * min(bf / 500.0, 1.5)) * slow * f32(c.dna) / f32(genome)));
     c.nucleo -= tr;
     c.mrna += tr; spent += f32(tr) * 0.3;
     // RNA to protein: ribosomes string amino acids together.
     // Building pauses while finished proteins wait for fat to be delivered with.
     let queue = clamp(1.5 - f32(c.raw + c.packed + c.folded) / (0.1 * bf), 0.0, 1.0);
     let message = 1.2 * f32(c.mrna) / (f32(c.mrna) + 0.045 * bf);
-    let tl = some(c.amino, whole(dt * 0.95 * f32(c.org[RIBOSOMES]) * message * slow * power * queue));
+    let tl = some(c.amino, whole(dt * 1.2 * f32(c.org[RIBOSOMES]) * message * slow * power * queue));
     c.amino -= tl;
     c.raw += tl; spent += f32(tl) * 2.0;
     // Rough ER folds them. Some come out wrong and are thrown away.
@@ -2247,6 +2247,30 @@ fn pour(@builtin(global_invocation_id) id: vec3u) {
     atomicStore(&water[at + k], max(had + i32(floor(more + roll())), 0));
   }
 }
+// Takes all atoms of a new cell out of the water, a little from each of many places. If there isn't enough, everything goes back.
+fn pay_for(c: ptr<function, Cell>) -> bool {
+  var need = array<i32, 7>(carbon(c), nitrogen(c), phosphorus(c), (*c).o2, (*c).co2, (*c).na, (*c).k);
+  let whole_ = need;
+  var at = 0u;
+  for (var t = 0u; t < 400u; t++) {
+    let place = u32(roll() * f32(patches())) % patches();
+    if (closed(ground[place])) { continue; }
+    at = start_of(place);
+    // The oxygen of carbon dioxide is left over, and so is that of nitrate.
+    let gas = take(at, CO2, min(need[0], wet(at + CO2) / 2)); need[0] -= gas; give(at, OXYGEN, gas);
+    let ammo = take(at, NITROGEN, min(need[1], wet(at + NITROGEN) / 2)); need[1] -= ammo;
+    let salts = take(at, NITRATE, min(need[1], wet(at + NITRATE) / 2)); need[1] -= salts; give(at, OXYGEN, salts);
+    need[2] -= take(at, PHOSPHATE, min(need[2], wet(at + PHOSPHATE) / 2));
+    need[3] -= take(at, OXYGEN, min(need[3], wet(at + OXYGEN) / 2));
+    need[4] -= take(at, CO2, min(need[4], wet(at + CO2) / 2));
+    need[5] -= take(at, SALT, min(need[5], wet(at + SALT) / 2));
+    need[6] -= take(at, POTASSIUM, min(need[6], wet(at + POTASSIUM) / 2));
+    if (need[0] + need[1] + need[2] + need[3] + need[4] + need[5] + need[6] <= 0) { return true; }
+  }
+  give(at, SUGAR, whole_[0] - need[0]); give(at, NITROGEN, whole_[1] - need[1]); give(at, PHOSPHATE, whole_[2] - need[2]);
+  give(at, OXYGEN, whole_[3] - need[3]); give(at, CO2, whole_[4] - need[4]); give(at, SALT, whole_[5] - need[5]); give(at, POTASSIUM, whole_[6] - need[6]);
+  return false;
+}
 @compute @workgroup_size(1)
 fn add_cells() {
   let copy = founder_links[0].x == COPY;
@@ -2280,6 +2304,8 @@ fn add_cells() {
       build(&c, genes);
       c.species = founder_links[1].y;
       c.radius = radius_of(body(&c));
+      // Spores are made of what is in the water, so nothing comes from nowhere.
+      if (source == 1u && !pay_for(&c)) { atomicStore(&free[u32(atomicAdd(&free[0], 1)) + 1u], i32(slot)); return; }
     }
     c.pos = p; c.prev = p;
     c.alive = 1u; c.health = 1.0; c.divide = 0.0; c.rest = 0.0; c.age = 0.0; c.meals = 0.0;

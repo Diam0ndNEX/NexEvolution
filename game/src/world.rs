@@ -1299,7 +1299,7 @@ impl World {
                 }
             };
             // A current carries them up to where the light and most of the others are.
-            let at = [dice.roll(), 0.08 + 0.2 * dice.roll()];
+            let at = [dice.roll(), (0.06 + 0.16 * dice.roll()) / f32::from_bits(self.params.deep[1]).max(1.0)];
             self.tree.events.push(crate::tree::Event { age: self.age, what: crate::tree::HATCH, species: crate::tree::place(at[0], at[1]) });
             self.act(device, queue, p, crate::god::Act::Hatch { genes, line, at: [at[0] * self.size[0], at[1] * self.size[1]], radius: 20.0, count: (all / 1000).clamp(30, 200) });
         }

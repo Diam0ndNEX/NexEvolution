@@ -1291,8 +1291,11 @@ impl World {
             // Those who carry little besides what they need get going soonest. Every second time, and if this world has had only
             // others of that kind, currents bring spores from another sea. In very old worlds the own ones often can't live any more.
             let light: Vec<usize> = had.iter().copied().filter(|n| pure(&self.tree.lines[*n].genes) && crate::body::slowed(&self.tree.lines[*n].genes) < 1.5).collect();
-            let (genes, line) = match light.get((dice.roll() * light.len() as f32) as usize).filter(|_| (self.age / HATCH_EVERY) as u64 % 2 == 1) {
+            // Only a sea that has lost what it once had gets them: a young one has to find its own way there.
+            let lost = had.iter().any(|n| self.tree.lines[*n].peak > all / 200);
+            let (genes, line) = match light.get((dice.roll() * light.len() as f32) as usize).filter(|_| !lost || (self.age / HATCH_EVERY) as u64 % 2 == 1) {
                 Some(n) => (self.tree.lines[*n].genes, *n),
+                None if !lost => continue,
                 None => {
                     let others: Vec<_> = crate::species::founders(dice.0, crate::species::Start::Full).into_iter().filter(|f| f.genes.kind as usize == kind).collect();
                     (others[(dice.roll() * others.len() as f32) as usize % others.len()].genes, *any)

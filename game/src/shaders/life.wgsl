@@ -566,6 +566,8 @@ fn move_in(guest: u32, host: u32, pos: vec2f) -> bool {
     // One in three of the green bacteria keeps more of its own ways and becomes a chromatophore, as in Paulinella.
     species[e].want[2].y = 0.08;
     species[e].guest.y = select(g.guest.y, f32(pcg(cells[guest].seed ^ 0x5bd1u) % 3u == 0u), g.want[2].y <= 0.02);
+    // Some genes of the guest move into the host's DNA. Plants got the one for cellulose that way, and with it their wall.
+    if (species[e].kind == 0u || species[e].kind == 3u) { species[e].want[0].y = max(species[e].want[0].y, 0.08); species[e].walls.x = max(species[e].walls.x, 0.6); }
   }
   else if ((g.want[2].x > 0.02 || g.want[0].z == 0.0) && species[e].want[2].x == 0.0) { species[e].want[2].x = 0.08; species[e].guest.x = g.guest.x; species[e].guest.z = 0.0; }
   else if (g.nitro > 0.1 && species[e].nitro == 0.0) { species[e].nitro = 0.3; }

@@ -106,11 +106,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   let to = ((1u - side_at(y)) * n + id.x) * PAIRS;
   // Water that sleeps stays on its side.
   if (asleep(y)) { return; }
-  // Nothing moves in hard rock.
-  if (closed(g)) {
-    for (var q = 0u; q < PAIRS; q++) { water[to + q] = water[here + q]; }
-    return;
-  }
+  let rock = closed(g);
   let stride = P.stride * select(1.0, 4.0, y >= P.deep.x);
   let hop = P.hop;
   let left = y * w + (x + w - hop) % w;
@@ -125,6 +121,16 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   let ma = ground[select(id.x, id.x - hop / 2u * w, up)];
   let mb = ground[select(id.x, id.x + hop / 2u * w, down)];
   let gl = ground[left]; let gr = ground[right]; let ga = ground[above]; let gb = ground[below];
+  // Nothing gets into hard rock. What was left at its edge, or lay there before it grew, seeps out again. Without that,
+  // rock would swallow a little more of the sea in every hour.
+  let hard = vec4<bool>(closed(gl), closed(gr), closed(ga), closed(gb));
+  if (rock && all(hard)) {
+    for (var q = 0u; q < PAIRS; q++) { water[to + q] = water[here + q]; }
+    return;
+  }
+  let near_by = vec4<bool>(true, true, up, down);
+  let seeps_out = vec4<bool>(rock) & !hard & near_by;
+  let seeps_in = vec4<bool>(!rock) & hard & near_by;
   let open_all = vec4<bool>(joined(g, ml, CO2) && joined(ml, gl, CO2), joined(g, mr, CO2) && joined(mr, gr, CO2), up && joined(g, ma, CO2) && joined(ma, ga, CO2), down && joined(g, mb, CO2) && joined(mb, gb, CO2));
   let open_salt = vec4<bool>(joined(g, ml, SALT) && joined(ml, gl, SALT), joined(g, mr, SALT) && joined(mr, gr, SALT), up && joined(g, ma, SALT) && joined(ma, ga, SALT), down && joined(g, mb, SALT) && joined(mb, gb, SALT));
   let sides = vec4u(start_of(left), start_of(right), start_of(above), start_of(below)) / 2u;
@@ -146,8 +152,6 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   let scraps = trade(own_way, their.x, their.y, their.z, their.w, mixes, u32((1.0 - P.sink) * 65536.0));
   // Salty water is a little heavier. After rain it is fresher at the top.
   let brine = trade(own_way, their.x, their.y, their.z, their.w, mixes, 65536u - u32((0.12 + 0.3 * P.storm) * 65536.0) / P.water_h);
-  // Iron sinks only a little, or none would be left in the light.
-  let metal = trade(own_way, their.x, their.y, their.z, their.w, mixes, 65536u - 65536u / P.water_h);
   var v: array<i32, CHANNELS>;
   let thrown = throw_of(id.x);
   let theirs = vec4u(throw_of(left), throw_of(right), throw_of(above), throw_of(below));
@@ -167,12 +171,17 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       var a = had;
       let luck = luck_of(thrown, what);
       let open = select(open_all, open_salt, what == SALT || what == OXYGEN);
+      let gets = open | seeps_in; let gives = open | seeps_out;
       var t = plain;
-      if (what == DEBRIS_C || what == FIBER || what == RUST || what == CHALK) { t = scraps; } else if (what == IRON) { t = metal; } else if (what == SALT) { t = brine; }
-      if (open.x) { a += share(l[i], luck_of(theirs.x, what), t.left.x, t.left.y) - share(had, luck, 0u, t.own.x); }
-      if (open.y) { a += share(r[i], luck_of(theirs.y, what), t.right.x, t.right.y) - share(had, luck, t.own.x, t.own.y); }
-      if (open.z) { a += share(o[i], luck_of(theirs.z, what), t.above.x, t.above.y) - share(had, luck, t.own.y, t.own.z); }
-      if (open.w) { a += share(u[i], luck_of(theirs.w, what), t.below.x, t.below.y) - share(had, luck, t.own.w, 65536u); }
+      if (what == DEBRIS_C || what == FIBER || what == RUST || what == CHALK) { t = scraps; } else if (what == SALT) { t = brine; }
+      if (gets.x) { a += share(l[i], luck_of(theirs.x, what), t.left.x, t.left.y); }
+      if (gives.x) { a -= share(had, luck, 0u, t.own.x); }
+      if (gets.y) { a += share(r[i], luck_of(theirs.y, what), t.right.x, t.right.y); }
+      if (gives.y) { a -= share(had, luck, t.own.x, t.own.y); }
+      if (gets.z) { a += share(o[i], luck_of(theirs.z, what), t.above.x, t.above.y); }
+      if (gives.z) { a -= share(had, luck, t.own.y, t.own.z); }
+      if (gets.w) { a += share(u[i], luck_of(theirs.w, what), t.below.x, t.below.y); }
+      if (gives.w) { a -= share(had, luck, t.own.w, 65536u); }
       v[what] = a;
     }
   }
@@ -192,6 +201,12 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     }
   }
   v[WAYS] = i32(own_way);
+  if (rock) {
+    v[VIRUS] = 0; v[ALARM] = 0; v[ODOR] = 0;
+    for (var k = SCENT_PLANT; k <= SCENT_HUNTER; k++) { v[k] = 0; }
+    for (var q = 0u; q < PAIRS; q++) { water[to + q] = vec2i(v[2u * q], v[2u * q + 1u]); }
+    return;
+  }
   if (hop == 1u && (P.tick & 7u) == 0u) {
     let warm = vec3i(water[here + HEAT / 2u].x, water[sides.z + HEAT / 2u].x, water[sides.w + HEAT / 2u].x);
     v[WAYS] = i32(ways_at(x, y, vec2i(warm.x - warm.y, warm.z - warm.x) * vec2i(i32(open_all.z), i32(open_all.w))));
@@ -223,7 +238,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   v[ALARM] -= min(whole(f32(v[ALARM]) * 0.08 * stride), v[ALARM]);
   v[ODOR] -= min(whole(f32(v[ODOR]) * 0.05 * stride), v[ODOR]);
   for (var k = SCENT_PLANT; k <= SCENT_HUNTER; k++) { v[k] -= min(whole(f32(v[k]) * 0.05 * stride), v[k]); }
-  if (!closed(g)) {
+  {
     // Heat comes from the sun and the ground, and leaves again.
     let sunny = 1.0 + 0.06 * (P.day - 1.0) * exp(-12.0 * depth_of(2.0 * f32(y)));
     v[HEAT] += i32(floor((1000.0 * warmth_of(g) * P.season * P.green * sunny - f32(v[HEAT])) * 0.0015 * stride + roll()));
@@ -299,10 +314,11 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     v[BROTH] -= bubbles; v[METHANE] += bubbles;
     let flame = min(min(whole(f32(v[METHANE]) * 0.0012 * fresh * stride), v[METHANE]), v[OXYGEN]);
     v[METHANE] -= flame; v[OXYGEN] -= flame; v[CO2] += flame;
-    // Water with oxygen holds little iron: the rest rusts and sinks. Black vents and foul water dissolve the rust again.
+    // Water with oxygen holds little iron: the rest rusts and sinks. Black vents, foul water and
+    // sunlight dissolve the rust again, so the plants near the surface don't run out of it.
     let holds = 6.0 + 60.0 * foul;
     let rusting = min(whole(max(f32(v[IRON]) - holds, 0.0) * 0.0008 * fresh * stride), v[IRON]);
-    let thawed = min(whole(f32(v[RUST]) * (0.0004 * max(1.0 - f32(v[IRON]) / holds, 0.0) + 0.002 * foul + 0.01 * vent_of(g) * f32(!white(g))) * stride), v[RUST]);
+    let thawed = min(whole(f32(v[RUST]) * (0.0004 * max(1.0 - f32(v[IRON]) / holds, 0.0) + 0.002 * foul + 0.003 * shade_of(g) * exp(-6.0 * depth_of(2.0 * f32(y))) + 0.01 * vent_of(g) * f32(!white(g))) * stride), v[RUST]);
     v[IRON] += thawed - rusting; v[RUST] += rusting - thawed;
     // Chalk lies on the bottom for ages, unless the water is sour or a black vent melts it.
     let etched = min(whole(f32(v[CHALK]) * (0.00004 + 0.0006 * clamp(f32(v[CO2]) / 350.0 - 1.2, 0.0, 2.0) + 0.004 * vent_of(g) * f32(!white(g))) * stride), v[CHALK]);

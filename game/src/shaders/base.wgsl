@@ -95,7 +95,21 @@ fn patch_of(p: vec2f) -> u32 {
 // sleeps, so it has a side of its own: bit 0 is that of the upper water, and bit 1 that of the deep.
 fn side_at(y: u32) -> u32 { return (P.water_side >> u32(y >= P.deep.x)) & 1u; }
 fn start_of(patch_id: u32) -> u32 { return (side_at(patch_id / P.water_w) * patches() + patch_id) * CHANNELS; }
-fn spot(p: vec2f) -> u32 { return start_of(patch_of(p)); }
+// Where a cell at this place takes from the water and gives to it. Rock has round corners, so someone at its edge may stand
+// in a patch that counts as rock: then it is the nearest one with water.
+fn spot(p: vec2f) -> u32 {
+  let q = patch_of(p);
+  if (!closed(ground[q])) { return start_of(q); }
+  let f = fract(p * 0.5) - 0.5;
+  let side = vec2f(select(-2.0, 2.0, f.x > 0.0), select(-2.0, 2.0, f.y > 0.0));
+  let first = select(vec2f(0.0, side.y), vec2f(side.x, 0.0), abs(f.x) > abs(f.y));
+  let a = patch_of(p + first);
+  if (!closed(ground[a])) { return start_of(a); }
+  let b = patch_of(p + side - first);
+  if (!closed(ground[b])) { return start_of(b); }
+  let c = patch_of(p + side);
+  return start_of(select(c, q, closed(ground[c])));
+}
 // Rock with rounded corners: the same shape that is drawn.
 const PORE = 0.5;                  // the radius of the biggest cells that fit into the pores of crumbly rock
 var<private> slim: bool = false;   // whether this cell does

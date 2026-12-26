@@ -60,11 +60,13 @@ fn ends(ways: u32, mixes: vec2u, light: u32) -> vec4u {
   let room = 65500u - 2u * each - 2u * (each * 28u / 25u + 1u);
   let all = wish.x + wish.y + wish.z + wish.w;
   let stream = select(wish, wish * room / max(all, 1u), all > room);
-  let heavy = 65536u - light;
+  let heavy = 65536u - min(light, 65536u);
   let l = each + stream.x;
   let r = l + each + stream.y;
-  let up = ((up_down.x + stream.z) * light) >> 16u;
-  let down = up_down.y + stream.w + (((each + stream.z) * heavy) >> 16u);
+  // Above 65536 it rises: as much more goes up as less goes down.
+  let rises = min((each * (max(light, 65536u) - 65536u)) >> 16u, up_down.y + stream.w);
+  let up = (((up_down.x + stream.z) * min(light, 65536u)) >> 16u) + rises;
+  let down = up_down.y + stream.w + (((each + stream.z) * heavy) >> 16u) - rises;
   return vec4u(l, r, r + up, 65536u - down);
 }
 // How much a patch mixes with the one above (x) and below (y), from 0 to 30.
@@ -93,6 +95,7 @@ fn joined(a: u32, b: u32, what: u32) -> bool {
 // The dark water far below moves slowly, so its streams take their turn in two of eight steps. Nothing crosses the border
 // to it in between. What happens inside each patch goes four times as fast in those two, so it is right on average.
 fn asleep(y: u32) -> bool { return y >= P.deep.x && ((P.tick >> 1u) & 3u) != 0u; }
+fn risen(iron: i32, y: u32) -> u32 { return select(65536u, 98304u, iron > 4 && y > P.water_h / 8u); }
 @compute @workgroup_size(256)
 fn flow(@builtin(global_invocation_id) id: vec3u) {
   let n = patches();
@@ -174,6 +177,13 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let gets = open | seeps_in; let gives = open | seeps_out;
       var t = plain;
       if (what == DEBRIS_C || what == FIBER || what == RUST || what == CHALK) { t = scraps; } else if (what == SALT) { t = brine; }
+      else if (what == IRON) {
+        // Plumes from the vents carry fine grains of iron up through the whole sea, wherever the water holds more than a
+        // little of it. Otherwise it would all lie on the seabed one day, and the plants could make no more chlorophyll.
+        t.own = ends(own_way, mixes, risen(had, y));
+        t.above.x = ends(their.z, mixes.yx, risen(o[i], max(y, hop) - hop)).w;
+        t.below = ends(their.w, mixes.yx, risen(u[i], y + hop)).yz;
+      }
       if (gets.x) { a += share(l[i], luck_of(theirs.x, what), t.left.x, t.left.y); }
       if (gives.x) { a -= share(had, luck, 0u, t.own.x); }
       if (gets.y) { a += share(r[i], luck_of(theirs.y, what), t.right.x, t.right.y); }

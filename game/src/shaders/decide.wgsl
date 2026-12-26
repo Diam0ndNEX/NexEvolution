@@ -41,7 +41,7 @@ fn seat(to: u32) -> u32 { return select(select(0u, to - 48u, to >= 56u), to, to 
 var<workgroup> signs: array<f32, 64u * SIGNALS>;
 var<workgroup> sums: array<f32, 2048>;
 // How many times darker it is there because of the plants around, for a cell of this size. As in `live`.
-fn shaded(at: u32, own: f32) -> f32 { return 1.0 + max(look(at, SCENT_PLANT) - 0.25 * own, 0.0) / P.shade; }
+fn shaded(at: u32, own: f32) -> f32 { return 1.0 + max(look(at, SCENT_PLANT) - 0.25 * min(own, OWN), 0.0) / P.shade; }
 @compute @workgroup_size(64)
 fn decide(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) me: u32) {
   if (id.x >= P.capacity) { return; }

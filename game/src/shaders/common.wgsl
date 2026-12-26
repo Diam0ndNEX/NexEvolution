@@ -189,6 +189,9 @@ fn genome_of(want: array<vec4f, 6>, kinds: array<vec4f, 7>, jumpers: f32) -> i32
   return 4 + 2 * i32(n) + i32(more) + i32(8.0 * kinds[1].z + 16.0 * kinds[1].w) + i32(16.0 * jumpers);
 }
 
+// A cell doesn't notice its own smell and shade, up to those of a body of this size. If that grew with the body for ever,
+// large cells would hide in their own smell.
+const OWN = 200.0;
 // What each kind of wall holds out against someone without its enzyme.
 const TOUGH = vec4f(6.8, 4.5, 5.6, 6.8);
 // The shares of each kind in a wall. Without a gene for it, a wall is of cellulose.

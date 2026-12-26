@@ -61,11 +61,11 @@ pub fn upkeep(g: &Genes) -> f32 {
     let (w, k) = (&g.want, &g.kinds);
     let meat = step(0.25, 0.75, g.taste);
     let calm = 0.045 * (180.0 / g.size.max(40.0)).powf(0.2) * if eats(g) { BALANCE[0] + (BALANCE[1] - BALANCE[0]) * meat } else { 1.0 };
-    let strokes = w[FLAGELLA] * (1.4 + 0.3 * k[0] + 0.2 * k[1]) + w[CILIA] * 0.9 * (1.0 + 0.4 * k[2]);
+    let strokes = w[FLAGELLA] * (0.8 + 0.2 * k[0] + 0.1 * k[1]) + w[CILIA] * 0.5 * (1.0 + 0.4 * k[2]);
     let weapons = dot(g.arms, [0.004, 0.004, 0.002, 0.010]) + 0.0015 * g.glow + 0.008 * g.spikes + 0.07 * shell(g) + 0.003 * g.ill[1];
     let build = 0.001 * (g.form[0] + g.form[1]) + 0.002 * (g.coat[1] + g.coat[2] + g.coat[3]) + 0.001 * g.repair + 0.002 * g.helper + dot(g.sea, [0.001, 0.001, 0.001, 0.0015]) + 0.002 * g.lodge[0] + 0.002 * g.lodge[1];
     let skins = dot(g.wall_kinds(), [0.008, 0.0, 0.01, 0.006]) * w[WALL] + dot(g.skin, [0.0006, 0.0012, 0.002, 0.006]) + 0.003 * g.ether;
-    let mouth = 0.002 * g.cut.iter().sum::<f32>() + dot(g.eat, [0.004, 0.006, 0.004, 0.002]) + 0.005 * g.outside + 0.001 * g.leftover;
+    let mouth = 0.002 * g.cut.iter().sum::<f32>() + dot(g.eat, [0.008, 0.006, 0.009, 0.002]) + 0.004 * k[16] + 0.005 * g.outside + 0.001 * g.leftover;
     let versions = 0.0012 * (k[10] + k[11] + k[14] + k[15]) + 0.005 * k[5] + 0.0015 * (k[4] + k[18] + k[19] + k[20]) + 0.001 * (k[21] + k[24] + k[25] + k[12] + k[13]) + 0.0032 * k[26];
     let others = 0.0005 * g.bond[0] + 0.001 * (g.bond[1] + g.bond[2] + g.bond[3]) + 0.001 * g.guest[3] + 0.0006 * (g.pact[0] + g.pact[1] + g.pact[2]) + 0.002 * g.nitro;
     let long = 0.004 * (g.life.max(60.0) / 300.0).log2();
@@ -114,11 +114,11 @@ pub fn income(g: &Genes) -> f32 {
 /// How much of its ribosomes' work goes into abilities instead of its body. The same sum as `load` in `live`.
 pub fn load(g: &Genes) -> f32 {
     let k = &g.kinds;
-    dot(g.arms, [0.05, 0.05, 0.03, 0.09]) + 0.02 * g.glow + 0.08 * g.spikes + 0.02 * (g.helper + g.repair)
+    dot(g.arms, [0.05, 0.05, 0.03, 0.09]) + 0.04 * g.glow + 0.08 * g.spikes + 0.02 * (g.helper + g.repair)
         + 0.01 * g.form[0] + 0.025 * g.form[1] + dot(g.coat, [0.12, 0.025, 0.01, 0.02]) + dot(g.eat, [0.12, 0.05, 0.09, 0.03])
         + 0.015 * g.cut.iter().sum::<f32>() + dot(g.skin, [0.015, 0.008, 0.03, 0.06]) + 0.04 * g.ether + 0.045 * g.outside + 0.02 * g.leftover
-        + 0.1 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.04, 0.025]) + 0.02 * g.guest[3] + 0.01 * (g.pact[0] + g.pact[1] + g.pact[2])
-        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.02 * g.lodge[0] + 0.02 * g.lodge[1] + 0.05 * k[5] + 0.09 * k[26] + 0.06 * (k[8] + k[16])
+        + 0.15 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.07, 0.035]) + 0.02 * g.guest[3] + dot([g.pact[0], g.pact[1], g.pact[2], 0.0], [0.03, 0.01, 0.01, 0.0])
+        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.02 * g.lodge[0] + 0.02 * g.lodge[1] + 0.07 * k[5] + 0.09 * k[26] + 0.06 * (k[8] + k[16])
         + 0.01 * k.iter().sum::<f32>()
 }
 /// How many times longer everything takes to build because of that.

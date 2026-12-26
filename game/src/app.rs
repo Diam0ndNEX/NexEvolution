@@ -283,6 +283,29 @@ struct App {
     trouble: Option<String>,
     /// Seconds each frame took, for `--bench`.
     frames: Vec<f64>,
+    /// What the processor does in a frame, for `--bench`.
+    laps: Laps,
+}
+
+/// How long the processor takes for each piece of a frame.
+#[derive(Default)]
+struct Laps {
+    last: Option<Instant>,
+    /// The name of each piece, its seconds in total, its longest time and how often it came.
+    all: Vec<(&'static str, f64, f64, u32)>,
+}
+impl Laps {
+    /// The time since the last call went into this piece.
+    fn lap(&mut self, name: &'static str) {
+        let now = Instant::now();
+        if let Some(t) = self.last.replace(now).filter(|_| !name.is_empty()) {
+            let t = (now - t).as_secs_f64();
+            match self.all.iter_mut().find(|l| l.0 == name) {
+                Some(l) => (l.1, l.2, l.3) = (l.1 + t, l.2.max(t), l.3 + 1),
+                None => self.all.push((name, t, t, 1)),
+            }
+        }
+    }
 }
 
 /// What the screens remember.
@@ -918,6 +941,9 @@ impl App {
             let fps = |v: &[f64]| v.len() as f64 / v.iter().sum::<f64>().max(1e-9);
             text += &format!("{name}: {:.0} fps, slowest 1% {:.0} fps\n", fps(&part), fps(slow));
         }
+        for (name, sum, longest, times) in &self.laps.all {
+            text += &format!("{name}: {:.2} ms of each picture, {:.2} ms at most, {:.0} times a second\n", sum / self.frames.len() as f64 * 1000.0, longest * 1000.0, *times as f64 / age);
+        }
         print!("{text}");
         if let Some(Err(e)) = self.options.out.as_ref().map(|p| std::fs::write(p, &text)) {
             crate::report_error(&e.to_string());
@@ -1073,15 +1099,19 @@ impl App {
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f64();
         self.last = now;
+        self.laps.lap("");
         self.step_world(dt.min(0.1));
+        self.laps.lap("sending steps");
         self.keep_painting();
         self.listen();
         self.go_racing();
+        self.laps.lap("answers");
         if self.mark.is_none() {
             self.touched();
         }
         self.autosave();
         self.watch_over();
+        self.laps.lap("saving");
         // Pictures nobody can see would only take power from the world. At high speeds the world
         // gets nearly everything, and turbo draws just now and then.
         let gap = match self.speed {
@@ -1114,6 +1144,7 @@ impl App {
             return self.tour(steps, alpha, event_loop);
         }
 
+        self.laps.lap("camera");
         let g = self.gfx.as_mut().unwrap();
         let target = match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) => t,
@@ -1128,12 +1159,15 @@ impl App {
             }
             _ => return,
         };
+        self.laps.lap("waiting for the screen");
         self.draw(&target.texture.create_view(&Default::default()), alpha, event_loop);
         self.print_pages(alpha, event_loop);
+        self.laps.lap("sending the picture");
         let g = self.gfx.as_mut().unwrap();
         g.window.pre_present_notify();
         g.queue.present(target);
         let _ = g.device.poll(wgpu::PollType::Poll);
+        self.laps.lap("showing it");
         if !self.shown {
             self.shown = true;
             g.window.set_visible(true);
@@ -1230,6 +1264,7 @@ impl App {
             self.ui(&mut k, event_loop);
             self.solid = k.solid;
         });
+        self.laps.lap("menus");
         let cam = self.camera(alpha);
         let sensed = self.sensed();
         let scene = self.page.scene();
@@ -1447,7 +1482,9 @@ impl ApplicationHandler for App {
         } else if !self.options.windowed {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
+        self.laps.lap("");
         let gfx = event_loop.create_window(attrs).map_err(|e| e.to_string()).and_then(|w| pollster::block_on(Gfx::new(Arc::new(w), self.options.through.as_deref(), event_loop)));
+        self.laps.lap("opening the window");
         match gfx {
             Ok(g) => {
                 let hertz = g.window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(165.0, |r| r as f64 / 1000.0);
@@ -1720,6 +1757,7 @@ pub fn run(options: Options) {
         recap: None,
         trouble: None,
         frames: Vec::new(),
+        laps: Laps::default(),
     };
     app.read_settings();
     event_loop.run_app(&mut app).expect("event loop");

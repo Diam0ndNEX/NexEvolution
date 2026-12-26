@@ -117,6 +117,22 @@ pub fn timing(recipe: Recipe, minutes: u32, out: Option<&std::path::Path>) -> Re
         s.wait();
     }
     text += &format!("{:<12}{:.4}, with {} cells at the end\n", "plain", clock.elapsed().as_secs_f64() * 1000.0 / (PLAIN * 16) as f64, s.count(&mut w).alive);
+    // What the game asks for beside the steps: a count of everything, and the census.
+    let clock = std::time::Instant::now();
+    for _ in 0..PLAIN {
+        s.count(&mut w);
+    }
+    text += &format!("{:<12}{:.4}\n", "counting", clock.elapsed().as_secs_f64() * 1000.0 / PLAIN as f64);
+    let pipes = crate::census::CensusPipelines::new(&s.device);
+    let mut census = crate::census::Census::new(&s.device, &pipes, &w);
+    let clock = std::time::Instant::now();
+    for _ in 0..PLAIN {
+        while census.finish().is_none() {
+            census.step(&s.device, &s.queue, &pipes, &w);
+            s.wait();
+        }
+    }
+    text += &format!("{:<12}{:.4}\n", "census", clock.elapsed().as_secs_f64() * 1000.0 / PLAIN as f64);
     text += &s.crowds(&w);
     print!("{text}");
     out.map_or(Ok(()), |p| std::fs::write(p, &text).map_err(|e| e.to_string()))

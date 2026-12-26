@@ -48,7 +48,7 @@ impl Soak {
     }
     /// What must never happen: squares that still count cells after a step, and cells whose numbers are none.
     fn wrongs(&self, w: &World) -> String {
-        let left: Vec<_> = self.bytes(&w.counts).chunks_exact(4).map(bytemuck::pod_read_unaligned::<i32>).enumerate().filter(|(_, n)| *n != 0).collect();
+        let left: Vec<_> = self.bytes(&w.counts).chunks_exact(4).rev().skip(1).map(bytemuck::pod_read_unaligned::<i32>).enumerate().filter(|(_, n)| *n != 0).collect();
         let odd: Vec<_> = self.bytes(&w.cells).chunks_exact(size_of::<Cell>()).map(bytemuck::pod_read_unaligned::<Cell>).filter(|c| c.alive == 1 && ![c.pos[0], c.pos[1], c.radius, c.angle, c.turn, c.thrust, c.atp].iter().all(|x| x.is_finite())).collect();
         let first = odd.first().map(|c| format!(" (place {:?}, radius {}, angle {}, turn {}, thrust {}, atp {}, age {})", c.pos, c.radius, c.angle, c.turn, c.thrust, c.atp, c.age)).unwrap_or_default();
         format!("{} squares miscounted {:?}, {} cells with broken numbers{first}", left.len(), &left[..left.len().min(4)], odd.len())

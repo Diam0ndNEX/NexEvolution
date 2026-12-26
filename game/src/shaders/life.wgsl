@@ -161,6 +161,7 @@ fn sum2(@builtin(global_invocation_id) id: vec3u) {
 }
 @compute @workgroup_size(1)
 fn scan2() {
+  atomicStore(&counts[squares()], 0u);
   var t = 0u;
   for (var i = 0u; i < l2_len(); i++) { let v = starts[l2_base() + i]; starts[l2_base() + i] = t; t += v; }
   starts[squares()] = t;
@@ -189,7 +190,11 @@ fn scan0(@builtin(global_invocation_id) id: vec3u) {
 fn scatter(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
   var c = cells[id.x];
-  if (c.alive == 0u || c.host != 0u) { return; }
+  if (c.alive == 0u || c.host != 0u) {
+    let last = starts[squares()] + atomicAdd(&counts[squares()], 1u);
+    sorted[last] = vec4u(0u, 0u, id.x, 0u);
+    return;
+  }
   let g = grid_of(c.pos);
   // Counting back down leaves every counter at zero for the next step.
   let at = starts[g] + atomicSub(&counts[g], 1u) - 1u;
@@ -236,8 +241,6 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
 const PLACE = vec2u(0xffffff00u, 0xffffff00u);
 // Whether two cells in `sorted` are of different species.
 fn strangers(a: vec4u, b: vec4u) -> bool { let d = a ^ b; return ((d.w >> 23u) | (d.x & 0xe0u) | (d.z & 0xc00000u)) != 0u; }
-// The bits of a slot number, see MAX_CELLS in world.rs.
-const ID = 0xfffffu;
 // How well such a wall resists these enzymes.
 fn holds_out(wall: u32, cut: u32) -> f32 { return 3.0 * dot(unpack4x8unorm(wall), 1.0 - 0.85 * unpack4x8unorm(cut)); }
 // Bite for plants, bite for animals and defence of a cell in `sorted`.
@@ -722,8 +725,9 @@ fn switched(w: vec4f, own: u32) -> vec2f {
 fn sure(slot: u32, n: i32) -> i32 { atomicStore(&meals[slot * 8u + 7u], n); return atomicExchange(&meals[slot * 8u + 7u], 0); }
 
 @compute @workgroup_size(64)
-fn live(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= P.capacity) { return; }
+fn live(@builtin(global_invocation_id) place_: vec3u) {
+  if (place_.x >= P.capacity) { return; }
+  let id = in_order(place_.x);
   let got_c = atomicExchange(&meals[id.x * 8u], 0);
   let got_n = atomicExchange(&meals[id.x * 8u + 1u], 0);
   let got_p = atomicExchange(&meals[id.x * 8u + 2u], 0);
@@ -1386,8 +1390,9 @@ fn leaning(p: vec2f, r: f32) -> vec3f {
   return vec3f(u, deep);
 }
 @compute @workgroup_size(64)
-fn swim(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= P.capacity) { return; }
+fn swim(@builtin(global_invocation_id) place_: vec3u) {
+  if (place_.x >= P.capacity) { return; }
+  let id = in_order(place_.x);
   var c = cells[id.x];
   if (c.alive == 0u) { return; }
   // Parasites go where their host goes.

@@ -739,7 +739,7 @@ fn tie(device: &wgpu::Device, p: &LifePipelines, params: &wgpu::Buffer, bufs: [&
 
 /// Tells the card how many slots a step has to look at, as extent.wgsl lays it out.
 fn set_reach(queue: &wgpu::Queue, reach: &wgpu::Buffer, high: u32, capacity: u32) {
-    queue.write_buffer(reach, 0, bytemuck::cast_slice(&[high.div_ceil(64), 1, 1, high.div_ceil(256), 1, 1, high, capacity]));
+    queue.write_buffer(reach, 0, bytemuck::cast_slice(&[high.div_ceil(256) * 4, 1, 1, high.div_ceil(256), 1, 1, high, capacity]));
 }
 
 /// The most slots a saved world has had in use. Slots that never were still lie at the bottom of the stack of
@@ -878,7 +878,8 @@ impl World {
         let params_buf = buf("params", SLOT * BATCH as u64 * 2 * SLOTS as u64, wgpu::BufferUsages::UNIFORM);
         let cells = buf("cells", n * size_of::<Cell>() as u64, st);
         let push = buf("contacts", n * 48, st);
-        let counts = buf("grid counts", squares * 4, st);
+        // The last one counts the slots that are in no square.
+        let counts = buf("grid counts", (squares + 1) * 4, st);
         let starts = buf("grid starts", (squares + 1 + l1 + l2) * 4, st);
         let sorted = buf("sorted", n * 32, st);
         let signals = buf("signals", n * SIGNALS as u64 * 4, st);

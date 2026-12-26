@@ -8,6 +8,7 @@ pub mod cell;
 pub mod change;
 mod cinema;
 mod desk;
+mod evolve;
 mod find;
 mod goals;
 mod hear;
@@ -321,6 +322,7 @@ struct Menus {
     /// The seed of a cell and the genes that the player wants for it.
     wish: Option<(u32, crate::species::Genes)>,
     change: change::Change,
+    race: Option<crate::race::Race>,
     /// The gene bank, once it was read.
     kept: Option<Vec<crate::share::Kept>>,
     /// The heat map over the water, or 0 for none.
@@ -1079,6 +1081,7 @@ impl App {
         self.step_world(dt.min(0.1));
         self.keep_painting();
         self.listen();
+        self.go_racing();
         if self.mark.is_none() {
             self.touched();
         }

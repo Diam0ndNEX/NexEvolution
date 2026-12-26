@@ -39,7 +39,9 @@ pub const S_GREW: usize = S_PICK_SQUARE + 4 * GENE_COUNT;
 /// All silica in the world, and how many parasites live in other cells.
 pub const S_SILICA: usize = S_GREW + 12;
 pub const S_LODGERS: usize = S_SILICA + 1;
-pub const S_END: usize = S_LODGERS + 1;
+/// The part of the silica that is dissolved.
+pub const S_DISSOLVED: usize = S_LODGERS + 1;
+pub const S_END: usize = S_DISSOLVED + 1;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 /// Behind them sits the pet, and then its children, which the card enters by itself.
@@ -377,6 +379,8 @@ pub struct Tale {
     pub trades: u64,
     #[serde(skip)]
     traded: u32,
+    /// Which genes help and which harm, see pick.rs.
+    pub pick: crate::pick::Pick,
     /// The numbers of the statistics page over time.
     pub ledger: crate::ledger::Ledger,
     heard: f64,
@@ -473,6 +477,7 @@ impl Tale {
         }
         self.trades += v[S_TRADED].wrapping_sub(self.traded) as u64;
         self.traded = v[S_TRADED];
+        self.pick.hear(age, v);
         let read = |from: usize, n: usize| -> Vec<Note> {
             v[from..from + n * 8]
                 .chunks_exact(8)

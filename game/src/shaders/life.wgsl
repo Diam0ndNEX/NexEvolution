@@ -187,6 +187,8 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
   if (roll() < 0.05) { want_kind = 3u; }
   var s = u32(roll() * f32(P.species)) % P.species;
   if (P.founders > 1u) {
+    // Every species of a kind gets the same chance, so guessing comes before going through them.
+    for (var t = 0u; t < 40u && species[s].kind != want_kind; t++) { s = u32(roll() * f32(P.species)) % P.species; }
     for (var t = 0u; t < P.species; t++) { if (species[s].kind == want_kind) { break; } s = (s + 1u) % P.species; }
   } else { s = 0u; }
   let sp = species[s];
@@ -1114,8 +1116,8 @@ fn tally(me: u32, end: u32) {
   atomicAdd(&stats[S_PICK + kind * ENDS + end], 1u);
   for (var k = 0u; k < GENES; k++) {
     let v = select(max(row[k], 0.0), 0.0, k == 27u || (k >= 31u && k < 44u));
-    atomicAdd(&stats[sums + k], u32(v * 4096.0));
-    atomicAdd(&stats[S_PICK_SQUARE + kind * GENES + k], u32(v * v * 4096.0));
+    atomicAdd(&stats[sums + k], u32(v * select(4096.0, 65536.0, k < 24u)));
+    atomicAdd(&stats[S_PICK_SQUARE + kind * GENES + k], u32(v * v * select(4096.0, 1048576.0, k < 24u)));
   }
 }
 fn release_slot(i: u32) {
@@ -1548,7 +1550,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let made = some(c.co2, whole(dt * fixed * open * (1.0 - full * full)));
   c.co2 -= made;
   c.sugar += made; c.o2 += made;
-  if (by_vent > 0.0) { let eaten = take(at, SULFIDE, whole(f32(made) * 0.3 * by_vent / work)); }
+  if (by_vent > 0.0) { let eaten = take(at, SULFIDE, whole(f32(made) * 0.9 * by_vent / work)); }
   if (by_salt > 0.0) { let turned = take(at, NITROGEN, min(whole(f32(made) * 0.3 * by_salt / work), c.o2)); c.o2 -= turned; give(at, NITRATE, turned); }
   if (by_iron > 0.0) { give(at, RUST, take(at, IRON, whole(f32(made) * 0.05 * by_iron / work))); }
   ate_a.x = f32(made) * caught_light / max(work, 1e-6);
@@ -2815,7 +2817,7 @@ fn add_cells() {
 
 @compute @workgroup_size(256)
 fn stats_clear(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x == S_BORN + TABLE + 16u) { atomicStore(&stats[S_SILICA], 0u); atomicStore(&stats[S_LODGERS], 0u); }
+  if (id.x == S_BORN + TABLE + 16u) { atomicStore(&stats[S_SILICA], 0u); atomicStore(&stats[S_LODGERS], 0u); atomicStore(&stats[S_SILICA + 2u], 0u); }
   if (id.x >= S_BORN + TABLE + 16u) { return; }
   // What lies between the counts and the cysts lasts for the whole life of a world.
   let at = select(id.x, S_CYSTS + id.x - S_BORN, id.x >= S_BORN);
@@ -2859,7 +2861,7 @@ fn stats_water(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups
   atomicAdd(&stats[10], u32(atomicLoad(&water[a + POTASSIUM])));
   atomicAdd(&stats[6], u32(atomicLoad(&water[a + NITROGEN])));
   atomicAdd(&stats[15], u32(atomicLoad(&water[a + IRON]) + atomicLoad(&water[a + RUST])));
-  atomicAdd(&stats[S_SILICA], u32(atomicLoad(&water[a + SILICA])));
+  atomicAdd(&stats[S_SILICA], u32(atomicLoad(&water[a + SILICA]))); atomicAdd(&stats[S_SILICA + 2u], u32(atomicLoad(&water[a + SILICA])));
   // What the sea is like, in the order of `Sea` in world.rs.
   if (!closed(ground[id.x])) {
     var all = array<u32, 8>(CO2, NITRATE, METHANE, RUST, CHALK, SULFIDE, IRON, BROTH);

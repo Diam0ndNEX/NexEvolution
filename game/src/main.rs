@@ -3,6 +3,7 @@
 mod ages;
 mod app;
 mod atlas;
+mod body;
 mod census;
 mod challenge;
 mod drops;
@@ -23,8 +24,10 @@ mod night;
 mod pack;
 mod paper;
 mod parts;
+mod pick;
 mod pictures;
 mod planet;
+mod race;
 mod save;
 mod shape;
 mod share;

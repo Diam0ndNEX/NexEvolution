@@ -26,6 +26,7 @@ pub enum Tab {
     Finds,
     Bets,
     Pet,
+    Evolution,
 }
 /// Where the field book is open.
 #[derive(Default)]
@@ -49,6 +50,8 @@ pub struct Book {
     pub guess: Option<usize>,
     pub goal: usize,
     pub new_bet: bool,
+    /// The kind of life on the page about evolution.
+    pub kind: usize,
 }
 
 /// How cells die, in words, in the order of `tale::FATES`.
@@ -180,7 +183,7 @@ impl App {
         k.solid.push(whole);
         k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.95));
         let mut x = 100.0 + k.wide(tr("Field book"), jost(36.0)) + 40.0;
-        let tabs = [(Tab::Species, tr("Species")), (Tab::Library, tr("Library")), (Tab::Web, tr("Food web")), (Tab::Atlas, tr("Atlas")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Statistics")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions")), (Tab::Pet, tr("Pet"))];
+        let tabs = [(Tab::Species, tr("Species")), (Tab::Library, tr("Library")), (Tab::Evolution, tr("Evolution")), (Tab::Web, tr("Food web")), (Tab::Atlas, tr("Atlas")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Statistics")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions")), (Tab::Pet, tr("Pet"))];
         // Long words of some languages need smaller letters.
         let mut size = 19.0;
         while size > 12.0 && x + tabs.iter().map(|t| k.wide(t.1, bold(size)) + size + 7.0).sum::<f32>() > k.size.x - 30.0 {
@@ -206,6 +209,7 @@ impl App {
             Tab::Finds => self.discoveries(k),
             Tab::Bets => self.bets(k),
             Tab::Pet => self.pet_page(k),
+            Tab::Evolution => self.progress(k),
         }
         if k.back(tr("Field book")) {
             self.go(Page::World);
@@ -412,6 +416,11 @@ impl App {
             None => {
                 k.words(pos2(end, y), RIGHT, tr("the first cells"), text(19.0), BONE);
             }
+        }
+        if let Some(t) = parent.filter(|_| l.alive()).and_then(|p| super::evolve::edge(&live.world.tale, &tree.lines[p].genes, &l.genes)) {
+            y += 34.0;
+            k.words(pos2(right, y), LEFT, tr("Why it spreads"), jost(24.0), BONE);
+            y = k.lines(pos2(right, y + 18.0), 400.0, t, text(17.0), SOFT, Align::Min).bottom() - 8.0;
         }
         y += 44.0;
         let kind_of = Type::of(&l.genes);

@@ -134,6 +134,9 @@ pub fn cards() -> Vec<Card> {
         Card::new(TURNOVER, "Eaten, starved or burst", "Hunters, hunger and too much water inside", PerMinute, &[("died.eaten", "Eaten", Own(0)), ("died.starved", "Starved", Own(1)), ("died.burst", "Burst", Own(2))]),
         Card::new(TURNOVER, "Sickness and poison", "Rises when viruses or venom spread", PerMinute, &[("died.viruses", "Viruses", Own(0)), ("died.venom", "Venom", Own(1)), ("died.poisoned", "Poisoned", Own(2))]),
         Card::new(TURNOVER, "Guests that moved in", "Swallowed cells that stayed alive and became a part of their eater", Count, &[("joined", "Guests that moved in", Own(0))]),
+        Card::new(TURNOVER, "Time until they divide", "World seconds from birth to division. Shorter means better fed or quicker", Amount, &[("grow.time.0", "Plants", Kind(0)), ("grow.time.1", "Grazers", Kind(1)), ("grow.time.2", "Hunters", Kind(2)), ("grow.time.3", "Simple cells", Kind(3))]).first(),
+        Card::new(TURNOVER, "Energy for a new cell", "How much energy they spend for each part of their body until they divide. Less means that life got more efficient", Amount, &[("grow.cost.0", "Plants", Kind(0)), ("grow.cost.1", "Grazers", Kind(1)), ("grow.cost.2", "Hunters", Kind(2)), ("grow.cost.3", "Simple cells", Kind(3))]).first(),
+        Card::new(TURNOVER, "Parasites", "Small cells that live inside larger ones and eat with them", Count, &[("lodgers", "Parasites", Own(2))]),
         Card::new(TURNOVER, "Mixed genes", "Divisions that took over genes of another cell", PerMinute, &[("mated", "Mixed genes", Own(0))]),
         Card::new(TURNOVER, "Trade between partners", "How often docked cells of different species gave each other food", PerMinute, &[("traded", "Trade", Own(1))]),
     ];
@@ -150,6 +153,7 @@ pub fn cards() -> Vec<Card> {
         Card::new(WATER, "Nitrate", "Microbes make it from ammonium, and it feeds plants", Amount, &[("sea.nitrate", "Nitrate", Own(4))]),
         Card::new(WATER, "Iron and rust", "Oxygen turns iron into rust, which sinks to the seabed", Amount, &[("sea.iron", "Iron", Own(3)), ("sea.rust", "Rust", Own(1))]),
         Card::new(WATER, "Chalk and acids", "Shells of the dead become chalk. Fermenting leaves acids", Amount, &[("sea.chalk", "Chalk", Own(0)), ("sea.broth", "Acids and alcohol", Own(3))]),
+        Card::new(WATER, "Silica", "What glass is made of. Glass walls take it out of the water, and it comes back when their owners die", Amount, &[("sea.silica", "Silica", Own(0))]),
         Card::new(WATER, "Dangerous water", "The share of the sea that is too sour, or has hardly any oxygen", Percent, &[("sea.sour", "Sour", Own(3)), ("sea.airless", "Without oxygen", Own(2))]),
         Card::new(WATER, "Free nitrogen", "The share of all nitrogen that no cell holds. It limits how much life there can be", Percent, &[("water.nitrogen", "Free nitrogen", Own(0))]),
         Card::new(WEATHER, "Storms and wind", "Storms stir the sea. When the wind sleeps, less food comes up from the deep", Percent, &[("weather.wind", "Wind", Own(0)), ("weather.storm", "Storm", Own(1))]),
@@ -190,6 +194,7 @@ fn measured(world: &World, s: &Stats) -> Vec<(&'static str, f64)> {
         ("joined", s.joined as f64),
         ("mated", s.mated as f64),
         ("traded", tale.trades as f64),
+        ("lodgers", s.lodgers as f64),
         ("air.oxygen", part(s.air[1], s.air[0] + s.air[1])),
         ("air.carbon", part(s.air[0], s.air[0] + s.air[1])),
         ("water.warmth", 0.2 * part(s.sea.heat, s.sea.patches)),
@@ -202,6 +207,7 @@ fn measured(world: &World, s: &Stats) -> Vec<(&'static str, f64)> {
         ("sea.rust", part(s.sea.rust, s.sea.patches)),
         ("sea.chalk", part(s.sea.chalk, s.sea.patches)),
         ("sea.broth", part(s.sea.broth, s.sea.patches)),
+        ("sea.silica", part(s.dissolved_silica, s.sea.patches)),
         ("sea.sour", part(s.sea.sour, s.sea.patches)),
         ("sea.airless", part(s.sea.airless, s.sea.patches)),
         ("water.nitrogen", part(s.free_nitrogen, s.nitrogen)),
@@ -209,6 +215,10 @@ fn measured(world: &World, s: &Stats) -> Vec<(&'static str, f64)> {
     v.extend(DEATHS.map(|(f, key, _)| (key, tale.fates[f] as f64)));
     if let Some(mean) = tale.mean {
         v.extend(TRAIT.iter().zip(mean).map(|(k, m)| (*k, m as f64)));
+    }
+    const GROW: [[&str; 4]; 2] = [["grow.time.0", "grow.time.1", "grow.time.2", "grow.time.3"], ["grow.cost.0", "grow.cost.1", "grow.cost.2", "grow.cost.3"]];
+    for (kind, g) in (0..4).filter_map(|k| Some((k, tale.pick.growth(k)?))) {
+        v.extend([(GROW[0][kind], g[0]), (GROW[1][kind], g[1])]);
     }
     v.extend(world.outside());
     for (n, now) in tale.buoys.iter().enumerate().filter_map(|(n, b)| Some((n, b.as_ref()?.now?))) {

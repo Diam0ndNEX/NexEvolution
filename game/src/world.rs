@@ -3,7 +3,7 @@ use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::nature::{FLOATS, Fresh, Nature, Sites, State, Weather, Wild};
 use crate::species::{Genes, Start, GENES_3, GENES_4, GENES_7, GENES_9, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
-use crate::tale::{Life, Tale, DUG, PET, SEATS, S_CYSTS, S_DUG, S_LODGERS, S_MEALS, S_SILICA, S_SEA, S_WATCHED};
+use crate::tale::{Life, Tale, DUG, PET, SEATS, S_CYSTS, S_DISSOLVED, S_DUG, S_LODGERS, S_MEALS, S_SILICA, S_SEA, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::{mpsc, Arc}, thread::JoinHandle, time::Instant};
@@ -342,8 +342,9 @@ pub struct Stats {
     pub mated: u32,
     pub nearest: Option<u32>,
     pub sea: Sea,
-    /// Dissolved silica and that of glass walls.
+    /// All silica, and the part of it that is in no glass wall.
     pub silica: u32,
+    pub dissolved_silica: u32,
     /// Parasites that live inside other cells.
     pub lodgers: u32,
 }
@@ -752,8 +753,11 @@ impl Stats {
 
 impl World {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe) -> Self {
+        Self::with(device, queue, p, recipe, crate::species::founders(recipe.seed, recipe.start))
+    }
+    /// The same with other first cells.
+    pub fn with(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, founders: Vec<crate::species::Founder>) -> Self {
         let Recipe { scale, one_cell, start, map: plan, seed, balance, mutation } = recipe;
-        let founders = crate::species::founders(seed, start);
         let capacity = slots(scale);
         let [water_w, water_h] = sea_size(scale, &plan);
         let side = if plan.classic { 1.0 } else { plan.size.side() };
@@ -1703,6 +1707,7 @@ impl World {
             mated: v[S_BORN + 5],
             sea,
             silica: v[S_SILICA],
+            dissolved_silica: v[S_DISSOLVED],
             lodgers: v[S_LODGERS],
             nearest: (v[4] != u32::MAX).then_some(v[4] & 0x7ffff),
         })
@@ -1764,6 +1769,20 @@ impl World {
         enc.copy_buffer_to_buffer(&self.water, (self.water_offset() + patch) as u64 * CHANNELS * 4, &self.cell_back.buf, size + inner + genes + links, CHANNELS * 4);
         queue.submit([enc.finish()]);
         self.cell_back.start(slot);
+    }
+    /// The genes and the brain that a cell was born with. It waits for the card, so it is for rare moments.
+    pub fn runner(&self, device: &wgpu::Device, queue: &wgpu::Queue, slot: u32) -> Option<crate::race::Runner> {
+        let (g, l) = (size_of::<Genes>() as u64, LINKS as u64 * 8);
+        let mut back = Readback::new(device, g + l);
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.species, (TABLE as u64 + slot as u64) * g, &back.buf, 0, g);
+        enc.copy_buffer_to_buffer(&self.links, slot as u64 * l, &back.buf, g, l);
+        queue.submit([enc.finish()]);
+        back.start(slot);
+        device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        let raw = back.finish()?;
+        let (genes, links) = raw.split_at(g as usize);
+        Some(crate::race::Runner { genes: bytemuck::pod_read_unaligned(genes), brain: links.chunks_exact(8).map(|l| bytemuck::pod_read_unaligned(&l[..4])).collect() })
     }
     pub fn cell(&mut self) -> Option<Closeup> {
         let raw = self.cell_back.finish()?;

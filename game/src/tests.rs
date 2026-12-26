@@ -1055,6 +1055,26 @@ fn cells_dig_in_chalk_and_waves_glow() {
     let wild = flashing(&mut w);
     assert!(wild > 20 + 2 * calm, "{calm} flash on a calm day, {wild} in the storm");
 }
+/// Today's cells race against their ancestor in a sea of their own, for three rounds.
+#[test]
+fn a_race_shows_who_is_better() {
+    let s = Soak::new().unwrap();
+    let w = world(&s, 4000, false, Start::Full, 9);
+    let (n, old) = crate::race::first(&w.tree, 0, &w.recipe);
+    assert_eq!((n, old.brain.len()), (0, LINKS));
+    // The same plant with far fewer chloroplasts.
+    let mut lame = old.clone();
+    lame.genes.want[9] *= 0.3;
+    let mut r = crate::race::Race::new(["a".into(), "b".into()], [old, lame], w.recipe);
+    while !r.over() && r.rounds.len() < 3 {
+        r.run(&s.device, &s.queue, &s.pipes, 8);
+        s.wait();
+    }
+    println!("{:?}, {:?}", r.shares(), r.rounds.iter().map(|r| r.iter().step_by(6).map(|l| l.1).collect::<Vec<_>>()).collect::<Vec<_>>());
+    let all: Vec<f32> = r.shares().into_iter().flatten().collect();
+    assert!(all.len() == 2 && all.iter().sum::<f32>() < 0.8, "{all:?}");
+}
+
 #[test]
 fn zz_debug() {
     let s = Soak::new().unwrap();

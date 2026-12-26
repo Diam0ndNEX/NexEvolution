@@ -440,7 +440,7 @@ impl App {
         let mut y = k.lines(pos2(area.left() + 4.0, at.y + 80.0), area.width() - 20.0, about, text(18.0), SOFT, Align::Min).bottom() + 16.0;
         // How it is built, as shares of what the most extreme cells have.
         let g = &l.genes;
-        for (name, v) in [(tr("Size"), (g.size / 1150.0).sqrt()), (tr("Speed"), super::change::points(g)[0] / 100.0), (tr("Protection"), super::change::points(g)[3] / 100.0), (tr("Finding food"), super::change::points(g)[4] / 100.0)] {
+        for (name, v) in [(tr("Size"), (g.size / 1150.0).sqrt()), (tr("Speed"), crate::body::points(g)[0] / 100.0), (tr("Protection"), crate::body::points(g)[3] / 100.0), (tr("Finding food"), crate::body::points(g)[4] / 100.0)] {
             k.plain(pos2(area.left() + 4.0, y + 8.0), LEFT, name, text(18.0), BONE);
             k.meter(Rect::from_min_size(pos2(area.left() + 150.0, y + 5.0), vec2(area.width() - 170.0, 7.0)), v, color);
             y += 30.0;

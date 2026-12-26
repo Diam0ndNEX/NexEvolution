@@ -93,16 +93,20 @@ impl World {
                 tray[1][1] = species;
                 place(&mut tray, at, radius, count);
                 write_genes(&mut tray, &genes);
-                if brain.len() == LINKS {
-                    tray[TRAY_HEAD..].iter_mut().zip(&brain).for_each(|(t, b)| *t = [*b, 0]);
-                } else {
-                    tray[TRAY_HEAD..].copy_from_slice(&instincts(genes.kind));
-                }
+                write_brain(&mut tray, &genes, &brain);
                 (6, true)
             }
         };
         tray[0][0] = op;
         self.run_act(device, queue, p, &tray, new);
+    }
+}
+
+fn write_brain(tray: &mut [[u32; 2]], genes: &Genes, brain: &[u32]) {
+    if brain.len() == LINKS {
+        tray[TRAY_HEAD..].iter_mut().zip(brain).for_each(|(t, b)| *t = [*b, 0]);
+    } else {
+        tray[TRAY_HEAD..].copy_from_slice(&instincts(genes.kind));
     }
 }
 

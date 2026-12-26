@@ -84,6 +84,17 @@ fn radius_of(b: i32) -> f32 { return clamp(0.045 * sqrt(f32(max(b, 1))), 0.25, 1
 // wind and waves reach as deep in every sea.
 fn sea_side() -> f32 { return bitcast<f32>(P.deep.y); }
 fn depth_of(y: f32) -> f32 { return y / P.world.y * sea_side(); }
+// How warm the water of a patch wants to be: warm at the top and icy in the deep, tropical on one side of the world and
+// polar on the other, and hot where the ground is. Seasons and weather reach the surface most, and the poles more than
+// the tropics. 1 is 20 degrees, and each 0.05 is one more.
+fn climate_at(g: u32, p: vec2f) -> f32 {
+  let deep = depth_of(p.y);
+  let top = exp(-3.5 * deep);
+  let pole = cos(6.2831853 * (p.x - P.climes.x) / P.world.x);
+  let place = warmth_of(g) - P.climes.y * pole * top - P.climes.z * (1.0 - top) + 0.9 * vent_of(g);
+  let felt = P.climes.w * (P.season * P.green - 1.0) * (0.12 + top * (1.0 + 0.6 * pole));
+  return clamp(place + felt, 0.02, 3.4);
+}
 fn patches() -> u32 { return P.water_w * P.water_h; }
 fn patch_of(p: vec2f) -> u32 {
   // The left and right edges of the sea are joined.

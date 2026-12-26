@@ -141,6 +141,8 @@ struct Params {
     deep: [u32; 4],
     giant: [f32; 4],
     river: [f32; 4],
+    /// Where the cold end of the world is, how much warmer the other one is, how cold the deep is, how strongly seasons are felt.
+    climes: [f32; 4],
     floats: [[f32; 4]; FLOATS],
 }
 
@@ -160,6 +162,18 @@ const HATCH_EVERY: f64 = 600.0;
 const SINK: f32 = 0.28;
 /// What share of a patch moves on in a normal step where the water streams one patch a second.
 const DRIFT: f32 = 1.0 / STEPS_PER_SECOND as f32;
+
+/// Where the cold end of the world lies, in world units, how much warmer the other end is, how cold the deep is, and how
+/// strongly seasons are felt. The cold end is where the ice is. See `climate_at` in base.wgsl.
+fn climes(sites: &Sites, plan: MapPlan, seed: u32, water: [u32; 2]) -> [f32; 4] {
+    let wide = water[0] as f32 * 2.0;
+    if plan.planet.still() {
+        // The sun stands over the middle for ever.
+        return [0.0, 0.5, 0.35, 0.6];
+    }
+    let cold = sites.ice.map_or_else(|| crate::species::Dice(seed ^ 0xc01d).roll() * wide, |i| i.0 * 2.0);
+    [cold, 0.3, 0.42, 1.5]
+}
 
 /// Light and warmth at one moment. Both are 1 on average, so the sea gets as much energy as without them.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -959,6 +973,7 @@ impl World {
             fall: [0.0, 0.0, 1.0, 0.0],
             giant: [0.0; 4],
             river: [0.0; 4],
+            climes: climes(&map.sites, plan, seed, [water_w, water_h]),
             deep: [plan.size.deep().filter(|_| !plan.classic).map_or(4 * water_h, |d| (d * water_h as f32) as u32), side.to_bits(), home[0].to_bits(), home[1].to_bits()],
             floats: [[0.0; 4]; FLOATS],
         };

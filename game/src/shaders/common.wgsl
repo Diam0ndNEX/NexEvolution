@@ -131,6 +131,7 @@ struct Params {
   deep: vec4u,                     // x: the first row of the deep water, which hardly mixes with what lies above
   giant: vec4f,                    // a dead giant: where it is, how much of it is left, and a number of its own
   river: vec4f,                    // the mouth of a river: where, how strongly it pushes to the right, and how far
+  climes: vec4f,                   // where the cold end of the world is, how much warmer the other end is, how cold the deep is, and how strongly seasons are felt
   floats: array<vec4f, FLOATS>,    // what drifts on the sea: its middle, half its width, how deep it is, and how far it moved in this step
 }
 const FLOATS = 8u;

@@ -73,9 +73,11 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
     let far_off = salty || low;
     let part = select(bitcast<vec2f>(P.deep.zw), vec2f(0.0, 1.0), sp.skin_vent > 0.0 || far_off);
     let near = min(1.9 * f32(P.deep.x) / f32(P.water_h), 1.0);
+    // Most look for water as warm as they are made for, too.
     for (var t = 0u; t < select(200u, 900u, far_off); t++) {
       c.pos = vec2f(fract(part.x + part.y * roll()), roll() * select(near * select(0.5, 0.35, sp.kind == 0u), 1.0, sp.skin_vent > 0.0 || far_off)) * (P.world - 8.0) + 4.0;
       if (t < 800u && ((salty && area_of(ground[patch_of(c.pos)]) != AREA_BRINE) || (low && c.pos.y < 0.75 * P.world.y))) { continue; }
+      if (t < 120u && !far_off && abs(climate_at(ground[patch_of(c.pos)], c.pos) - sp.warm) > 0.12) { continue; }
       if (!solid(c.pos) && vent_of(ground[patch_of(c.pos)]) >= sp.skin_vent * 0.1) { break; }
     }
   }
@@ -108,7 +110,7 @@ fn init_water(@builtin(global_invocation_id) id: vec3u) {
   atomicStore(&water[a + SULFIDE], i32(400.0 * vent_of(g)));
   atomicStore(&water[a + IRON], i32(7.0 + 3.0 * roll()));
   atomicStore(&water[a + SILICA], i32(12.0 + 6.0 * roll()));
-  atomicStore(&water[a + HEAT], i32(1000.0 * warmth_of(g) * P.season));
+  atomicStore(&water[a + HEAT], i32(1000.0 * climate_at(g, vec2f(f32(id.x % P.water_w), f32(id.x / P.water_w)) * 2.0)));
   atomicStore(&water[a + WAYS], i32(0xcc000000u));
 }
 
@@ -786,23 +788,24 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     ate_b *= f32(got_c) / max(dot(ate_b, vec4f(1.0)), 1.0);
   }
   let sp = species[TABLE + id.x];
-  // Chemistry runs faster in warm water and slower in the cold.
+  // Chemistry runs about twice as fast with each ten degrees more, in all that lives: growing, moving and starving.
   let here = ground[patch_of(c.pos)];
-  let warmth = clamp(look(at, HEAT) / 1000.0, 0.2, 2.5);
+  let warmth = clamp(look(at, HEAT) / 1000.0, 0.0, 3.4);
+  let quick = clamp(exp2(1.7 * (warmth - 1.0)), 0.3, 2.4);
   // The weight of the water above squeezes proteins out of shape. Those made for the deep are too loose further up.
   let press = clamp(depth_of(c.pos.y) - 0.7, 0.0, 1.0);
   let squeezed = clamp(press - sp.sea.y - 0.25, 0.0, 1.0);
   let loose_ = clamp(sp.sea.y - press - 0.4, 0.0, 1.0);
-  let dt = P.dt * warmth * (1.0 - 0.6 * squeezed - 0.4 * loose_);
+  let dt = P.dt * quick * (1.0 - 0.6 * squeezed - 0.4 * loose_);
   let own = id.x * SIGNALS;
   // Every kind of life is made for some warmth. Helper proteins widen the range, but cost energy.
   let off = warmth - sp.warm;
   // Soft membranes stay supple in the cold, stiff ones and those of archaea hold together in the heat.
   let range = select(0.3 * sp.skin.x - 0.12 * sp.skin.y - 0.2 * sp.ether, 0.25 * sp.skin.y + 0.6 * sp.ether - 0.15 * sp.skin.x, off > 0.0);
-  let width = max(0.3 + 0.35 * sp.helper + range, 0.1);
+  let width = max(0.26 + 0.35 * sp.helper + range, 0.1);
   c.stress = sign(off) * max(abs(off) - width, 0.0);
   // Even within that range enzymes work best at the warmth they are made for.
-  let fitting = 1.0 - 0.35 * min(off * off / (width * width), 1.0);
+  let fitting = 1.0 - 0.6 * min(off * off / (width * width), 1.0);
   let heat = max(c.stress, 0.0);
   let cold = max(-c.stress, 0.0);
   let animal = sp.kind == 1u || sp.kind == 2u;
@@ -1103,7 +1106,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let tough = c.rest * sp.kinds[5].x;
   let burnt = (1.0 - inside) * burns(c.pos, f32(c.org[WALL]) / bf, c.rest + 4.0 * tough + 4.0 * f32(c.shell) / bf + sp.coat.z);
   c.health -= dt * 0.02 * burnt;   // cause of death: sunburn
-  c.health -= dt * (1.0 - 0.85 * tough) * (0.25 * max(heat - 0.1, 0.0) + 0.1 * max(cold - 0.15, 0.0));   // cause of death: heat or cold
+  c.health -= dt * (1.0 - 0.85 * tough) * (0.4 * max(heat - 0.05, 0.0) + 0.1 * max(cold - 0.1, 0.0));   // cause of death: heat or cold
   // Harsh light and peroxide break DNA. Mending it costs energy, and what stays broken is copied wrongly.
   // More genes mean more that can break. A nucleus keeps most harm away, so only cells with one can carry many.
   let genome = genome_of(sp.want, sp.kinds, sp.ill.w);
@@ -1675,7 +1678,7 @@ fn any_thought() -> u32 { let n = u32(roll() * 24.0) % 24u; return select(16u + 
 // Changes how genes are switched, and how a cell copes with heat, cold and broken DNA.
 fn rewire(g: ptr<function, Species>) {
   let what = roll();
-  if (what < 0.2) { (*g).warm = clamp((*g).warm + (roll() - 0.5) * 0.3, 0.4, 2.0); return; }
+  if (what < 0.2) { (*g).warm = clamp((*g).warm + (roll() - 0.5) * 0.45, 0.1, 2.8); return; }
   if (what < 0.3) { (*g).helper = clamp((*g).helper + (roll() - 0.5) * 0.4, 0.0, 1.0); return; }
   if (what < 0.4) { (*g).repair = clamp((*g).repair + (roll() - 0.5) * 0.4, 0.0, 1.0); return; }
   let n = u32(roll() * 3.0) % 3u;

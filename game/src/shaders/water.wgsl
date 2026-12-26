@@ -250,8 +250,8 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   for (var k = SCENT_PLANT; k <= SCENT_HUNTER; k++) { v[k] -= min(whole(f32(v[k]) * 0.05 * stride), v[k]); }
   {
     // Heat comes from the sun and the ground, and leaves again.
-    let sunny = 1.0 + 0.06 * (P.day - 1.0) * exp(-12.0 * depth_of(2.0 * f32(y)));
-    v[HEAT] += i32(floor((1000.0 * warmth_of(g) * P.season * P.green * sunny - f32(v[HEAT])) * 0.0015 * stride + roll()));
+    let sunny = 1.0 + 0.1 * (P.day - 1.0) * exp(-12.0 * depth_of(2.0 * f32(y)));
+    v[HEAT] += i32(floor((1000.0 * climate_at(g, vec2f(f32(x), f32(y)) * 2.0) * sunny - f32(v[HEAT])) * 0.0015 * stride + roll()));
     // An icicle of brine is far colder than ice, and ore that works heats the water around it.
     let more = stuff(g);
     if (more == ICICLE) { v[HEAT] -= whole(max(f32(v[HEAT]) - 200.0, 0.0) * 0.03 * min(stride, 8.0)); }

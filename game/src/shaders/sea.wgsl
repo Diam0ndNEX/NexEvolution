@@ -63,7 +63,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) group
   switch (C.map) {
     case 1u: { heat = part(water[a + SUGAR] + water[a + DEBRIS_C], 90.0); }
     case 2u: { heat = clamp((f32(water[a + OXYGEN]) - 100.0) / 700.0, 0.0, 1.0); }
-    case 4u: { heat = clamp((f32(water[a + HEAT]) / 1000.0 - 0.5) / 1.1, 0.0, 1.0); }
+    case 4u: { heat = clamp(f32(water[a + HEAT]) / 2000.0, 0.0, 1.0); }
     case 5u: { heat = part(water[a + NITROGEN], 90.0); }
     case 6u: { heat = part(water[a + SCENT_PLANT], 90.0); }
     case 7u: { heat = part(water[a + SCENT_GRAZER], 50.0); }

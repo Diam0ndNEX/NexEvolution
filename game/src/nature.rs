@@ -574,7 +574,7 @@ impl Nature {
         w.eruption.max(0.5 * w.climate).max(0.6 * w.dust).clamp(0.0, 1.0)
     }
     pub fn warmth(w: &Weather) -> f32 {
-        1.0 - 0.05 * w.climate - 0.04 * w.dust
+        1.0 - 0.16 * w.climate - 0.2 * w.dust - 0.05 * w.storm
     }
 
     /// How the sea itself is at this age. The numbers are rounded, so that nothing is laid out anew for a hair.

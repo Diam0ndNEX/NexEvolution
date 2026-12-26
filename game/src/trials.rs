@@ -150,8 +150,8 @@ pub fn worlds(recipe: Recipe, minutes: u32, only: &str, out: Option<&std::path::
     all.extend(Wild::ALL.map(|v| (format!("events: {}", v.words().0), MapPlan { wild: v, ..map })));
     all.retain(|(name, _)| name.contains(only));
     let mut text = format!("{}, {} cells, {minutes} minutes\nwhat: plants/grazers/hunters/simple after a third, two thirds and all of it | cells, and cells for 100 patches, in each place | deaths, of what\n", s.card, recipe.scale);
-    for (n, (name, map)) in all.into_iter().enumerate() {
-        let mut w = World::new(&s.device, &s.queue, &s.pipes, Recipe { map, seed: recipe.seed + (n == 1) as u32, ..recipe });
+    for (name, map) in all {
+        let mut w = World::new(&s.device, &s.queue, &s.pipes, Recipe { map, seed: recipe.seed + (name == "usual, other dice") as u32, ..recipe });
         let mut kinds = Vec::new();
         for minute in 1..=minutes {
             s.steps(&mut w, 1800, STRIDE);

@@ -124,7 +124,7 @@ pub struct MapPlan {
 /// One world with everything in it.
 impl Default for MapPlan {
     fn default() -> Self {
-        Self { areas: [Wish::Always; 6], lands: [Wish::Always; 8], form: Form::Grand, size: Size::Huge, planet: Planet::Blue, wild: Wild::Normal, classic: false }
+        Self { areas: [Wish::Always; 6], lands: [Wish::Always; 8], form: Form::Grand, size: Size::Large, planet: Planet::Blue, wild: Wild::Normal, classic: false }
     }
 }
 impl MapPlan {

@@ -265,10 +265,18 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     if matches!(only, "swap" | "sow") {
         let fresh = crate::species::founders(5, crate::species::Start::Full);
         let mut dice = crate::species::Dice(77);
+        let mut short = 0;
         for n in 0..240 {
             let genes = fresh[n % fresh.len()].genes;
             let at = [dice.roll() * w.size[0], (0.03 + 0.3 * dice.roll()) * w.size[1]];
+            let had = s.count(&mut w);
+            if w.crowded(had.alive) { w.grow(&s.device, &s.queue, &s.pipes); }
             w.act(&s.device, &s.queue, &s.pipes, crate::god::Act::Hatch { genes, line: 0, at, radius: 30.0, count: 50 });
+            let now = s.count(&mut w);
+            if now.alive - had.alive < 45 && short < 40 {
+                short += 1;
+                say(format!("Batch {n}: only {} of 50 hatched. Kind {}, size {:.0}, at {at:.0?}, {} species, {} cells, room {}", now.alive - had.alive, genes.kind, genes.size, now.species, now.alive, w.capacity()));
+            }
             s.steps(&mut w, 8, 8);
         }
     }

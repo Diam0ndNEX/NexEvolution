@@ -1283,7 +1283,7 @@ impl World {
         }
         let all: u32 = self.tree.lines.iter().map(|l| l.now).sum();
         // Who eats needs someone to eat.
-        let food = [all, all, now[1] * 20];
+        let food = [all, now[0] * 2, now[1] * 20];
         for kind in (0..3).filter(|k| food[*k] > 1000 && now[*k] < all / 200) {
             let mut dice = crate::species::Dice((self.recipe.seed ^ (self.age / HATCH_EVERY) as u32).wrapping_mul(2654435761).wrapping_add(kind as u32));
             let had: Vec<usize> = (0..self.tree.lines.len()).filter(|n| self.tree.lines[*n].genes.kind as usize == kind && self.tree.lines[*n].notable()).collect();
@@ -1301,7 +1301,7 @@ impl World {
             // A current carries them up to where the light and most of the others are.
             let at = [dice.roll(), (0.06 + 0.16 * dice.roll()) / f32::from_bits(self.params.deep[1]).max(1.0)];
             self.tree.events.push(crate::tree::Event { age: self.age, what: crate::tree::HATCH, species: crate::tree::place(at[0], at[1]) });
-            self.act(device, queue, p, crate::god::Act::Hatch { genes, line, at: [at[0] * self.size[0], at[1] * self.size[1]], radius: 20.0, count: (all / 1000).clamp(30, 200) });
+            self.act(device, queue, p, crate::god::Act::Hatch { genes, line, at: [at[0] * self.size[0], at[1] * self.size[1]], radius: 20.0, count: (all / 400).clamp(40, 200) });
         }
     }
 

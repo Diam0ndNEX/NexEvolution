@@ -39,7 +39,7 @@ pub(super) struct Sense {
 
 /// Whether this signal comes from outside the network.
 fn is_sense(n: usize) -> bool {
-    !(16..32).contains(&n)
+    !(16..32).contains(&n) && n < 56
 }
 
 /// The sense that pushes a signal most in the direction it has now, also through other nerve cells.
@@ -69,6 +69,10 @@ fn linear(c: Color32) -> [f32; 4] {
 
 /// One sense in words, with the side that it comes from right now.
 fn told(n: usize, v: f32, kind: usize, taste: f32) -> String {
+    if let 49 | 50 | 52 | 53 = n {
+        let what = if n < 52 { tr("Food it can use") } else { tr("Danger") };
+        return format!("{what} {}", if n == 49 || n == 52 { direction(v, 0.0) } else { direction(0.0, v) });
+    }
     if !(2..10).contains(&n) {
         return signal_name(n).to_string();
     }
@@ -307,6 +311,11 @@ impl App {
         if v[41] > 0.2 {
             energy = format!("{energy}, {}", tr("its DNA is damaged"));
         }
+        let amount = |x: f32| match x {
+            0.5.. => tr("Plenty here"),
+            0.05..0.5 => tr("A little here"),
+            _ => tr("None here"),
+        };
         let rows = [
             (Color32::from_rgb(110, 190, 215), tr("Light"), light),
             (BONE, tr("Food"), format!("{here}, {}", more(v[4], v[5]))),
@@ -315,9 +324,11 @@ impl App {
             (SOFT, tr("Touch"), touch.to_string()),
             (SOFT, tr("Water"), water.join(", ")),
             (SOFT, tr("Energy"), energy),
+            (BONE, tr("Food it can use"), format!("{}, {}", amount(v[48]), more(v[49], v[50]))),
+            (TROUBLE, tr("Danger"), format!("{}, {}", amount(v[51].max(v[54]).max(v[55])), more(v[52], v[53]))),
         ];
         for (n, (color, name, words)) in rows.into_iter().enumerate() {
-            let y = r.top() + 76.0 + 50.0 * n as f32;
+            let y = r.top() + 76.0 + 46.0 * n as f32;
             k.dot(pos2(r.left() + 30.0, y), 6.0, color);
             k.plain(pos2(r.left() + 46.0, y), LEFT, name, bold(18.0), BONE);
             k.fitted(pos2(r.left() + 46.0, y + 21.0), LEFT, &words, 17.0, r.width() - 64.0, SOFT);
@@ -328,7 +339,7 @@ impl App {
     fn outputs(&self, k: &mut Kit, close: &Closeup, r: Rect) {
         let Some(s) = self.menus.sense.as_ref().filter(|_| close.cell.rest <= 0.0) else { return };
         let v = &s.soft;
-        let top = r.top() + 452.0;
+        let top = r.top() + 520.0;
         k.line(vec![pos2(r.left() + 20.0, top - 28.0), pos2(r.right() - 20.0, top - 28.0)], 1.0, crate::ui::pale(0.18));
         k.plain(pos2(r.left() + 22.0, top), LEFT, tr("What it does now"), jost(24.0), BONE);
         let rows = [
@@ -338,7 +349,7 @@ impl App {
             (EAT, v[EAT] > -0.3, if v[EAT] > -0.3 { tr("Ready to eat") } else { tr("Doesn't eat") }),
         ];
         for (n, (signal, up, name)) in rows.into_iter().enumerate() {
-            let y = top + 48.0 + 78.0 * n as f32;
+            let y = top + 46.0 + 68.0 * n as f32;
             k.plain(pos2(r.left() + 22.0, y), LEFT, name, bold(18.0), BONE);
             let why = match reason(&close.links, v, signal, up) {
                 Some(0) => fill("Mostly because of: {}", &[&tr("Habit")]),

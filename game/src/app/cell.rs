@@ -118,6 +118,8 @@ pub const SENSES: [&str; 16] = [
 ];
 /// The senses in signals 32 to 42.
 pub const MORE_SENSES: [&str; 13] = ["Warmth", "Salt", "Sourness", "Oxygen", "Movement nearby", "Up to one side", "Up ahead", "Own kind", "Flashes", "Broken DNA", "Stress", "Smell of its kind", "Its kind to one side"];
+/// The senses in signals 48 to 55.
+pub const NEW_SENSES: [&str; 8] = ["Food it can use", "Usable food to one side", "Usable food ahead", "Danger here", "Danger to one side", "Danger ahead", "Rough water", "Poisoned"];
 /// What signals 20 to 31 make a cell do.
 pub const DEEDS: [&str; 12] = ["Alarm", "Stretch", "Smell", "Flash", "Sink", "Grip", "Grow", "Rest", "Swim", "Turn", "Eat", "Divide"];
 
@@ -127,6 +129,7 @@ pub(super) fn signal_name(n: usize) -> &'static str {
         0..16 => tr(SENSES[n]),
         20..32 => tr(DEEDS[n - 20]),
         32..45 => tr(MORE_SENSES[n - 32]),
+        48..56 => tr(NEW_SENSES[n - 48]),
         _ => tr("Own signal"),
     }
 }
@@ -556,19 +559,23 @@ impl App {
     pub(super) fn brain(&self, k: &mut Kit, close: &Closeup, r: Rect) {
         let (x0, x1) = (r.left() + 168.0, r.right() - 122.0);
         // All senses stand in one row, the later ones below the first.
-        const ROWS: usize = SENSES.len() + MORE_SENSES.len();
+        const ROWS: usize = SENSES.len() + MORE_SENSES.len() + NEW_SENSES.len();
         let gap = (r.height() / ROWS as f32).min(29.0);
-        let far = gap * (ROWS - 1) as f32 / 15.0;
+        // What the network works out stands on the right: 16 to 31, then 56 to 63.
+        const OUT: usize = 24;
+        let far = gap * (ROWS - 1) as f32 / (OUT - 1) as f32;
         let top = r.top() + gap / 2.0;
         let small = (gap * 0.8).clamp(13.0, 17.0);
-        let sense = |n: usize| if n < 16 { n } else { n - 16 };
+        let sense = |n: usize| match n { 0..16 => n, 16..48 => n - 16, _ => n - 19 };
+        let worked = |n: usize| (16..32).contains(&n) || n >= 56;
+        let out = |n: usize| if n < 32 { n - 16 } else { n - 40 };
         let s = &close.signals;
         // The strongest messages at this moment flow, the others are thin threads.
         let force = |l: &(usize, usize, f32)| (l.2 * s[l.0]).abs();
-        let mut links: Vec<_> = close.links.iter().filter(|l| !(16..32).contains(&l.0) && l.1 >= 16).copied().collect();
+        let mut links: Vec<_> = close.links.iter().filter(|l| !worked(l.0) && worked(l.1)).copied().collect();
         links.sort_by(|a, b| force(a).total_cmp(&force(b)));
         let strong = links.len().saturating_sub(9);
-        let dot = |n: usize| if (16..32).contains(&n) { pos2(x1, top + (n - 16) as f32 * far) } else { pos2(x0, top + sense(n) as f32 * gap) };
+        let dot = |n: usize| if worked(n) { pos2(x1, top + out(n) as f32 * far) } else { pos2(x0, top + sense(n) as f32 * gap) };
         for (i, l) in links.iter().enumerate() {
             let (a, b) = (dot(l.0), dot(l.1));
             let f = force(l);
@@ -585,17 +592,17 @@ impl App {
                 k.line(points, 1.0, faint(color, 0.13));
             }
         }
-        for n in 0..16 + ROWS {
+        for n in (0..45).chain(48..64) {
             let (p, v) = (dot(n), s[n]);
-            let r = if (16..32).contains(&n) { 8.5 } else { 7.0 };
+            let r = if worked(n) { 8.5 } else { 7.0 };
             k.dot(p, r, Color32::from_rgb(11, 31, 44));
             k.ring(p, r, 1.0, faint(BONE, 0.35));
             k.dot(p, r * v.abs().sqrt().min(1.0), if v < 0.0 { TROUBLE } else { BONE });
-            if !(16..32).contains(&n) {
+            if !worked(n) {
                 k.plain(p - vec2(15.0, 0.0), RIGHT, signal_name(n), text(small), faint(SOFT, 0.55 + 0.45 * v.abs().min(1.0)));
             }
         }
-        for n in 16..32 {
+        for n in (16..32).chain(56..64) {
             k.plain(dot(n) + vec2(16.0, 0.0), LEFT, signal_name(n), bold(17.0), faint(BONE, 0.6 + 0.4 * s[n].abs().min(1.0)));
         }
     }

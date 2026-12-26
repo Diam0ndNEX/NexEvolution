@@ -19,8 +19,9 @@ use std::{
 const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Goes up whenever a change to the game would make older saves behave wrongly.
 /// Version 1, without genes and family tree, and version 2, with fewer senses and no gene switches, can still be read.
-/// Seas that change by themselves and have landmarks came with version 6, and nitrate, methane, rust and chalk with version 7.
-const VERSION: u32 = 8;
+/// Seas that change by themselves and have landmarks came with version 6, nitrate, methane, rust and chalk with version 7,
+/// genes for living together with version 8, and brains with more senses and thoughts with version 9.
+const VERSION: u32 = 9;
 /// Marks a sea without landmarks since version 7, where only the kind of file no longer tells.
 const CLASSIC: u32 = 1 << 31;
 /// This bit of the version number tells that everything behind the header is packed as in pack.rs.

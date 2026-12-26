@@ -169,8 +169,12 @@ impl Kept {
         let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond, guest, pact };
         let brain = parts.find_map(|b| b.trim().strip_prefix('b')).filter(|b| b.len() == LINKS * 8 && b.is_ascii());
         let link = |n: usize| u32::from_str_radix(&brain?[n * 8..][..8], 16).ok();
-        // Each link starts at one of 48 signals and ends at one of the 16 that a cell decides.
-        let brain: Option<Vec<u32>> = (0..LINKS).map(|n| link(n).map(|l| l & 0xffff_0f00 | 0x1000 | (l & 0xff) % SIGNALS as u32)).collect();
+        // Each link starts at one of the signals and ends at one of those that a cell decides.
+        let brain: Option<Vec<u32>> = (0..LINKS).map(|n| link(n).map(|l| {
+            let to = l >> 8 & 63;
+            let to = if (16..32).contains(&to) || to >= 56 { to } else { 16 + (to & 15) };
+            l & 0xffff_0000 | to << 8 | (l & 0xff) % SIGNALS as u32
+        })).collect();
         Some(Self { name, genes: if v.len() < PARTS + 6 + 64 { genes.tidy().with_enzymes() } else { genes.tidy() }, brain: brain.unwrap_or_default(), file: None })
     }
 }
@@ -322,7 +326,7 @@ mod tests {
         std::fs::write(&odd, format!("{FIRST_LINE}\n../../evil:name|that goes on for much too long{}\tb{}", "\tNaN".repeat(PARTS + 6), "f".repeat(LINKS * 8))).unwrap();
         let c = read_cell(&odd).unwrap();
         assert!(c.name.len() <= 32 && !c.name.contains(['/', ':', '|']) && c.genes.want.iter().all(|w| w.is_finite()));
-        assert!(c.brain.iter().all(|l| l >> 8 & 0xff < 32 && l & 0xff < SIGNALS as u32));
+        assert!(c.brain.iter().all(|l| ((16..32).contains(&(l >> 8 & 0xff)) || (56..64).contains(&(l >> 8 & 0xff))) && l & 0xff < SIGNALS as u32));
         // A cell from before they had switches.
         std::fs::write(&odd, format!("{FIRST_LINE}\nVela{}\tb{}", "\t0.5".repeat(PARTS + 6), "00000105".repeat(LINKS))).unwrap();
         let c = read_cell(&odd).unwrap();

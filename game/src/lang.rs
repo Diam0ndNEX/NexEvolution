@@ -876,6 +876,14 @@ const WORDS: &[(&str, &str)] = &[
     ("Broken DNA", "Kaputte DNA"),
     ("Stress", "Stress"),
     ("Own signal", "Eigenes Signal"),
+    ("Food it can use", "Nutzbare Nahrung"),
+    ("Usable food to one side", "Nutzbare Nahrung seitlich"),
+    ("Usable food ahead", "Nutzbare Nahrung voraus"),
+    ("Danger", "Gefahr"),
+    ("Danger here", "Gefahr hier"),
+    ("Danger to one side", "Gefahr seitlich"),
+    ("Danger ahead", "Gefahr voraus"),
+    ("Rough water", "Raue See"),
     ("Stretch", "Strecken"),
     ("Smell", "Duften"),
     ("Flash", "Blitzen"),
@@ -2105,7 +2113,7 @@ const WORDS: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use crate::{
-        app::cell::{DEEDS, MORE_SENSES, SENSES},
+        app::cell::{DEEDS, MORE_SENSES, NEW_SENSES, SENSES},
         map::{ABOUT, AREAS},
         species::{JOBS, LESSONS, ORGANELLES},
     };
@@ -2173,7 +2181,7 @@ mod tests {
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&LESSONS).chain(&AREAS).chain(&ABOUT));
         wanted.extend(crate::groups::Group::ALL.map(|g| g.name()).into_iter().chain(crate::groups::SOURCES));
         wanted.extend(crate::library::texts());
-        wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&DEEDS));
+        wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&NEW_SENSES).chain(&DEEDS));
         wanted.extend(crate::challenge::ALL.iter().flat_map(|c| [c.name, c.about]));
         wanted.extend(crate::app::watch::MAPS);
         wanted.extend(crate::app::watch::MAP_NOTES.iter().filter(|t| !t.is_empty()));

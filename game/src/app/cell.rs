@@ -364,7 +364,7 @@ impl App {
         let b = c.body().max(1) as f32;
         let doing = super::meals::doing(live, close);
         let because = super::sense::because(close);
-        let mut story = None;
+        let (mut story, mut kin) = (None, None);
         k.scroll("cell life", Rect::from_min_max(area.min, area.max + vec2(12.0, 0.0)), |k, r| {
             let mut y = r.top();
             let card = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 78.0));
@@ -411,9 +411,37 @@ impl App {
                 k.plain(pos2(r.left() + 4.0, r.center().y), LEFT, name, text(18.0), SOFT);
                 k.plain(pos2(r.right() - 6.0, r.center().y), RIGHT, v, text(18.0), BONE);
             }
-            y += 30.0 * 8.0 + 20.0;
-            // Its story.
+            y += 30.0 * 8.0 + 14.0;
             let tale = &live.world.tale;
+            let mut spot = super::facts::Spot { x: r.left() + 4.0, wide: r.width() - 10.0, y };
+            spot.title(k, tr("Its life"));
+            spot.row(k, tr("Age"), fill("{} of about {}", &[&clock(c.age as f64), &clock(close.genes.life as f64)]));
+            spot.row(k, tr("Generation"), thousands(c.generation));
+            spot.row(k, tr("Energy spent in this life"), thousands(c.burnt.max(0.0) as u32));
+            if let Some(n) = live.world.tree.lines.iter().position(|l| l.slot == c.species) {
+                let l = &live.world.tree.lines[n];
+                if k.press("its species", Rect::from_min_size(pos2(spot.x, spot.y - 13.0), vec2(spot.wide, 27.0))).clicked() {
+                    kin = Some(n);
+                }
+                spot.row(k, tr("Its species"), format!("{}, {}", l.name(), crate::lang::cells(l.now)));
+                if let Some(p) = live.world.tree.real_parent(n) {
+                    spot.row(k, tr("Came from"), live.world.tree.lines[p].name().into());
+                }
+            }
+            spot.diet(k, tr("What it lived from lately"), &groups::remembered(c.food));
+            spot.title(k, tr("The water around it"));
+            let deep = c.pos[1] / live.world.size[1];
+            for (name, v) in [(tr("Depth"), percent(deep.clamp(0.0, 1.0))), (tr("Light"), percent(c.light.clamp(0.0, 1.0)))] {
+                spot.row(k, name, v);
+            }
+            // How much there is, compared with what is much for cells.
+            for (name, n, much) in [(tr("Oxygen"), 1, 400.0), (tr("Carbon dioxide"), 0, 400.0), (tr("Sugar"), 3, 60.0), (tr("Scraps"), 4, 60.0), (tr("Ammonium"), 2, 60.0), (tr("Alarm smell"), 22, 10.0)] {
+                let v = close.water[n].max(0) as f32 / much;
+                let t = if v < 0.05 { tr("hardly any") } else if v < 0.4 { tr("a little") } else if v < 1.2 { tr("enough") } else { tr("very much") };
+                spot.row(k, name, t.into());
+            }
+            y = spot.y + 6.0;
+            // Its story.
             k.plain(pos2(r.left() + 2.0, y + 12.0), LEFT, tr("Its story so far"), jost(23.0), BONE);
             y += 34.0;
             let Some(n) = tale.lives.iter().rposition(|l| l.slot == close.slot && !l.over) else {
@@ -439,6 +467,9 @@ impl App {
         });
         if let Some(n) = story {
             self.open_story(n);
+        }
+        if let Some(n) = kin {
+            self.open_species(n);
         }
     }
 

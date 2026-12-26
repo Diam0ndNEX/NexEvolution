@@ -74,7 +74,7 @@ pub fn cause(k: usize) -> &'static str {
     }
 }
 
-fn whole_percent(v: f32) -> String {
+pub(super) fn whole_percent(v: f32) -> String {
     super::cell::percent(v)
 }
 
@@ -146,7 +146,7 @@ pub fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
 }
 
 /// The colors of the diet bar, in the order of `SOURCES`.
-const SOURCE_COLORS: [Color32; 8] = [
+pub(super) const SOURCE_COLORS: [Color32; 8] = [
     Color32::from_rgb(240, 214, 110),
     Color32::from_rgb(232, 138, 76),
     Color32::from_rgb(205, 195, 235),

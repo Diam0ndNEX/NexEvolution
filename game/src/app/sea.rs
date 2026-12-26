@@ -422,7 +422,7 @@ impl App {
         }
         let live = self.live.as_ref().unwrap();
         let (tree, tale) = (&live.world.tree, &live.world.tale);
-        let l = tree.lines[n];
+        let l = &tree.lines[n];
         let color = KINDS[l.genes.kind as usize % 4];
         let group = tale.group(tree, n);
         let at = pos2(area.left() + 70.0, area.top() + 122.0);
@@ -432,30 +432,53 @@ impl App {
         k.plain(pos2(x, at.y - 34.0), LEFT, name, italic(24.0), BONE);
         k.plain(pos2(x, at.y - 6.0), LEFT, tr(group.name()), text(18.0), color);
         k.plain(pos2(x, at.y + 18.0), LEFT, if l.now > 0 { cells(l.now) } else { fill("died out at {}", &[&clock(l.ended.max(0.0))]) }, text(18.0), SOFT);
-        let about = match tree.real_parent(n) {
-            Some(p) => fill("Came from {} at {}", &[&tree.lines[p].name(), &clock(l.born)]),
-            None => tr("One of the first").to_string(),
-        };
-        let mut y = k.lines(pos2(area.left() + 4.0, at.y + 80.0), area.width() - 20.0, about, text(18.0), SOFT, Align::Min).bottom() + 16.0;
-        // How it is built, as shares of what the most extreme cells have.
         let g = &l.genes;
-        for (name, v) in [(tr("Size"), (g.size / 1150.0).sqrt()), (tr("Speed"), crate::body::points(g)[0] / 100.0), (tr("Protection"), crate::body::points(g)[3] / 100.0), (tr("Finding food"), crate::body::points(g)[4] / 100.0)] {
-            k.plain(pos2(area.left() + 4.0, y + 8.0), LEFT, name, text(18.0), BONE);
-            k.meter(Rect::from_min_size(pos2(area.left() + 150.0, y + 5.0), vec2(area.width() - 170.0, 7.0)), v, color);
-            y += 30.0;
-        }
-        y += 10.0;
+        let folk = tale.folks.get(n).cloned().unwrap_or_default();
         let half = (area.width() - 12.0 - 8.0) / 2.0;
         let buttons = [("line go", icons::FOLLOW, tr("Go to one")), ("line light", icons::SUN, tr("Show all in the sea")), ("line place", icons::PLACE, tr("Place more")), ("line page", icons::BOOK, tr("Its page in the book")), ("line film", icons::STRIP, tr("Evolution film")), ("line tree", icons::TREE, tr("Family tree"))];
-        let mut pressed = "";
-        for (i, (id, icon, t)) in buttons.into_iter().enumerate() {
-            if l.now == 0 && i < 2 {
-                continue;
+        let (mut pressed, mut other) = ("", None);
+        k.scroll(("one line", n), Rect::from_min_max(pos2(area.left(), at.y + 78.0), area.max), |k, r| {
+            let about = match tree.real_parent(n) {
+                Some(p) => fill("Came from {} at {}", &[&tree.lines[p].name(), &clock(l.born)]),
+                None => tr("One of the first").to_string(),
+            };
+            let mut y = k.lines(pos2(r.left() + 4.0, r.top() + 2.0), r.width() - 20.0, about, text(18.0), SOFT, Align::Min).bottom() + 14.0;
+            // How it is built, as shares of what the most extreme cells have.
+            let points = crate::body::points(g);
+            for (name, v) in [(tr("Size"), (g.size / 1150.0).sqrt()), (tr("Speed"), points[0] / 100.0), (tr("Energy need"), points[1] / 100.0), (tr("Bite"), points[2] / 100.0), (tr("Protection"), points[3] / 100.0), (tr("Finding food"), points[4] / 100.0)] {
+                k.plain(pos2(r.left() + 4.0, y + 8.0), LEFT, name, text(18.0), BONE);
+                k.meter(Rect::from_min_size(pos2(r.left() + 150.0, y + 5.0), vec2(area.width() - 170.0, 7.0)), v, color);
+                y += 28.0;
             }
-            let r = Rect::from_min_size(pos2(area.left() + (half + 8.0) * (i % 2) as f32, y + 50.0 * (i / 2) as f32), vec2(half, 43.0));
-            if k.button(id, r, Some(icon), t, false).clicked() {
-                pressed = id;
+            y += 10.0;
+            for (i, (id, icon, t)) in buttons.into_iter().enumerate() {
+                if l.now == 0 && i < 2 {
+                    continue;
+                }
+                let r = Rect::from_min_size(pos2(r.left() + (half + 8.0) * (i % 2) as f32, y + 50.0 * (i / 2) as f32), vec2(half, 43.0));
+                if k.button(id, r, Some(icon), t, false).clicked() {
+                    pressed = id;
+                }
             }
+            let mut spot = super::facts::Spot { x: r.left() + 4.0, wide: area.width() - 24.0, y: y + 158.0 };
+            spot.numbers(k, &folk, l.now, g.kind as usize % 4);
+            if let Some(t) = tree.real_parent(n).filter(|_| l.now > 0).and_then(|p| super::evolve::edge(tale, &tree.lines[p].genes, g)) {
+                spot.title(k, tr("Why it spreads"));
+                spot.y = k.lines(pos2(spot.x, spot.y - 12.0), spot.wide, t, text(17.0), SOFT, Align::Min).bottom() + 8.0;
+            }
+            spot.sums(k, &folk, l.peak);
+            spot.diet(k, tr("What it lives from"), &folk.diet);
+            other = spot.meals(k, tree, tale, n, true);
+            other = spot.meals(k, tree, tale, n, false).or(other);
+            spot.deaths(k, &folk);
+            if let Some(p) = tree.real_parent(n) {
+                spot.changed(k, &tree.lines[p].genes, g);
+            }
+            spot.y + 10.0
+        });
+        let l = l.clone();
+        if other.is_some() {
+            self.menus.hud.line = other;
         }
         match pressed {
             "line go" => self.menus.library.going = Some(n),

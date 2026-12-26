@@ -2228,6 +2228,16 @@ const WORDS: &[(&str, &str)] = &[
     ("Remembers for about {} seconds", "Merkt sich etwas für etwa {} Sekunden"),
     ("Learns quickly", "Lernt schnell"),
     ("What went well or badly changes its brain up to three times as fast. Instincts fade sooner, and it costs energy", "Was gut oder schlecht ausging, verändert ihr Gehirn bis zu dreimal so schnell. Instinkte verblassen dadurch eher, und es kostet Energie"),
+    ("{} of about {}", "{} von etwa {}"),
+    ("very much", "sehr viel"),
+    ("enough", "genug"),
+    ("a little", "ein wenig"),
+    ("What it lived from lately", "Wovon sie zuletzt lebte"),
+    ("The water around it", "Das Wasser um sie herum"),
+    ("Its life", "Ihr Leben"),
+    ("In numbers", "In Zahlen"),
+    ("How many there were", "Wie viele es waren"),
+    ("Energy spent in this life", "Energie, in diesem Leben verbraucht"),
 ];
 
 #[cfg(test)]
@@ -2257,6 +2267,7 @@ mod tests {
             include_str!("app/hear.rs"),
             include_str!("app/desk.rs"),
             include_str!("app/evolve.rs"),
+            include_str!("app/facts.rs"),
             include_str!("app/marks.rs"),
             include_str!("app/meals.rs"),
             include_str!("app/pet.rs"),

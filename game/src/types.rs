@@ -112,9 +112,9 @@ impl Type {
 pub fn complex(g: &Genes) -> bool {
     g.want[2] > 0.0
 }
-/// Whether it can swallow others. The same limits as in `Genes::tidy`.
+/// Whether it can swallow others, also if it mostly makes its own food. The same limits as in `Genes::tidy`.
 fn eats(g: &Genes) -> bool {
-    g.want[12] > 0.03 && g.want[10] > 0.03
+    g.want[12] > 0.015 && g.want[10] > 0.015
 }
 /// The first species with a nucleus among the ancestors of this one and itself, unless its family always had one.
 pub fn became_complex(tree: &Tree, line: usize) -> Option<usize> {

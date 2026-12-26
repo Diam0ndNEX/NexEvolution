@@ -476,6 +476,12 @@ fn list<T: Pod>(f: &mut impl Read, n: u32) -> io::Result<Vec<T>> {
     Ok(bytemuck::pod_collect_to_vec(&bytes[..bytes.len() / size * size]))
 }
 
+/// A world keeps the numbers of its food chain. Those that nobody chose follow the game, so that older worlds get what was
+/// learned since.
+fn today(balance: Balance) -> Balance {
+    const BEFORE: [Balance; 3] = [[1.5, 1.7, 0.02, 0.008, 130.0, 60.0, 40.0, 150.0], [1.3, 1.3, 0.03, 0.03, 80.0, 40.0, 60.0, 150.0], [1.3, 1.1, 0.03, 0.07, 80.0, 40.0, 60.0, 150.0]];
+    if BEFORE.contains(&balance) { crate::world::BALANCE } else { balance }
+}
 /// The beginning of a file: what kind of world it holds.
 fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe, bool)> {
     let (h, packed) = head(f)?;
@@ -491,7 +497,7 @@ fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe, bool)> {
         1 => Start::Full,
         _ => Start::Pick(h.picked),
     };
-    let recipe = Recipe { scale: h.scale, one_cell: h.one_cell != 0, start, map, seed: h.seed, balance: h.balance, mutation: more.mutation };
+    let recipe = Recipe { scale: h.scale, one_cell: h.one_cell != 0, start, map, seed: h.seed, balance: today(h.balance), mutation: more.mutation };
     Ok((h, more, recipe, packed))
 }
 /// How the world of this moment was made.
@@ -582,6 +588,12 @@ mod tests {
         assert!(read(&all[1].path).is_err());
         delete(&folder).unwrap();
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn older_worlds_get_the_food_chain_of_today() {
+        let own = [9.0; 8];
+        assert_eq!((today([1.3, 1.1, 0.03, 0.07, 80.0, 40.0, 60.0, 150.0]), today(own)), (crate::world::BALANCE, own));
     }
 
     /// A file as the game wrote it before pack.rs.

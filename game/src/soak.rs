@@ -339,11 +339,28 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     let docked: Vec<usize> = (0..4).map(|k| cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.kind == k && g.pact[0] > 0.05).count()).collect();
     say(format!("Partners gave each other food {} times. Cells that dock: {} plants, {} grazers, {} hunters, {} simple. Of all cells give: {:.3}, remember cheaters: {:.3}", w.tale.trades, docked[0], docked[1], docked[2], docked[3], mean(|g| f32::from(g.pact[1] > 0.05)), mean(|g| f32::from(g.pact[2] > 0.05))));
     say(format!("Burst by viruses: {burst}. Mixed their genes: {}. On average: cutting enzymes {:.2}, jumping genes {:.2}, mixing {:.2}. Remember a virus: {}", last.mated, mean(|g| g.ill[1]), mean(|g| g.ill[3]), mean(|g| g.bond[0]), genes.iter().zip(&cells).filter(|(g, c)| c.alive == 1 && g.ill[2] > 0.0).count()));
+    // For each kind: what it lives from, what it dies of, and which genes pay off.
+    for k in 0..4 {
+        let mut eaten = [0.0f32; 8];
+        let mut green = 0;
+        let own: Vec<_> = cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.kind == k).collect();
+        for (c, g) in &own {
+            eaten.iter_mut().zip(groups::remembered(c.food)).for_each(|(a, b)| *a += b);
+            green += (g.want[9] > 0.03 || g.skin_light > 0.1) as u32;
+        }
+        let mut ends = [0u32; crate::tale::FATES];
+        w.tale.folks.iter().zip(&w.tree.lines).filter(|(_, l)| l.genes.kind == k).for_each(|(f, _)| ends.iter_mut().zip(f.fates).for_each(|(a, b)| *a += b));
+        let all = eaten.iter().sum::<f32>().max(1e-6);
+        say(format!("kind {k}: {} cells, {green} of them green, live from {:.2?}, ends {ends:?}, seconds to divide and cost {:.1?}", own.len(), eaten.map(|e| e / all), w.tale.pick.growth(k as usize)));
+        for y in w.tale.pick.why(k as usize).iter().take(14) {
+            say(format!("    gene {} {:+.0} % (sure {:.0}), end {}", y.gene, y.gain * 100.0, y.sure, y.end));
+        }
+    }
     for l in top.iter().take(12) {
         let sum = diets[l.slot as usize].iter().sum::<f32>().max(1.0);
         say(format!("{} is a {:?} and lives from {:.2?}", l.name(), group(l), diets[l.slot as usize].map(|d| d / sum)));
         let from = if l.parent == crate::tree::NONE { "founder" } else { w.tree.lines[l.parent as usize].name() };
-        say(format!("{} x {}, {} of them cysts, from {from}, since minute {:.0}: kind {}, size {:.0}, want {:.2?}", l.now, l.name(), last.cysts_of(l), l.born / 60.0, l.genes.kind, l.genes.size, l.genes.want));
+        say(format!("{} x {}, {} of them cysts, from {from}, since minute {:.0}: kind {}, size {:.0}, sun {:.2}, vent {:.2}, bond {:.1?}, want {:.2?}", l.now, l.name(), last.cysts_of(l), l.born / 60.0, l.genes.kind, l.genes.size, l.genes.skin_light, l.genes.skin_vent, l.genes.bond, l.genes.want));
     }
     say(format!("Life survived {minutes} minutes with {} cells, and no matter was made or lost.", last.alive));
     Ok(true)

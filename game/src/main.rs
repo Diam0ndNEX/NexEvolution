@@ -42,6 +42,7 @@ mod tests;
 mod view;
 mod voice;
 mod wallpaper;
+mod weigh;
 mod world;
 
 pub struct Options {
@@ -73,6 +74,8 @@ pub struct Options {
     trace: Option<u32>,
     hunt: Option<u32>,
     count: u32,
+    /// Weigh every gene: minutes before and after the change, and how many worlds.
+    weigh: Option<[u32; 3]>,
     check_saves: bool,
     /// Save pictures of cells and a world into this folder, without a window.
     pictures: Option<std::path::PathBuf>,
@@ -108,7 +111,7 @@ fn wishes(all: &mut [map::Wish], text: &str) {
     }
 }
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, from: None, trace: None, hunt: None, count: 0, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, from: None, trace: None, hunt: None, count: 0, out: None, bench: None, tune: None, timing: None, weigh: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -144,6 +147,7 @@ fn options() -> Options {
             "--trace" => o.trace = it.next().and_then(|v| v.parse().ok()),
             "--from" => o.from = it.next().map(Into::into),
             "--timing" => o.timing = it.next().and_then(|v| v.parse().ok()),
+            "--weigh" => o.weigh = it.next().map(|v| { let mut n = v.split(',').filter_map(|v| v.parse().ok()); [n.next().unwrap_or(15), n.next().unwrap_or(10), n.next().unwrap_or(5)] }),
             "--check-saves" => o.check_saves = true,
             "--tune" => o.tune = it.next().and_then(|v| v.parse().ok()),
             "--pictures" => o.pictures = it.next().map(Into::into),
@@ -194,6 +198,7 @@ fn main() {
     let checked = match (o.timing, o.check_saves) {
         _ if o.hunt.is_some() => Some(soak::hunt(o.recipe(), o.hunt.unwrap(), o.count, o.out.as_deref().unwrap_or("hunt.txt".as_ref()))),
         _ if o.trace.is_some() => Some(soak::trace(o.recipe(), o.trace.unwrap(), o.out.as_deref().unwrap_or("trace.txt".as_ref()))),
+        _ if o.weigh.is_some() => { let [first, then, worlds] = o.weigh.unwrap(); Some(weigh::run(o.recipe(), first, then, worlds, o.out.as_deref())) }
         (Some(minutes), _) => Some(soak::timing(o.recipe(), minutes, o.out.as_deref())),
         (_, true) => Some(soak::check_saves(o.out.as_deref())),
         _ => None,

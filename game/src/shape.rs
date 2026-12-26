@@ -115,7 +115,7 @@ impl World {
         // What is being worked out now knows nothing of this.
         (self.fresh, self.state) = (None, None);
         if matches!(what, Shape::Rock | Shape::Open | Shape::Light | Shape::Shade) {
-            light_up(&mut self.land, w, &self.recipe.map);
+            light_up(&mut self.land, w, &self.recipe.map, crate::nature::noon(&self.recipe.map, &self.sites, w));
         }
         self.lay_ground(queue, matches!(what, Shape::Rock | Shape::Open));
     }

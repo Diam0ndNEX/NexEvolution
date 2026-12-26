@@ -2,6 +2,7 @@
 //! and very rarely a meteor. All of it follows from the seed and the age of the world, so a world that is rewound meets the
 //! same weather again, and nothing about it has to be saved.
 use crate::map::{light_up, Map, MapPlan, DEEP, ICE, KIND_A, KIND_B, ROCK, VENTS};
+use crate::planet::Planet;
 use crate::species::Dice;
 use crate::tree::{self, Event};
 use crate::world::{Sky, DAY, YEAR};
@@ -235,6 +236,7 @@ pub struct Weather {
     pub slide_at: [f32; 2],
     /// A dead giant from the open ocean: where it is in patches, how much of it is left, and a number of its own.
     pub giant: [f32; 4],
+    pub planet: Planet,
     /// How much water the river brings, about 1 in spring.
     pub river: f32,
 }
@@ -250,6 +252,7 @@ fn near(v: f64, step: f32) -> f32 {
 /// When things happen in one world.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Nature {
+    planet: Planet,
     seed: u32,
     wild: Wild,
     /// Seas from before there were landmarks only get the weather.
@@ -297,7 +300,7 @@ const K_ICICLE: u32 = 800;
 
 impl Nature {
     pub fn new(seed: u32, plan: &MapPlan) -> Self {
-        Self { seed, wild: plan.wild, classic: plan.classic, calls: Vec::new() }
+        Self { seed, wild: plan.wild, classic: plan.classic, planet: if plan.classic { Planet::Blue } else { plan.planet }, calls: Vec::new() }
     }
     /// Which of these may happen in this sea when the player wants it.
     pub fn may(&self, sites: &Sites, what: u32, age: f64) -> bool {
@@ -361,8 +364,8 @@ impl Nature {
             new_moon: to(0.0),
             tide: to(0.5).min(to(0.0)),
             eclipse: if still { None } else { (0..60).filter_map(|n| self.eclipse(age + n as f64 * MONTH)).find(|t| *t > age).map(|t| t - age) },
-            storm: if still { None } else { next(K_STORM, self.every(STORMS)) },
-            eruption: if rough { least((0..sites.volcanoes.len()).map(|k| next(K_ERUPT + k as u32, self.every(ERUPTIONS))).collect()) } else { None },
+            storm: if still { None } else { next(K_STORM, self.every(STORMS / self.planet.traits().storms)) },
+            eruption: if rough { least((0..sites.volcanoes.len()).map(|k| next(K_ERUPT + k as u32, self.every(ERUPTIONS / self.planet.traits().fire))).collect()) } else { None },
             quake: if rough { least((0..sites.passes.len()).map(|k| next(K_QUAKE + k as u32, self.every(QUAKES))).collect()) } else { None },
         }
     }
@@ -444,14 +447,14 @@ impl Nature {
     /// The weather without what the player called up.
     fn own_weather(&self, sites: &Sites, age: f64) -> Weather {
         let month = (age / MONTH + 0.2).fract();
-        let mut w = Weather { moon: month as f32, meteor: -1.0, layer: -1.0, magnet: 1.0, ..Default::default() };
+        let mut w = Weather { planet: self.planet, moon: month as f32, meteor: -1.0, layer: -1.0, magnet: 1.0, ..Default::default() };
         if self.wild == Wild::Off {
             return w;
         }
         // Tides turn four times a day, and run strongest at new and full moon.
         let spring = 0.6 + 0.4 * (month * 2.0 * std::f64::consts::TAU).cos();
-        w.tide = ((age / DAY * 2.0 * std::f64::consts::TAU).sin() * spring) as f32;
-        let every = self.every(STORMS);
+        w.tide = ((age / DAY * 2.0 * std::f64::consts::TAU).sin() * spring) as f32 * self.planet.traits().tides;
+        let every = self.every(STORMS / self.planet.traits().storms);
         if let Some((n, at)) = self.last(K_STORM, every, age) {
             // Autumn and winter are the stormy half of the year.
             let rough = 0.5 - 0.5 * ((at / DAY / YEAR).fract() * std::f64::consts::TAU).sin();
@@ -540,15 +543,16 @@ impl Nature {
         (self.own_climate(age) + part(tree::CALL_ICE) - part(tree::CALL_WARM)).clamp(-1.0, 1.0)
     }
     fn own_climate(&self, age: f64) -> f64 {
+        let usual = self.planet.traits().ice;
         if self.wild.calm() || self.classic {
-            return 0.0;
+            return usual;
         }
         let every = self.every(CLIMATES);
-        let Some((n, at)) = self.last(K_CLIMATE, every, age) else { return 0.0 };
+        let Some((n, at)) = self.last(K_CLIMATE, every, age) else { return usual };
         let (cold, lasts) = self.age_of(n);
         let t = age - at;
         let much = smooth(t / 300.0) * smooth((lasts + 300.0 - t) / 300.0);
-        if cold { much } else { -much }
+        usual + if cold { much } else { -much }
     }
     /// Whether this age is a cold one, and how long it lasts.
     fn age_of(&self, n: i64) -> (bool, f64) {
@@ -556,7 +560,7 @@ impl Nature {
     }
     /// How strongly the `k`th volcano erupts.
     fn eruption(&self, k: usize, age: f64) -> f64 {
-        let own = self.last(K_ERUPT + k as u32, self.every(ERUPTIONS), age).filter(|_| !self.wild.calm() && !self.classic).map(|(_, at)| age - at);
+        let own = self.last(K_ERUPT + k as u32, self.every(ERUPTIONS / self.planet.traits().fire), age).filter(|_| !self.wild.calm() && !self.classic).map(|(_, at)| age - at);
         self.called(tree::CALL_ERUPTION, k, age).map(|c| c.0).chain(own).map(|t| smooth(t / 5.0) * smooth((ERUPTION_LASTS - t) / 45.0)).fold(0.0, f64::max)
     }
 
@@ -595,7 +599,7 @@ impl Nature {
         }
         let rough = !self.wild.calm();
         let grown = (0..sites.volcanoes.len()).map(|k| {
-            let every = self.every(ERUPTIONS);
+            let every = self.every(ERUPTIONS / self.planet.traits().fire);
             let n = if rough { self.count(K_ERUPT + k as u32, every, age) } else { 0 };
             // The last one is still growing while it erupts.
             let new = if n > 0 { 1.0 - ((age - self.time(K_ERUPT + k as u32, every, n - 1)) / ERUPTION_LASTS).clamp(0.0, 1.0) } else { 0.0 };
@@ -625,7 +629,7 @@ impl Nature {
         if !self.classic && !self.wild.calm() {
             for (k, v) in sites.volcanoes.iter().enumerate() {
                 let what = K_ERUPT + k as u32;
-                let every = self.every(ERUPTIONS);
+                let every = self.every(ERUPTIONS / self.planet.traits().fire);
                 let Some((n, at)) = self.last(what, every, age) else { continue };
                 for i in 0..3 {
                     let roll = |m: u32| self.roll(K_RAFT + k as u32, n, i * 8 + m);
@@ -757,7 +761,7 @@ impl Nature {
             each(K_GIANT, self.every(GIANTS), &mut |n, _| self.grave(sites, n).map(|g| (tree::GIANT, g)));
             if !self.wild.calm() {
                 for (k, v) in sites.volcanoes.iter().enumerate() {
-                    each(K_ERUPT + k as u32, self.every(ERUPTIONS), &mut |_, _| Some((tree::ERUPTION, v.at)));
+                    each(K_ERUPT + k as u32, self.every(ERUPTIONS / self.planet.traits().fire), &mut |_, _| Some((tree::ERUPTION, v.at)));
                 }
                 for (k, p) in sites.passes.iter().enumerate() {
                     each(K_QUAKE + k as u32, self.every(QUAKES), &mut |n, age| {
@@ -984,7 +988,7 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
             }
         }
     }
-    light_up(&mut ground, w, plan);
+    light_up(&mut ground, w, plan, noon(plan, sites, w));
     // Light is worked out, so its two bits are free to say what else is there. Only lamps in the water still have to glow.
     ground.iter_mut().for_each(|g| *g &= !if *g & ROCK != 0 { STUFF } else { crate::map::SHADE });
     for (i, what) in stuff {
@@ -1018,6 +1022,10 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
         }
     }
     ground
+}
+/// The column below the sun, if that never moves. The ice lies on the other side.
+pub fn noon(plan: &MapPlan, sites: &Sites, w: usize) -> Option<f32> {
+    plan.planet.still().then(|| (sites.ice.map_or(0.0, |i| i.0) + w as f32 / 2.0) % w as f32)
 }
 /// The second number of each patch: how freely the water streams there, and in its upper half what else is there.
 pub fn notes(ground: &[u32], base: &[u32], sites: &Sites, w: usize) -> Vec<u32> {
@@ -1206,8 +1214,12 @@ impl Fresh {
 
 /// How warm the season is and how bright the day, with everything that the weather does to them.
 pub fn sky(age: f64, w: &Weather) -> Sky {
-    let s = Sky::at(age);
-    Sky { day: s.day * Nature::light(w), season: s.season * Nature::warmth(w), ..s }
+    let mut s = Sky::at(age);
+    let t = w.planet.traits();
+    if w.planet.still() {
+        (s.day, s.hour, s.night) = (1.1, 0.5, false);
+    }
+    Sky { day: s.day * t.sun * Nature::light(w), season: s.season * t.warmth * Nature::warmth(w), ..s }
 }
 
 /// How brightly lightning flashes at a time on the clock of the picture, as `flash` in sky.wgsl works it out.
@@ -1330,7 +1342,7 @@ mod tests {
         let mut d = Dice(5);
         for seed in 0..60 {
             let mut any = |n: usize| (d.roll() * n as f32) as usize % n;
-            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(4)], size: Size::ALL[any(3)], wild: Wild::Wild, classic: false };
+            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(4)], size: Size::ALL[any(3)], planet: Planet::ALL[any(7)], wild: Wild::Wild, classic: false };
             let [w, h] = crate::world::sea_size([1000, 3000, 20_000][any(3)], &plan);
             let m = generate(w, h, seed, &plan);
             for land in (0..8).filter(|l| plan.lands[*l] == Wish::Never) {

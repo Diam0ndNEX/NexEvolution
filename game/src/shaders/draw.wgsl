@@ -191,10 +191,13 @@ fn rock_near(p: vec2f) -> f32 {
   let bright = clamp(0.16 + 0.74 * C.day, 0.0, 1.45);
   let sun = exp(-2.2 * uv.y) * bright;
   var c = mix(vec3f(0.0008, 0.0025, 0.009), vec3f(0.002, 0.018, 0.034), sun);
+  // Other suns and other air color the light in the water.
+  let tint = array(vec3f(1.0), vec3f(0.75, 1.0, 1.25), vec3f(1.5, 0.95, 0.5), vec3f(2.6, 0.62, 0.62), vec3f(1.3, 1.1, 0.95), vec3f(1.8, 0.85, 0.6), vec3f(0.7, 1.25, 1.0))[u32(C.more.y)];
+  c *= mix(vec3f(1.0), tint, min(sun * 1.5, 1.0));
   // Whole waves around the world, so nothing jumps at the seam.
   let slant = uv.x * 6.2831853 * 5.0 + uv.y * 3.5;
   let rays = pow(0.5 + 0.5 * sin(slant + C.time * 0.12), 6.0) + 0.6 * pow(0.5 + 0.5 * sin(slant * 2.0 - C.time * 0.09), 8.0);
-  c += vec3f(0.006, 0.02, 0.024) * rays * sun * sun / max(bright, 1.0);
+  c += vec3f(0.006, 0.02, 0.024) * tint * rays * sun * sun / max(bright, 1.0);
   if (C.food == 0u) {
     c += vec3f(0.02, 0.015, 0.003) * w.y;
     c += vec3f(0.0, 0.014, 0.012) * w.x;

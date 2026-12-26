@@ -74,6 +74,20 @@ pub fn tenths(v: f32) -> String {
 
 #[rustfmt::skip]
 const WORDS: &[(&str, &str)] = &[
+    ("Blue planet", "Blauer Planet"),
+    ("A sun, a moon and four seasons, much like on Earth", "Eine Sonne, ein Mond und vier Jahreszeiten, fast wie auf der Erde"),
+    ("Ice moon", "Eismond"),
+    ("A small, far sun and much ice. A giant planet hangs in the sky, and its pull makes strong tides", "Eine kleine, ferne Sonne und viel Eis. Ein Riesenplanet hängt am Himmel, und seine Anziehung macht starke Gezeiten"),
+    ("Orange haze", "Orangener Dunst"),
+    ("Thick air full of methane, little oxygen and dim light. The haze keeps harsh light out", "Dicke Luft voller Methan, wenig Sauerstoff und schwaches Licht. Der Dunst hält grelles Licht ab"),
+    ("Red sun", "Rote Sonne"),
+    ("The sun never moves. One side of the sea has eternal day, the other eternal night", "Die Sonne bewegt sich nie. Eine Seite des Meeres hat ewigen Tag, die andere ewige Nacht"),
+    ("Twin suns", "Doppelsonne"),
+    ("Two suns, bright and warm. Their harsh light burns whoever stays near the surface", "Zwei Sonnen, hell und warm. Ihr grelles Licht verbrennt, wer nahe der Oberfläche bleibt"),
+    ("Young fire", "Junges Feuer"),
+    ("Volcanoes break out again and again, and the air holds much carbon dioxide and little oxygen", "Vulkane brechen immer wieder aus, und die Luft enthält viel Kohlendioxid und wenig Sauerstoff"),
+    ("Three moons", "Drei Monde"),
+    ("Three moons pull at the water. Tides are strong, and one storm follows another", "Drei Monde ziehen am Wasser. Die Gezeiten sind stark, und ein Sturm folgt dem anderen"),
     ("A fossil. It lived from day {} to day {}", "Ein Fossil. Es lebte von Tag {} bis Tag {}"),
     ("A dead giant sinks down from the open ocean", "Ein toter Riese sinkt aus dem offenen Ozean herab"),
     ("Something huge has died far away, and now it sinks past us into the dark. Down there, its body is a feast that lasts for days.", "Etwas Riesiges ist weit weg gestorben und sinkt nun an uns vorbei ins Dunkel. Dort unten ist sein Körper ein Festmahl für viele Tage."),

@@ -437,6 +437,13 @@ impl View {
         (cam.moon, cam.dust, cam.meteor, cam.meteor_at, cam.climate) = (weather.moon, weather.dust, weather.meteor, weather.meteor_at, weather.climate);
         (cam.wind, cam.wind_at) = (weather.wind, weather.wind_at);
         (cam.reactor, cam.magnet, cam.layer) = (weather.reactor, weather.magnet, weather.layer);
+        // On a planet that always turns the same side to its sun, the time of day belongs to the place.
+        let planet = w.recipe.map.planet;
+        let noon = crate::nature::noon(&w.recipe.map, &w.sites, w.water_size()[0] as usize);
+        (cam.more[1], cam.more[2]) = (planet as u32 as f32, noon.unwrap_or(0.0) * 2.0);
+        if let Some(noon) = noon {
+            cam.hour = (0.5 + cam.center[0] / w.size[0] - noon * 2.0 / w.size[0]).rem_euclid(1.0);
+        }
         cam.giant = [weather.giant[0] * 2.0, weather.giant[1] * 2.0, weather.giant[2], weather.giant[3]];
         cam.river = crate::world::river(&w.sites, &weather, w.size[1]);
         cam.slide = [weather.slide_at[0] * 2.0, weather.slide_at[1] * 2.0, weather.slide, (w.size[1] * 0.09).clamp(6.0, 60.0)];

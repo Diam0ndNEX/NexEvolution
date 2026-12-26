@@ -1,4 +1,5 @@
 //! Makes the sea: its floor, rocks and caves, and the areas with their own light and warmth.
+use crate::planet::Planet;
 use crate::nature::{Sites, Wild};
 use crate::species::Dice;
 
@@ -114,6 +115,7 @@ pub struct MapPlan {
     pub lands: [Wish; 8],
     pub form: Form,
     pub size: Size,
+    pub planet: Planet,
     /// How much changes by itself, see nature.rs.
     pub wild: Wild,
     /// Made as in the first versions of the game, without landmarks.
@@ -122,21 +124,21 @@ pub struct MapPlan {
 /// One world with everything in it.
 impl Default for MapPlan {
     fn default() -> Self {
-        Self { areas: [Wish::Always; 6], lands: [Wish::Always; 8], form: Form::Grand, size: Size::Huge, wild: Wild::Normal, classic: false }
+        Self { areas: [Wish::Always; 6], lands: [Wish::Always; 8], form: Form::Grand, size: Size::Huge, planet: Planet::Blue, wild: Wild::Normal, classic: false }
     }
 }
 impl MapPlan {
     /// The seas of older worlds, codes and challenges.
     pub const fn classic(areas: [Wish; 6]) -> Self {
-        Self { areas, lands: [Wish::Never; 8], form: Form::Broad, size: Size::Small, wild: Wild::Calm, classic: true }
+        Self { areas, lands: [Wish::Never; 8], form: Form::Broad, size: Size::Small, planet: Planet::Blue, wild: Wild::Calm, classic: true }
     }
-    /// All but the areas in 19 bits, for saved worlds and codes. Older seas have none of it, and the first ones with
-    /// landmarks were all small, so their last two bits are 0.
+    /// All but the areas in 22 bits, for saved worlds and codes. Older seas have none of it, and the first ones with
+    /// landmarks were all small and on a blue planet, so their last five bits are 0.
     pub fn pack(&self) -> u32 {
-        Wish::pack(&self.lands) | (self.form as u32) << 13 | (self.wild as u32) << 15 | (self.size as u32) << 17
+        Wish::pack(&self.lands) | (self.form as u32) << 13 | (self.wild as u32) << 15 | (self.size as u32) << 17 | (self.planet as u32) << 19
     }
     pub fn unpack(areas: [Wish; 6], n: u32) -> Self {
-        Self { areas, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[(n >> 13 & 3) as usize], wild: Wild::ALL[(n >> 15 & 3) as usize], size: Size::ALL[(n >> 17 & 3) as usize % 3], classic: false }
+        Self { areas, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[(n >> 13 & 3) as usize], wild: Wild::ALL[(n >> 15 & 3) as usize], size: Size::ALL[(n >> 17 & 3) as usize % 3], planet: Planet::ALL[(n >> 19 & 7) as usize % 7], classic: false }
     }
 }
 
@@ -246,12 +248,13 @@ pub fn calm(ground: &[u32], w: usize) -> Vec<u32> {
 
 /// Light falls from above and spreads a little sideways, so caves and overhangs are dark.
 /// In the seas of today it spreads further, and deep seas swallow it on the way down.
-pub fn light_up(ground: &mut [u32], w: usize, plan: &MapPlan) {
+/// `noon` is the column below a sun that never moves.
+pub fn light_up(ground: &mut [u32], w: usize, plan: &MapPlan, noon: Option<f32>) {
     // Light doesn't reach deeper in a deeper sea. The shaders already count what every sea swallows on the way down.
     let side = plan.size.side();
     let whole = plan.form.clear().powf(side) * (-1.9 * (side - 1.0)).exp();
     let clear = if whole < 1.0 { whole.powf(w as f32 / ground.len() as f32) } else { 1.0 };
-    let mut row = vec![1.0f32; w];
+    let mut row: Vec<f32> = (0..w).map(|x| noon.map_or(1.0, |n| crate::planet::lit((x as f32 - n) / w as f32))).collect();
     for line in ground.chunks_mut(w) {
         let old = row.clone();
         for x in 0..w {
@@ -458,7 +461,7 @@ fn classic(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     }
     soften(&mut ground, w as usize);
     paint_rock(&mut ground, w as usize, seed);
-    light_up(&mut ground, w as usize, plan);
+    light_up(&mut ground, w as usize, plan, None);
     has[ICE - 1] = iced;
     Map { ground, has, places: Vec::new(), base: Vec::new(), sites: Sites::default() }
 }

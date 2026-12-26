@@ -131,7 +131,8 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
     let (nature, sites, wide) = (w.nature.clone(), w.sites.clone(), w.water_size()[0] as usize);
     // Lowest when the ice is thickest.
     let winter = |age: f64| ((age / crate::world::DAY / crate::world::YEAR - 0.1) * std::f64::consts::TAU).sin() as f32;
-    let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 22] = [
+    let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 23] = [
+        ("planet", &|t, a| day(t, a) * 0.3 - (sky(t, a).hour - 0.36).abs() * 9.0 - a.storm * 9.0 - a.rain * 9.0 - a.dust * 9.0 - a.climate.abs()),
         ("calm", &|t, a| day(t, a) - a.storm * 9.0 - a.rain * 9.0 - a.dust * 9.0 - a.climate.abs() * 9.0),
         ("storm", &|_, a| a.storm),
         ("rainbow", &|t, a| if a.storm < 0.12 && (0.3..0.36).contains(&sky(t, a).hour) { a.rain } else { 0.0 }),
@@ -197,13 +198,13 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
 
 /// Pictures of single cells, of a division, and of a living world from far to near.
 /// `only` limits it to pictures whose name contains that text.
-pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32; 2]) -> Result<(), String> {
+pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &str, size: [u32; 2]) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let soak = Soak::new()?;
     let pipes = ViewPipelines::new(&soak.device, FORMAT);
     let s = Studio { soak, pipes, map: Default::default() };
     let new = |cells, start| {
-        let recipe = Recipe { scale: cells, one_cell: false, start, map: MapPlan::default(), seed, balance: BALANCE, mutation: MUTATION };
+        let recipe = Recipe { scale: cells, one_cell: false, start, map: map, seed, balance: BALANCE, mutation: MUTATION };
         World::new(&s.soak.device, &s.soak.queue, &s.soak.pipes, recipe)
     };
     let shoot = |name: &str, w: &World, v: &View, center, zoom, time| {

@@ -24,6 +24,7 @@ mod pack;
 mod paper;
 mod parts;
 mod pictures;
+mod planet;
 mod save;
 mod shape;
 mod share;
@@ -129,6 +130,7 @@ fn options() -> Options {
             "--lands" => wishes(&mut o.areas.lands, &it.next().unwrap_or_default()),
             "--form" => o.areas.form = it.next().and_then(|v| map::Form::ALL.into_iter().find(|f| f.words().0.eq_ignore_ascii_case(&v))).unwrap_or(o.areas.form),
             "--wild" => o.areas.wild = it.next().and_then(|v| v.parse().ok()).and_then(|n: usize| nature::Wild::ALL.get(n).copied()).unwrap_or(o.areas.wild),
+            "--planet" => o.areas.planet = it.next().and_then(|v| v.parse().ok()).and_then(|n: usize| planet::Planet::ALL.get(n).copied()).unwrap_or(o.areas.planet),
             // A sea as the first versions of the game made it.
             "--classic" => o.areas = map::MapPlan::classic([map::Wish::Any; 6]),
             "--speed" => o.speed = it.next().and_then(|v| v.parse().ok()).map_or(1, |v| if v == 0 { u32::MAX } else { v }),
@@ -214,7 +216,7 @@ fn main() {
         return;
     }
     if let Some(dir) = &o.pictures {
-        if let Err(e) = pictures::run(dir, o.cells, o.seed, o.warm, &o.only, o.size) {
+        if let Err(e) = pictures::run(dir, o.areas, o.cells, o.seed, o.warm, &o.only, o.size) {
             report_error(&e);
             std::process::exit(2);
         }

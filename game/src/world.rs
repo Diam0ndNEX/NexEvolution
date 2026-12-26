@@ -758,7 +758,8 @@ impl World {
         queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::nature::notes(&map.ground, &map.base, &map.sites, water_w as usize)));
         // The air holds a quarter as much as the sea. Before there are plants, it has hardly any oxygen.
         let (co2, o2) = if start == Start::Early { (120, 20) } else { (112, 100) };
-        let air = [co2, o2, 100, 0].map(|n| n * w as i32);
+        let t = plan.planet.traits();
+        let air = [co2 as f32 * t.air[0], o2 as f32 * t.air[1], 100.0, 100.0 * t.air[2]].map(|n| (n * w as f32) as i32);
         queue.write_buffer(&water, w * CHANNELS * 8, bytemuck::cast_slice(&air));
         let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
         // The table of species, then the genes of each cell.
@@ -943,7 +944,7 @@ impl World {
         (self.params.reactor, self.params.magnet) = (a.reactor, a.magnet);
         // The magnetic field keeps the wind of the sun away. While its poles change places, more of that reaches the sea.
         let bare = 1.0 - a.magnet;
-        self.params.uv = self.ozone * (1.0 + 0.8 * bare);
+        self.params.uv = self.ozone * (1.0 + 0.8 * bare) * a.planet.traits().uv;
         self.params.mutation = self.recipe.mutation * (1.0 + bare);
         self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 9.0 * a.slide, (high * 0.09).clamp(6.0, 60.0)];
         let since = a.meteor - crate::nature::FALL as f32;

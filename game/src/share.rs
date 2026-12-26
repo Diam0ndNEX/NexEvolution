@@ -1,4 +1,5 @@
 //! Things to give to others: worlds as short codes, and cells as small files. The gene bank keeps its cells in the same form.
+use crate::planet::Planet;
 use crate::{
     map::{MapPlan, Wish},
     species::{Genes, Reactions, Start, LINKS, PARTS, PLAIN},
@@ -19,7 +20,7 @@ pub const RATES: [f32; 4] = [0.0, 0.1, MUTATION, 0.9];
 const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Goes up when a world needs more than fits into the codes of today. Seas without landmarks still have the codes of
 /// version 0, which are shorter.
-const VERSION: u128 = 1;
+const VERSION: u128 = 2;
 
 /// Fills a number from its lowest bits up.
 struct Bits(u128, u32);
@@ -59,7 +60,7 @@ pub fn code(r: &Recipe) -> Option<String> {
     if r.map.classic && size > 3 {
         return None;
     }
-    let mut b = Bits(if r.map.classic { 0 } else { VERSION }, 3);
+    let mut b = Bits(if r.map.classic { 0 } else if r.map.planet == Planet::Blue { 1 } else { VERSION }, 3);
     b.put(start, 2);
     b.put(r.seed, 32);
     b.put(Wish::pack(&r.map.areas), 10);
@@ -70,7 +71,11 @@ pub fn code(r: &Recipe) -> Option<String> {
         let map = r.map.pack();
         b.put(map & 0x1ffff, 17);
         // One bit for the largest worlds, and two for how large the sea is.
-        b.put(size >> 2 | (map >> 17) << 1, 3);
+        b.put(size >> 2 | (map >> 17 & 3) << 1, 3);
+        // Only other planets need a longer code.
+        if r.map.planet != Planet::Blue {
+            b.put(r.map.planet as u32, 20);
+        }
     }
     if let Some(p) = picked {
         b.put(p, 25);
@@ -89,7 +94,7 @@ pub fn decode(text: &str) -> Option<Recipe> {
             'I' | 'L' => '1',
             c => c,
         };
-        if b.1 >= 105 {
+        if b.1 >= 125 {
             return None;
         }
         b.put(LETTERS.iter().position(|l| *l as char == c)? as u32, 5);
@@ -108,7 +113,8 @@ pub fn decode(text: &str) -> Option<Recipe> {
     let (map, size) = if version == 0 { (MapPlan::classic(areas), size)
     } else {
         let (map, more) = (b.take(17), b.take(3));
-        (MapPlan::unpack(areas, map | (more >> 1) << 17), size | (more & 1) << 2)
+        let planet = if version > 1 { b.take(20) } else { 0 };
+        (MapPlan::unpack(areas, map | (more >> 1) << 17 | (planet & 7) << 19), size | (more & 1) << 2)
     };
     let scale = *SIZES.get(size as usize)?;
     let start = match start {
@@ -242,7 +248,7 @@ mod tests {
         let mut any = |n: u32| (d.roll() * n as f32) as u32 % n;
         for _ in 0..500 {
             let areas = std::array::from_fn(|_| Wish::ALL[any(3) as usize]);
-            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(4) as usize], size: Size::ALL[any(3) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
+            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(4) as usize], size: Size::ALL[any(3) as usize], planet: Planet::ALL[any(7) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
             let map = if any(2) == 1 { new } else { MapPlan::classic(areas) };
             let r = Recipe {
                 scale: SIZES[any(if map.classic { 4 } else { 5 }) as usize],

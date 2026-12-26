@@ -1,4 +1,5 @@
 //! What the sea does by itself, in words: news, the history, the search and the choices for a new world.
+use crate::planet::Planet;
 use super::*;
 use crate::land::{ABOUT_LANDS, LANDS};
 use crate::map::{Form, Size, Wish, ABOUT, AREAS};
@@ -273,6 +274,17 @@ impl App {
                 (self.map.size, self.map.classic) = (s, false);
             }
         }
+        // Which planet it is on.
+        k.words(pos2(mid + 428.0, 628.0 + low), LEFT, tr("Planet"), jost(28.0), BONE);
+        for (n, p) in Planet::ALL.into_iter().enumerate() {
+            let words = p.words();
+            let (row, place) = if n < 3 { (0, n) } else { (1 + (n - 3) / 2, (n - 3) % 2) };
+            let wide = if row == 0 { 106.0 } else { 162.0 };
+            let r = Rect::from_min_size(pos2(mid + 412.0 + (wide + 6.0) * place as f32, 650.0 + 46.0 * row as f32 + low), vec2(wide, 42.0));
+            if k.button(("planet", n), r, None, tr(words.0), !before.classic && before.planet == p).on_hover_text(tr(words.1)).clicked() {
+                (self.map.planet, self.map.classic) = (p, false);
+            }
+        }
         self.map != before
     }
 
@@ -335,7 +347,7 @@ impl App {
 #[cfg(test)]
 pub fn texts() -> Vec<&'static str> {
     let both = |w: (&'static str, &'static str)| [w.0, w.1];
-    LANDS.into_iter().chain(ABOUT_LANDS).chain(Form::ALL.iter().flat_map(|f| both(f.words()))).chain(Wild::ALL.iter().flat_map(|f| both(f.words()))).chain(Size::ALL.iter().flat_map(|f| both(f.words()))).collect()
+    LANDS.into_iter().chain(ABOUT_LANDS).chain(Form::ALL.iter().flat_map(|f| both(f.words()))).chain(Wild::ALL.iter().flat_map(|f| both(f.words()))).chain(Size::ALL.iter().flat_map(|f| both(f.words()))).chain(crate::planet::Planet::ALL.iter().flat_map(|f| both(f.words()))).collect()
 }
 #[cfg(test)]
 mod tests {

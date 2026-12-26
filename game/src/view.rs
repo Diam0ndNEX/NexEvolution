@@ -264,18 +264,35 @@ impl ViewPipelines {
         let sense_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&post_layout), Some(&sense_layout)], immediate_size: 0 });
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };
+        // Each on a core of its own, because the driver takes long to translate them.
+        let over_sea = [("water_vs", "water_fs", None), ("far_vs", "far_fs", over), ("tail_mid_vs", "tail_fs", over), ("mid_vs", "mid_fs", over), ("tail_near_vs", "tail_fs", over), ("near_vs", "near_fs", over), ("bubble_vs", "bubble_fs", over), ("piece_vs", "piece_fs", over)];
+        let (cull, drawn, after) = std::thread::scope(|s| {
+            let cull = s.spawn(|| crate::world::side_by_side(&["reset", "cull", "arrange"], compute));
+            let after = s.spawn(|| {
+                crate::world::side_by_side(&["down", "up", "finish", "stained", "dark_field", "x_ray", "senses"], |f| match f {
+                    "down" => render(&post_m, &post_pl, "vs", f, HDR, None),
+                    "up" => render(&post_m, &post_pl, "vs", f, HDR, Some(wgpu::BlendState { color: add, alpha: add })),
+                    "senses" => render(&post_m, &sense_pl, "vs", f, format, None),
+                    _ => render(&post_m, &post_pl, "vs", f, format, None),
+                })
+            });
+            let drawn = crate::world::side_by_side(&over_sea, |(vs, fs, blend)| render(&draw_m, &draw_pl, vs, fs, HDR, blend));
+            (cull.join().expect("pipelines"), drawn, after.join().expect("pipelines"))
+        });
+        let [water, far, tail_mid, mid, tail_near, near, bubbles, pieces] = drawn.try_into().ok().expect("eight");
+        let [down, up, finish, stained, dark_field, x_ray, senses] = after.try_into().ok().expect("seven");
         Self {
-            cull: [compute("reset"), compute("cull"), compute("arrange")],
-            water: render(&draw_m, &draw_pl, "water_vs", "water_fs", HDR, None),
-            far: render(&draw_m, &draw_pl, "far_vs", "far_fs", HDR, over),
-            mid: [render(&draw_m, &draw_pl, "tail_mid_vs", "tail_fs", HDR, over), render(&draw_m, &draw_pl, "mid_vs", "mid_fs", HDR, over)],
-            near: [render(&draw_m, &draw_pl, "tail_near_vs", "tail_fs", HDR, over), render(&draw_m, &draw_pl, "near_vs", "near_fs", HDR, over)],
-            bubbles: render(&draw_m, &draw_pl, "bubble_vs", "bubble_fs", HDR, over),
-            pieces: render(&draw_m, &draw_pl, "piece_vs", "piece_fs", HDR, over),
-            down: render(&post_m, &post_pl, "vs", "down", HDR, None),
-            up: render(&post_m, &post_pl, "vs", "up", HDR, Some(wgpu::BlendState { color: add, alpha: add })),
-            finish: ["finish", "stained", "dark_field", "x_ray"].map(|f| render(&post_m, &post_pl, "vs", f, format, None)),
-            senses: render(&post_m, &sense_pl, "vs", "senses", format, None),
+            cull: cull.try_into().ok().expect("three"),
+            water,
+            far,
+            mid: [tail_mid, mid],
+            near: [tail_near, near],
+            bubbles,
+            pieces,
+            down,
+            up,
+            finish: [finish, stained, dark_field, x_ray],
+            senses,
             sense_layout,
             relief_layout,
             relief,

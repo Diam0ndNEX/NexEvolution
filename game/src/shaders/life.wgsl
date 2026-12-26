@@ -2227,54 +2227,63 @@ fn stats_clear(@builtin(global_invocation_id) id: vec3u) {
   let at = select(id.x, S_CYSTS + id.x - S_BORN, id.x >= S_BORN);
   atomicStore(&stats[at], select(0u, 0xffffffffu, at == 4u));
 }
+// Adds to a count that everybody adds to. The card works on some cells or patches side by side, 32 of them on Nvidia cards.
+// They add theirs up among themselves first, and one of them writes the sum down, so the rest needn't queue for it.
+var<private> lane: u32;
+fn sum_up(at: u32, n: u32) {
+  let all = subgroupAdd(n);
+  if (subgroupBroadcastFirst(lane) == lane) { atomicAdd(&stats[at], all); }
+}
 @compute @workgroup_size(64)
-fn stats_cells(@builtin(global_invocation_id) id: vec3u) {
+fn stats_cells(@builtin(global_invocation_id) id: vec3u, @builtin(subgroup_invocation_id) own_lane: u32) {
+  lane = own_lane;
   if (id.x >= P.capacity) { return; }
   // What was swallowed in this step and hasn't arrived yet. Between whole steps there is none.
   let way = vec3i(atomicLoad(&meals[id.x * 8u]), atomicLoad(&meals[id.x * 8u + 1u]), atomicLoad(&meals[id.x * 8u + 2u]));
-  if (any(way != vec3i(0))) { atomicAdd(&stats[1], u32(way.x)); atomicAdd(&stats[2], u32(way.y)); atomicAdd(&stats[8], u32(way.z)); }
+  if (any(way != vec3i(0))) { sum_up(1, u32(way.x)); sum_up(2, u32(way.y)); sum_up(8, u32(way.z)); }
   var c = cells[id.x];
   if (c.alive == 0u) { return; }
-  atomicAdd(&stats[0], 1u);
-  atomicAdd(&stats[1], u32(carbon(&c)));
-  atomicAdd(&stats[2], u32(nitrogen(&c)));
-  atomicAdd(&stats[1], u32(c.co2 + c.shell));
-  atomicAdd(&stats[3], u32(c.o2 + c.co2 + c.shell));
-  atomicAdd(&stats[8], u32(phosphorus(&c)));
-  atomicAdd(&stats[9], u32(c.na));
-  atomicAdd(&stats[10], u32(c.k));
-  atomicAdd(&stats[15], u32(c.iron));
-  atomicAdd(&stats[S_SILICA], u32(c.glass)); atomicAdd(&stats[S_LODGERS], u32(c.host != 0u));
+  sum_up(0, 1u);
+  sum_up(1, u32(carbon(&c)));
+  sum_up(2, u32(nitrogen(&c)));
+  sum_up(1, u32(c.co2 + c.shell));
+  sum_up(3, u32(c.o2 + c.co2 + c.shell));
+  sum_up(8, u32(phosphorus(&c)));
+  sum_up(9, u32(c.na));
+  sum_up(10, u32(c.k));
+  sum_up(15, u32(c.iron));
+  sum_up(S_SILICA, u32(c.glass)); sum_up(S_LODGERS, u32(c.host != 0u));
   atomicAdd(&stats[S_SPECIES + c.species], 1u);
-  atomicAdd(&stats[S_KINDS + species[TABLE + id.x].kind], 1u);
-  if (c.rest > 0.0) { atomicAdd(&stats[7], 1u); atomicAdd(&stats[S_CYSTS + c.species], 1u); }
+  for (var k = 0u; k < 4u; k++) { sum_up(S_KINDS + k, u32(species[TABLE + id.x].kind == k)); }
+  if (c.rest > 0.0) { sum_up(7, 1u); atomicAdd(&stats[S_CYSTS + c.species], 1u); }
   // The cell nearest to where the player clicked.
   let d = distance(c.pos, P.pick) - c.radius;
   if (d < 6.0) { atomicMin(&stats[4], (u32((d + 2.0) * 1000.0) << 19u) | id.x); }
 }
 @compute @workgroup_size(256)
-fn stats_water(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) n: vec3u) {
+fn stats_water(@builtin(global_invocation_id) id: vec3u, @builtin(subgroup_invocation_id) own_lane: u32) {
+  lane = own_lane;
   if (id.x >= patches()) { return; }
   let a = start_of(id.x);
-  atomicAdd(&stats[1], u32(wet(a + CO2) + wet(a + SUGAR) + wet(a + DEBRIS_C) + wet(a + BROTH) + wet(a + FIBER) + wet(a + METHANE) + wet(a + CHALK)));
-  atomicAdd(&stats[2], u32(wet(a + NITROGEN) + wet(a + DEBRIS_N) + wet(a + NITRATE)));
-  atomicAdd(&stats[3], u32(wet(a + OXYGEN) + wet(a + CO2) + wet(a + NITRATE) + wet(a + CHALK)));
-  atomicAdd(&stats[5], u32(wet(a + OXYGEN)));
-  atomicAdd(&stats[8], u32(wet(a + PHOSPHATE)));
-  atomicAdd(&stats[9], u32(wet(a + SALT)));
-  atomicAdd(&stats[10], u32(wet(a + POTASSIUM)));
-  atomicAdd(&stats[6], u32(wet(a + NITROGEN)));
-  atomicAdd(&stats[15], u32(wet(a + IRON) + wet(a + RUST)));
-  atomicAdd(&stats[S_SILICA], u32(wet(a + SILICA))); atomicAdd(&stats[S_SILICA + 2u], u32(wet(a + SILICA)));
+  sum_up(1, u32(wet(a + CO2) + wet(a + SUGAR) + wet(a + DEBRIS_C) + wet(a + BROTH) + wet(a + FIBER) + wet(a + METHANE) + wet(a + CHALK)));
+  sum_up(2, u32(wet(a + NITROGEN) + wet(a + DEBRIS_N) + wet(a + NITRATE)));
+  sum_up(3, u32(wet(a + OXYGEN) + wet(a + CO2) + wet(a + NITRATE) + wet(a + CHALK)));
+  sum_up(5, u32(wet(a + OXYGEN)));
+  sum_up(8, u32(wet(a + PHOSPHATE)));
+  sum_up(9, u32(wet(a + SALT)));
+  sum_up(10, u32(wet(a + POTASSIUM)));
+  sum_up(6, u32(wet(a + NITROGEN)));
+  sum_up(15, u32(wet(a + IRON) + wet(a + RUST)));
+  sum_up(S_SILICA, u32(wet(a + SILICA))); sum_up(S_SILICA + 2u, u32(wet(a + SILICA)));
   // What the sea is like, in the order of `Sea` in world.rs.
   if (!closed(ground[id.x])) {
     var all = array<u32, 8>(CO2, NITRATE, METHANE, RUST, CHALK, SULFIDE, IRON, BROTH);
-    for (var k = 0u; k < 8u; k++) { atomicAdd(&stats[S_SEA + k], u32(max(wet(a + all[k]), 0))); }
-    atomicAdd(&stats[S_SEA + 8u], u32(max(wet(a + HEAT), 0)) / 10u);
-    atomicAdd(&stats[S_SEA + 9u], 1u);
-    atomicAdd(&stats[S_SEA + 10u], u32(sourness(a) > 0.0));
-    atomicAdd(&stats[S_SEA + 11u], u32(look(a, OXYGEN) < 60.0));
-    if (id.x < P.water_w) { atomicAdd(&stats[S_SEA + 12u], u32(max(wet(a + HEAT), 0)) / 10u); atomicAdd(&stats[S_SEA + 13u], 1u); }
+    for (var k = 0u; k < 8u; k++) { sum_up(S_SEA + k, u32(max(wet(a + all[k]), 0))); }
+    sum_up(S_SEA + 8u, u32(max(wet(a + HEAT), 0)) / 10u);
+    sum_up(S_SEA + 9u, 1u);
+    sum_up(S_SEA + 10u, u32(sourness(a) > 0.0));
+    sum_up(S_SEA + 11u, u32(look(a, OXYGEN) < 60.0));
+    if (id.x < P.water_w) { sum_up(S_SEA + 12u, u32(max(wet(a + HEAT), 0)) / 10u); sum_up(S_SEA + 13u, 1u); }
   }
   if (id.x == 0u) {
     let co2 = u32(wet(air() + CO2)); let o2 = u32(wet(air() + OXYGEN)); let n2 = u32(wet(air() + NITROGEN));

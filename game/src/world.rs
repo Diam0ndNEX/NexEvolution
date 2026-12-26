@@ -407,6 +407,15 @@ pub fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
 }
 
+/// Does this for each of them at the same time, on several cores, and keeps their order.
+pub fn side_by_side<A: Copy + Send, B: Send>(all: &[A], one: impl Fn(A) -> B + Sync) -> Vec<B> {
+    std::thread::scope(|s| {
+        let one = &one;
+        let running: Vec<_> = all.iter().map(|a| { let a = *a; s.spawn(move || one(a)) }).collect();
+        running.into_iter().map(|r| r.join().expect("a part of the start")).collect()
+    })
+}
+
 /// Finds the dedicated card. Laptops have two graphics chips, and the default can be the slow one.
 pub async fn best_adapter(instance: &wgpu::Instance, backends: wgpu::Backends, surface: Option<&wgpu::Surface<'_>>) -> Option<wgpu::Adapter> {
     let mut list = instance.enumerate_adapters(backends).await;
@@ -425,7 +434,12 @@ pub async fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu:
         return Err(format!("{} cannot run this game.", adapter.get_info().name));
     }
     // Clocks on the card, for measuring.
-    let required_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+    let mut required_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+    // Counting adds up in groups, see `sum_up` in life.wgsl.
+    if !adapter.features().contains(wgpu::Features::SUBGROUP) {
+        return Err(format!("{} cannot run this game.", adapter.get_info().name));
+    }
+    required_features |= wgpu::Features::SUBGROUP;
     adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, required_features, ..Default::default() }).await.map_err(|e| e.to_string())
 }
 
@@ -500,20 +514,28 @@ impl LifePipelines {
                 cache: None,
             })
         };
-        let named = |n: &[&'static str]| n.iter().map(|e| (*e, make(e))).collect::<Vec<_>>();
+        // Each on a core of its own, because the driver takes long to translate them.
+        let named = |n: &[&'static str]| side_by_side(n, |e| (e, make(e)));
         // How far the cells reach, see extent.wgsl. It writes the numbers that other passes are started with,
         // so it has a group of its own.
         let extent_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("extent"), entries: &[storage(0, true, cs), storage(1, false, cs)] });
         let extent_module = shader(device, "extent", include_str!("shaders/extent.wgsl").into());
         let extent_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&extent_layout)], immediate_size: 0 });
         let extent = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("extent"), layout: Some(&extent_pl), module: &extent_module, entry_point: Some("extent_of"), compilation_options: Default::default(), cache: None });
+        let init = ["init_cells", "init_water", "shorten_all"];
+        let first = ["grid_count", "sum1", "sum2", "scan2", "scan1", "scan0", "scatter", "contacts", "flow"];
+        let second = ["decide", "swallow", "live", "swim", "divide", "die"];
+        let count = ["stats_clear", "stats_cells", "stats_water"];
+        let god = ["touch_cells", "add_cells", "pour"];
+        let mut all = named(&[&init[..], &first, &second, &["flow"], &count, &god].concat()).into_iter();
+        let mut next = |n: usize| all.by_ref().take(n).collect::<Vec<_>>();
         Self {
-            init: vec![make("init_cells"), make("init_water"), make("shorten_all")],
-            first: named(&["grid_count", "sum1", "sum2", "scan2", "scan1", "scan0", "scatter", "contacts", "flow"]),
-            second: named(&["decide", "swallow", "live", "swim", "divide", "die"]),
-            flow: named(&["flow"]),
-            count: named(&["stats_clear", "stats_cells", "stats_water"]),
-            god: named(&["touch_cells", "add_cells", "pour"]),
+            init: next(init.len()).into_iter().map(|p| p.1).collect(),
+            first: next(first.len()),
+            second: next(second.len()),
+            flow: next(1),
+            count: next(count.len()),
+            god: next(god.len()),
             layout,
             extent_layout,
             extent,

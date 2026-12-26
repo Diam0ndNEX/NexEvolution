@@ -448,7 +448,11 @@ impl Gfx {
         let egui = egui::Context::default();
         crate::ui::set_up(&egui);
         let egui_state = egui_winit::State::new(egui.clone(), egui::ViewportId::ROOT, event_loop, Some(window.scale_factor() as f32), None, None);
-        let view = ViewPipelines::new(&device, config.format);
+        let (view, life, census) = std::thread::scope(|s| {
+            let life = s.spawn(|| LifePipelines::new(&device));
+            let census = s.spawn(|| CensusPipelines::new(&device));
+            (ViewPipelines::new(&device, config.format), life.join().expect("pipelines"), census.join().expect("pipelines"))
+        });
         let drops = Arc::new(Drops::new(&device, config.format));
         let mut egui_render = egui_wgpu::Renderer::new(&device, config.format, Default::default());
         egui_render.callback_resources.insert(drops.clone());
@@ -456,8 +460,8 @@ impl Gfx {
             plain: Arc::new(Sea::plain(&device, &queue, &drops)),
             drops,
             egui_render,
-            life: LifePipelines::new(&device),
-            census: CensusPipelines::new(&device),
+            life,
+            census,
             screen: Screen::new(&device, &view, config.width, config.height),
             card: adapter.get_info().name,
             view,

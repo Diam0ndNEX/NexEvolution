@@ -41,16 +41,12 @@ fn seat(to: u32) -> u32 { return select(select(0u, to - 48u, to >= 56u), to, to 
 var<workgroup> signs: array<f32, 64u * SIGNALS>;
 var<workgroup> sums: array<f32, 2048>;
 @compute @workgroup_size(64)
-fn decide(@builtin(global_invocation_id) place_: vec3u, @builtin(local_invocation_index) me: u32) {
-  if (place_.x >= P.capacity) { return; }
-  let id = in_order(place_.x);
-  // Whose turn it is goes by layers of the sea, a few squares high. So neighbours in the list take turns together, and
-  // nobody is left out, since cells rarely change their layer. Parasites have no place in the list and go by their slot.
-  let layer = select(id.x >> 6u, u32(f32(sorted[place_.x].y) / 4294967296.0 * P.world.y / 13.0), place_.x < starts[P.grid_w * P.grid_h]);
-  // In the longest steps each cell decides in every second one, its neighbours together with it, because deciding
+fn decide(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) me: u32) {
+  if (id.x >= P.capacity) { return; }
+  // In the longest steps each cell decides in every second one, 64 neighbours in the list together, because deciding
   // takes long. In between, it goes on with what it was doing.
   let halves = P.stride > 4.0;
-  if (halves && ((layer + P.tick) & 1u) == 1u) { return; }
+  if (halves && (((id.x >> 6u) + P.tick) & 1u) == 1u) { return; }
   let since = P.dt * select(1.0, 2.0, halves);
   var c = cells[id.x];
   if (c.alive == 0u) { return; }
@@ -168,7 +164,7 @@ fn decide(@builtin(global_invocation_id) place_: vec3u, @builtin(local_invocatio
   let used = LINKS - u32(small_brain * 6.8) * 16u;
   // Links learn on every eighth step, and eight times as much at once.
   // Cells that the card works on side by side take their turn together, or nothing would be saved.
-  if (((layer + P.tick) & 7u) == 0u) {
+  if ((((id.x >> 6u) + P.tick) & 7u) == 0u) {
     // What it did is kept up when things got better since it last learned: more energy than before, or less harm
     // around it. When they got worse, it is weakened. Being well fed counts a little by itself, and what hurts teaches
     // those who can be afraid.
@@ -202,7 +198,7 @@ fn decide(@builtin(global_invocation_id) place_: vec3u, @builtin(local_invocatio
   }
   // Senses are only kept for gene switches and for those who watch. In long steps, each cell writes them down
   // in every eighth step, 64 neighbours in the list at once, because writing takes long.
-  if (P.stride < 2.0 || ((layer + P.tick) & 7u) == 0u) {
+  if (P.stride < 2.0 || (((id.x >> 6u) + P.tick) & 7u) == 0u) {
     for (var n = 0u; n < 16u; n++) { signals[base + n] = signs[n * 64u + me]; }
     for (var n = 32u; n < 45u; n++) { signals[base + n] = signs[n * 64u + me]; }
     for (var n = 48u; n < 56u; n++) { signals[base + n] = signs[n * 64u + me]; }

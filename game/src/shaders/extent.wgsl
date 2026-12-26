@@ -16,8 +16,6 @@ fn extent_of() {
   let used = extent.capacity - u32(clamp(free[0], 0, i32(extent.capacity)));
   let high = max(extent.high, used);
   extent.high = high;
-  // Both cover the same slots, since one pass writes the list that others go by, see `in_order`.
-  let groups = (high + 255u) / 256u;
-  extent.small = array<u32, 3>(groups * 4u, 1u, 1u);
-  extent.large = array<u32, 3>(groups, 1u, 1u);
+  extent.small = array<u32, 3>((high + 63u) / 64u, 1u, 1u);
+  extent.large = array<u32, 3>((high + 255u) / 256u, 1u, 1u);
 }

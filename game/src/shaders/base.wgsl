@@ -5,7 +5,6 @@
 @group(0) @binding(2) var<storage, read_write> push: array<vec4f>;      // three per cell: push xy, touch, eater slot + 1; then dents; then where prey, enemies, flashes and touch are
 @group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> starts: array<u32>;
-// After those that touch others come all other slots, so that every slot is in it once.
 @group(0) @binding(5) var<storage, read_write> sorted: array<vec4u>;    // what neighbours need to know of a cell, see `scatter`
 @group(0) @binding(6) var<storage, read_write> signals: array<f32>;     // 80 per cell
 @group(0) @binding(7) var<storage, read_write> links: array<vec2u>;     // 128 per cell: from|to|strength, learned
@@ -45,10 +44,6 @@ const SPREAD = 0.04;
 // Behind everything else, a row for every species: how many cells, how many of them in cysts, how its cells died and how
 // many were born, then the first species that came from it and the next one with the same parent, each as its number + 1.
 const S_ROWS = 22433u; const ROW = 20u; const FIRST_CHILD = 18u; const NEXT_CHILD = 19u;
-// The bits of a slot number, see MAX_CELLS in world.rs.
-const ID = 0xfffffu;
-// The slots in the order of their place in the sea: neighbours need the same water, and the card then fetches it only once.
-fn in_order(n: u32) -> vec3u { return vec3u(sorted[n].z & ID, 0u, 0u); }
 fn row_of(kind: u32) -> u32 { return S_ROWS + kind * ROW; }
 fn fate_of(kind: u32, what: u32) -> u32 { return row_of(kind) + 2u + what; }
 // Where the genes of a species are. The first ones lie before the genes of the cells, all others behind them.

@@ -145,8 +145,10 @@ pub struct ViewPipelines {
     sea_layout: wgpu::BindGroupLayout,
     sea: wgpu::ComputePipeline,
     relief_layout: wgpu::BindGroupLayout,
-    relief: wgpu::ComputePipeline,
+    /// The random numbers, then the ground.
+    relief: [wgpu::ComputePipeline; 2],
     ground_sampler: wgpu::Sampler,
+    noise_sampler: wgpu::Sampler,
     lock: [wgpu::ComputePipeline; 2],
     cull: [wgpu::ComputePipeline; 3],
     water: wgpu::RenderPipeline,
@@ -182,7 +184,7 @@ impl ViewPipelines {
         if let wgpu::BindingType::Texture { view_dimension, .. } = &mut layers.ty {
             *view_dimension = wgpu::TextureViewDimension::D2Array;
         }
-        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=10).map(|i| storage(i, true, vf))).chain([tex(11), layers, sampler(13)]).collect::<Vec<_>>());
+        let draw_layout = layout(&std::iter::once(uniform(vf)).chain((1..=10).map(|i| storage(i, true, vf))).chain([tex(11), layers, sampler(13), tex(14), sampler(15)]).collect::<Vec<_>>());
         let post_layout = layout(&[
             tex(0),
             sampler(1),
@@ -224,14 +226,17 @@ impl ViewPipelines {
             cache: None,
         });
         let image = |binding, format, view_dimension| wgpu::BindGroupLayoutEntry { binding, visibility: cs, ty: wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format, view_dimension }, count: None };
-        let relief_layout = layout(&[uniform(cs), storage(1, true, cs), image(2, HDR, wgpu::TextureViewDimension::D2), image(3, LOOKS, wgpu::TextureViewDimension::D2Array)]);
-        let relief = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("relief"),
-            layout: Some(&pl(&relief_layout)),
-            module: &module("relief", format!("{COMMON}\n{}", include_str!("shaders/relief.wgsl"))),
-            entry_point: Some("relief"),
-            compilation_options: Default::default(),
-            cache: None,
+        let relief_layout = layout(&[uniform(cs), storage(1, true, cs), image(2, HDR, wgpu::TextureViewDimension::D2), image(3, LOOKS, wgpu::TextureViewDimension::D2Array), image(4, HDR, wgpu::TextureViewDimension::D2)]);
+        let relief_m = module("relief", format!("{COMMON}\n{}", include_str!("shaders/relief.wgsl")));
+        let relief = ["scatter", "relief"].map(|entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pl(&relief_layout)),
+                module: &relief_m,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
         });
         let render = |m: &wgpu::ShaderModule, l: &wgpu::PipelineLayout, vs: &str, fs: &str, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -276,6 +281,7 @@ impl ViewPipelines {
             relief,
             // The sea is joined at its sides.
             ground_sampler: device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: wgpu::AddressMode::Repeat, mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
+            noise_sampler: device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() }),
             lock_layout,
             sea_layout,
@@ -382,17 +388,19 @@ impl View {
         let scraps = buf(SCRAPS as u64 * SCRAP_BYTES, wgpu::BufferUsages::STORAGE);
         let bites = buf(w.capacity() as u64 * BITE_BYTES, wgpu::BufferUsages::STORAGE);
         let args = buf(96, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::INDIRECT);
-        let texture = |format, layers, dimension| {
-            let size = wgpu::Extent3d { width: sea_w, height: sea_h, depth_or_array_layers: layers };
+        let texture = |[width, height]: [u32; 2], format, layers, dimension| {
+            let size = wgpu::Extent3d { width, height, depth_or_array_layers: layers };
             let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;
             let t = device.create_texture(&wgpu::TextureDescriptor { label: Some("relief"), size, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[] });
             t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() })
         };
-        let (shape, looks) = (texture(HDR, 1, wgpu::TextureViewDimension::D2), texture(LOOKS, 4, wgpu::TextureViewDimension::D2Array));
+        let shape = texture([sea_w, sea_h], HDR, 1, wgpu::TextureViewDimension::D2);
+        let looks = texture([sea_w, sea_h], LOOKS, 4, wgpu::TextureViewDimension::D2Array);
+        let noise = texture([256; 2], HDR, 1, wgpu::TextureViewDimension::D2);
         let rows = buf(16, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let bufs = [&camera, &w.cells, &list, &sea, &w.species, &w.ground, &parts, &tiles, &shown, &scraps, &bites];
         let mut entries: Vec<_> = bufs.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() }).collect();
-        entries.extend([wgpu::BindingResource::TextureView(&shape), wgpu::BindingResource::TextureView(&looks), wgpu::BindingResource::Sampler(&p.ground_sampler)].into_iter().zip(11..).map(|(resource, binding)| wgpu::BindGroupEntry { binding, resource }));
+        entries.extend([wgpu::BindingResource::TextureView(&shape), wgpu::BindingResource::TextureView(&looks), wgpu::BindingResource::Sampler(&p.ground_sampler), wgpu::BindingResource::TextureView(&noise), wgpu::BindingResource::Sampler(&p.noise_sampler)].into_iter().zip(11..).map(|(resource, binding)| wgpu::BindGroupEntry { binding, resource }));
         Self {
             relief: device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("relief"),
@@ -402,6 +410,7 @@ impl View {
                     wgpu::BindGroupEntry { binding: 1, resource: w.ground.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&shape) },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&looks) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&noise) },
                 ],
             }),
             rows,
@@ -516,6 +525,7 @@ impl View {
         cam.more[3] = top as f32;
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(&cam));
         // All of the ground for the first picture, then a sixteenth for each.
+        let fresh = self.next_row.get().is_none();
         let first = self.next_row.get();
         let many = first.map_or(cam.water_h, |_| cam.water_h.div_ceil(64) * 4);
         let first = first.unwrap_or(0);
@@ -524,7 +534,11 @@ impl View {
         {
             let mut pass = enc.begin_compute_pass(&Default::default());
             pass.set_bind_group(0, &self.relief, &[]);
-            pass.set_pipeline(&p.relief);
+            if fresh {
+                pass.set_pipeline(&p.relief[0]);
+                pass.dispatch_workgroups(16, 16, 1);
+            }
+            pass.set_pipeline(&p.relief[1]);
             pass.dispatch_workgroups(cam.water_w.div_ceil(16), many.div_ceil(4), 1);
             if lock {
                 pass.set_bind_group(0, &self.lock, &[]);

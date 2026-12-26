@@ -11,6 +11,8 @@
 @group(0) @binding(11) var shape: texture_2d<f32>;
 @group(0) @binding(12) var looks: texture_2d_array<f32>;
 @group(0) @binding(13) var smooth_: sampler;
+@group(0) @binding(14) var noise: texture_2d<f32>;
+@group(0) @binding(15) var around_: sampler;
 
 fn corner(v: u32) -> vec2f {
   return vec2f(f32((0x1au >> v) & 1u), f32((0x34u >> v) & 1u)) * 2.0 - 1.0;
@@ -22,10 +24,8 @@ fn clip(p: vec2f) -> vec4f {
 // ---- water ----
 // Soft clouds from 0 to 1.
 fn cloud(p: vec2f) -> f32 {
-  let i = vec2i(floor(p)); let t = smoothstep(vec2f(0.0), vec2f(1.0), fract(p));
-  let a = vec2u(i + 40000);
-  let h = vec4f(rnd(a.x * 7919u + a.y), rnd((a.x + 1u) * 7919u + a.y), rnd(a.x * 7919u + a.y + 1u), rnd((a.x + 1u) * 7919u + a.y + 1u));
-  return mix(mix(h.x, h.y, t.x), mix(h.z, h.w, t.x), t.y);
+  let i = floor(p);
+  return textureSampleLevel(noise, around_, (i + smoothstep(vec2f(0.0), vec2f(1.0), p - i) + 0.5) / 256.0, 0.0).x;
 }
 struct Bg { @builtin(position) clip: vec4f, @location(0) p: vec2f }
 @vertex fn water_vs(@builtin(vertex_index) v: u32) -> Bg {
@@ -183,7 +183,7 @@ fn hills(p: vec2f, far: f32) -> f32 {
   let k = 6.2831853 / (0.5 * C.world.x);
   let x = (p.x - 0.5 * C.center.x) * k + far * 2.1;
   let y = (p.y - 0.25 * (C.center.y - 0.5 * C.world.y)) / C.world.y;
-  let top = 0.62 + 0.12 * far + 0.09 * sin(3.0 * x + 1.0) + 0.06 * sin(7.0 * x + 2.0 * far) + 0.03 * sin(16.0 * x + 4.0) + 0.012 * sin(41.0 * x + far);
+  let top = 0.62 + 0.12 * far + 0.09 * sin(3.0 * x + 1.0) + 0.06 * sin(7.0 * x + 2.0 * far) + 0.018 * sin(13.0 * x + 4.0) + 0.004 * sin(31.0 * x + far);
   return smoothstep(top - 0.012, top + 0.03, y);
 }
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
@@ -268,7 +268,8 @@ fn hills(p: vec2f, far: f32) -> f32 {
     // Close to a hot opening the rock itself glows, and sparks fly up.
     if (heat.x > 0.4) {
       let hot = smoothstep(0.4, 0.9, heat.x);
-      let q = vec2f(in.p.x * 0.9, in.p.y * 0.5 + C.time * 5.0);
+      let row = floor(in.p.y * 0.5 + C.time * 5.0);
+      let q = vec2f(in.p.x * 0.9 + 7.0 * rnd(pcg(u32(i32(row) + 90000))), in.p.y * 0.5 + C.time * 5.0);
       let ember = smoothstep(0.35, 0.0, length(fract(q) - vec2f(0.5) - 0.3 * vec2f(sin(C.time * 2.0 + floor(q.y)), 0.0))) * f32(rnd(pcg(u32(i32(floor(q.x)) + 9000) * 31u + u32(i32(floor(q.y)) + 90000))) > 0.86);
       c += vec3f(0.42, 0.1, 0.015) * hot * hot * (0.7 + 0.3 * shimmer) + vec3f(1.0, 0.45, 0.1) * ember * hot;
     }
@@ -355,8 +356,10 @@ fn hills(p: vec2f, far: f32) -> f32 {
   }
   if (cover < 1.0) {
     // Dust in the light. In fast-forward nobody could follow it.
-    let dust = drifting(in.p, 0.0) + 0.7 * drifting(in.p, 1.0);
-    c += vec3f(0.035, 0.075, 0.08) * tint * dust * (0.1 + 0.9 * sun * e.z) * select(1.0, 0.3, C.map > 0u);
+    if (C.detail > 0.0) {
+      let dust = drifting(in.p, 0.0) + 0.7 * drifting(in.p, 1.0);
+      c += C.detail * vec3f(0.035, 0.075, 0.08) * tint * dust * (0.1 + 0.9 * sun * e.z) * select(1.0, 0.3, C.map > 0u);
+    }
     // Lightning lights up the upper water, and rain rings its surface.
     c += vec3f(0.05, 0.08, 0.11) * flash().x * exp(-uv.y * 9.0);
     c += vec3f(0.02, 0.05, 0.06) * C.rain * exp(-under * 0.8) * rnd(pcg(u32(i32(floor(in.p.x * 1.5)) + 9000) + u32(C.time * 9.0) * 7919u));
@@ -413,7 +416,8 @@ fn hills(p: vec2f, far: f32) -> f32 {
       let tone = cloud(in.p * 0.06 + 31.0);
       var coral = mix(vec3f(0.16, 0.035, 0.06), vec3f(0.17, 0.075, 0.02), smoothstep(0.35, 0.5, tone));
       coral = mix(coral, vec3f(0.07, 0.035, 0.15), smoothstep(0.52, 0.66, tone));
-      let fold = abs(sin(in.p.x * 1.1 + 5.0 * cloud(in.p * 0.3)) * sin(in.p.y * 1.2 + 4.0 * cloud(in.p * 0.27 + 9.0)));
+      let knob = max(pits(in.p * 0.5 + 0.8 * cloud(in.p * 0.3)).x, 0.0);
+      let fold = clamp(1.0 - 2.2 * knob, 0.0, 1.0);
       let polyp = smoothstep(0.3, 0.12, length(fract(in.p * 1.3) - 0.5)) * smoothstep(5.0, 12.0, C.zoom);
       stone = mix(stone, coral * (0.35 + 0.75 * sqrt(fold) + 0.5 * polyp) * (0.3 + 0.9 * sun), smoothstep(0.1, 0.6, reef));
     }

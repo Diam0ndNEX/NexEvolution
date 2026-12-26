@@ -777,7 +777,7 @@ fn worlds_saved_before_partners_open() {
     let copy = w.export(&s.device, &s.queue, &s.pipes);
     s.wait();
     // As version 7 kept it.
-    let old = before_the_pacts(&w, &copy.read().unwrap());
+    let old = before_the_thoughts(&w, &before_the_pacts(&w, &copy.read().unwrap()));
     let a = s.count(&mut w);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
     let b = s.count(&mut back);

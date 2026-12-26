@@ -1888,6 +1888,8 @@ fn mutate(g: ptr<function, Species>) {
   } else if (what < 0.74) {
     (*g).size = clamp((*g).size * exp((roll() - 0.5) * 0.5), 40.0, 1150.0);
   } else if (what < 0.80) {
+    // Now and then the taste turns round at once. Who eats a bit of both is good at neither, so few would ever get across.
+    if (roll() < 0.25) { (*g).taste = 1.0 - (*g).taste; }
     (*g).taste = clamp((*g).taste + (roll() - 0.5) * 0.5, 0.0, 1.0);
   } else if (what < 0.86) {
     // A copied gene that drifted apart makes something new.

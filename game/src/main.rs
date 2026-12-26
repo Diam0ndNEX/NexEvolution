@@ -129,6 +129,7 @@ fn options() -> Options {
             }
             "--lands" => wishes(&mut o.areas.lands, &it.next().unwrap_or_default()),
             "--form" => o.areas.form = it.next().and_then(|v| map::Form::ALL.into_iter().find(|f| f.words().0.eq_ignore_ascii_case(&v))).unwrap_or(o.areas.form),
+            "--sea" => o.areas.size = it.next().and_then(|v| map::Size::ALL.into_iter().find(|f| f.words().0.eq_ignore_ascii_case(&v))).unwrap_or(o.areas.size),
             "--wild" => o.areas.wild = it.next().and_then(|v| v.parse().ok()).and_then(|n: usize| nature::Wild::ALL.get(n).copied()).unwrap_or(o.areas.wild),
             "--planet" => o.areas.planet = it.next().and_then(|v| v.parse().ok()).and_then(|n: usize| planet::Planet::ALL.get(n).copied()).unwrap_or(o.areas.planet),
             // A sea as the first versions of the game made it.

@@ -70,7 +70,7 @@ The main menu has six challenges: seas with a goal, such as bringing the family 
 
 The settings also have two sets of colors for colour-blind players, one for red and green and one for blue and yellow. Cells then have the color of their kind instead of their species.
 
-Options: `--cells 100000`, `--planet 3` (0 to 6), `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--lands ????????` for the eight landmarks in the same way, `--form broad` (grand, broad, endless or abyss), `--wild 2` (0 nothing to 3 wild), `--classic` for the seas of older versions, `--speed 16` (0 is turbo), `--mutation 0.3` (0 to 1), `--windowed`, and `--start` to skip the menu.
+Options: `--cells 100000`, `--planet 3` (0 to 6), `--sea large` (small, large, huge), `--one-cell`, `--early` for simple first cells, `--seed 1`, `--areas +?-+??` (yes, random or no for each area, in the order of the menu), `--lands ????????` for the eight landmarks in the same way, `--form broad` (grand, broad, endless or abyss), `--wild 2` (0 nothing to 3 wild), `--classic` for the seas of older versions, `--speed 16` (0 is turbo), `--mutation 0.3` (0 to 1), `--windowed`, and `--start` to skip the menu.
 
 ## How the world works
 

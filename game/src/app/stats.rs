@@ -193,7 +193,7 @@ impl App {
                 list.sort_by(|a, b| now(b).total_cmp(&now(a)));
             }
             list.retain(|c| !c.curves.is_empty());
-            if list.is_empty() && topic == ledger::BUOYED {
+            if list.is_empty() && topic == ledger::BUOYED && live.world.tale.buoys.iter().all(|b| b.is_none()) {
                 k.words(whole.min + vec2(4.0, 20.0), LEFT, tr("Mark a place in the sea (B), and a buoy measures the water around it from then on."), text(21.0), SOFT);
             } else if list.is_empty() {
                 k.words(whole.min + vec2(4.0, 20.0), LEFT, tr("Give the world a little time, and the first lines appear here."), text(21.0), SOFT);

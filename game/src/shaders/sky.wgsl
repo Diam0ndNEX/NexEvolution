@@ -98,7 +98,7 @@ fn sky(p: vec2f) -> vec3f {
   // Sun and moon are far away, so they stay in view when the camera moves along the sea.
   let reach = min(air_high() * 0.85, view.y * 0.42);
   let from_middle = p.x - C.center.x;
-  let sun_at = vec2f((C.hour - 0.5) * 1.5 * view.x, high * reach);
+  let sun_at = vec2f((C.hour - 0.5) * select(1.5 * view.x, min(1.5 * view.x, C.world.x), planet == RED_SUN), high * reach);
   let away = length(vec2f(from_middle, up) - sun_at) / reach;
   var warm = mix(vec3f(1.0, 0.36, 0.1), vec3f(1.0, 0.86, 0.62), smoothstep(0.0, 0.5, high));
   if (planet == RED_SUN) { warm = vec3f(0.95, 0.2, 0.06); }

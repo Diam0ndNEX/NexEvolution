@@ -138,7 +138,7 @@ const GENES: [Gene; 92] = [
     gene!(4, "Bursts others", "Its poison makes holes in others nearby, and it drinks what leaks out", |g| g.eat[1], [0, 9, 16, 6, 0, -3]),
     gene!(4, "Bites off pieces", "Takes bites out of others that are too large to swallow", |g| g.eat[2], [0, 3, 14, 0, 4, 0]),
     gene!(4, "Hunts in groups", "Together, several of them bring down much larger prey", |g| g.eat[3], [0, 3, 22, 6, 8, -3]),
-    gene!(4, "Digests outside", "Sends its enzymes out to dissolve scraps, as fungi do", |g| g.outside, [-6, 5, 4, 0, 16, 0]),
+    gene!(4, "Digests outside", "Sends its enzymes out to dissolve scraps, as fungi do, and slowly digs into chalk", |g| g.outside, [-6, 5, 4, 0, 16, 0]),
     version!(4, COPIES + 28, |g| g.leftover, [0, -5, 0, 0, 14, 3]),
     version!(4, COPIES + 16, |g| g.kinds[16], [0, 0, 0, 0, 10, -2]),
     gene!(4, "Eats its own", "From half on, an eater also swallows smaller cells of its own species", |g| g.cannibal, [0, 2, 12, 0, 10, -10]),
@@ -239,7 +239,7 @@ struct Idea {
     color: [u8; 3],
     genes: &'static [(&'static str, f32)],
 }
-const IDEAS: [Idea; 8] = [
+const IDEAS: [Idea; 9] = [
     Idea { name: "A hunter", about: "Big mouth, darts and strong tail", icon: icons::POWERS, color: [255, 98, 192], genes: &[("Food vacuoles", 0.45), ("Lysosomes", 0.4), ("Hunts", 0.95), ("Darts", 0.6), ("Flagella", 0.4), ("Eyespot", 0.2), ("Protein enzymes", 0.8)] },
     Idea { name: "A fortress", about: "Glass, plates and spikes", icon: icons::ROCK, color: [201, 214, 222], genes: &[("Cell wall", 0.55), ("Glass", 1.0), ("Armor plates", 0.9), ("Spikes", 0.6)] },
     Idea { name: "A racer", about: "Long, light and strong-tailed", icon: icons::WIND, color: [111, 195, 255], genes: &[("Long", 0.85), ("Size", 0.35), ("Flagella", 0.55), ("Whip tail", 0.6), ("Cell wall", 0.0)] },
@@ -248,6 +248,7 @@ const IDEAS: [Idea; 8] = [
     Idea { name: "A survivor", about: "Spores, repair and full stores", icon: icons::CARE, color: [154, 240, 106], genes: &[("Tough spore", 1.0), ("DNA repair", 0.85), ("Helper proteins", 0.7), ("Oil stores", 0.9), ("Nitrogen stores", 0.8), ("Cutting enzymes", 0.8)] },
     Idea { name: "A poisoner", about: "Nobody wants to be near it", icon: icons::DROP, color: [201, 255, 90], genes: &[("Venom", 0.85), ("Antidote", 0.9), ("Bursts others", 0.8), ("Alarm light", 0.8)] },
     Idea { name: "A big family", about: "Small, quick and never alone", icon: icons::DIVIDE, color: [246, 239, 224], genes: &[("Size", 0.28), ("Hasty division", 0.9), ("Lifespan", 0.45), ("Ribosomes", 0.5)] },
+    Idea { name: "A good partner", about: "Docks, shares and remembers cheaters", icon: icons::CARE, color: [120, 220, 200], genes: &[("Docks to partners", 0.9), ("Shares", 0.8), ("Remembers cheaters", 0.7)] },
 ];
 
 /// Speed, energy need, bite, protection, finding food and offspring, each from 0 to 100. This is an estimate from its genes.
@@ -392,7 +393,7 @@ impl App {
         k.scroll("ideas", r, |k, r| {
             let y = k.lines(r.min + vec2(2.0, 0.0), r.width() - 8.0, tr("Start from an idea, and change the rest as you like. Nothing happens to the cell before you give it the genes."), text(17.0), SOFT, Align::Min).bottom() + 12.0;
             for (n, i) in IDEAS.iter().enumerate() {
-                let c = Rect::from_min_size(pos2(r.left() + (half + 8.0) * (n % 2) as f32, y + 92.0 * (n / 2) as f32), vec2(half, 84.0));
+                let c = Rect::from_min_size(pos2(r.left() + (half + 8.0) * (n % 2) as f32, y + 85.0 * (n / 2) as f32), vec2(half, 78.0));
                 k.plate(c, 17.0);
                 let [red, green, blue] = i.color;
                 let a = k.entry(("idea", n), c, Some(i.icon), tr(i.name), tr(i.about), Some(Color32::from_rgb(red, green, blue)));
@@ -404,7 +405,7 @@ impl App {
                     *new = Some((g, false));
                 }
             }
-            y + 92.0 * 4.0
+            y + 85.0 * IDEAS.len().div_ceil(2) as f32
         });
     }
 

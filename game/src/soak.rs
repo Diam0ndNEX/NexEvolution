@@ -12,10 +12,16 @@ pub struct Soak {
 }
 impl Soak {
     pub fn new() -> Result<Self, String> {
+        // `--through dx12` also counts here, to compare the two ways to the card.
+        let backends = match std::env::args().skip_while(|a| a != "--through").nth(1).as_deref() {
+            Some("dx12") => wgpu::Backends::DX12,
+            Some("vulkan") => wgpu::Backends::VULKAN,
+            _ => wgpu::Backends::all(),
+        };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(best_adapter(&instance, wgpu::Backends::all(), None)).ok_or("No graphics card found.")?;
+        let adapter = pollster::block_on(best_adapter(&instance, backends, None)).ok_or("No graphics card found.")?;
         let (device, queue) = pollster::block_on(open_device(&adapter))?;
-        Ok(Self { pipes: LifePipelines::new(&device), device, queue, card: adapter.get_info().name })
+        Ok(Self { pipes: LifePipelines::new(&device), device, queue, card: format!("{} through {:?}", adapter.get_info().name, adapter.get_info().backend) })
     }
     pub fn wait(&self) {
         self.device.poll(wgpu::PollType::wait_indefinitely()).expect("graphics card stopped responding");
@@ -30,7 +36,7 @@ impl Soak {
             left -= now;
         }
     }
-    fn bytes(&self, from: &wgpu::Buffer) -> Vec<u8> {
+    pub fn bytes(&self, from: &wgpu::Buffer) -> Vec<u8> {
         let back = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: from.size(), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(from, 0, &back, 0, back.size());
@@ -117,6 +123,22 @@ pub fn timing(recipe: Recipe, minutes: u32, out: Option<&std::path::Path>) -> Re
         s.wait();
     }
     text += &format!("{:<12}{:.4}, with {} cells at the end\n", "plain", clock.elapsed().as_secs_f64() * 1000.0 / (PLAIN * 16) as f64, s.count(&mut w).alive);
+    // What the game asks for beside the steps: a count of everything, and the census.
+    let clock = std::time::Instant::now();
+    for _ in 0..PLAIN {
+        s.count(&mut w);
+    }
+    text += &format!("{:<12}{:.4}\n", "counting", clock.elapsed().as_secs_f64() * 1000.0 / PLAIN as f64);
+    let pipes = crate::census::CensusPipelines::new(&s.device);
+    let mut census = crate::census::Census::new(&s.device, &pipes, &w);
+    let clock = std::time::Instant::now();
+    for _ in 0..PLAIN {
+        while census.finish().is_none() {
+            census.step(&s.device, &s.queue, &pipes, &w);
+            s.wait();
+        }
+    }
+    text += &format!("{:<12}{:.4}\n", "census", clock.elapsed().as_secs_f64() * 1000.0 / PLAIN as f64);
     text += &s.crowds(&w);
     print!("{text}");
     out.map_or(Ok(()), |p| std::fs::write(p, &text).map_err(|e| e.to_string()))
@@ -240,6 +262,10 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     while w.age() < end - 1.0 {
         s.steps(&mut w, (every * 30.0) as u32, stride);
         last = s.count(&mut w);
+        if w.crowded(last.alive) && w.grow(&s.device, &s.queue, &s.pipes) {
+            say(format!("Room for {} cells now, {:.0} MB", w.capacity(), w.bytes as f64 / 1e6));
+            last = s.count(&mut w);
+        }
         let kinds = last.kinds;
         let same = last.matter() == start.matter();
         // Cells that are full of viruses, and cells where one sleeps.
@@ -288,7 +314,7 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     let mut top: Vec<_> = w.tree.lines.iter().filter(|l| l.alive()).collect();
     top.sort_by_key(|l| std::cmp::Reverse(l.now));
     // What each species lives from, and how many cells each group has.
-    let mut diets = vec![[0.0f32; 8]; crate::species::TABLE];
+    let mut diets = vec![[0.0f32; 8]; w.room_for_kinds()];
     for c in cells.iter().filter(|c| c.alive == 1) {
         let food = groups::remembered(c.food);
         diets[c.species as usize].iter_mut().zip(food).for_each(|(d, f)| *d += f);

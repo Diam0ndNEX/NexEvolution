@@ -165,6 +165,8 @@ struct Live {
     /// The last answer of the census, and when it was asked for.
     look: Option<census::Look>,
     looked: Instant,
+    /// When the cells were counted last.
+    counted: Instant,
     /// The chosen cell: whether an enemy is near it, since when, and whether it rests in a cyst.
     fear: Option<f64>,
     resting: Option<(u32, bool)>,
@@ -283,6 +285,29 @@ struct App {
     trouble: Option<String>,
     /// Seconds each frame took, for `--bench`.
     frames: Vec<f64>,
+    /// What the processor does in a frame, for `--bench`.
+    laps: Laps,
+}
+
+/// How long the processor takes for each piece of a frame.
+#[derive(Default)]
+struct Laps {
+    last: Option<Instant>,
+    /// The name of each piece, its seconds in total, its longest time and how often it came.
+    all: Vec<(&'static str, f64, f64, u32)>,
+}
+impl Laps {
+    /// The time since the last call went into this piece.
+    fn lap(&mut self, name: &'static str) {
+        let now = Instant::now();
+        if let Some(t) = self.last.replace(now).filter(|_| !name.is_empty()) {
+            let t = (now - t).as_secs_f64();
+            match self.all.iter_mut().find(|l| l.0 == name) {
+                Some(l) => (l.1, l.2, l.3) = (l.1 + t, l.2.max(t), l.3 + 1),
+                None => self.all.push((name, t, t, 1)),
+            }
+        }
+    }
 }
 
 /// What the screens remember.
@@ -425,7 +450,11 @@ impl Gfx {
         let egui = egui::Context::default();
         crate::ui::set_up(&egui);
         let egui_state = egui_winit::State::new(egui.clone(), egui::ViewportId::ROOT, event_loop, Some(window.scale_factor() as f32), None, None);
-        let view = ViewPipelines::new(&device, config.format);
+        let (view, life, census) = std::thread::scope(|s| {
+            let life = s.spawn(|| LifePipelines::new(&device));
+            let census = s.spawn(|| CensusPipelines::new(&device));
+            (ViewPipelines::new(&device, config.format), life.join().expect("pipelines"), census.join().expect("pipelines"))
+        });
         let drops = Arc::new(Drops::new(&device, config.format));
         let mut egui_render = egui_wgpu::Renderer::new(&device, config.format, Default::default());
         egui_render.callback_resources.insert(drops.clone());
@@ -433,8 +462,8 @@ impl Gfx {
             plain: Arc::new(Sea::plain(&device, &queue, &drops)),
             drops,
             egui_render,
-            life: LifePipelines::new(&device),
-            census: CensusPipelines::new(&device),
+            life,
+            census,
             screen: Screen::new(&device, &view, config.width, config.height),
             card: adapter.get_info().name,
             view,
@@ -635,6 +664,7 @@ impl App {
             census: Census::new(&g.device, &g.census, &world),
             look: None,
             looked: Instant::now(),
+            counted: Instant::now(),
             fear: None,
             resting: None,
             world,
@@ -918,6 +948,9 @@ impl App {
             let fps = |v: &[f64]| v.len() as f64 / v.iter().sum::<f64>().max(1e-9);
             text += &format!("{name}: {:.0} fps, slowest 1% {:.0} fps\n", fps(&part), fps(slow));
         }
+        for (name, sum, longest, times) in &self.laps.all {
+            text += &format!("{name}: {:.2} ms of each picture, {:.2} ms at most, {:.0} times a second\n", sum / self.frames.len() as f64 * 1000.0, longest * 1000.0, *times as f64 / age);
+        }
         print!("{text}");
         if let Some(Err(e)) = self.options.out.as_ref().map(|p| std::fs::write(p, &text)) {
             crate::report_error(&e.to_string());
@@ -928,7 +961,9 @@ impl App {
     fn listen(&mut self) {
         let (Some(g), Some(live)) = (self.gfx.as_ref(), self.live.as_mut()) else { return };
         let had_click = self.click;
-        if live.world.ask_stats(&g.device, &g.queue, &g.life, self.click) {
+        // Counting takes the card about as long as a fifth of a step, so ten times a second is enough, except after a click.
+        if (self.click.is_some() || live.counted.elapsed().as_secs_f64() > 0.1) && live.world.ask_stats(&g.device, &g.queue, &g.life, self.click) {
+            live.counted = Instant::now();
             self.click = None;
         }
         if had_click.is_some() && self.click.is_none() {
@@ -965,6 +1000,7 @@ impl App {
             let full = live.world.tree.full && !live.full;
             live.full |= full;
             let mut new_age = None;
+            let room = live.world.room_for_kinds();
             if crate::ledger::look(&mut live.world, &s) || live.ages.is_empty() {
                 let ages = crate::ages::ages(&live.world.tale.ledger.whole);
                 // Told once, when an age has lasted long enough to deserve its name.
@@ -972,10 +1008,19 @@ impl App {
                 new_age = ages.last().filter(|_| live.ages.len() < ages.len() && !live.ages.is_empty() && last(&live.ages) != last(&ages)).copied();
                 live.ages = ages;
             }
+            // Before the sea runs out of memory for cells, it gets more.
+            let g = self.gfx.as_ref().unwrap();
+            if live.world.crowded(s.alive) && live.world.grow(&g.device, &g.queue, &g.life) {
+                live.view = View::new(&g.device, &g.view, &live.world);
+                let (wish, rare) = (live.census.wish, live.census.rare);
+                live.census = Census::new(&g.device, &g.census, &live.world);
+                (live.census.wish, live.census.rare) = (wish, rare);
+                live.listener.hear_anew(&g.device, &live.world);
+            }
             live.now = Some(s);
             self.pet_news();
             if full {
-                self.tell(fill("{} species live here at once, the most this sea can tell apart. New ones count as their ancestors until others die out.", &[&crate::species::TABLE]), crate::ui::BONE);
+                self.tell(fill("{} species live here at once, the most this sea can tell apart. New ones count as their ancestors until others die out.", &[&room]), crate::ui::BONE);
             }
             if let Some(a) = new_age {
                 self.tell(fill("A new age: {}", &[&tr(a.name())]), crate::ui::BONE);
@@ -1073,15 +1118,19 @@ impl App {
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f64();
         self.last = now;
+        self.laps.lap("");
         self.step_world(dt.min(0.1));
+        self.laps.lap("sending steps");
         self.keep_painting();
         self.listen();
         self.go_racing();
+        self.laps.lap("answers");
         if self.mark.is_none() {
             self.touched();
         }
         self.autosave();
         self.watch_over();
+        self.laps.lap("saving");
         // Pictures nobody can see would only take power from the world. At high speeds the world
         // gets nearly everything, and turbo draws just now and then.
         let gap = match self.speed {
@@ -1089,7 +1138,7 @@ impl App {
             _ if self.page.hides() => self.refresh,
             _ if self.paused || self.page.menu() || self.options.tour.is_some() || self.film_due() => self.refresh,
             TURBO => 0.2,
-            16.. => 1.0 / 75.0,
+            16.. => 1.0 / 60.0,
             _ => self.refresh,
         };
         let dt = self.drawn.elapsed().as_secs_f64();
@@ -1114,6 +1163,7 @@ impl App {
             return self.tour(steps, alpha, event_loop);
         }
 
+        self.laps.lap("camera");
         let g = self.gfx.as_mut().unwrap();
         let target = match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) => t,
@@ -1128,12 +1178,15 @@ impl App {
             }
             _ => return,
         };
+        self.laps.lap("waiting for the screen");
         self.draw(&target.texture.create_view(&Default::default()), alpha, event_loop);
         self.print_pages(alpha, event_loop);
+        self.laps.lap("sending the picture");
         let g = self.gfx.as_mut().unwrap();
         g.window.pre_present_notify();
         g.queue.present(target);
         let _ = g.device.poll(wgpu::PollType::Poll);
+        self.laps.lap("showing it");
         if !self.shown {
             self.shown = true;
             g.window.set_visible(true);
@@ -1201,7 +1254,7 @@ impl App {
                 focus: held.unwrap_or(u32::MAX),
                 map: self.menus.map as u32,
                 lit: self.menus.library.lit,
-                spot: self.menus.library.mask,
+                spot: self.menus.library.mask[..].try_into().unwrap_or([0; crate::species::MOST_KINDS / 32]),
                 food: u32::from(!self.menus.clear),
                 ..bytemuck::Zeroable::zeroed()
             },
@@ -1230,6 +1283,7 @@ impl App {
             self.ui(&mut k, event_loop);
             self.solid = k.solid;
         });
+        self.laps.lap("menus");
         let cam = self.camera(alpha);
         let sensed = self.sensed();
         let scene = self.page.scene();
@@ -1447,7 +1501,9 @@ impl ApplicationHandler for App {
         } else if !self.options.windowed {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
+        self.laps.lap("");
         let gfx = event_loop.create_window(attrs).map_err(|e| e.to_string()).and_then(|w| pollster::block_on(Gfx::new(Arc::new(w), self.options.through.as_deref(), event_loop)));
+        self.laps.lap("opening the window");
         match gfx {
             Ok(g) => {
                 let hertz = g.window.current_monitor().and_then(|m| m.refresh_rate_millihertz()).map_or(165.0, |r| r as f64 / 1000.0);
@@ -1720,6 +1776,7 @@ pub fn run(options: Options) {
         recap: None,
         trouble: None,
         frames: Vec::new(),
+        laps: Laps::default(),
     };
     app.read_settings();
     event_loop.run_app(&mut app).expect("event loop");

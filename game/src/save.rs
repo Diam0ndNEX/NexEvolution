@@ -20,8 +20,9 @@ const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Goes up whenever a change to the game would make older saves behave wrongly.
 /// Version 1, without genes and family tree, and version 2, with fewer senses and no gene switches, can still be read.
 /// Seas that change by themselves and have landmarks came with version 6, nitrate, methane, rust and chalk with version 7,
-/// genes for living together with version 8, and brains with more senses and thoughts with version 9.
-const VERSION: u32 = 10;
+/// genes for living together with version 8, and brains with more senses and thoughts with version 9. Since version 11 a
+/// world can have more species than fit into the first table, and more slots than it began with.
+const VERSION: u32 = 11;
 /// Marks a sea without landmarks since version 7, where only the kind of file no longer tells.
 const CLASSIC: u32 = 1 << 31;
 /// This bit of the version number tells that everything behind the header is packed as in pack.rs.
@@ -384,7 +385,7 @@ fn repack_moment(path: &Path) -> io::Result<u64> {
     let begins = size_of::<Head>() + if h.version > 1 { size_of::<More>() } else { 0 };
     let mut new = was[..begins].to_vec();
     new[std::mem::offset_of!(Head, version)..][..4].copy_from_slice(&(h.version | PACKED).to_le_bytes());
-    write_rest(&mut new, &lists, &raw, &rows(h.version, h.scale, raw.len()))?;
+    write_rest(&mut new, &lists, &raw, &rows(h.version, h.scale, raw.len(), None))?;
     swap(path, &was, &new, |n| {
         // The bytes in front are the same but for the bit that tells that the rest is packed.
         let mut front = n[..begins.min(n.len())].to_vec();
@@ -448,7 +449,7 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
     f.write_all(bytemuck::bytes_of(&h))?;
     f.write_all(bytemuck::bytes_of(&more))?;
     let lists: [&[u8]; 3] = [bytemuck::cast_slice(&story.history), bytemuck::cast_slice(&story.tree.events), bytemuck::cast_slice(&story.tree.lines)];
-    write_rest(&mut f, &lists.concat(), raw, &rows(VERSION, r.scale, raw.len()))?;
+    write_rest(&mut f, &lists.concat(), raw, &rows(VERSION, r.scale, raw.len(), crate::world::slots_in(r, raw.len())))?;
     f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     let path = folder.join(format!("{:06}.nex", last + 1));
     let _alone = CHANGING.lock();

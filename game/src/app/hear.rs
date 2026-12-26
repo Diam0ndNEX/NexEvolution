@@ -47,6 +47,10 @@ impl Listener {
     pub fn new(device: &wgpu::Device, world: &World) -> Self {
         Self { ears: Ears::new(device, world), mood: Mood::default(), told: world.tree.events.len(), sums: None, news: [None; 2] }
     }
+    /// The memory of the world has moved.
+    pub fn hear_anew(&mut self, device: &wgpu::Device, world: &World) {
+        self.ears = Ears::new(device, world);
+    }
 }
 
 /// How near the camera is, from 0 to 1, when a point of the world has this many points on the screen.

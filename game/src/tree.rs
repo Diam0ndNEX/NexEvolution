@@ -1,5 +1,5 @@
 //! The tree of life: which species there are, where they came from and what became of them.
-use crate::species::{descendant_name, distance, Genes, SPLIT, TABLE};
+use crate::species::{descendant_name, distance, Genes, SPLIT};
 use bytemuck::{Pod, Zeroable};
 
 pub const NONE: u32 = u32::MAX;
@@ -147,12 +147,28 @@ impl Tree {
         self.lines.iter().position(|l| l.slot == slot)
     }
 
+    /// The table on the card is in use below this place.
+    pub fn high(&self) -> u32 {
+        self.lines.iter().map(|l| l.slot).filter(|s| *s != NONE).chain(self.closing.iter().copied()).max().map_or(0, |s| s + 1)
+    }
+    /// The first empty places in a table with this much room.
+    fn empty(&self, room: usize) -> Vec<u32> {
+        let mut used = vec![false; room];
+        for s in self.lines.iter().map(|l| l.slot).chain(self.closing.iter().copied()) {
+            if let Some(u) = used.get_mut(s as usize) {
+                *u = true;
+            }
+        }
+        (0..room as u32).filter(|n| !used[*n as usize]).take(16).collect()
+    }
+
     /// Takes in a new count. Returns the table entries that must change on the graphics card.
-    pub fn update(&mut self, age: f64, alive: u32, joined: u32, counts: &[u32], strays: &[Stray]) -> Vec<(u32, Genes)> {
+    pub fn update(&mut self, age: f64, alive: u32, joined: u32, counts: &[u32], strays: &[Stray], room: usize) -> Vec<(u32, Genes)> {
         let mut writes = Vec::new();
         let before = self.lines.len();
+        let count = |slot: u32| counts.get(slot as usize).copied().unwrap_or(0);
         for s in std::mem::take(&mut self.closing) {
-            if counts[s as usize] > 0 {
+            if count(s) > 0 {
                 // Someone was born into it at the last moment.
                 self.closing.push(s);
                 continue;
@@ -168,7 +184,7 @@ impl Tree {
             if l.slot == NONE {
                 continue;
             }
-            l.now = counts[l.slot as usize];
+            l.now = count(l.slot);
             let before = l.notable();
             l.peak = l.peak.max(l.now);
             if !before && l.notable() {
@@ -186,13 +202,14 @@ impl Tree {
             }
         }
         self.full = false;
+        let mut empty = if strays.is_empty() { Vec::new() } else { self.empty(room) }.into_iter();
         for s in strays {
             let Some(parent) = self.in_slot(s.slot) else { continue };
             // The same news often comes from several cousins.
             if self.lines.iter().any(|l| l.slot != NONE && (l.slot == s.slot || l.parent == parent as u32) && distance(&l.genes, &s.genes) < SPLIT) {
                 continue;
             }
-            let Some(slot) = (0..TABLE as u32).find(|n| !self.closing.contains(n) && self.in_slot(*n).is_none()) else {
+            let Some(slot) = empty.next() else {
                 self.full = true;
                 break;
             };
@@ -220,14 +237,14 @@ impl Tree {
 
     /// Finds the species for a cell that the player made: a living one that is close enough, or a new one.
     /// Returns its slot, and its table entry if it is new. None if the table is full.
-    pub fn settle(&mut self, age: f64, genes: &Genes, parent: Option<usize>) -> Option<(u32, Option<Genes>)> {
+    pub fn settle(&mut self, age: f64, genes: &Genes, parent: Option<usize>, room: usize) -> Option<(u32, Option<Genes>)> {
         let near = self.lines.iter().filter(|l| l.slot != NONE).map(|l| (distance(&l.genes, genes), l.slot)).min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((d, slot)) = near {
             if d < SPLIT {
                 return Some((slot, None));
             }
         }
-        let slot = (0..TABLE as u32).find(|n| !self.closing.contains(n) && self.in_slot(*n).is_none())?;
+        let slot = *self.empty(room).first()?;
         let parent = parent.filter(|n| *n < self.lines.len());
         let old = parent.map(|n| &self.lines[n]);
         let genes = Genes { home: old.filter(|l| l.slot != NONE).map_or(-1.0, |l| l.slot as f32), ..*genes };
@@ -278,6 +295,7 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::species::TABLE;
 
     fn genes(size: f32) -> Genes {
         let mut g = Genes::zeroed();
@@ -293,30 +311,30 @@ mod tests {
         let mut counts = vec![0; TABLE];
         counts[0] = 50;
         let stray = Stray { slot: 0, genes: genes(300.0) };
-        let w = t.update(10.0, 50, 0, &counts, &[stray, stray]);
+        let w = t.update(10.0, 50, 0, &counts, &[stray, stray], TABLE);
         assert_eq!((t.lines.len(), w.len(), w[0].0), (2, 1, 1), "cousins make one species, not two");
         assert!(t.lines[1].name().starts_with("Lumimonas ") && t.lines[1].parent == 0);
         // No members yet, but it gets some time.
-        t.update(20.0, 50, 0, &counts, &[]);
+        t.update(20.0, 50, 0, &counts, &[], TABLE);
         assert!(t.lines[1].alive() && t.events.is_empty());
         counts[1] = 30;
-        t.update(30.0, 80, 0, &counts, &[]);
+        t.update(30.0, 80, 0, &counts, &[], TABLE);
         assert_eq!(t.events, [Event { age: 30.0, what: SPECIES_NEW, species: 1 }]);
         // The first species dies out. Its slot is free again one count later, and its child forgets the slot.
         counts[0] = 0;
-        let w = t.update(40.0, 30, 0, &counts, &[]);
+        let w = t.update(40.0, 30, 0, &counts, &[], TABLE);
         assert!(!t.lines[0].alive() && w == [(0, Genes { size: 0.0, ..genes(100.0) })]);
-        let w = t.update(50.0, 30, 0, &counts, &[]);
+        let w = t.update(50.0, 30, 0, &counts, &[], TABLE);
         assert_eq!((w.len(), w[0].0, w[0].1.home), (1, 1, -1.0));
-        t.update(60.0, 30, 0, &counts, &[Stray { slot: 1, genes: genes(900.0) }]);
+        t.update(60.0, 30, 0, &counts, &[Stray { slot: 1, genes: genes(900.0) }], TABLE);
         assert_eq!((t.lines[2].slot, t.lines[2].parent), (0, 1));
         // It never gets a member, and pruning forgets it.
-        t.update(400.0, 30, 0, &counts, &[]);
+        t.update(400.0, 30, 0, &counts, &[], TABLE);
         assert!(!t.lines[2].alive());
         t.prune();
         assert_eq!(t.lines.len(), 2);
         counts[1] = 0;
-        t.update(500.0, 0, 0, &counts, &[]);
+        t.update(500.0, 0, 0, &counts, &[], TABLE);
         assert_eq!(t.events.last().unwrap().what, LIFE_GONE);
     }
 }

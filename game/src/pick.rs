@@ -119,11 +119,11 @@ impl Pick {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tale::S_END;
+    use crate::tale::S_ROWS;
 
     #[test]
     fn a_gene_that_saves_lives_is_found() {
-        let mut v = vec![0u32; S_END];
+        let mut v = vec![0u32; S_ROWS];
         let mut p = Pick::default();
         let mut d = crate::species::Dice(5);
         // Plants with thick walls (gene 1) are eaten less often. Gene 2 does nothing.

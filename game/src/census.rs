@@ -1,6 +1,5 @@
 //! Asks the graphics card how all species are, and which cells are worth a visit. See census.wgsl.
 use crate::{
-    species::TABLE,
     tale::{Measure, TRAITS},
     world::{storage, uniform, Readback, World, COMMON},
 };
@@ -11,14 +10,15 @@ const EACH: usize = 20;
 const RANGE: usize = 9;
 const FOOD: usize = 12;
 const PICKS: usize = 12;
-const FOUND: usize = TABLE * EACH + PICKS;
+const FOUND: usize = PICKS;
 const MAP: usize = FOUND + PICKS * 8;
 pub const MAP_SIZE: [usize; 2] = [96, 36];
 const HERE: usize = MAP + MAP_SIZE[0] * MAP_SIZE[1];
 /// Into how many parts the sea is divided for the atlas, across and down.
 pub const PARTS_OF_SEA: [usize; 2] = [64, 16];
 const HERE_N: usize = 12;
-const WORDS: usize = HERE + PARTS_OF_SEA[0] * PARTS_OF_SEA[1] * HERE_N;
+/// Where the rows of the species begin.
+const ROWS: usize = HERE + PARTS_OF_SEA[0] * PARTS_OF_SEA[1] * HERE_N;
 
 /// Who lives in a part of the sea, and how its water is. These are sums, so that parts can be put together.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -144,14 +144,17 @@ pub struct Census {
     pub rare: u32,
     asked: u32,
     looks: u32,
+    /// How many species have a row in this look.
+    high: usize,
 }
 impl Census {
     pub fn new(device: &wgpu::Device, p: &CensusPipelines, w: &World) -> Self {
         let buf = |size: u64, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some("census"), size, usage, mapped_at_creation: false });
         let ask = [0; PHASES as usize].map(|_| buf(size_of::<Ask>() as u64, wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST));
-        let out = buf(WORDS as u64 * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let words = (ROWS + w.room_for_kinds() * EACH) as u64;
+        let out = buf(words * 4, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
         let groups = std::array::from_fn(|n| crate::world::bind(device, &p.layout, &[&ask[n], &w.cells, &w.species, &w.signals, &out, &w.water, &w.ground]));
-        Self { ask, groups, back: Readback::new(device, WORDS as u64 * 4), out, phase: 0, age: 0.0, wish: u32::MAX, rare: u32::MAX, asked: u32::MAX, looks: 0 }
+        Self { ask, groups, back: Readback::new(device, words * 4), out, phase: 0, age: 0.0, wish: u32::MAX, rare: u32::MAX, asked: u32::MAX, looks: 0, high: 0 }
     }
     pub fn busy(&self) -> bool {
         self.phase > 0 || self.back.busy()
@@ -166,7 +169,9 @@ impl Census {
             self.age = w.age();
             self.asked = self.wish;
             self.looks += 1;
+            self.high = w.tree.high() as usize;
         }
+        let words = (ROWS + self.high * EACH) as u64;
         let ask = Ask { capacity: w.capacity(), phase: self.phase, wish: self.asked, rare: self.rare, world: w.size, luck: self.looks.wrapping_mul(2654435761), code: w.water_code(), water: w.water_size(), pad: [0; 2] };
         queue.write_buffer(&self.ask[n], 0, bytemuck::bytes_of(&ask));
         let mut enc = device.create_command_encoder(&Default::default());
@@ -175,7 +180,7 @@ impl Census {
             pass.set_bind_group(0, &self.groups[n], &[]);
             if n == 0 {
                 pass.set_pipeline(&p.clear);
-                pass.dispatch_workgroups((WORDS as u32).div_ceil(256), 1, 1);
+                pass.dispatch_workgroups((words as u32).div_ceil(256), 1, 1);
             }
             pass.set_pipeline(&p.look);
             pass.dispatch_workgroups(w.capacity().div_ceil(64 * PHASES), 1, 1);
@@ -188,17 +193,17 @@ impl Census {
         }
         let last = self.phase == PHASES - 1;
         if last {
-            enc.copy_buffer_to_buffer(&self.out, 0, &self.back.buf, 0, WORDS as u64 * 4);
+            enc.copy_buffer_to_buffer(&self.out, 0, &self.back.buf, 0, words * 4);
         }
         queue.submit([enc.finish()]);
         if last {
-            self.back.start(0);
+            self.back.start_part(0, words * 4);
         }
         self.phase = (self.phase + 1) % PHASES;
     }
     pub fn finish(&mut self) -> Option<Look> {
         let v: Vec<u32> = bytemuck::pod_collect_to_vec(&self.back.finish()?);
-        let all = v[..TABLE * EACH]
+        let all = v[ROWS..]
             .chunks_exact(EACH)
             .map(|c| {
                 let n = c[0];
@@ -211,7 +216,7 @@ impl Census {
             let c = &v[FOUND + n * 8..][..8];
             (c[7] == 1).then(|| Found { slot: c[0], seed: c[1], species: c[2], pos: [f32::from_bits(c[3]), f32::from_bits(c[4])], radius: f32::from_bits(c[5]), score: c[6] })
         });
-        let parts = v[HERE..].chunks_exact(HERE_N).map(|c| Here { kinds: [c[0], c[1], c[2], c[3]], energy: c[4], size: c[5], patches: c[6], heat: c[7], oxygen: c[8], co2: c[9], ammonium: c[10], sulfide: c[11] }).collect();
+        let parts = v[HERE..ROWS].chunks_exact(HERE_N).map(|c| Here { kinds: [c[0], c[1], c[2], c[3]], energy: c[4], size: c[5], patches: c[6], heat: c[7], oxygen: c[8], co2: c[9], ammonium: c[10], sulfide: c[11] }).collect();
         Some(Look { age: self.age, all, picks, wish: self.asked, map: v[MAP..HERE].to_vec(), parts })
     }
 }

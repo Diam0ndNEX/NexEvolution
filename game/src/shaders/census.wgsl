@@ -15,17 +15,18 @@ struct Ask {
 
 // Every fourth cell is looked at in one go, so that no picture has to wait for all of them.
 const PHASES = 4u;
-// For each species: how many, then sums of its traits, then where they are. The same numbers are in census.rs.
+// Behind everything else, a row for each species: how many, then sums of its traits, then where they are. The same numbers are in census.rs.
 const EACH = 20u; const RANGE = 9u; const FOOD = 12u;
-const PICKS = 10240u;                  // TABLE * EACH
+const PICKS = 0u;
 const NPICKS = 12u;
-const FOUND = 10252u;                  // 8 numbers for each pick
-const MAP = 10348u;
+const FOUND = 12u;                  // 8 numbers for each pick
+const MAP = 108u;
 const MAP_W = 96u; const MAP_H = 36u;
 // What lives in each part of the sea and how its water is, for the atlas: plants, grazers, hunters, simple cells,
 // the sums of their energy and of their size, then patches of open water and the sums of their warmth and oxygen.
-const HERE = 13804u;                   // MAP + MAP_W * MAP_H
+const HERE = 3564u;                   // MAP + MAP_W * MAP_H
 const HERE_W = 64u; const HERE_H = 16u; const HERE_N = 12u;
+const ROWS = 15852u;                   // HERE + HERE_W * HERE_H * HERE_N
 fn here(at: vec2f) -> u32 {
   let f = vec2u(clamp(at, vec2f(0.0), vec2f(0.9999)) * vec2f(f32(HERE_W), f32(HERE_H)));
   return HERE + (f.y * HERE_W + f.x) * HERE_N;
@@ -36,7 +37,7 @@ fn clear(@builtin(global_invocation_id) id: vec3u) {
   if (id.x < arrayLength(&out)) { atomicStore(&out[id.x], 0u); }
 }
 fn vote(n: u32, score: f32, i: u32) {
-  if (score > 0.0) { atomicMax(&out[PICKS + n], (u32(clamp(score, 0.0, 8190.0) + 1.0) << 19u) | i); }
+  if (score > 0.0) { atomicMax(&out[PICKS + n], (u32(clamp(score * 0.5, 0.0, 4094.0) + 1.0) << 20u) | i); }
 }
 @compute @workgroup_size(64)
 fn look(@builtin(global_invocation_id) id: vec3u) {
@@ -51,7 +52,7 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
   let speed = 26.0 * sqrt((f32(c.org[FLAGELLA]) + 0.5 * f32(c.org[CILIA])) / b);
   let armour = (1.4 * min(f32(c.org[MEMBRANE]), 0.3 * b) + 0.5 * dot(wall_kinds(g.walls), TOUGH) * min(f32(c.org[WALL]), 0.3 * b) + 1.2 * f32(c.org[FILAMENTS])) / b;
   let deep = clamp(c.pos.y / A.world.y, 0.0, 1.0);
-  let at = c.species * EACH;
+  let at = ROWS + c.species * EACH;
   atomicAdd(&out[at], 1u);
   atomicAdd(&out[at + 1u], u32(g.size));
   atomicAdd(&out[at + 2u], u32(speed * 100.0));
@@ -115,13 +116,19 @@ fn taste(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(NPICKS)
 fn find(@builtin(global_invocation_id) id: vec3u) {
   let v = atomicLoad(&out[PICKS + id.x]);
-  let i = v & 0x7ffffu;
+  let i = v & 0xfffffu;
   if (v == 0u || i >= A.capacity) { return; }
   if (cells[i].alive == 0u) { return; }
   let c = cells[i];
   let at = FOUND + id.x * 8u;
   atomicStore(&out[at], i); atomicStore(&out[at + 1u], c.seed); atomicStore(&out[at + 2u], c.species);
   atomicStore(&out[at + 3u], bitcast<u32>(c.pos.x)); atomicStore(&out[at + 4u], bitcast<u32>(c.pos.y));
-  atomicStore(&out[at + 5u], bitcast<u32>(c.radius)); atomicStore(&out[at + 6u], (v >> 19u) - 1u);
+  atomicStore(&out[at + 5u], bitcast<u32>(c.radius)); // The lot only needs a rough score. Those that are shown are exact.
+  var score = ((v >> 20u) - 1u) * 2u;
+  if (id.x == 0u) { score = 0u; for (var k = 0u; k < PARTS; k++) { score += u32(c.org[k]); } }
+  if (id.x == 2u) { score = u32(c.age); }
+  if (id.x == 3u) { score = u32(c.meals); }
+  if (id.x == 4u) { score = c.generation; }
+  atomicStore(&out[at + 6u], score);
   atomicStore(&out[at + 7u], 1u);
 }

@@ -1371,8 +1371,33 @@ fn spores_hatch_out_of_the_water() {
     let before = s.count(&mut w);
     let line = w.tree.lines.iter().position(|l| l.genes.kind == 1).unwrap();
     let at = [w.size[0] * 0.5, w.size[1] * 0.15];
-    w.act(&s.device, &s.queue, &s.pipes, crate::god::Act::Hatch { line, at, radius: 20.0, count: 30 });
+    w.act(&s.device, &s.queue, &s.pipes, crate::god::Act::Hatch { genes: w.tree.lines[line].genes, line, at, radius: 20.0, count: 30 });
     let after = s.count(&mut w);
     assert!(after.alive >= before.alive + 20, "{} cells before and {} after", before.alive, after.alive);
     assert_eq!(before.matter(), after.matter());
+}
+
+/// A sea that has lost its grazers gets some back by itself, and they take hold.
+#[test]
+fn grazers_come_back() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 5000, false, Start::Full, 9);
+    s.steps(&mut w, 3600, 8);
+    s.count(&mut w);
+    for (slot, c) in s.cells(&mut w).iter().enumerate().filter(|(_, c)| c.alive == 1) {
+        if w.tree.lines.iter().any(|l| l.slot == c.species && matches!(l.genes.kind, 1 | 2)) {
+            w.act(&s.device, &s.queue, &s.pipes, crate::god::Act::Remove(crate::god::Cells::One(crate::god::Who { slot: slot as u32, seed: c.seed, species: c.species })));
+        }
+    }
+    s.steps(&mut w, 240, 8);
+    let gone = s.count(&mut w);
+    assert!(gone.kinds[1] < 10, "{:?}", gone.kinds);
+    // Spores hatch every ten minutes.
+    for _ in 0..13 {
+        s.steps(&mut w, 1800, 8);
+        println!("{:.0}: {:?}", w.age() / 60.0, s.count(&mut w).kinds);
+    }
+    let back = s.count(&mut w);
+    assert!(back.kinds[1] > 30, "{:?}", back.kinds);
+    assert_eq!(gone.matter(), back.matter());
 }

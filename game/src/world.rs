@@ -1284,16 +1284,25 @@ impl World {
         let all: u32 = self.tree.lines.iter().map(|l| l.now).sum();
         // Who eats needs someone to eat.
         let food = [all, all, now[1] * 20];
-        let Some(kind) = (0..3).find(|k| food[*k] > 1000 && now[*k] < all / 400) else { return };
-        let of_kind = |l: &&(usize, &Line)| l.1.genes.kind as usize == kind && pure(&l.1.genes) && l.1.notable();
-        let lines: Vec<_> = self.tree.lines.iter().enumerate().collect();
-        let mut dice = crate::species::Dice(self.recipe.seed ^ (self.age / HATCH_EVERY) as u32);
-        let fit = lines.iter().filter(of_kind).count();
-        let Some(line) = lines.iter().filter(of_kind).nth((dice.roll() * fit as f32) as usize).map(|l| l.0) else { return };
-        // A current carries them up to where the light and most of the others are.
-        let at = [dice.roll(), 0.08 + 0.2 * dice.roll()];
-        self.tree.events.push(crate::tree::Event { age: self.age, what: crate::tree::HATCH, species: crate::tree::place(at[0], at[1]) });
-        self.act(device, queue, p, crate::god::Act::Hatch { line, at: [at[0] * self.size[0], at[1] * self.size[1]], radius: 20.0, count: 30 });
+        for kind in (0..3).filter(|k| food[*k] > 1000 && now[*k] < all / 400) {
+            let mut dice = crate::species::Dice((self.recipe.seed ^ (self.age / HATCH_EVERY) as u32).wrapping_mul(2654435761).wrapping_add(kind as u32));
+            let had: Vec<usize> = (0..self.tree.lines.len()).filter(|n| self.tree.lines[*n].genes.kind as usize == kind && self.tree.lines[*n].notable()).collect();
+            let Some(any) = had.get((dice.roll() * had.len() as f32) as usize) else { continue };
+            // Those who carry little besides what they need get going soonest. If this world has had only others of that kind,
+            // currents bring spores from another sea.
+            let light: Vec<usize> = had.iter().copied().filter(|n| pure(&self.tree.lines[*n].genes) && crate::body::slowed(&self.tree.lines[*n].genes) < 1.5).collect();
+            let (genes, line) = match light.get((dice.roll() * light.len() as f32) as usize) {
+                Some(n) => (self.tree.lines[*n].genes, *n),
+                None => {
+                    let others: Vec<_> = crate::species::founders(dice.0, crate::species::Start::Full).into_iter().filter(|f| f.genes.kind as usize == kind).collect();
+                    (others[(dice.roll() * others.len() as f32) as usize % others.len()].genes, *any)
+                }
+            };
+            // A current carries them up to where the light and most of the others are.
+            let at = [dice.roll(), 0.08 + 0.2 * dice.roll()];
+            self.tree.events.push(crate::tree::Event { age: self.age, what: crate::tree::HATCH, species: crate::tree::place(at[0], at[1]) });
+            self.act(device, queue, p, crate::god::Act::Hatch { genes, line, at: [at[0] * self.size[0], at[1] * self.size[1]], radius: 20.0, count: (all / 1000).clamp(30, 200) });
+        }
     }
 
     /// Lets the sea change by itself, as far as it has not yet at this age. With `wait`, all of it is done at once.

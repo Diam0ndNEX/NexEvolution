@@ -240,6 +240,9 @@ fn strangers(a: vec4u, b: vec4u) -> bool { let d = a ^ b; return ((d.w >> 23u) |
 const ID = 0xfffffu;
 // How well such a wall resists these enzymes.
 fn holds_out(wall: u32, cut: u32) -> f32 { return 3.0 * dot(unpack4x8unorm(wall), 1.0 - 0.85 * unpack4x8unorm(cut)); }
+// What a mouth has to be stronger than. The more armour there already is, the less a further layer adds, so a mouth that is made
+// for it gets through anything. Without that, long worlds end with cells that nobody can eat.
+fn tight_skin(armour: f32) -> f32 { return 1.5 * (1.0 - exp(-armour / 1.5)); }
 // Bite for plants, bite for animals and defence of a cell in `sorted`.
 fn strength_of(more: u32) -> vec3f { return vec3f(f32(more & 255u), f32((more >> 8u) & 127u) * 255.0 / 127.0, f32((more >> 15u) & 255u)) * (4.0 / 255.0); }
 // Anyone can become prey: size, bite and skin decide. Only cannibals swallow their own species. `bite` is that of the eater for
@@ -270,7 +273,7 @@ fn is_torn(i: u32) -> bool { return (bitcast<u32>(push[i * 3u].w) & TORN) != 0u;
 fn hurt_of(i: u32) -> f32 { return f32((bitcast<u32>(push[i * 3u].w) >> 21u) & 127u) / 63.0; }
 fn holes_of(i: u32) -> f32 { return f32(bitcast<u32>(push[i * 3u].w) >> 28u) / 15.0; }
 const LOOKS = 160u;                // the most neighbours that one cell looks at
-const ENTERS = 0.02;               // how often a parasite gets into a cell that it touches, per 1/30 s
+const ENTERS = 0.05;               // how often a parasite gets into a cell that it touches, per 1/30 s
 const DARTS = 1.5;                 // how far darts fly beyond the skin
 const SQUARE = 3.2;                // the side of a grid square, as in world.rs
 @compute @workgroup_size(256)
@@ -367,13 +370,13 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       let l = sqrt(max(l2, 1e-8));
       let theirs = strength_of(o.w);
       let other = sorted[P.capacity + i];
-      let shell = mine.z + holds_out(also.y, other.x);
+      let shell = tight_skin(mine.z + holds_out(also.y, other.x));
       // A mouth that is only just strong enough often slips, and a weak one gets lucky now and then. So every bit of bite or
       // defence counts, and none makes a cell safe all at once. Who has a chance at all doesn't push the other one away.
       let grip = 0.65 + 0.7 * rnd(ok ^ (P.tick * 1540483477u) ^ (key << 3u));
-      let may_eat = (stranger || ((o.x >> 2u) & 1u) == 1u) && bites(theirs * 1.35, or * 1.12, my_kind, r, shell);
-      let they_eat = may_eat && bites(theirs * grip, or * (0.69 + 0.32 * grip), my_kind, r, shell);
-      let i_eat = (stranger || ((me.x >> 2u) & 1u) == 1u) && bites(mine * 1.35, r * 1.12, their_kind, or, theirs.z + holds_out(other.y, also.x));
+      let may_eat = (stranger || ((o.x >> 2u) & 1u) == 1u) && bites(theirs * 1.35, or * 1.21, my_kind, r, shell);
+      let they_eat = may_eat && bites(theirs * grip, or * (0.6 + 0.45 * grip), my_kind, r, shell);
+      let i_eat = (stranger || ((me.x >> 2u) & 1u) == 1u) && bites(mine * 1.35, r * 1.21, their_kind, or, tight_skin(theirs.z + holds_out(other.y, also.x)));
       touch += (reach - l) * many;
       to_touch -= d / l * many * 0.5;
       if (!stranger) { kin += many; }
@@ -540,7 +543,7 @@ fn hand_over(c: ptr<function, Cell>, eater: u32, sorts: u32) {
 // Whether this cell can take pieces of others at all.
 fn tears(who: u32) -> bool { let way = species[TABLE + who].eat; return max(max(way.x, way.z), way.w) > 0.05; }
 // How much sulfide, ammonium and iron one atom of sugar costs.
-const FUEL = vec3f(2.0, 3.0, 1.0);
+const FUEL = vec3f(3.0, 5.0, 2.0);
 // How often a bacterium slips into a cell that it touches, per 1/30 s, and how often it then stays.
 const SLIPS = 0.00003; const STAYS = 0.05;
 // A living guest becomes a part of its host, as mitochondria and chloroplasts once did. There is no other way to
@@ -703,7 +706,7 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
 // Amounts of each substance are tracked for each cell, and only organelles can change them.
 // How well a job is done with too few of an organelle: small cells manage by diffusion, as bacteria do.
 fn able(have: i32, share: f32, bf: f32) -> f32 {
-  let alone = clamp(70.0 / bf, 0.02, 0.6);
+  let alone = clamp(55.0 / bf, 0.02, 0.5);
   return alone + (1.0 - alone) * min(f32(have) / (bf * share), 1.3);
 }
 // How much of `n` a pool can really give.
@@ -854,7 +857,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // The shell of a cyst keeps food out, and shades what catches light. So a cyst lives on what it has, and not for ever.
   // Inside a host little of the sea comes in. And who is made for living in others has lost much of what it takes outside.
   let inside = f32(c.host != 0u);
-  let open = (1.0 - 0.9 * c.rest) * (1.0 - 0.7 * inside) * (1.0 - 0.6 * sp.lodge.x * (1.0 - inside));
+  let open = (1.0 - 0.9 * c.rest) * (1.0 - 0.7 * inside) * (1.0 - 0.3 * sp.lodge.x * (1.0 - inside));
   // Around a large cell that only drifts, poor water is soon used up. Swimmers keep reaching fresh water.
   let stir = min(12.0 * c.thrust * sqrt((f32(c.org[FLAGELLA]) + 0.5 * f32(c.org[CILIA])) / bf), 1.0);
   let thin = 1.0 / (1.0 - 0.7 * min(bf / 260.0, 1.0) * (1.0 - stir));
@@ -879,7 +882,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Oxygen breaks their enzyme. Large cells with a nucleus shield it better.
   if (sp.nitro > 0.02) {
     let fixed = take(air(), NITROGEN, whole(dt * 0.034 * bf * sp.nitro * power / (1.0 + 5.0 * f32(c.o2) / vol * (1.0 - 0.6 * f32(c.org[NUCLEUS] > 0))) * clamp(1.0 - f32(c.ammonium) / (0.08 * bf), 0.0, 1.0)));
-    c.ammonium += fixed; spent += f32(fixed) * 2.0 + dt * pace * bf * 0.002 * sp.nitro;
+    c.ammonium += fixed; spent += f32(fixed) * 5.0 + dt * pace * bf * 0.002 * sp.nitro;
   }
   // Glass walls take silica, and give back what is too much.
   let glass_need = i32(0.5 * wall_kinds(sp.walls).w * f32(c.org[WALL]));
@@ -900,13 +903,15 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Nobody is a master of everything. Who makes its own food and has a mouth as well needs the machines for both, and
   // enzymes that digest prey also gnaw at its own workshops. Each half works worse, so such a cell is at its best where
   // neither way alone is enough.
+  // Light, sulfide, methane, ammonium and iron all need machines in the same membrane. Who wants all of them has little of each.
+  let film = outside / max(2.0 * sp.skin_light + sp.skin_vent + dot(sp.bond.yzw, vec3f(1.0)), 1.0);
   let mouthy = clamp(25.0 * min(f32(c.org[LYSOSOMES]), 1.5 * f32(c.org[FOOD_VACUOLES])) / bf, 0.0, 1.0);
-  let maker = clamp(max((f32(c.org[CHLOROPLASTS]) + sp.skin_light * outside) / (0.06 * bf), 2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0))), 0.0, 1.0);
+  let maker = clamp(max((f32(c.org[CHLOROPLASTS]) + sp.skin_light * film) / (0.03 * bf), 2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0))), 0.0, 1.0);
   let torn = maker * mouthy;
   var gassy = 0.0;
   if (sp.bond.y > 0.02) {
     let gas = look(at, METHANE);
-    gassy = 12.0 * (1.0 - 0.85 * torn) * sp.bond.y * skin * gas / (8.0 + gas) * f32(c.o2) / (f32(c.o2) + 0.1 * vol);
+    gassy = 12.0 * (1.0 - 0.85 * torn) * sp.bond.y * skin * film / max(outside, 1.0) * gas / (8.0 + gas) * f32(c.o2) / (f32(c.o2) + 0.1 * vol);
     let got = take(at, METHANE, whole(dt * gassy * open * clamp(1.0 - f32(c.sugar) / (0.7 * bf), 0.0, 1.0)));
     c.sugar += got; ate_a.y += f32(got);
   }
@@ -917,17 +922,17 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let shining = P.day * shade_of(here) * rays_at(c.pos / P.world, P.time);
   let light = shining * caught(depth, rosy(sp.hue)) * (1.0 - 0.3 * sp.coat.z) / (1.0 + max(look(at, SCENT_PLANT) - select(0.0, 0.25 * bf, sp.kind == 0u), 0.0) / P.shade);
   c.light = light;
-  let green = f32(c.org[CHLOROPLASTS]) + sp.skin_light * outside;
+  let green = f32(c.org[CHLOROPLASTS]) + sp.skin_light * film;
   // Who lives from light shades others and is crowded like a plant, even if it can swallow, too.
   let leafy = clamp(green / (0.12 * bf), 0.0, 1.0);
   let fauna = animal && leafy < 0.4;
   // Chloroplasts need a little iron. The other way to live is from the sulfide that comes out of vents.
   let sulfide = look(at, SULFIDE);
-  let by_vent = (1.0 - 0.85 * torn) * sp.skin_vent * outside * sulfide / (sulfide + 60.0);
+  let by_vent = (1.0 - 0.85 * torn) * sp.skin_vent * film * sulfide / (sulfide + 60.0);
   // Two more ways to live from a chemical: with oxygen, ammonium becomes nitrate, or dissolved iron becomes rust.
   let airy = f32(c.o2) / vol / (0.1 + f32(c.o2) / vol);
-  let by_salt = (1.0 - 0.85 * torn) * 0.75 * sp.bond.z * outside * airy * nit / (nit + 50.0);
-  let by_iron = (1.0 - 0.85 * torn) * sp.bond.w * outside * airy * ferr / (ferr + 6.0);
+  let by_salt = (1.0 - 0.85 * torn) * 0.75 * sp.bond.z * film * airy * nit / (nit + 50.0);
+  let by_iron = (1.0 - 0.85 * torn) * sp.bond.w * film * airy * ferr / (ferr + 6.0);
   let by_stone = by_vent + by_salt + by_iron;
   
   // Chromatophores make more of dim light, but bright light is wasted on them.
@@ -1059,8 +1064,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (sp.guest.w > 0.02) {
     let gas = some(c.pyruvate, whole(dt * 0.4 * bf * sp.guest.w * need / (1.0 + 25.0 * oxy)));
     c.pyruvate -= gas; give(at, METHANE, gas);
-    c.atp += f32(gas) * 1.9;
-    c.health -= dt * 0.03 * sp.guest.w * clamp(oxy - 0.2, 0.0, 0.5);   // cause of death: poison
+    c.atp += f32(gas) * 2.4;
+    c.health -= dt * 0.012 * sp.guest.w * clamp(oxy - 0.2, 0.0, 0.5);   // cause of death: poison
   }
   let stale = broth / PATCH_VOLUME;
   if (oxy < 0.06 || f32(c.pyruvate) > 0.15 * bf) { let f = some(c.pyruvate, whole(dt * 0.05 * bf * (1.0 + 0.8 * odd.z))); c.pyruvate -= f; c.lactate += f; c.atp += f32(f) * (0.5 + 0.7 * odd.w / (1.0 + 12.0 * stale)); }
@@ -1131,7 +1136,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Salt, pressure, alarm, slime and hiding from a host.
   spent += dt * pace * bf * (dot(sp.sea, vec4f(0.001, 0.001, 0.001, 0.003)) + 0.003 * sp.lodge.x + 0.002 * sp.lodge.y);
   // Lasting long takes constant repair, and living fast is cheap.
-  spent += dt * pace * bf * 0.0025 * log2(max(sp.life, 60.0) / 300.0);
+  spent += dt * pace * bf * 0.004 * log2(max(sp.life, 60.0) / 300.0);
 
   // Enzymes, tools and better skins all cost energy. A mesh is the cheapest wall, and glass needs little, too.
   let wall_cost = dot(wall_kinds(sp.walls), vec4f(0.008, 0.0, 0.01, 0.006)) * f32(c.org[WALL]);
@@ -1172,16 +1177,17 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     var slow = clamp(1.4 - bf / sp.size, 0.0, 1.0) * clamp(1.0 + 0.6 * act_b.y, 0.4, 1.6);
     // Whatever a cell can do besides living takes up ribosomes that could build its body, and the more of it there is, the
     // more they get in each other's way. So nobody can have everything. The same sum as `load` in body.rs.
-    let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.02 * sp.glow + 0.05 * sp.spikes + 0.02 * (sp.helper + sp.repair)
-      + 0.01 * (sp.form.x + sp.form.y) + dot(sp.coat, vec4f(0.03, 0.025, 0.02, 0.02)) + dot(sp.eat, vec4f(0.04, 0.05, 0.04, 0.03))
-      + 0.015 * dot(sp.cut, vec4f(1.0)) + dot(sp.skin, vec4f(0.008, 0.015, 0.03, 0.05)) + 0.04 * sp.ether + 0.03 * sp.outside + 0.02 * sp.leftover
-      + 0.02 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.02, 0.02)) + 0.02 * sp.guest.w + 0.01 * dot(sp.pact.xyz, vec3f(1.0))
-      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.04)) + 0.03 * sp.lodge.x + 0.02 * sp.lodge.y + 0.04 * (k1.y + k6.z)
+    let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.02 * sp.glow + 0.08 * sp.spikes + 0.02 * (sp.helper + sp.repair)
+      + dot(sp.form.xy, vec2f(0.01, 0.025)) + dot(sp.coat, vec4f(0.07, 0.025, 0.02, 0.02)) + dot(sp.eat, vec4f(0.08, 0.05, 0.05, 0.03))
+      + 0.015 * dot(sp.cut, vec4f(1.0)) + dot(sp.skin, vec4f(0.008, 0.015, 0.03, 0.06)) + 0.04 * sp.ether + 0.045 * sp.outside + 0.02 * sp.leftover
+      + 0.06 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.02, 0.02)) + 0.02 * sp.guest.w + 0.01 * dot(sp.pact.xyz, vec3f(1.0))
+      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.04)) + 0.03 * sp.lodge.x + 0.02 * sp.lodge.y + 0.05 * (k1.y + k6.z)
       + 0.01 * dot(k0 + k1 + sp.kinds[2] + odd + sp.kinds[4] + k5 + k6, vec4f(1.0));
     slow *= fitting / (1.0 + load * (1.0 + 2.0 * load));
     // The DNA fills a small cell and leaves less room for ribosomes. In a large one everything has further to go. Eaters make
     // up for that with what they swallow.
-    slow *= max(1.0 - f32(genome) / bf, 0.2) * select(min(sqrt(200.0 / bf), 1.1), 1.0, animal);
+    let spare_room = max(1.0 - f32(genome) / bf, 0.3);
+    slow *= spare_room * spare_room * select(min(pow(200.0 / bf, 0.7), 1.1), 1.0, animal);
     // Animals grow slower where their own kind is crowded.
     if (animal) { slow /= 1.0 + max(mix(look(at, SCENT_GRAZER), look(at, SCENT_HUNTER), meat) - bf * 0.2, 0.0) / mix(P.crowd.x, P.crowd.y, meat); }
     let tr = some(c.nucleo, whole(dt * 0.02 * bf * able(c.org[NUCLEUS], 0.08, bf) * (1.0 + 0.3 * k1.z * min(bf / 400.0, 1.5) + 0.35 * k1.w * min(bf / 700.0, 1.5)) * slow * f32(c.dna) / f32(genome)));

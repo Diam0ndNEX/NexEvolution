@@ -77,7 +77,10 @@ fn decide(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_in
   let light = sun(c.pos);
   let ll = sun(pl) / light - 1.0;
   let lr = sun(pr) / light - 1.0;
-  let steep = P.world.y * 0.1;
+  // Those who live from light look for it only in the dark, and turn away where it is so bright that it burns and shades
+  // them with others of their kind. Real algae do the same.
+  let fed = select(1.0, clamp((0.55 - light) * 4.0, -1.0, 1.0), c.org[CHLOROPLASTS] > 0 || species[TABLE + id.x].skin_light > 0.02);
+  let steep = P.world.y * 0.1 * fed;
   let food = look(here, SUGAR) + look(here, DEBRIS_C);
   let fl = look(l, SUGAR) + look(l, DEBRIS_C); let fr = look(r, SUGAR) + look(r, DEBRIS_C);
   // Everyone follows the smell of what it eats, plants, animals or both, and notices who hunts it.

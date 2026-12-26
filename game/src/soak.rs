@@ -12,10 +12,16 @@ pub struct Soak {
 }
 impl Soak {
     pub fn new() -> Result<Self, String> {
+        // `--through dx12` also counts here, to compare the two ways to the card.
+        let backends = match std::env::args().skip_while(|a| a != "--through").nth(1).as_deref() {
+            Some("dx12") => wgpu::Backends::DX12,
+            Some("vulkan") => wgpu::Backends::VULKAN,
+            _ => wgpu::Backends::all(),
+        };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(best_adapter(&instance, wgpu::Backends::all(), None)).ok_or("No graphics card found.")?;
+        let adapter = pollster::block_on(best_adapter(&instance, backends, None)).ok_or("No graphics card found.")?;
         let (device, queue) = pollster::block_on(open_device(&adapter))?;
-        Ok(Self { pipes: LifePipelines::new(&device), device, queue, card: adapter.get_info().name })
+        Ok(Self { pipes: LifePipelines::new(&device), device, queue, card: format!("{} through {:?}", adapter.get_info().name, adapter.get_info().backend) })
     }
     pub fn wait(&self) {
         self.device.poll(wgpu::PollType::wait_indefinitely()).expect("graphics card stopped responding");

@@ -10,7 +10,6 @@ mod cinema;
 mod desk;
 mod evolve;
 mod find;
-mod goals;
 mod hear;
 mod library;
 mod marks;
@@ -91,7 +90,6 @@ enum Page {
     Past,
     Tree,
     Bank,
-    Challenges,
     Book,
     Film,
     Poster,
@@ -110,7 +108,7 @@ impl Page {
     fn scene(self) -> Scene {
         match self {
             Page::Menu | Page::Settings | Page::Split => Scene::Stage,
-            Page::New | Page::Worlds | Page::Challenges => Scene::Water,
+            Page::New | Page::Worlds => Scene::Water,
             _ => Scene::World,
         }
     }
@@ -173,10 +171,11 @@ struct Live {
     parts: Vec<Part>,
     /// Where this world is saved. A speed test has no place.
     folder: Option<PathBuf>,
-    trial: Option<goals::Trial>,
     saved: Instant,
     saved_age: f64,
     listener: hear::Listener,
+    /// The player knows that there is no room for new species.
+    full: bool,
 }
 
 /// How the world was when the player last touched it.
@@ -323,6 +322,8 @@ struct Menus {
     wish: Option<(u32, crate::species::Genes)>,
     change: change::Change,
     race: Option<crate::race::Race>,
+    /// Senses that the player switched off: the seed of the cell, the sense, and its links as they were.
+    muted: Vec<(u32, usize, Vec<(usize, u32)>)>,
     /// The gene bank, once it was read.
     kept: Option<Vec<crate::share::Kept>>,
     /// The heat map over the water, or 0 for none.
@@ -385,12 +386,6 @@ struct Menus {
     listen_at: f64,
     voice: Option<crate::voice::Voice>,
     guide: story::Guide,
-    /// The challenge that the next world will be.
-    trial: Option<usize>,
-    /// The seas of the challenges, with the moment each was made.
-    trials: Vec<(Instant, Arc<Sea>)>,
-    /// The best time of each challenge that was met.
-    records: [Option<f64>; crate::challenge::ALL.len()],
     /// The code of a world being typed.
     typed: Option<String>,
     /// A saved moment and the code of its world.
@@ -580,11 +575,6 @@ impl App {
                 self.newer = save::from_newer(&self.home);
             }
             Page::New => self.draft(None),
-            Page::Challenges => {
-                self.menus.draft = None;
-                self.menus.trial = None;
-                self.menus.records = crate::challenge::records(&self.home);
-            }
             Page::Past | Page::World => {
                 self.find_moments();
                 self.menus.moment = None;
@@ -640,6 +630,7 @@ impl App {
             strip: Strip::new(&g.device, &g.drops, &g.view, &world),
             strip_drawn: None,
             listener: hear::Listener::new(&g.device, &world),
+            full: false,
             census: Census::new(&g.device, &g.census, &world),
             look: None,
             looked: Instant::now(),
@@ -658,7 +649,6 @@ impl App {
             looked_at: None,
             parts: Vec::new(),
             folder: None,
-            trial: None,
             saved: Instant::now(),
             saved_age: -1.0,
         });
@@ -666,7 +656,6 @@ impl App {
             l.history_next = s.history.last().map_or(0, |h| h[0] + s.history_every);
             l.history = s.history;
             l.history_every = s.history_every.max(1);
-            l.trial = crate::challenge::marked(&folder).map(|(n, met)| goals::Trial::new(n, met));
             l.folder = Some(folder);
             l.saved_age = s.age;
         }
@@ -972,6 +961,8 @@ impl App {
             } else {
                 live.first.get_or_insert_with(|| s.clone());
             }
+            let full = live.world.tree.full && !live.full;
+            live.full |= full;
             let mut new_age = None;
             if crate::ledger::look(&mut live.world, &s) || live.ages.is_empty() {
                 let ages = crate::ages::ages(&live.world.tale.ledger.whole);
@@ -982,6 +973,9 @@ impl App {
             }
             live.now = Some(s);
             self.pet_news();
+            if full {
+                self.tell(fill("{} species live here at once, the most this sea can tell apart. New ones count as their ancestors until others die out.", &[&crate::species::TABLE]), crate::ui::BONE);
+            }
             if let Some(a) = new_age {
                 self.tell(fill("A new age: {}", &[&tr(a.name())]), crate::ui::BONE);
             }
@@ -1361,7 +1355,6 @@ impl App {
             Page::Menu => self.main_menu(k, event_loop),
             Page::New => self.new_world(k),
             Page::Worlds => self.your_worlds(k, event_loop),
-            Page::Challenges => self.challenges(k),
             Page::Settings => self.settings(k),
             Page::Split => self.split(k),
             Page::World => {
@@ -1384,7 +1377,6 @@ impl App {
             Page::Night => self.night(k),
             Page::Morning => self.morning(k),
         }
-        self.judge();
         self.talk(k);
         self.wheel(k);
         self.notes(k);

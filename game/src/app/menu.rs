@@ -58,7 +58,6 @@ impl App {
         if !self.worlds.is_empty() {
             items.push((tr("Your worlds"), Some(Page::Worlds), 8));
         }
-        items.push((tr("Challenges"), Some(Page::Challenges), 0));
         items.push((tr("Settings"), Some(Page::Settings), 12));
         items.push((tr("Quit"), None, u32::MAX));
         self.menus.item = self.menus.item.min(items.len() - 1);
@@ -136,7 +135,6 @@ impl App {
 
     /// Makes a new sea from the player's wishes. The one before stays until the new one has grown over it.
     pub(super) fn draft(&mut self, turn: Option<f32>) {
-        self.menus.trial = None;
         self.draft_of(self.recipe(), turn);
     }
     pub(super) fn draft_of(&mut self, recipe: Recipe, turn: Option<f32>) {
@@ -280,12 +278,8 @@ impl App {
             self.leave();
             self.enter(d.world, None);
             let folder = save::new_folder(&self.home);
-            let trial = self.menus.trial.take();
-            if let Some(n) = trial {
-                let _ = crate::challenge::mark(&folder, n, false);
-            }
             let live = self.live.as_mut().unwrap();
-            (live.folder, live.trial) = (Some(folder), trial.map(|n| super::goals::Trial::new(n, false)));
+            live.folder = Some(folder);
             self.menus.seeds.clear();
             self.paused = false;
         }

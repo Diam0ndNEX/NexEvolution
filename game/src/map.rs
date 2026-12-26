@@ -128,7 +128,7 @@ impl Default for MapPlan {
     }
 }
 impl MapPlan {
-    /// The seas of older worlds, codes and challenges.
+    /// The seas of older worlds and codes.
     pub const fn classic(areas: [Wish; 6]) -> Self {
         Self { areas, lands: [Wish::Never; 8], form: Form::Broad, size: Size::Small, planet: Planet::Blue, wild: Wild::Calm, classic: true }
     }

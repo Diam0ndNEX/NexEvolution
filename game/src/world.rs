@@ -730,6 +730,8 @@ pub struct World {
     pub tree: Tree,
     /// What is remembered about its species and its watched cells.
     pub tale: Tale,
+    /// The mark of the viruses that the player brings in.
+    pub strain: f32,
 }
 
 impl Stats {
@@ -745,9 +747,9 @@ impl Stats {
         }
         sums
     }
-    /// Everything that can never change: carbon, nitrogen, phosphorus, sodium, potassium, the two gases together, and iron.
-    pub fn matter(&self) -> [u32; 7] {
-        [self.carbon, self.nitrogen, self.phosphorus, self.sodium, self.potassium, self.gases, self.iron]
+    /// Everything that can never change: carbon, nitrogen, phosphorus, sodium, potassium, the two gases together, iron and silica.
+    pub fn matter(&self) -> [u32; 8] {
+        [self.carbon, self.nitrogen, self.phosphorus, self.sodium, self.potassium, self.gases, self.iron, self.silica]
     }
 }
 
@@ -912,6 +914,7 @@ impl World {
             age: 0.0,
             tree: Tree::new(lines, Vec::new()),
             tale: Tale::default(),
+            strain: 0.5,
         };
         world.breathe([co2, o2, 0].map(|n| n as u32 * w as u32));
         world

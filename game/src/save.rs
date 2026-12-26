@@ -527,7 +527,8 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
 
 /// Removes a saved world. Only files that the game made are deleted.
 pub fn delete(folder: &Path) -> io::Result<()> {
-    crate::challenge::unmark(folder);
+    // Older versions noted here which challenge a world belonged to.
+    let _ = fs::remove_file(folder.join("challenge.txt"));
     let _alone = CHANGING.lock();
     for e in fs::read_dir(folder)?.flatten() {
         let p = e.path();

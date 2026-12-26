@@ -39,7 +39,7 @@ pub(super) struct Sense {
 
 /// Whether this signal comes from outside the network.
 fn is_sense(n: usize) -> bool {
-    !(16..32).contains(&n) && n < 56
+    !(16..32).contains(&n) && !(56..64).contains(&n)
 }
 
 /// The sense that pushes a signal most in the direction it has now, also through other nerve cells.
@@ -72,6 +72,10 @@ fn told(n: usize, v: f32, kind: usize, taste: f32) -> String {
     if let 49 | 50 | 52 | 53 = n {
         let what = if n < 52 { tr("Food it can use") } else { tr("Danger") };
         return format!("{what} {}", if n == 49 || n == 52 { direction(v, 0.0) } else { direction(0.0, v) });
+    }
+    if let 64..=71 = n {
+        let what = [tr("Prey in sight"), tr("Enemy in sight"), tr("A flash"), tr("A touch")][(n - 64) / 2];
+        return format!("{what} {}", if n % 2 == 0 { direction(v, 0.0) } else { direction(0.0, v) });
     }
     if !(2..10).contains(&n) {
         return signal_name(n).to_string();
@@ -316,6 +320,19 @@ impl App {
             0.05..0.5 => tr("A little here"),
             _ => tr("None here"),
         };
+        // Eyes see single cells, and a flash lights up whoever made it.
+        let sees = |side: f32, ahead: f32| side.hypot(ahead) > 0.08;
+        let sight = if c.org[22] == 0 {
+            tr("Without an eyespot it sees nobody").to_string()
+        } else if sees(v[66], v[67]) {
+            fill("An enemy {}", &[&direction(v[66], v[67])])
+        } else if sees(v[64], v[65]) {
+            fill("Prey {}", &[&direction(v[64], v[65])])
+        } else if sees(v[68], v[69]) {
+            fill("A flash {}", &[&direction(v[68], v[69])])
+        } else {
+            tr("Nobody").to_string()
+        };
         let rows = [
             (Color32::from_rgb(110, 190, 215), tr("Light"), light),
             (BONE, tr("Food"), format!("{here}, {}", more(v[4], v[5]))),
@@ -325,13 +342,14 @@ impl App {
             (SOFT, tr("Water"), water.join(", ")),
             (SOFT, tr("Energy"), energy),
             (BONE, tr("Food it can use"), format!("{}, {}", amount(v[48]), more(v[49], v[50]))),
-            (TROUBLE, tr("Danger"), format!("{}, {}", amount(v[51].max(v[54]).max(v[55])), more(v[52], v[53]))),
+            (KINDS[eats[0]], tr("In sight"), sight),
+            (TROUBLE, tr("Danger"), if v[72] > 0.1 { fill("Its kin smell of alarm {}", &[&direction(v[73], 0.0)]) } else { format!("{}, {}", amount(v[51].max(v[54]).max(v[55])), more(v[52], v[53])) }),
         ];
         for (n, (color, name, words)) in rows.into_iter().enumerate() {
-            let y = r.top() + 76.0 + 46.0 * n as f32;
+            let y = r.top() + 74.0 + 41.0 * n as f32;
             k.dot(pos2(r.left() + 30.0, y), 6.0, color);
             k.plain(pos2(r.left() + 46.0, y), LEFT, name, bold(18.0), BONE);
-            k.fitted(pos2(r.left() + 46.0, y + 21.0), LEFT, &words, 17.0, r.width() - 64.0, SOFT);
+            k.fitted(pos2(r.left() + 46.0, y + 19.0), LEFT, &words, 16.5, r.width() - 64.0, SOFT);
         }
     }
 

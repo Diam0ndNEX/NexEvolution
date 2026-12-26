@@ -112,6 +112,10 @@ pub enum Event {
     NewSpecies,
     /// A swallowed cell lives on inside its eater.
     Joined,
+    /// Viruses spread.
+    Outbreak,
+    /// Cells of different species began to feed each other.
+    Bond,
     /// How bad a loss was, from 0 to 1.
     Loss(f32),
     /// The player did something.

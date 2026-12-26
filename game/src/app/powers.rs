@@ -85,9 +85,6 @@ fn body(g: &Genes) -> Color32 {
 impl App {
     /// Sends a wish to the world. Some bring in new matter, so the count begins anew.
     pub(super) fn act(&mut self, act: Act) {
-        if self.forbidden(Some(&act)) {
-            return;
-        }
         let (Some(g), Some(live)) = (&self.gfx, &mut self.live) else { return };
         if matches!(act, Act::Copy { .. } | Act::Place { .. }) {
             live.recount = 2;
@@ -98,12 +95,12 @@ impl App {
             Act::Remove(_) => Tap::Remove,
             Act::Copy { .. } => Tap::Copy,
             Act::Place { .. } => Tap::Place,
-            Act::Edit(..) | Act::Reform(..) => Tap::Edit,
+            Act::Edit(..) | Act::Reform(..) | Act::Rewire(..) => Tap::Edit,
         });
         // The story of the cell knows who meddled with it.
         let deed = match &act {
             Act::Heal(Cells::One(w)) => Some((w.seed, crate::tale::HEALED)),
-            Act::Edit(w, _) | Act::Reform(w, _) => Some((w.seed, crate::tale::EDITED)),
+            Act::Edit(w, _) | Act::Reform(w, _) | Act::Rewire(w, _) => Some((w.seed, crate::tale::EDITED)),
             _ => None,
         };
         if let Some((seed, what)) = deed {
@@ -122,10 +119,13 @@ impl App {
 
     /// Shapes the sea at a place. What is poured in is new matter.
     pub(super) fn shape(&mut self, what: Shape, at: [f32; 2], radius: f32) {
-        if self.forbidden(None) {
-            return;
-        }
         let (Some(g), Some(live)) = (&self.gfx, &mut self.live) else { return };
+        if what == Shape::Virus {
+            // Each virus only fits those with a mark like its own.
+            let chosen = live.looked_at.as_ref().filter(|_| live.selected.is_some()).map(|c| c.genes.ill[0]);
+            let common = || live.world.tree.lines.iter().filter(|l| l.alive()).max_by_key(|l| l.now).map_or(0.5, |l| l.genes.ill[0]);
+            live.world.strain = chosen.unwrap_or_else(common);
+        }
         live.recount = 2;
         live.world.shape(&g.device, &g.queue, &g.life, what, at, radius);
     }

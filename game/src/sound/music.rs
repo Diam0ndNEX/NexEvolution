@@ -149,6 +149,20 @@ impl Music {
                 self.notes.play_after(Tone::Choir, chord[2], 0.09, 0.0, 3.0, 0.8);
                 self.notes.play_after(Tone::Choir, chord[4], 0.05, 0.0, 3.0, 1.0);
             }
+            // A half step that rubs, quick and dry.
+            Event::Outbreak => {
+                for i in 0..6 {
+                    let n = chord[4] + 12.0 + [0.0, 1.0][i % 2] - (i / 2) as f32;
+                    self.notes.play_after(Tone::Glass, n, 0.05, 0.4 - 0.16 * i as f32, 0.0, 0.11 * i as f32);
+                }
+                self.notes.play_after(Tone::Bass, st.chords[st.home].bass + 1.0, 0.05, 0.0, 2.5, 0.2);
+            }
+            // A question and its answer.
+            Event::Bond => {
+                for (i, (n, pan)) in [(chord[1], -0.5), (chord[3], -0.4), (chord[2], 0.5), (chord[4], 0.4)].into_iter().enumerate() {
+                    self.notes.play_after(Tone::Bell, n + 12.0, 0.06, pan, 0.0, 0.22 * i as f32 + if i > 1 { 0.3 } else { 0.0 });
+                }
+            }
             Event::Loss(size) if *size > 0.15 && self.count > self.last_loss + 14 => {
                 self.last_loss = self.count;
                 let loud = 0.07 + 0.09 * size;

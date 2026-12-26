@@ -40,7 +40,7 @@ pub struct Find {
     pub world: String,
 }
 /// How many things there are to discover, in the order of `check`. New ones go to the end, since saves know their numbers.
-pub const FINDS: usize = 16;
+pub const FINDS: usize = 24;
 
 /// Whether this species has invented something.
 fn check(what: usize, g: &Genes, f: &tale::Folk, born: f64) -> bool {
@@ -61,6 +61,14 @@ fn check(what: usize, g: &Genes, f: &tale::Folk, born: f64) -> bool {
         13 => born > 0.0,
         14 => f.end.is_some(),
         15 => now.is_some_and(|s| s.traits[7] >= 100.0),
+        16 => g.lodge[0] > 0.3,
+        17 => g.sea[3] > 0.3,
+        18 => g.ill[1] > 0.3 && f.fates[tale::LYSED] > 0,
+        19 => g.pact[0] > 0.3 && g.pact[1] > 0.3,
+        20 => part(1, 0.03) && g.wall_kinds()[3] > 0.6,
+        21 => g.sea[2] > 0.3,
+        22 => g.sea[0] > 0.5,
+        23 => g.sea[1] > 0.6,
         _ => false,
     }
 }

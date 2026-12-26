@@ -34,7 +34,15 @@ pub(super) fn discovery(n: usize) -> (&'static str, &'static str) {
         12 => (tr("First giant"), tr("Far bigger than all the others")),
         13 => (tr("First new species"), tr("Children that are no longer like their parents")),
         14 => (tr("First extinction"), tr("Not everyone makes it")),
-        _ => (tr("Generation 100"), tr("A hundred mothers in a row")),
+        15 => (tr("Generation 100"), tr("A hundred mothers in a row")),
+        16 => (tr("First parasite"), tr("Small cells that move into larger ones")),
+        17 => (tr("First slime mat"), tr("Relatives stick together")),
+        18 => (tr("First immunity"), tr("Enzymes that cut viruses to pieces")),
+        19 => (tr("First partnership"), tr("Two species that feed each other")),
+        20 => (tr("First glass house"), tr("A wall of silica")),
+        21 => (tr("First warning"), tr("The attacked warn their kin with a smell")),
+        22 => (tr("Life in brine"), tr("Pumps that hold out against salt")),
+        _ => (tr("Life under pressure"), tr("Built for the weight of the deep")),
     }
 }
 fn record_name(n: usize) -> &'static str {
@@ -356,7 +364,7 @@ impl App {
         let hall = self.menus.hall.as_ref().unwrap_or(&none);
         let of = |list: &[Find], n: usize| list.iter().find(|f| f.what == n).cloned();
         k.words(pos2(100.0, 132.0), LEFT, fill("This world has invented {} of {} things. In all your worlds it is {}.", &[&mine.len(), &FINDS, &hall.finds.len()]), text(20.0), SOFT);
-        let (across, down) = (4, FINDS.div_ceil(4));
+        let (across, down) = (if k.size.x > 1500.0 { 6 } else { 5 }, FINDS.div_ceil(if k.size.x > 1500.0 { 6 } else { 5 }));
         let step = vec2((k.size.x - 160.0) / across as f32, (k.size.y - 210.0) / down as f32);
         for n in 0..FINDS {
             let at = pos2(80.0 + step.x * (n % across) as f32, 178.0 + step.y * (n / across) as f32);

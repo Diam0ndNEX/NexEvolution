@@ -217,7 +217,8 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
   let far = 1.0 - smoothstep(MID_AT, MID_AT * 2.2, in.c.x);
   o = mix(o, in.base * 0.66 * g + 0.05 * g, far);
   let needles = spines(p, d, in.id.x, pix) * (1.0 - far) * (1.0 - inside);
-  return vec4f(o * inside + in.base * (halo * 0.085 + needles * 0.8) * g, inside * mix(0.8, 0.7, far));
+  let film = species[TABLE + in.id.x].sea.w * (1.0 - smoothstep(0.1, 0.42, d)) * (1.0 - inside);
+  return vec4f(o * inside + in.base * (halo * 0.085 + needles * 0.8 + film * 0.14) * g, inside * mix(0.8, 0.7, far));
 }
 @fragment fn mid_fs(raw: Body) -> @location(0) vec4f { let in = bent(raw); return tint(in, mid_look(in, in.p)); }
 // Sick cells lose their colour.
@@ -229,6 +230,8 @@ fn tint(in: Body, c: vec4f) -> vec4f {
   var o = c;
   o = vec4f(sickly(o.rgb, shown[in.id.x].health), o.a);
   if (C.lit > 0.0) { o = select(o * there(in.id.x), vec4f(o.rgb * (1.0 + 0.3 * C.lit), o.a), spotted(in.id.x)); }
+  // Whoever has parasites is easier to look through, so that they can be seen.
+  o.a *= 1.0 - 0.6 * min(cells[in.id.x].lodgers, 1.0);
   if (in.id.x == C.selected) {
     let pix = 1.0 / in.c.x;
     let d = drop_shape(in.p, in.a.z) - 0.3;
@@ -672,12 +675,15 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     rgb += mix(vec3f(1.1, 0.9, 0.55), vec3f(0.5, 1.3, 0.2), clamp(arms.y * 2.0, 0.0, 1.0)) * rod * step(rnd(h + 1u), 0.3 + arms.x) * min(fires * 4.0, 1.0) * (1.0 - fly * 1.8);
   }
   // Slime: a soft, cloudy coat around the skin.
+  // In a mat the coats of relatives reach each other and become one film.
   let kinds = species[TABLE + id].skin;
-  if (kinds.w > 0.03 && d > 0.0 && d < 0.3) {
-    let thick = 0.08 + 0.18 * kinds.w;
+  let mat = species[TABLE + id].sea.w;
+  let slime = max(kinds.w, mat);
+  if (slime > 0.03 && d > 0.0 && d < 0.42) {
+    let thick = max(0.08 + 0.18 * kinds.w, 0.4 * mat);
     let swirl = 0.55 + 0.45 * cloud(vec2f(turn * 6.0 + sf, d * 14.0 - C.time * 0.1));
-    rgb += (base * 0.6 + vec3f(0.10, 0.16, 0.14)) * smoothstep(thick, thick * 0.4, d) * swirl * kinds.w * 0.32 * g * (1.0 - inside) * calm;
-    rgb += (base + 0.1) * line(abs(d - thick * 0.85), 0.005, px) * kinds.w * 0.16 * (1.0 - inside) * calm;
+    rgb += (base * 0.6 + vec3f(0.10, 0.16, 0.14)) * smoothstep(thick, thick * 0.4, d) * swirl * slime * 0.32 * g * (1.0 - inside) * calm;
+    rgb += (base + 0.1) * line(abs(d - thick * 0.85), 0.005, px) * slime * 0.16 * (1.0 - inside) * calm;
   }
   // A lance at the front, for piercing others and sucking them out.
   let lance = species[TABLE + id].eat.x * (1.0 - cells[id].rest) * (1.0 - t);

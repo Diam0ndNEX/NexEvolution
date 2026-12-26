@@ -366,29 +366,6 @@ const WORDS: &[(&str, &str)] = &[
     ("As wallpaper", "Als Hintergrund"),
     ("The game closes, and this world lives on behind the icons of your desktop. Start the game to bring it back.", "Das Spiel schließt sich, und diese Welt lebt hinter den Symbolen deines Desktops weiter. Starte das Spiel, um sie zurückzuholen."),
     ("Could not start the wallpaper: {}", "Der Hintergrund konnte nicht starten: {}"),
-    // Challenges
-    ("Challenges", "Herausforderungen"),
-    ("Seas with a goal. You may heal, remove and change genes, but not add or divide cells.", "Meere mit einem Ziel. Du darfst heilen, entfernen und Gene ändern, aber keine Zellen hinzufügen oder teilen."),
-    ("The first thousand", "Die ersten Tausend"),
-    ("A single cell is alone in the sea. Bring its family to 1,000 cells.", "Eine einzige Zelle ist allein im Meer. Bring ihre Familie auf 1.000 Zellen."),
-    ("The first green", "Das erste Grün"),
-    ("Only simple cells live here. Let 1,000 plants evolve from them.", "Hier leben nur einfache Zellen. Lass aus ihnen 1.000 Pflanzen entstehen."),
-    ("Many branches", "Viele Zweige"),
-    ("Let 15 species that evolved in your sea live at the same time.", "Lass 15 Arten gleichzeitig leben, die in deinem Meer entstanden sind."),
-    ("Room for everyone", "Platz für alle"),
-    ("Keep plants, grazers, hunters and simple cells alive for 10 hours.", "Halte Pflanzen, Weidegänger, Jäger und einfache Zellen 10 Stunden lang am Leben."),
-    ("Hunters in the ice", "Jäger im Eis"),
-    ("An icy sea without warm shallows. Keep its hunters alive for 5 hours.", "Ein eisiges Meer ohne warmes Flachwasser. Halte seine Jäger 5 Stunden lang am Leben."),
-    ("Life at the springs", "Leben an den Quellen"),
-    ("A deep sea with hot springs, where plants push the simple cells aside. Bring the simple cells to 6,000.", "Ein tiefes Meer mit heißen Quellen, in dem Pflanzen die einfachen Zellen verdrängen. Bring die einfachen Zellen auf 6.000."),
-    ("{} of {} cells", "{} von {} Zellen"),
-    ("{} of {} species", "{} von {} Arten"),
-    ("{} of {}", "{} von {}"),
-    ("Done in {}", "Geschafft in {}"),
-    ("Not in a challenge: here, life has to multiply on its own", "Nicht in einer Herausforderung: Hier muss sich das Leben selbst vermehren"),
-    ("{}: done in {}, your best time! All powers are free again.", "{}: geschafft in {}, deine Bestzeit! Alle Kräfte sind wieder frei."),
-    ("{}: done in {}! All powers are free again.", "{}: geschafft in {}! Alle Kräfte sind wieder frei."),
-    ("Lost. Go back in the history, or begin the challenge again.", "Verloren. Geh in der Geschichte zurück oder beginne die Herausforderung neu."),
     // Second versions of parts
     ("Whip tail", "Peitschengeißel"),
     ("Beats like a whip instead of turning like a screw. Good for large cells, bad for small ones", "Schlägt wie eine Peitsche, statt sich wie eine Schraube zu drehen. Gut für große Zellen, schlecht für kleine"),
@@ -875,7 +852,6 @@ const WORDS: &[(&str, &str)] = &[
     ("Flashes", "Blitze"),
     ("Broken DNA", "Kaputte DNA"),
     ("Stress", "Stress"),
-    ("Own signal", "Eigenes Signal"),
     ("Food it can use", "Nutzbare Nahrung"),
     ("Usable food to one side", "Nutzbare Nahrung seitlich"),
     ("Usable food ahead", "Nutzbare Nahrung voraus"),
@@ -1824,7 +1800,6 @@ const WORDS: &[(&str, &str)] = &[
     ("Waste", "Abfall"),
     ("Brain", "Gehirn"),
     ("Change", "Ändern"),
-    ("Senses on the left, decisions on the right. Bright lines are the strongest messages at this moment.", "Links die Sinne, rechts die Entscheidungen. Helle Linien sind gerade die stärksten Botschaften."),
     ("See the sea as it does", "Das Meer sehen wie sie"),
     ("Back to the sea (Esc)", "Zurück ins Meer (Esc)"),
     ("Senses", "Sinne"),
@@ -2121,13 +2096,142 @@ const WORDS: &[(&str, &str)] = &[
     ("Also eruptions, earthquakes, ice ages, and very rarely a meteor", "Dazu Ausbrüche, Erdbeben, Eiszeiten und sehr selten ein Meteorit"),
     ("Wild", "Wild"),
     ("All of it, and much more often", "Alles davon, und viel öfter"),
+    // Evolution page, brain page and the newest genes
+    ("A flash", "Ein Blitz"),
+    ("A flash {}", "Ein Blitz {}"),
+    ("A stiff inside for the deep, where the weight of the water squeezes other cells", "Ein festes Inneres für die Tiefe, wo das Gewicht des Wassers andere Zellen zusammendrückt"),
+    ("A touch", "Eine Berührung"),
+    ("A virus has taken over. Instead of itself, this cell builds new viruses, until it bursts.", "Ein Virus hat die Kontrolle übernommen. Statt an sich selbst baut diese Zelle neue Viren, bis sie platzt."),
+    ("A virus is going round. Lately, {} cells have burst and set new viruses free.", "Ein Virus geht um. Zuletzt sind {} Zellen geplatzt und haben neue Viren freigesetzt."),
+    ("A wall of silica", "Eine Wand aus Kieselsäure"),
+    ("About equal. So far evolution changed them, but made them no better.", "Etwa gleich gut. Bisher hat die Evolution sie verändert, aber nicht besser gemacht."),
+    ("Adds silica, which glass walls are made of", "Gibt Kieselsäure ins Wasser, aus der Glaswände bestehen"),
+    ("Alarm smell", "Alarmduft"),
+    ("Alarm smell to one side", "Alarmduft auf einer Seite"),
+    ("An enemy {}", "Ein Feind {}"),
+    ("Both died out", "Beide ausgestorben"),
+    ("Built for the weight of the deep", "Für das Gewicht der Tiefe gebaut"),
+    ("Cells of different species sit side by side and feed each other. Each has what the other lacks.", "Zellen verschiedener Arten sitzen nebeneinander und versorgen sich gegenseitig. Jede hat, was der anderen fehlt."),
+    ("Clearly better: today's cells won every round.", "Klar besser: Die heutigen Zellen haben jede Runde gewonnen."),
+    ("Do they get better?", "Werden sie besser?"),
+    ("Drives: {}", "Steuert: {}"),
+    ("Each cell that divides or dies is counted with its genes. A gene that dividers have more of than the dead spreads.", "Jede Zelle, die sich teilt oder stirbt, wird mit ihren Genen gezählt. Ein Gen breitet sich aus, wenn die Teilenden mehr davon haben als die Toten."),
+    ("Enemy in sight", "Feind in Sicht"),
+    ("Enemy in sight ahead", "Feind in Sicht, vorn"),
+    ("Enemy in sight to one side", "Feind in Sicht, seitlich"),
+    ("Energy for a new cell", "Energie für eine neue Zelle"),
+    ("Enzymes that cut viruses to pieces", "Enzyme, die Viren zerschneiden"),
+    ("Fewer of them are poisoned", "Weniger von ihnen werden vergiftet"),
+    ("Fewer of them fall to viruses", "Weniger von ihnen sterben an Viren"),
+    ("Fewer of them get eaten", "Weniger von ihnen werden gefressen"),
+    ("Fewer of them get old without a child", "Weniger von ihnen werden ohne Kind alt"),
+    ("Fewer of them starve", "Weniger von ihnen verhungern"),
+    ("First glass house", "Das erste Glashaus"),
+    ("First immunity", "Die erste Abwehr gegen Viren"),
+    ("First parasite", "Der erste Parasit"),
+    ("First partnership", "Die erste Partnerschaft"),
+    ("First slime mat", "Die erste Schleimmatte"),
+    ("First warning", "Die erste Warnung"),
+    ("Flash ahead", "Blitz vorn"),
+    ("Flash to one side", "Blitz seitlich"),
+    ("Heat, cold, salt and pressure kill fewer of them", "Hitze, Kälte, Salz und Druck töten weniger von ihnen"),
+    ("Heat, cold, salt and pressure kill more of them", "Hitze, Kälte, Salz und Druck töten mehr von ihnen"),
+    ("How much energy they spend for each part of their body until they divide. Less means that life got more efficient", "Wie viel Energie sie bis zur Teilung für jeden Teil ihres Körpers ausgeben. Weniger heißt, dass das Leben sparsamer geworden ist"),
+    ("In sight", "In Sicht"),
+    ("It has less of this than its ancestor: {}.", "Davon hat sie weniger als ihr Vorfahre: {}."),
+    ("It has more of this than its ancestor: {}.", "Davon hat sie mehr als ihr Vorfahre: {}."),
+    ("It is not alone. A parasite lives inside it and takes a share of its food.", "Sie ist nicht allein. Ein Parasit lebt in ihr und nimmt sich einen Teil ihrer Nahrung."),
+    ("It lives inside another cell and eats what its host has swallowed.", "Sie lebt in einer anderen Zelle und frisst, was ihr Wirt verschluckt hat."),
+    ("Its kin smell of alarm {}", "Verwandte riechen nach Alarm {}"),
+    ("Life in brine", "Leben in der Salzlake"),
+    ("Life under pressure", "Leben unter Druck"),
+    ("Listens to: {}", "Hört auf: {}"),
+    ("More of them are poisoned", "Mehr von ihnen werden vergiftet"),
+    ("More of them fall to viruses", "Mehr von ihnen sterben an Viren"),
+    ("More of them get eaten", "Mehr von ihnen werden gefressen"),
+    ("More of them get old without a child", "Mehr von ihnen werden ohne Kind alt"),
+    ("More of them starve", "Mehr von ihnen verhungern"),
+    ("Neither could live in the small sea, so this says nothing.", "Keine von beiden konnte in dem kleinen Meer leben, also sagt das nichts aus."),
+    ("Nobody", "Niemand"),
+    ("Nobody of this kind is alive.", "Von dieser Gruppe lebt niemand."),
+    ("Nothing stands out. Those that divide are just like those that die, so it is mostly luck now.", "Nichts sticht heraus. Wer sich teilt, gleicht denen, die sterben. Im Moment ist es also meist Glück."),
+    ("On its way", "Unterwegs"),
+    ("Parasite", "Parasit"),
+    ("Parasite inside", "Parasit im Körper"),
+    ("Parasites", "Parasiten"),
+    ("Pressure", "Druck"),
+    ("Prey in sight", "Beute in Sicht"),
+    ("Prey in sight ahead", "Beute in Sicht, vorn"),
+    ("Prey in sight to one side", "Beute in Sicht, seitlich"),
+    ("Prey {}", "Beute {}"),
+    ("Pumps and thick fluid against salt water, which draws the water out of other cells", "Pumpen und dickes Zellplasma gegen Salzwasser, das anderen Zellen das Wasser entzieht"),
+    ("Pumps that hold out against salt", "Pumpen, die dem Salz standhalten"),
+    ("Race again", "Noch ein Rennen"),
+    ("Race against the first cells", "Rennen gegen die ersten Zellen"),
+    ("Relatives stick together", "Verwandte kleben zusammen"),
+    ("Senses on the left, decisions on the right. Thoughts only speak to other parts of the brain. Point at something to see its links, and click a sense to switch it off or on.", "Links die Sinne, rechts die Entscheidungen. Gedanken sprechen nur mit anderen Teilen des Gehirns. Zeig auf etwas, um seine Verbindungen zu sehen, und klick auf einen Sinn, um ihn aus- oder einzuschalten."),
+    ("Silica", "Kieselsäure"),
+    ("Slime mat", "Schleimmatte"),
+    ("Slips into larger cells and lives from their food. A cell like that has to stay small, and can hardly feed itself", "Schlüpft in größere Zellen und lebt von deren Nahrung. So eine Zelle muss klein bleiben und kann sich selbst kaum ernähren"),
+    ("Small cells that live inside larger ones and eat with them", "Kleine Zellen, die in größeren leben und mitessen"),
+    ("Small cells that move into larger ones", "Kleine Zellen, die in größere einziehen"),
+    ("Somewhat better, but not in every round.", "Etwas besser, aber nicht in jeder Runde."),
+    ("Stands pressure", "Hält Druck aus"),
+    ("Stands salt", "Hält Salz aus"),
+    ("Start the race", "Rennen starten"),
+    ("Starts an outbreak. They fit the chosen cell and its kin, or else the most common species", "Löst einen Ausbruch aus. Die Viren passen zur gewählten Zelle und ihren Verwandten, sonst zur häufigsten Art"),
+    ("Sticky slime holds relatives together. In a mat they cover each other, but they move slowly", "Klebriger Schleim hält Verwandte zusammen. In einer Matte schützen sie sich gegenseitig, bewegen sich aber langsam"),
+    ("Switched off. Click to switch it on again.", "Ausgeschaltet. Klick, um ihn wieder einzuschalten."),
+    ("The attacked warn their kin with a smell", "Angegriffene warnen ihre Verwandten mit einem Duft"),
+    ("They live in more danger", "Sie leben gefährlicher"),
+    ("They live more safely", "Sie leben sicherer"),
+    ("Time until they divide", "Zeit bis zur Teilung"),
+    ("Today's cells and their first ancestor share a small new sea. If evolution made them better, they take it over. Three rounds, because one could be luck.", "Die heutigen Zellen und ihr erster Vorfahre teilen sich ein kleines neues Meer. Wenn die Evolution sie besser gemacht hat, übernehmen sie es. Drei Runden, denn eine könnte Glück sein."),
+    ("Too few of them have lived and died so far. Give the world a little time.", "Bisher haben zu wenige von ihnen gelebt und sind gestorben. Gib der Welt etwas Zeit."),
+    ("Touch ahead", "Berührung vorn"),
+    ("Touch to one side", "Berührung seitlich"),
+    ("Trouble", "Ärger"),
+    ("Two species that feed each other", "Zwei Arten, die sich gegenseitig versorgen"),
+    ("What glass is made of. Glass walls take it out of the water, and it comes back when their owners die", "Daraus besteht Glas. Glaswände holen sie aus dem Wasser, und sie kommt zurück, wenn ihre Besitzer sterben"),
+    ("What helps them right now", "Was ihnen gerade hilft"),
+    ("Whoever is attacked smells of it, and its kin nearby can flee in time", "Wer angegriffen wird, riecht danach, und Verwandte in der Nähe können rechtzeitig fliehen"),
+    ("Why it spreads", "Warum sie sich ausbreitet"),
+    ("Without an eyespot it sees nobody", "Ohne Augenfleck sieht sie niemanden"),
+    ("World seconds from birth to division. Shorter means better fed or quicker", "Weltsekunden von der Geburt bis zur Teilung. Kürzer heißt besser ernährt oder schneller"),
+    ("Worse in a young sea. They are made for the world they live in now, not for this one.", "Schlechter in einem jungen Meer. Sie sind für die Welt gemacht, in der sie heute leben, nicht für diese."),
+    ("as in the beginning", "wie am Anfang"),
+    ("less with {}", "weniger mit {}"),
+    ("{} for today's cells", "{} für die heutigen Zellen"),
+    ("{} less than in the beginning", "{} weniger als am Anfang"),
+    ("{} more than in the beginning", "{} mehr als am Anfang"),
+    ("{} parasites live inside other cells. They eat with their hosts and weaken them.", "{} Parasiten leben in anderen Zellen. Sie essen bei ihren Wirten mit und schwächen sie."),
+    ("{} species live here at once, the most this sea can tell apart. New ones count as their ancestors until others die out.", "{} Arten leben hier gleichzeitig, mehr kann dieses Meer nicht unterscheiden. Neue zählen zu ihren Vorfahren, bis andere aussterben."),
+    ("{}, the first of them", "{}, die erste von ihnen"),
+    ("{}, today", "{}, heute"),
+    ("{}: switched off", "{}: ausgeschaltet"),
+    ("{}: switched on", "{}: eingeschaltet"),
+    ("What glass is made of. Only cells with glass walls take it in", "Daraus besteht Glas. Nur Zellen mit Glaswänden nehmen sie auf"),
+    ("Whoever is attacked can warn its kin with it. It fades quickly", "Wer angegriffen wird, kann damit Verwandte warnen. Er verfliegt schnell"),
+    ("The weight of the water above. In the deep it squeezes cells that aren't made for it", "Das Gewicht des Wassers darüber. In der Tiefe drückt es Zellen zusammen, die nicht dafür gemacht sind"),
+    ("Thought 1", "Gedanke 1"),
+    ("Thought 2", "Gedanke 2"),
+    ("Thought 3", "Gedanke 3"),
+    ("Thought 4", "Gedanke 4"),
+    ("Thought 5", "Gedanke 5"),
+    ("Thought 6", "Gedanke 6"),
+    ("Thought 7", "Gedanke 7"),
+    ("Thought 8", "Gedanke 8"),
+    ("Thought 9", "Gedanke 9"),
+    ("Thought 10", "Gedanke 10"),
+    ("Thought 11", "Gedanke 11"),
+    ("Thought 12", "Gedanke 12"),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        app::cell::{DEEDS, MORE_SENSES, NEW_SENSES, SENSES},
+        app::cell::{DEEDS, MORE_SENSES, NEW_SENSES, SENSES, SIGHTS, THOUGHTS},
         map::{ABOUT, AREAS},
         species::{JOBS, LESSONS, ORGANELLES},
     };
@@ -2149,12 +2253,11 @@ mod tests {
             include_str!("app/cell.rs"),
             include_str!("app/hear.rs"),
             include_str!("app/desk.rs"),
-            include_str!("app/goals.rs"),
+            include_str!("app/evolve.rs"),
             include_str!("app/marks.rs"),
             include_str!("app/meals.rs"),
             include_str!("app/pet.rs"),
             include_str!("app/menu.rs"),
-            include_str!("challenge.rs"),
             include_str!("app/past.rs"),
             include_str!("app/powers.rs"),
             include_str!("app/sense.rs"),
@@ -2195,8 +2298,7 @@ mod tests {
         wanted.extend(ORGANELLES.iter().chain(&JOBS).chain(&LESSONS).chain(&AREAS).chain(&ABOUT));
         wanted.extend(crate::groups::Group::ALL.map(|g| g.name()).into_iter().chain(crate::groups::SOURCES));
         wanted.extend(crate::library::texts());
-        wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&NEW_SENSES).chain(&DEEDS));
-        wanted.extend(crate::challenge::ALL.iter().flat_map(|c| [c.name, c.about]));
+        wanted.extend(SENSES.iter().chain(&MORE_SENSES).chain(&NEW_SENSES).chain(&SIGHTS).chain(&THOUGHTS).chain(&DEEDS));
         wanted.extend(crate::app::watch::MAPS);
         wanted.extend(crate::app::watch::MAP_NOTES.iter().filter(|t| !t.is_empty()));
         wanted.extend(crate::app::watch::MAP_GROUPS.map(|g| g.0));
@@ -2209,14 +2311,17 @@ mod tests {
         wanted.extend(crate::ages::texts());
         wanted.extend(crate::app::cell::GROUPS.map(|g| g.0));
         wanted.extend(crate::app::sea::SHAPES.map(|g| g.0));
-        for t in wanted {
-            assert!(known.contains_key(t), "no German for: {t}");
-        }
+        let missing: std::collections::BTreeSet<&str> = wanted.into_iter().filter(|t| !known.contains_key(t)).collect();
+        assert!(missing.is_empty(), "no German for:\n{}", missing.into_iter().collect::<Vec<_>>().join("\n"));
         // And nothing in the table is left over from older versions.
+        let mut left = Vec::new();
         for (en, _) in WORDS {
             let shown = en.replace('\u{2082}', "\\u{2082}");
             let there = code.contains(&format!("\"{shown}\"")) || ORGANELLES.contains(en) || JOBS.contains(en) || LESSONS.contains(en) || AREAS.contains(en) || ABOUT.contains(en) || crate::groups::Group::ALL.iter().any(|g| g.name() == *en) || crate::groups::SOURCES.contains(en) || crate::app::watch::MAPS.contains(en) || crate::app::nature::texts().contains(en) || crate::shape::Shape::ALL.iter().any(|s| [s.words().0, s.words().1].contains(en));
-            assert!(there, "no longer used: {en}");
+            if !there {
+                left.push(*en);
+            }
         }
+        assert!(left.is_empty(), "no longer used:\n{}", left.join("\n"));
     }
 }

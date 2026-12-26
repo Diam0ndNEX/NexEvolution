@@ -39,6 +39,8 @@ pub enum Act {
     Edit(Who, Genes),
     /// The same for every living cell of its species.
     Reform(Who, Genes),
+    /// New links for its brain, as `Closeup::brain` holds them.
+    Rewire(Who, Vec<u32>),
     /// Puts copies of a cell within `radius` of a place, with its genes and everything it has learned.
     Copy { who: Who, at: [f32; 2], radius: f32, count: u32 },
     /// Puts new cells with these genes within `radius` of a place. `parent` is the line in the tree
@@ -81,6 +83,11 @@ impl World {
                 }
                 write_genes(&mut tray, &genes);
                 (4, false)
+            }
+            Act::Rewire(w, brain) => {
+                who(&mut tray, w);
+                tray[TRAY_HEAD..].iter_mut().zip(&brain).for_each(|(t, b)| *t = [*b, 0]);
+                (8, false)
             }
             Act::Copy { who: w, at, radius, count } => {
                 who(&mut tray, w);

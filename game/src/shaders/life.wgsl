@@ -2681,7 +2681,7 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
 // ---- counting everything ----
 // ---- what the player does, see god.rs ----
 // The tray lies where the links of the first cells were: what to do and to whom, a place, genes, then links.
-const HEAL = 1u; const BREED = 2u; const REMOVE = 3u; const EDIT = 4u; const COPY = 5u;
+const HEAL = 1u; const BREED = 2u; const REMOVE = 3u; const EDIT = 4u; const COPY = 5u; const REWIRE = 8u;
 const TRAY_HEAD = 72u;
 fn tray_genes() -> Species {
   var v: array<f32, GENES>;
@@ -2737,6 +2737,14 @@ fn touch_cells(@builtin(global_invocation_id) id: vec3u) {
   } else if (what == EDIT) {
     species[TABLE + i] = tray_genes();
     cells[i].species = founder_links[1].y;
+  } else if (what == REWIRE) {
+    for (var k = 0u; k < LINKS; k++) {
+      let new_ = founder_links[TRAY_HEAD + k].x;
+      let l = i * LINKS + k;
+      // What it learned belongs to the old link.
+      if (links[l].x != new_) { links[l] = vec2u(new_, 0u); }
+    }
+    shorten(i);
   }
 }
 // Pours something into the water, or leads it toward some amounts, see shape.rs. The numbers of all substances lie in the tray.

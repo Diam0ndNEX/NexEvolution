@@ -105,7 +105,6 @@ impl App {
         }
         self.ticker(k);
         self.dock(k);
-        self.goal(k);
         self.trouble(k);
         self.spotlight(k);
         self.brush(k);
@@ -1579,10 +1578,11 @@ fn trend(history: &[Count], alive: u32) -> Option<i32> {
 }
 
 /// The brushes of the sea in groups.
-pub const SHAPES: [(&str, &[Shape]); 3] = [
+pub const SHAPES: [(&str, &[Shape]); 4] = [
     ("Ground", &[Shape::Rock, Shape::Open, Shape::Vent, Shape::Warm, Shape::Cold]),
     ("Light", &[Shape::Light, Shape::Shade]),
-    ("Water", &[Shape::Food, Shape::Oxygen, Shape::Fertilizer, Shape::Iron, Shape::Salt, Shape::Sour, Shape::Clean]),
+    ("Water", &[Shape::Food, Shape::Oxygen, Shape::Fertilizer, Shape::Iron, Shape::Salt, Shape::Sour, Shape::Silica, Shape::Clean]),
+    ("Trouble", &[Shape::Virus]),
 ];
 pub(super) fn shape_icon(s: Shape) -> Icon {
     match s {
@@ -1600,6 +1600,8 @@ pub(super) fn shape_icon(s: Shape) -> Icon {
         Shape::Salt => icons::SALT,
         Shape::Sour => icons::SOUR,
         Shape::Clean => icons::CLEAN,
+        Shape::Silica => icons::GLASS,
+        Shape::Virus => icons::VIRUS,
     }
 }
 pub(super) fn shape_color(s: Shape) -> Color32 {
@@ -1618,6 +1620,8 @@ pub(super) fn shape_color(s: Shape) -> Color32 {
         Shape::Salt => [240, 240, 244],
         Shape::Sour => [204, 226, 94],
         Shape::Clean => [96, 214, 214],
+        Shape::Silica => [201, 214, 222],
+        Shape::Virus => [255, 98, 192],
     };
     Color32::from_rgb(r, g, b)
 }

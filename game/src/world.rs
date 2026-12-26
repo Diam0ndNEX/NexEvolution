@@ -439,7 +439,6 @@ pub struct LifePipelines {
 }
 impl LifePipelines {
     pub fn new(device: &wgpu::Device) -> Self {
-        if let Ok(p) = std::env::var("NEX_LIFE") { return Self::with(device, &std::fs::read_to_string(p).unwrap()); } // TEMP
         Self::with(device, include_str!("shaders/life.wgsl"))
     }
     /// The same, but every cell counts its carbon while it lives, and notes down when some is missing. With `often` it does so
@@ -628,7 +627,7 @@ fn add_slots(raw: &[u8], had: usize, now: usize) -> Vec<u8> {
     let more = now - had;
     let mut out = Vec::with_capacity(raw.len() / had * now);
     let mut rest = raw;
-    for size in [size_of::<Cell>() - NEW_IN_5, SIGNALS_7 * 4, LINKS * 8] {
+    for size in [CELL_9 - NEW_IN_5, SIGNALS_7 * 4, LINKS * 8] {
         let (part, after) = rest.split_at(had * size);
         out.extend_from_slice(part);
         out.resize(out.len() + more * size, 0);

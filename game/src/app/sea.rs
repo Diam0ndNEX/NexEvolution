@@ -242,9 +242,9 @@ impl App {
         // The panel is as high as what stands in it, up to the bar at the bottom.
         let most = k.size.y - DOCK - EDGE - 16.0 - top;
         let high = match d {
-            Drawer::Powers => 800.0,
+            Drawer::Powers => 920.0,
             Drawer::Life | Drawer::Story => most,
-            Drawer::View => 690.0,
+            Drawer::View => 900.0,
             Drawer::Camera => 660.0,
         };
         let r = Rect::from_min_size(pos2(EDGE + RAIL + 12.0, top), vec2(WIDE, high.min(most)));

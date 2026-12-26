@@ -401,7 +401,11 @@ impl App {
                 self.show(Page::Book);
             }
             "atlas-two" => self.menus.atlas.with = Some(1),
-            "book-evolution" => self.menus.book.tab = book::Tab::Evolution,
+            "book-evolution" => {
+                self.menus.library.spot = None;
+                self.menus.book.tab = book::Tab::Evolution;
+                self.show(Page::Book);
+            }
             "book-compare" => self.menus.book.tab = book::Tab::Compare,
             "book-traits" => {
                 self.menus.library.spot = None;

@@ -463,9 +463,11 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       let their_kind = (ok >> 19u) & 3u;
       if ((o.x & 8u) != 0u) { to_flash += there * 4.0; }
       if (o.w >> 23u != me.w >> 23u) {
-        let hunts_me = (their_kind == 2u || (their_kind == 1u && (my_kind == 0u || my_kind == 3u))) && or > 1.1 * r;
+        // Whom it can bite is prey, and who can bite it is an enemy. A thick wall is neither.
+        let theirs = strength_of(o.w);
+        let hunts_me = (their_kind == 2u || (their_kind == 1u && (my_kind == 0u || my_kind == 3u))) && bites(theirs, or, my_kind, r, mine.z);
         if (hunts_me) { to_foe += there * 4.0; }
-        else if ((my_kind == 1u || my_kind == 2u) && r > 1.1 * or) { to_prey += there * 4.0 * select(taste.x, taste.y, their_kind == 1u || their_kind == 2u); }
+        else if ((my_kind == 1u || my_kind == 2u) && bites(mine, r, their_kind, or, theirs.z)) { to_prey += there * 4.0 * select(taste.x, taste.y, their_kind == 1u || their_kind == 2u); }
       }
       let reach = r + or;
       // Darts and leaking venom reach a little further than the body.

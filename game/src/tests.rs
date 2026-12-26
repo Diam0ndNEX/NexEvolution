@@ -302,6 +302,8 @@ fn every_diet_is_possible() {
     let (plant, grazer, hunter) = (line(0), Genes { coat: [0.0; 4], ..line(1) }, line(2));
     let mut omnivore = Genes { taste: 0.45, ..grazer };
     omnivore.size = 1150.0;
+    // Who takes both bites plants less well, and most walls need a strong bite.
+    omnivore.want[10] += 0.08;
     let mut green = Genes { hue: 0.6, ..grazer };
     green.want[9] = 0.35;
     green.want[10] += 0.12;
@@ -796,10 +798,10 @@ fn worlds_saved_before_partners_open() {
     let a = s.count(&mut w);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
     let b = s.count(&mut back);
-    assert_eq!((a.matter(), a.alive, a.kinds, a.species), (b.matter(), b.alive, b.kinds, b.species));
+    assert_eq!((&a.matter()[..7], a.alive, a.kinds, a.species), (&b.matter()[..7], b.alive, b.kinds, b.species));
     s.steps(&mut back, 600, 1);
     let c = s.count(&mut back);
-    assert_eq!(a.matter(), c.matter());
+    assert_eq!(b.matter(), c.matter());
     assert!(c.born > b.born);
 }
 
@@ -828,10 +830,10 @@ fn worlds_saved_before_viruses_open() {
     let a = s.count(&mut w);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
     let b = s.count(&mut back);
-    assert_eq!((a.matter(), a.alive, a.kinds, a.species), (b.matter(), b.alive, b.kinds, b.species));
+    assert_eq!((&a.matter()[..7], a.alive, a.kinds, a.species), (&b.matter()[..7], b.alive, b.kinds, b.species));
     s.steps(&mut back, 300, 1);
     let c = s.count(&mut back);
-    assert!(c.matter() == a.matter() && c.alive > a.alive / 2);
+    assert!(c.matter() == b.matter() && c.alive > a.alive / 2);
 }
 
 #[test]
@@ -958,18 +960,19 @@ fn worlds_saved_before_the_new_senses_open() {
     let s = Soak::new().unwrap();
     let mut w = world(&s, 2000, false, Start::Full, 5);
     s.steps(&mut w, 300, 1);
-    let a = s.count(&mut w);
+    // Silica is new since version 10.
+    let a = s.count(&mut w).matter();
     let copy = w.export(&s.device, &s.queue, &s.pipes);
     s.wait();
     // As version 9 kept it, and version 8.
     let nine = before_the_glass(&w, &copy.read().unwrap());
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &nine).unwrap();
-    assert_eq!(a.matter(), s.count(&mut back).matter());
+    assert_eq!(a[..7], s.count(&mut back).matter()[..7]);
     let old = before_the_thoughts(&w, &nine);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
-    assert_eq!(a.matter(), s.count(&mut back).matter());
+    assert_eq!(a[..7], s.count(&mut back).matter()[..7]);
     s.steps(&mut back, 60, 1);
-    assert_eq!(a.matter(), s.count(&mut back).matter());
+    assert_eq!(a[..7], s.count(&mut back).matter()[..7]);
 }
 
 /// Whether brains really get better. A world runs for a while, then every second cell gets the brain that its kind
@@ -1075,14 +1078,139 @@ fn a_race_shows_who_is_better() {
     assert!(all.len() == 2 && all.iter().sum::<f32>() < 0.8, "{all:?}");
 }
 
+/// Glass walls take their silica out of the water, and nothing of it gets lost.
 #[test]
-fn zz_debug() {
+fn glass_walls_take_silica_out_of_the_water() {
     let s = Soak::new().unwrap();
-    let mut w = world(&s, 4000, false, Start::Full, 3);
-    for k in 0..60 {
-        let t = std::time::Instant::now();
-        s.steps(&mut w, 30, 1);
-        let b = s.count(&mut w);
-        eprintln!("{k} {:?} alive {} born {} starved {} eaten {} old {} kinds {:?} lodgers {} sil {} matter {:?}", t.elapsed(), b.alive, b.born, b.starved, b.eaten, b.old, b.kinds, b.lodgers, b.silica, b.matter());
+    let mut w = world(&s, 3000, false, Start::Full, 5);
+    let mut genes = w.tree.lines.iter().find(|l| l.genes.kind == 0).unwrap().genes;
+    genes.walls = [0.0, 0.0, 0.0, 1.0];
+    genes.want[1] = genes.want[1].max(0.1);
+    let at = [w.size[0] * 0.5, w.size[1] * 0.15];
+    w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at, radius: 16.0, count: 120 });
+    s.steps(&mut w, 2, 1);
+    let start = s.count(&mut w);
+    s.steps(&mut w, 1800, 1);
+    let end = s.count(&mut w);
+    assert_eq!(start.matter(), end.matter());
+    assert!(end.dissolved_silica < start.dissolved_silica, "{} of {} is left in the water", end.dissolved_silica, start.dissolved_silica);
+}
+
+/// Places the same plants twice in one spot, with and without a gene, and returns how many of each live after a while.
+fn side_by_side(s: &Soak, w: &mut World, at: [f32; 2], change: impl Fn(&mut Genes), steps: u32) -> [usize; 2] {
+    let plain = Genes { hue: 0.1, sea: [0.0; 4], ..w.tree.lines.iter().find(|l| l.genes.kind == 0).unwrap().genes };
+    let mut other = Genes { hue: 0.6, ..plain };
+    change(&mut other);
+    for genes in [plain, other] {
+        w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at, radius: 14.0, count: 80 });
     }
+    s.steps(w, steps, 1);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&copy.read().unwrap()[..w.capacity() as usize * size_of::<Cell>()]);
+    let mut n = [0; 2];
+    for c in cells.iter().filter(|c| c.alive == 1) {
+        let hue = w.tree.lines.iter().find(|l| l.slot == c.species).map_or(0.0, |l| l.genes.hue);
+        n[0] += ((hue - 0.1).abs() < 0.04) as usize;
+        n[1] += ((hue - 0.6).abs() < 0.04) as usize;
+    }
+    n
+}
+
+#[test]
+fn salt_harms_cells_that_are_not_made_for_it() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    let at = [w.size[0] * 0.5, w.size[1] * 0.12];
+    (0..12).for_each(|_| w.shape(&s.device, &s.queue, &s.pipes, Shape::Salt, at, 30.0));
+    let [plain, made] = side_by_side(&s, &mut w, at, |g| g.sea[0] = 1.0, 1800);
+    assert!(made > plain + 10, "{plain} without and {made} with the gene");
+}
+
+/// The brain that a cell gets from the player is the one that it has, and its species keeps its genes.
+#[test]
+fn a_brain_can_be_wired_anew() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 30, 1);
+    let look = |w: &mut World, slot: u32| {
+        w.ask_cell(&s.device, &s.queue, slot, [0.0; 2]);
+        s.wait();
+        w.cell().unwrap()
+    };
+    let slot = (0..200).find(|n| look(&mut w, *n).cell.alive == 1).unwrap();
+    let old = look(&mut w, slot);
+    let mut brain = old.brain.clone();
+    // The first link goes silent.
+    brain[0] &= 0xffff;
+    w.act(&s.device, &s.queue, &s.pipes, Act::Rewire(Who::new(slot, &old.cell), brain.clone()));
+    let new = look(&mut w, slot);
+    assert_eq!((new.brain, new.cell.species, new.genes == old.genes), (brain, old.cell.species, true));
+}
+
+/// Parasites get into larger cells, live there, and nobody loses an atom.
+#[test]
+fn parasites_live_in_larger_cells() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 3000, false, Start::Full, 5);
+    let line = |k: u32| w.tree.lines.iter().find(|l| l.genes.kind == k).unwrap().genes;
+    let host = Genes { hue: 0.1, ..line(1) };
+    let mut tiny = Genes { hue: 0.6, size: 300.0, lodge: [1.0, 0.0, 0.0, 0.0], ..line(1) };
+    tiny.want[1] = 0.0;
+    let at = [w.size[0] * 0.5, w.size[1] * 0.15];
+    for genes in [host, tiny] {
+        w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at, radius: 12.0, count: 100 });
+    }
+    s.steps(&mut w, 2, 1);
+    let start = s.count(&mut w);
+    let mut most = 0;
+    for _ in 0..6 {
+        s.steps(&mut w, 300, 1);
+        let now = s.count(&mut w);
+        assert_eq!(start.matter(), now.matter());
+        most = most.max(now.lodgers);
+    }
+    assert!(most >= 5, "at most {most} lived in others");
+}
+
+/// The virus power starts an outbreak among the cells that it is made for.
+#[test]
+fn the_player_can_start_an_outbreak() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 3000, false, Start::Full, 5);
+    let plant = w.tree.lines.iter().find(|l| l.genes.kind == 0).unwrap().genes;
+    let at = [w.size[0] * 0.5, w.size[1] * 0.2];
+    let genes = Genes { ill: [0.5, 0.0, 0.0, 0.0], hue: 0.1, ..plant };
+    w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at, radius: 14.0, count: 120 });
+    w.strain = 0.5;
+    w.shape(&s.device, &s.queue, &s.pipes, Shape::Virus, at, 14.0);
+    s.steps(&mut w, 300, 1);
+    let sick = s.cells(&mut w).iter().filter(|c| c.alive == 1 && c.virus != 0.0).count();
+    assert!(sick > 10, "{sick} caught it");
+}
+
+/// Two parents with different brains have children with links of both.
+#[test]
+fn brains_of_both_parents_mix() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    let plant = w.tree.lines.iter().find(|l| l.genes.kind == 0).unwrap().genes;
+    let genes = Genes { bond: [1.0, 0.0, 0.0, 0.0], hue: 0.1, ..plant };
+    // One brain only listens to the first sense, the other one only to the third, both to no effect.
+    let of = |sense: u32| (0..LINKS as u32).map(|_| sense | 40 << 8 | 0x0100_0000).collect::<Vec<u32>>();
+    let at = [w.size[0] * 0.5, w.size[1] * 0.1];
+    for brain in [of(1), of(3)] {
+        w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain, parent: None, at, radius: 8.0, count: 100 });
+    }
+    s.steps(&mut w, 2400, 1);
+    let mut mixed = 0;
+    for slot in 0..w.capacity() {
+        if mixed > 0 { break; }
+        w.ask_cell(&s.device, &s.queue, slot, [0.0; 2]);
+        s.wait();
+        let c = w.cell().unwrap();
+        let has = |sense: u32| c.brain.iter().filter(|l| **l & 255 == sense).count();
+        mixed += (c.cell.alive == 1 && c.brain.len() == LINKS && has(1) >= 8 && has(3) >= 8 && has(1) + has(3) > LINKS * 3 / 4) as u32;
+    }
+    assert!(mixed > 0, "no child has links of both");
 }

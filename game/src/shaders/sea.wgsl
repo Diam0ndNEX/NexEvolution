@@ -91,6 +91,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     }
     case 24u: { heat = part(water[a + DEBRIS_C] + water[a + FIBER], 60.0); }
     case 25u: { heat = part(water[a + POTASSIUM], 30.0); }
+    case 26u: { heat = part(water[a + SILICA], 15.0); }
+    case 27u: { heat = part(water[a + ALARM], 10.0); }
+    case 28u: { heat = clamp(0.5 * f32(id.y) / f32(C.water_h) * C.more.x, 0.0, 1.0); }
     default: {
       // Without a map: what colors the water. Green plants, and in the other number milky chalk (above 0) or red rust (below 0).
       heat = part(water[a + SCENT_PLANT], 90.0);

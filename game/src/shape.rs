@@ -19,14 +19,18 @@ pub enum Shape {
     Salt,
     Sour,
     Clean,
+    Silica,
+    Virus,
 }
+/// The place of viruses among the substances. Their count and their mark share one number.
+const VIRUS: usize = 24;
 /// A substance of the water, in the order of common.wgsl, and how much of it.
 type Dose = (usize, i32);
 
 impl Shape {
-    pub const ALL: [Self; 14] = {
+    pub const ALL: [Self; 16] = {
         use Shape::*;
-        [Rock, Open, Warm, Cold, Vent, Light, Shade, Food, Oxygen, Fertilizer, Iron, Salt, Sour, Clean]
+        [Rock, Open, Warm, Cold, Vent, Light, Shade, Food, Oxygen, Fertilizer, Iron, Salt, Sour, Clean, Silica, Virus]
     };
     /// A short name, and what it does.
     pub fn words(self) -> (&'static str, &'static str) {
@@ -44,6 +48,8 @@ impl Shape {
             Self::Iron => ("Iron", "Adds iron, which chloroplasts need"),
             Self::Salt => ("Salt", "Adds salt, which draws water out of cells"),
             Self::Sour => ("Sour", "Adds carbon dioxide. Plants live on it, but much of it makes the water sour"),
+            Self::Silica => ("Silica", "Adds silica, which glass walls are made of"),
+            Self::Virus => ("Viruses", "Starts an outbreak. They fit the chosen cell and its kin, or else the most common species"),
             Self::Clean => ("Clean", "Brings the water back to that of a fresh sea"),
         }
     }
@@ -59,12 +65,14 @@ impl Shape {
             Self::Warm => &[(14, 60)],
             Self::Cold => &[(14, -60)],
             Self::Vent => &[(14, 90), (12, 60)],
+            Self::Silica => &[(23, 25)],
+            Self::Virus => &[(VIRUS, 40)],
             _ => &[],
         }
     }
     /// What the water comes closer to with every touch.
     fn leads(self) -> &'static [Dose] {
-        if self == Self::Clean { &[(0, 300), (1, 400), (2, 60), (3, 10), (4, 0), (5, 0), (6, 15), (7, 300), (8, 25), (12, 0), (13, 8)] } else { &[] }
+        if self == Self::Clean { &[(0, 300), (1, 400), (2, 60), (3, 10), (4, 0), (5, 0), (6, 15), (7, 300), (8, 25), (12, 0), (13, 8), (22, 0), (23, 15)] } else { &[] }
     }
 }
 
@@ -76,13 +84,13 @@ impl World {
         let radius = radius.max(1.5);
         let doses = if what.leads().is_empty() { what.adds() } else { what.leads() };
         if !doses.is_empty() {
-            let mut tray = vec![[0u32; 2]; 13];
+            let mut tray = vec![[0u32; 2]; 4 + CHANNELS as usize / 2];
             let toward = !what.leads().is_empty();
             tray[0] = [7, toward as u32];
             tray[2] = at.map(f32::to_bits);
             tray[3][0] = radius.to_bits();
             let mut all = [if toward { -1 } else { 0i32 }; CHANNELS as usize];
-            doses.iter().for_each(|d| all[d.0] = d.1);
+            doses.iter().for_each(|d| all[d.0] = if d.0 == VIRUS { d.1 | ((self.strain.clamp(0.0, 1.0) * 1000.0) as i32) << 16 } else { d.1 });
             all.chunks(2).zip(&mut tray[4..]).for_each(|(n, t)| *t = [n[0] as u32, n[1] as u32]);
             self.pour(device, queue, p, &tray);
         }

@@ -168,7 +168,7 @@ pub fn hunt(recipe: Recipe, minutes: u32, count: u32, out: &std::path::Path) -> 
         s.pipes = LifePipelines::counting(&s.device, count > 1);
     }
     let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
-    let mut before = s.count(&mut w).matter();
+    let mut before: [u32; 7] = s.count(&mut w).matter()[..7].try_into().unwrap();
     let mut lines = format!("{}\n", s.card);
     for minute in 0..minutes {
         for step in 0..225 {
@@ -211,7 +211,7 @@ pub fn check_saves(out: Option<&std::path::Path>) -> Result<(), String> {
 
 /// Returns false if life died out or matter changed.
 /// Goes on from a saved moment if there is one, which stays as it is.
-pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usize>, minutes: f64, stride: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
+pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
     let mut file = out.map(std::fs::File::create).transpose().map_err(|e| e.to_string())?;
     let mut say = |line: String| {
         println!("{line}");
@@ -236,8 +236,7 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usi
     let clock = Instant::now();
     let every = if minutes > 12.0 { 60.0 } else { 15.0 };
     let mut last = start.clone();
-    let mut history = vec![[start.tick, start.kinds[0], start.kinds[1], start.kinds[2], start.kinds[3]]];
-    let mut met = false;
+
     while w.age() < end - 1.0 {
         s.steps(&mut w, (every * 30.0) as u32, stride);
         last = s.count(&mut w);
@@ -267,16 +266,6 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usi
             ill[0],
             ill[1],
         ));
-        if let Some(c) = challenge.map(|n| &crate::challenge::ALL[n]) {
-            history.push([last.tick, kinds[0], kinds[1], kinds[2], kinds[3]]);
-            let p = crate::challenge::progress(c.goal, &last, &history, &w.tree);
-            if p.part >= 1.0 && !met {
-                say(format!("Challenge {} is met after {:.0} minutes.", c.id, w.age() / 60.0));
-            } else if !met {
-                say(format!("  {} {:.0} of {:.0}{}", c.id, p.now, p.all, if p.lost { ", lost" } else { "" }));
-            }
-            met |= p.part >= 1.0;
-        }
         if !same {
             say(format!("{:?} -> {:?}", start.matter(), last.matter()));
             return Ok(false);

@@ -2,8 +2,8 @@
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::nature::{FLOATS, Fresh, Nature, Sites, State, Weather, Wild};
-use crate::species::{Genes, Start, GENES_3, GENES_4, GENES_7, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
-use crate::tale::{Life, Tale, DUG, PET, SEATS, S_CYSTS, S_DUG, S_MEALS, S_SEA, S_WATCHED};
+use crate::species::{Genes, Start, GENES_3, GENES_4, GENES_7, GENES_9, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
+use crate::tale::{Life, Tale, DUG, PET, SEATS, S_CYSTS, S_DISSOLVED, S_DUG, S_LODGERS, S_MEALS, S_SILICA, S_SEA, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::{mpsc, Arc}, thread::JoinHandle, time::Instant};
@@ -77,7 +77,9 @@ const SLOT: u64 = 512;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and methane.
 const AIR: u64 = 16;
 /// Numbers in each patch of water.
-pub const CHANNELS: u64 = 24;
+pub const CHANNELS: u64 = 26;
+/// The same in saves of versions 7 to 9, which had no alarm smell and no silica in front of the last two numbers.
+pub const CHANNELS_9: usize = 24;
 /// The same in saves before version 7, which had no nitrate, methane, rust and chalk in front of the last two numbers.
 pub const CHANNELS_6: usize = 20;
 /// The same in saves before version 4.
@@ -275,9 +277,22 @@ pub struct Cell {
     pub virus: f32,
     /// Which skin that virus fits, from 0 to 1.
     pub strain: f32,
+    /// Silica in its wall.
+    pub glass: i32,
+    /// The cell that it lives inside, as its slot + 1 and its seed, or 0.
+    pub host: u32,
+    pub host_seed: u32,
+    /// Energy spent in this life.
+    pub burnt: f32,
+    /// How many parasites live inside it.
+    pub lodgers: f32,
+    pub spare: f32,
 }
-/// The network of a cell: 16 senses, 16 signals of its own and 16 more senses.
-pub const SIGNALS: usize = 64;
+/// The network of a cell: its senses and the signals of its own, see life.wgsl.
+pub const SIGNALS: usize = 80;
+/// How many signals saves of version 9 kept, and how long a cell was in versions 5 to 9.
+pub const SIGNALS_9: usize = 64;
+pub const CELL_9: usize = size_of::<Cell>() - 24;
 /// How many signals saves of version 3 to 8 kept.
 pub const SIGNALS_7: usize = 48;
 /// Bytes at the end of a cell that saves of version 2 don't have, and how many signals those kept.
@@ -327,6 +342,11 @@ pub struct Stats {
     pub mated: u32,
     pub nearest: Option<u32>,
     pub sea: Sea,
+    /// All silica, and the part of it that is in no glass wall.
+    pub silica: u32,
+    pub dissolved_silica: u32,
+    /// Parasites that live inside other cells.
+    pub lodgers: u32,
 }
 /// What the sea and the air are like, in the order in which life.wgsl counts it behind `S_SEA`. Sums over all open patches.
 #[repr(C)]
@@ -426,13 +446,14 @@ impl LifePipelines {
     pub fn counting(device: &wgpu::Device, often: bool) -> Self {
         let life = include_str!("shaders/life.wgsl");
         let start = life.find("fn live(").expect("the part where cells live");
-        let begin = "  c.gut_c += got_c; c.gut_n += got_n; c.gut_p += got_p;\n";
+        let begin = "  c.lodgers = mix(c.lodgers, lodgers, min(0.1 * P.stride, 1.0));\n";
         let end = "  cells[id.x] = c;\n}\n";
         let mut text = life[..start].replace("fn give(at: u32, what: u32, n: i32) {", "fn give(at: u32, what: u32, n: i32) { drunk_[what] -= max(n, 0);").replace("  return got;\n}", "  drunk_[what] += got;\n  return got;\n}");
+        let own = life[start..].replace("  atomicAdd(&meals[to], gift.x);", "  drunk_[SUGAR] -= gift.x; atomicAdd(&meals[to], gift.x);");
         let mut counts = false;
-        for (n, line) in life[start..].split_inclusive('\n').enumerate() {
+        for (n, line) in own.split_inclusive('\n').enumerate() {
             let line_number = life[..start].lines().count() + n + 1;
-            if counts && life[start..].split_inclusive('\n').skip(n).take(2).collect::<String>() == end {
+            if counts && own.split_inclusive('\n').skip(n).take(2).collect::<String>() == end {
                 text += &format!("  count_up(&c, {line_number}u);\n  tell_slip(&c, id.x, got_c);\n");
                 counts = false;
             } else if counts && often && line.starts_with("  // ") {
@@ -551,7 +572,7 @@ pub const PATCH_VOLUME: f32 = 600.0;
 /// The parts at the beginning of a saved world that have one row for each slot: how many bytes, and how many of
 /// them make a row. It only helps to pack the world better, so a wrong guess does no harm.
 pub fn rows(version: u32, scale: u32, raw: usize) -> Vec<(usize, usize)> {
-    let cell = size_of::<Cell>()
+    let cell = if version > 9 { size_of::<Cell>() } else { CELL_9 }
         - match version {
             5.. => 0,
             3 | 4 => NEW_IN_5,
@@ -559,7 +580,8 @@ pub fn rows(version: u32, scale: u32, raw: usize) -> Vec<(usize, usize)> {
             _ => NEW_IN_5 + NEW_IN_3 + NEWER_CELL,
         };
     let signals = match version {
-        9.. => SIGNALS,
+        10.. => SIGNALS,
+        9 => SIGNALS_9,
         3..=8 => SIGNALS_7,
         _ => OLDER_SIGNALS,
     } * 4;
@@ -605,7 +627,7 @@ fn add_slots(raw: &[u8], had: usize, now: usize) -> Vec<u8> {
     let more = now - had;
     let mut out = Vec::with_capacity(raw.len() / had * now);
     let mut rest = raw;
-    for size in [size_of::<Cell>() - NEW_IN_5, SIGNALS_7 * 4, LINKS * 8] {
+    for size in [CELL_9 - NEW_IN_5, SIGNALS_7 * 4, LINKS * 8] {
         let (part, after) = rest.split_at(had * size);
         out.extend_from_slice(part);
         out.resize(out.len() + more * size, 0);
@@ -707,6 +729,8 @@ pub struct World {
     pub tree: Tree,
     /// What is remembered about its species and its watched cells.
     pub tale: Tale,
+    /// The mark of the viruses that the player brings in.
+    pub strain: f32,
 }
 
 impl Stats {
@@ -722,16 +746,19 @@ impl Stats {
         }
         sums
     }
-    /// Everything that can never change: carbon, nitrogen, phosphorus, sodium, potassium, the two gases together, and iron.
-    pub fn matter(&self) -> [u32; 7] {
-        [self.carbon, self.nitrogen, self.phosphorus, self.sodium, self.potassium, self.gases, self.iron]
+    /// Everything that can never change: carbon, nitrogen, phosphorus, sodium, potassium, the two gases together, iron and silica.
+    pub fn matter(&self) -> [u32; 8] {
+        [self.carbon, self.nitrogen, self.phosphorus, self.sodium, self.potassium, self.gases, self.iron, self.silica]
     }
 }
 
 impl World {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe) -> Self {
+        Self::with(device, queue, p, recipe, crate::species::founders(recipe.seed, recipe.start))
+    }
+    /// The same with other first cells.
+    pub fn with(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, founders: Vec<crate::species::Founder>) -> Self {
         let Recipe { scale, one_cell, start, map: plan, seed, balance, mutation } = recipe;
-        let founders = crate::species::founders(seed, start);
         let capacity = slots(scale);
         let [water_w, water_h] = sea_size(scale, &plan);
         let side = if plan.classic { 1.0 } else { plan.size.side() };
@@ -750,7 +777,7 @@ impl World {
         let st = wgpu::BufferUsages::STORAGE;
         let params_buf = buf("params", SLOT * BATCH as u64 * 2 * SLOTS as u64, wgpu::BufferUsages::UNIFORM);
         let cells = buf("cells", n * size_of::<Cell>() as u64, st);
-        let push = buf("contacts", n * 32, st);
+        let push = buf("contacts", n * 48, st);
         let counts = buf("grid counts", squares * 4, st);
         let starts = buf("grid starts", (squares + 1 + l1 + l2) * 4, st);
         let sorted = buf("sorted", n * 32, st);
@@ -758,7 +785,7 @@ impl World {
         // The links, then a short copy of each, see `short` in life.wgsl.
         let links = buf("links", n * LINKS as u64 * 12, st);
         let water = buf("water", w * CHANNELS * 4 * 2 + AIR, st);
-        let meals = buf("meals", n * 16, st);
+        let meals = buf("meals", n * 32, st);
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", STATS * 4, st);
         let map = crate::map::generate(water_w, water_h, seed, &plan);
@@ -886,6 +913,7 @@ impl World {
             age: 0.0,
             tree: Tree::new(lines, Vec::new()),
             tale: Tale::default(),
+            strain: 0.5,
         };
         world.breathe([co2, o2, 0].map(|n| n as u32 * w as u32));
         world
@@ -1368,23 +1396,24 @@ impl World {
         Export { buf, rx, capacity: self.params.capacity as usize, base: self.base.clone() }
     }
 
-    /// Brings the parts of a world of an earlier version into the layout of today.
-    fn up_to_date(w: &mut Self, recipe: Recipe, tree: Tree, raw: &[u8], newest_of_all: usize) -> Option<Vec<u8>> {
+    /// Brings the parts of a world of an earlier version into the layout of version 9, from which
+    /// `from_nine` goes on.
+    fn up_to_nine(w: &mut Self, recipe: Recipe, tree: Tree, raw: &[u8], whole9: usize) -> Option<Vec<u8>> {
         // Version 8 had fewer signals for each cell. `whole` is the length of a world of that version.
-        let less = w.params.capacity as usize * (SIGNALS - SIGNALS_7) * 4;
-        let whole = newest_of_all - less;
+        let less = w.params.capacity as usize * (SIGNALS_9 - SIGNALS_7) * 4;
+        let whole = whole9 - less;
         // Before version 8 there were no genes for living together.
-        let new_in_8 = size_of::<Genes>() - GENES_7;
+        let new_in_8 = GENES_9 - GENES_7;
         let whole7 = whole - (TABLE + w.params.capacity as usize) * new_in_8;
-        let before_water = w.parts()[..3].iter().map(|p| p.2).sum::<u64>() as usize - less;
+        let before_water = w.params.capacity as usize * (CELL_9 + SIGNALS_7 * 4 + LINKS * 8);
         // Before version 4 the water held fewer substances, and there was no air above it.
         let patches = (w.params.water_w * w.params.water_h) as usize;
         let now = w.params.capacity as usize;
-        let whole5 = whole7 - patches * (CHANNELS as usize - CHANNELS_6) * 4;
+        let whole5 = whole7 - patches * (CHANNELS_9 - CHANNELS_6) * 4;
         let more_genes = GENES_7 - GENES_3;
         let all = whole5 - AIR as usize - patches * 4 - patches * (CHANNELS_6 - OLDER_CHANNELS) * 4 - (TABLE + now) * more_genes - now * NEW_IN_5;
         // Bytes that each slot took in version 3: its cell, signals and links, a place in the stack of empty slots, and genes.
-        let slot = size_of::<Cell>() - NEW_IN_5 + SIGNALS_7 * 4 + LINKS * 8 + 4 + GENES_3;
+        let slot = CELL_9 - NEW_IN_5 + SIGNALS_7 * 4 + LINKS * 8 + 4 + GENES_3;
         let fits = |count: usize| {
             let whole = all - now * slot + count * slot;
             let less = count * (NEW_IN_3 + (SIGNALS_7 - OLDER_SIGNALS) * 4) + (TABLE + count) * (GENES_3 - OLDER_GENES);
@@ -1393,7 +1422,7 @@ impl World {
         };
         // Version 4 had no viruses in the water nor in the cells, and fewer genes.
         let new_genes = GENES_7 - GENES_4;
-        let (cell4, water4) = (size_of::<Cell>() - NEW_IN_5, (CHANNELS_6 - 1) * 4);
+        let (cell4, water4) = (CELL_9 - NEW_IN_5, (CHANNELS_6 - 1) * 4);
         let from_4 = raw.len() + now * NEW_IN_5 + (TABLE + now) * new_genes + patches * 4 == whole5;
         // How many slots it had when it was saved.
         let count = if [whole5, whole7, whole].contains(&raw.len()) || from_4 { now } else { [now, older_slots(recipe.scale) as usize].into_iter().find(|n| fits(*n))? };
@@ -1408,13 +1437,13 @@ impl World {
             let (same, genes) = rest.split_at(rest.len() - (TABLE + now) * GENES_4);
             // Where water may flow lies behind the viruses.
             let water: Vec<u8> = water.chunks_exact(water4).flat_map(|c| [&c[..water4 - 4], &[0; 4], &c[water4 - 4..]].concat()).collect();
-            let mut genes: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(genes, GENES_4, &vec![0; new_genes + new_in_8]));
+            let mut genes: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(genes, GENES_4, &vec![0; size_of::<Genes>() - GENES_4]));
             genes.iter_mut().for_each(|g| *g = g.with_mark());
             older = [&widen(cells, cell4, &[0; NEW_IN_5]), inner, &water, same, &narrow(&genes), end].concat();
         }
         // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
-        let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_5 - NEW_IN_3, OLDER_SIGNALS * 4);
-        let (cell3, inner3) = (size_of::<Cell>() - NEW_IN_5, SIGNALS_7 * 4);
+        let (cell2, inner2) = (CELL_9 - NEW_IN_5 - NEW_IN_3, OLDER_SIGNALS * 4);
+        let (cell3, inner3) = (CELL_9 - NEW_IN_5, SIGNALS_7 * 4);
         let genes = (TABLE + count) * GENES_3;
         let between = whole - count * (cell3 + inner3) - genes;
         let whole2 = count * (cell2 + inner2) + between + (TABLE + count) * OLDER_GENES;
@@ -1476,7 +1505,7 @@ impl World {
             // No sulfide yet, some iron, average warmth, and nothing fermented or fibrous. The rest settles within seconds.
             let more: [i32; 8] = [0, 8, 1000, 0, 0, 0, 0, 0xcc00_0000u32 as i32];
             let (same, all) = rest.split_at(rest.len() - genes);
-            let mut all: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(all, GENES_3, &vec![0; more_genes + new_in_8]));
+            let mut all: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(all, GENES_3, &vec![0; size_of::<Genes>() - GENES_3]));
             all.iter_mut().for_each(|g| *g = g.with_enzymes());
             let air = [112, 100, 100, 0].map(|n| n * patches as i32);
             older = [&cells[..], &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, &narrow(&all), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
@@ -1507,9 +1536,48 @@ impl World {
         }
         // The new signals start at rest.
         let had = now * SIGNALS_7 * 4;
-        let begin = w.parts()[0].2 as usize;
-        let signals = widen(&raw[begin..][..had], SIGNALS_7 * 4, &[0; (SIGNALS - SIGNALS_7) * 4]);
+        let begin = now * CELL_9;
+        let signals = widen(&raw[begin..][..had], SIGNALS_7 * 4, &[0; (SIGNALS_9 - SIGNALS_7) * 4]);
         Some([&raw[..begin], &signals, &raw[begin + had..]].concat())
+    }
+
+    /// Brings a world of version 9 into the layout of today.
+    fn from_nine(w: &mut Self, raw: &[u8]) -> Vec<u8> {
+        let n = w.params.capacity as usize;
+        let [wide, high] = w.water_size().map(|v| v as usize);
+        let patches = wide * high;
+        let (cells, rest) = raw.split_at(n * CELL_9);
+        let (signals, rest) = rest.split_at(n * SIGNALS_9 * 4);
+        let (links, rest) = rest.split_at(n * LINKS * 8);
+        let (water, rest) = rest.split_at(patches * CHANNELS_9 * 4);
+        let (rest, end) = rest.split_at(rest.len() - AIR as usize - patches * 4);
+        let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_9);
+        let mut cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&widen(cells, CELL_9, &[0; size_of::<Cell>() - CELL_9]));
+        let mut genes: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(genes, GENES_9, &[0; size_of::<Genes>() - GENES_9]));
+        let ground: Vec<u32> = bytemuck::pod_collect_to_vec(&end[AIR as usize..]);
+        // Neither salt nor the weight of the water did harm until now, so whoever lives there gets the genes for it, and glass
+        // walls get their glass.
+        let mut deep = vec![[0.0f32; 3]; TABLE];
+        for (c, g) in cells.iter_mut().zip(&mut genes[TABLE..]).filter(|(c, _)| c.alive == 1) {
+            let i = (c.pos[1].max(0.0) as usize / 2).min(high - 1) * wide + (c.pos[0].max(0.0) as usize / 2).min(wide - 1);
+            g.sea[0] = if (ground[i] >> 24 & 7) as usize == crate::map::BRINE { 1.0 } else { 0.0 };
+            g.sea[1] = (c.pos[1] / w.size[1] * w.side - 0.7).clamp(0.0, 1.0);
+            c.glass = (0.5 * g.wall_kinds()[3] * c.org[1] as f32) as i32;
+            let of = &mut deep[c.species as usize % TABLE];
+            *of = [of[0] + g.sea[0], of[1] + g.sea[1], of[2] + 1.0];
+        }
+        for (slot, [salt, down, many]) in deep.into_iter().enumerate().filter(|(_, d)| d[2] > 0.0) {
+            genes[slot].sea = [salt / many, down / many, 0.0, 0.0];
+            if let Some(l) = w.tree.lines.iter_mut().find(|l| l.now > 0 && l.slot as usize == slot) {
+                l.genes.sea = genes[slot].sea;
+            }
+        }
+        let water = water.chunks_exact(CHANNELS_9 * 4).zip(&ground).flat_map(|(c, g)| {
+            let silica = if g & crate::map::ROCK == 0 { 15i32 } else { 0 };
+            [&c[..CHANNELS_9 * 4 - 8], &[0; 4], &silica.to_le_bytes(), &c[CHANNELS_9 * 4 - 8..]].concat()
+        });
+        let water: Vec<u8> = water.collect();
+        [bytemuck::cast_slice(&cells), &widen(signals, SIGNALS_9 * 4, &[0; (SIGNALS - SIGNALS_9) * 4]), links, &water, same, bytemuck::cast_slice(&genes), end].concat()
     }
 
     /// Makes a world exactly as it was saved. Fails if the copy does not fit the recipe.
@@ -1526,7 +1594,18 @@ impl World {
             w.tree = tree;
             raw
         } else {
-            upgraded = Self::up_to_date(&mut w, recipe, tree, raw, newest_of_all)?;
+            let n = w.params.capacity as usize;
+            let grown = n * (size_of::<Cell>() - CELL_9 + (SIGNALS - SIGNALS_9) * 4) + (w.params.water_w * w.params.water_h) as usize * (CHANNELS as usize - CHANNELS_9) * 4 + (TABLE + n) * (size_of::<Genes>() - GENES_9);
+            let whole9 = newest_of_all - grown;
+            let nine;
+            let raw = if raw.len() == whole9 {
+                w.tree = tree;
+                raw
+            } else {
+                nine = Self::up_to_nine(&mut w, recipe, tree, raw, whole9)?;
+                &nine
+            };
+            upgraded = Self::from_nine(&mut w, raw);
             &upgraded
         };
         if raw.len() != newest_of_all {
@@ -1629,6 +1708,9 @@ impl World {
             joined: v[S_BORN + 4],
             mated: v[S_BORN + 5],
             sea,
+            silica: v[S_SILICA],
+            dissolved_silica: v[S_DISSOLVED],
+            lodgers: v[S_LODGERS],
             nearest: (v[4] != u32::MAX).then_some(v[4] & 0x7ffff),
         })
     }
@@ -1690,6 +1772,20 @@ impl World {
         queue.submit([enc.finish()]);
         self.cell_back.start(slot);
     }
+    /// The genes and the brain that a cell was born with. It waits for the card, so it is for rare moments.
+    pub fn runner(&self, device: &wgpu::Device, queue: &wgpu::Queue, slot: u32) -> Option<crate::race::Runner> {
+        let (g, l) = (size_of::<Genes>() as u64, LINKS as u64 * 8);
+        let mut back = Readback::new(device, g + l);
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.species, (TABLE as u64 + slot as u64) * g, &back.buf, 0, g);
+        enc.copy_buffer_to_buffer(&self.links, slot as u64 * l, &back.buf, g, l);
+        queue.submit([enc.finish()]);
+        back.start(slot);
+        device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        let raw = back.finish()?;
+        let (genes, links) = raw.split_at(g as usize);
+        Some(crate::race::Runner { genes: bytemuck::pod_read_unaligned(genes), brain: links.chunks_exact(8).map(|l| bytemuck::pod_read_unaligned(&l[..4])).collect() })
+    }
     pub fn cell(&mut self) -> Option<Closeup> {
         let raw = self.cell_back.finish()?;
         let (cell, rest) = raw.split_at(size_of::<Cell>());
@@ -1700,7 +1796,7 @@ impl World {
         let links = links.chunks_exact(8).map(|l| {
             let [x, y]: [u32; 2] = bytemuck::pod_read_unaligned(l);
             let part = |v: u32| v as u16 as i16 as f32 / 32767.0;
-            ((x & 63) as usize, (x >> 8 & 63) as usize, part(x >> 16) * 2.0 + part(y) * 0.3)
+            ((x & 127) as usize, (x >> 8 & 63) as usize, part(x >> 16) * 2.0 + part(y) * 0.3)
         });
         Some(Closeup {
             slot: self.cell_back.tag,

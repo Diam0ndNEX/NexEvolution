@@ -235,7 +235,11 @@ impl App {
         };
         let time = p.mother.as_ref().map_or(time.clone(), |m| format!("{time}, {}", fill("child of {}", &[m])));
         k.words(pos2(left, 224.0), LEFT, time, text(18.0), SOFT);
-        book::tell_story(k, tree, &p.life, pos2(left - 8.0, 280.0), k.size.y - 60.0);
+        let end = book::tell_story(k, tree, &p.life, pos2(left - 8.0, 280.0), k.size.y - 60.0);
+        let mut spot = super::facts::Spot { x: left, wide: 520.0, y: end + 40.0 };
+        if let Some(g) = genes.as_ref().filter(|_| spot.y + 290.0 < k.size.y) {
+            spot.abilities(k, tree, g, KINDS[kind]);
+        }
 
         let mid = 260.0;
         if let Some(g) = genes {

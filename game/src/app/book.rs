@@ -26,6 +26,7 @@ pub enum Tab {
     Finds,
     Bets,
     Pet,
+    Evolution,
 }
 /// Where the field book is open.
 #[derive(Default)]
@@ -49,6 +50,8 @@ pub struct Book {
     pub guess: Option<usize>,
     pub goal: usize,
     pub new_bet: bool,
+    /// The kind of life on the page about evolution.
+    pub kind: usize,
 }
 
 /// How cells die, in words, in the order of `tale::FATES`.
@@ -71,7 +74,7 @@ pub fn cause(k: usize) -> &'static str {
     }
 }
 
-fn whole_percent(v: f32) -> String {
+pub(super) fn whole_percent(v: f32) -> String {
     super::cell::percent(v)
 }
 
@@ -90,7 +93,7 @@ pub fn why(tree: &Tree, n: usize, e: &End) -> String {
             _ => tr("It starved. It caught too little prey.").to_string(),
         },
         tale::OLD_AGE => tr("Its cells grew old and had too few children.").to_string(),
-        tale::POISONED => tr("Peroxide, a waste product of breathing, poisoned it.").to_string(),
+        tale::POISONED => tr("Its cells were poisoned, by peroxide from breathing or by the water around them.").to_string(),
         tale::BURST => tr("Its cells burst because too much water seeped in.").to_string(),
         tale::REMOVED => tr("You removed its last cells.").to_string(),
         tale::CROWDED => tr("The sea was too full, and waste and touch wore it down.").to_string(),
@@ -128,7 +131,7 @@ pub fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
         tale::EATEN => fill("Was swallowed by {}", &[&who]),
         tale::STARVED => tr("Starved").into(),
         tale::OLD_AGE => tr("Died of old age").into(),
-        tale::POISONED => tr("Died of peroxide in its body").into(),
+        tale::POISONED => tr("Died of peroxide or poisonous water").into(),
         tale::BURST => tr("Burst because too much water seeped in").into(),
         tale::REMOVED => tr("You removed it").into(),
         tale::CROWDED => tr("Worn down in the crowd").into(),
@@ -143,7 +146,7 @@ pub fn tell_moment(tree: &Tree, m: &tale::Moment) -> String {
 }
 
 /// The colors of the diet bar, in the order of `SOURCES`.
-const SOURCE_COLORS: [Color32; 8] = [
+pub(super) const SOURCE_COLORS: [Color32; 8] = [
     Color32::from_rgb(240, 214, 110),
     Color32::from_rgb(232, 138, 76),
     Color32::from_rgb(205, 195, 235),
@@ -180,7 +183,7 @@ impl App {
         k.solid.push(whole);
         k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.95));
         let mut x = 100.0 + k.wide(tr("Field book"), jost(36.0)) + 40.0;
-        let tabs = [(Tab::Species, tr("Species")), (Tab::Library, tr("Library")), (Tab::Web, tr("Food web")), (Tab::Atlas, tr("Atlas")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Statistics")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions")), (Tab::Pet, tr("Pet"))];
+        let tabs = [(Tab::Species, tr("Species")), (Tab::Library, tr("Library")), (Tab::Evolution, tr("Evolution")), (Tab::Web, tr("Food web")), (Tab::Atlas, tr("Atlas")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Statistics")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions")), (Tab::Pet, tr("Pet"))];
         // Long words of some languages need smaller letters.
         let mut size = 19.0;
         while size > 12.0 && x + tabs.iter().map(|t| k.wide(t.1, bold(size)) + size + 7.0).sum::<f32>() > k.size.x - 30.0 {
@@ -206,6 +209,7 @@ impl App {
             Tab::Finds => self.discoveries(k),
             Tab::Bets => self.bets(k),
             Tab::Pet => self.pet_page(k),
+            Tab::Evolution => self.progress(k),
         }
         if k.back(tr("Field book")) {
             self.go(Page::World);
@@ -413,6 +417,11 @@ impl App {
                 k.words(pos2(end, y), RIGHT, tr("the first cells"), text(19.0), BONE);
             }
         }
+        if let Some(t) = parent.filter(|_| l.alive()).and_then(|p| super::evolve::edge(&live.world.tale, &tree.lines[p].genes, &l.genes)) {
+            y += 34.0;
+            k.words(pos2(right, y), LEFT, tr("Why it spreads"), jost(24.0), BONE);
+            y = k.lines(pos2(right, y + 18.0), 400.0, t, text(17.0), SOFT, Align::Min).bottom() - 8.0;
+        }
         y += 44.0;
         let kind_of = Type::of(&l.genes);
         k.words(pos2(right, y), LEFT, tr(kind_of.name()), jost(24.0), BONE);
@@ -506,6 +515,14 @@ impl App {
                     y += 26.0;
                 }
             }
+        }
+        // What is left of the height tells how it does among the others, and how many there were.
+        let mut spot = super::facts::Spot { x: right, wide: 400.0, y: y - 8.0 };
+        if l.alive() && spot.y + 290.0 < k.size.y {
+            spot.abilities(k, tree, &l.genes, KINDS[kind]);
+        }
+        if spot.y + 130.0 < k.size.y {
+            spot.numbers(k, &folk, l.now, kind);
         }
         if l.alive() && k.act("visit", pos2(right - 90.0, 846.0 + low), crate::ui::icons::FOLLOW, tr("Visit one"), false).clicked() {
             if let Some(f) = fine.and_then(|m| m.pick(crate::census::Pick::Wish)).copied() {
@@ -715,7 +732,15 @@ impl App {
         if k.quiet("its species", pos2(r.right() + 28.0, 150.0), LEFT, tr("Its species"), 18.0, SOFT).clicked() {
             return self.open_species(line);
         }
-        tell_story(k, tree, &life, pos2(left, 250.0), k.size.y - 60.0);
+        let genes = life.body.as_ref().and_then(|b| b.genes()).unwrap_or(species.genes);
+        let end = tell_story(k, tree, &life, pos2(left, 250.0), k.size.y - 60.0);
+        let mut spot = super::facts::Spot { x: left + 8.0, wide: 520.0, y: end + 40.0 };
+        if spot.y + 290.0 < k.size.y {
+            spot.abilities(k, tree, &genes, KINDS[kind]);
+        }
+        if let Some(f) = tale.folks.get(line).filter(|_| spot.y + 220.0 < k.size.y) {
+            spot.sums(k, f, species.peak);
+        }
         self.sit(line);
         if let Some(p) = &self.menus.portraits[0] {
             p.show(k, pos2(k.size.x - 300.0, 420.0 + (k.size.y - LEAST.y) * 0.4), 215.0);

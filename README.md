@@ -50,7 +50,7 @@ The powers are on the left, around the mouse and around each cell: heal, divide,
 
 Food is easy to see: sugar as soft green clouds, dead matter as golden crumbs that sink, oxygen as bubbles rising from plants, dead cells falling to pieces, and prey inside its eater until it is digested. E keeps the sea clear.
 
-The 25 heat maps come in four groups: life (plants, grazers, hunters, viruses, food, scraps), sea and air (currents, wind, warmth, light, harsh light, salt, sourness), gases (oxygen, carbon dioxide, methane, sulfide), and salts and metals (ammonium, nitrate, phosphate, potassium, iron, rust, chalk, acids and alcohol). A line under each says what it means for cells. Currents and wind also show arrows, and gases show in the sky too.
+The 28 heat maps come in four groups: life (plants, grazers, hunters, viruses, food, scraps, alarm smell), sea and air (currents, wind, warmth, light, harsh light, salt, sourness, pressure), gases (oxygen, carbon dioxide, methane, sulfide), and salts and metals (ammonium, nitrate, phosphate, potassium, iron, rust, chalk, silica, acids and alcohol). A line under each says what it means for cells. Currents and wind also show arrows, and gases show in the sky too.
 
 A narrator tells what happens in short lines, such as a new way of life appearing for the first time, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
 
@@ -63,8 +63,6 @@ The field book has a library of all species, living and extinct. Click what a sp
 The moon beside the speeds starts an overnight run: the world runs at full speed while you sleep, behind a dark, silent screen, until you wake up or for 4 to 10 hours. The PC stays awake as long as it is plugged in, and a laptop has to stay open. In the morning, a film of about half a minute shows the sea through the night, how the largest families changed, what your pet did, who is new and who died out. It can be saved as a video, and seen again from the same page until the next night.
 
 Every new world has a code of 12 letters and numbers at the top right (17 if you picked the organelles yourself). Someone who types it gets the same map and the same first cells. The gene bank saves a cell as a small `.nexcell` file in `Documents\NexEvolution`. To use a cell from someone else, put its file there or drop it onto the window.
-
-The main menu has six challenges: seas with a goal, such as bringing the family of a single cell to 1,000. You may heal, remove and change genes there, but not add or divide cells. Once the goal is met, the world is free. The best times are in `challenges.txt` beside the saves.
 
 "As wallpaper" in Your worlds sends a world behind the icons of the Windows desktop, on the main screen. The game closes, and the world lives on at normal speed with a slow camera. It rests while a window fills the screen, while the PC is locked, and while battery saver is on. Start the game to bring it back.
 
@@ -107,6 +105,10 @@ Options: `--cells 100000`, `--planet 3` (0 to 6), `--sea large` (small, large, h
 - Viruses drift in the water (channel 18) and only fit cells whose skin mark (`ill.x`) is like their own. They multiply inside a cell until it bursts, or sleep in its DNA. Cutting enzymes destroy them, and a cell can remember the last one. New viruses begin as jumping genes that break free, so crowded species get ill most often.
 - Under stress, cells with the gene for it mix their genes with those of a relative before they divide (`cross_over`).
 
+- Brains have senses, 12 thoughts and deeds, with up to 128 links that learn from what does the cell good. A link from a thought to itself makes it last, up to about a minute, and how fast links learn is a gene (`lodge.y`). Children get links of both parents, and a mutation can copy a whole thought (`copy_thought`). Eyes tell whether prey or an enemy is near and on which side.
+- Salt, the weight of the deep and thick cold water wear on cells that are not made for them. Glass walls need silica from the water. Small cells with the gene for it live as parasites inside larger ones, relatives stick together in slime mats, and the attacked can warn with a smell.
+- `pick.rs` compares the genes of those that divide with those that die, and `race.rs` lets the cells of today live beside their first ancestor. The page "Evolution" in the field book shows both.
+
 ## How the sea is made and how it changes
 
 - `land.rs` makes the seas of new worlds: regions side by side with a floor of their own, and eight landmarks (basins behind mountains, floating islands, a trench, a hidden sea, glowing caves, a volcano, a coral maze, pillars and arches). A new world has all of them unless the player says otherwise. `map.rs` still has the seas of older worlds and codes (`classic`), and a test keeps them exactly as they were.
@@ -133,8 +135,6 @@ To run a world without a window and record how life does, for example for an hou
 ```
 cargo run --release -p nexevolution -- --soak 60 --cells 100000 --stride 8 --out result.txt
 ```
-
-With `--challenge ice` (or `one-cell`, `green`, `branches`, `table`, `springs`) it runs the sea of a challenge and says when the goal is met without any help.
 
 To search for a steadier food chain for 15 minutes, use `--tune 15 --cells 20000 --stride 6 --out tune.txt`.
 
@@ -235,7 +235,6 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - The four colors come from `ui/palette.rs`, and a test simulates colour blindness to check that they stay easy to tell apart.
 - `narrator.rs` chooses what is worth a line and keeps quiet in between, `voice.rs` speaks it, and `app/story.rs` shows it together with the hints.
 - `share.rs` makes the codes of worlds and the files of cells. A code has a version number, so old codes keep working when worlds get new choices.
-- `challenge.rs` has the challenges. Their progress is read from the world and its history, so it stays right after a trip through time.
 - `wallpaper.rs` finds the place behind the icons, and `app/desk.rs` runs the world there. `--wallpaper <folder of a world>` starts it directly, and `--through dx12` or `--through vulkan` picks the way to the card.
 - Every text has a German line in `lang.rs`, and a test fails if one is missing.
 - The fonts Jost and Barlow Semi Condensed are under the SIL Open Font License, in `game/assets/`.

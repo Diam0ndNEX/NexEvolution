@@ -31,8 +31,6 @@ struct Gene {
     about: &'static str,
     get: fn(&Genes) -> f32,
     set: fn(&mut Genes, f32),
-    /// What all of it does to speed, energy need, bite, protection, finding food and children.
-    does: [i8; 6],
 }
 
 /// The groups of genes, the first of which holds ideas.
@@ -49,7 +47,7 @@ const GROUPS: [(&str, Icon); 10] = [
     ("Children", icons::DIVIDE),
 ];
 /// What the bars at the bottom stand for.
-const POINTS: [&str; 6] = ["Speed", "Energy need", "Bite", "Protection", "Finding food", "Offspring"];
+pub(super) const POINTS: [&str; 6] = ["Speed", "Energy need", "Bite", "Protection", "Finding food", "Offspring"];
 /// The largest share of the body that one organelle can get.
 const LARGEST: f32 = 0.6;
 
@@ -77,146 +75,173 @@ fn back(t: f32, a: f32, b: f32) -> f32 {
 
 /// An organelle: small shares get more room on the bar than large ones.
 macro_rules! part {
-    ($group:expr, $n:expr, $does:expr) => {
-        Gene { group: $group, name: ORGANELLES[$n], about: crate::species::JOBS[$n], get: |g| (g.want[$n] / LARGEST).sqrt(), set: |g, v| share(g, $n, v * v * LARGEST), does: $does }
+    ($group:expr, $n:expr) => {
+        Gene { group: $group, name: ORGANELLES[$n], about: crate::species::JOBS[$n], get: |g| (g.want[$n] / LARGEST).sqrt(), set: |g, v| share(g, $n, v * v * LARGEST) }
     };
 }
 /// A version of a part, with its words from `parts.rs`.
 macro_rules! version {
-    ($group:expr, $n:expr, |$g:ident| $place:expr, $does:expr) => {
-        Gene { group: $group, name: VERSIONS[$n].name, about: VERSIONS[$n].about, get: |$g| $place, set: |$g, v| $place = v, does: $does }
+    ($group:expr, $n:expr, |$g:ident| $place:expr) => {
+        Gene { group: $group, name: VERSIONS[$n].name, about: VERSIONS[$n].about, get: |$g| $place, set: |$g, v| $place = v }
     };
 }
 macro_rules! gene {
-    ($group:expr, $name:expr, $about:expr, |$g:ident| $place:expr, $does:expr) => {
-        Gene { group: $group, name: $name, about: $about, get: |$g| $place, set: |$g, v| $place = v, does: $does }
+    ($group:expr, $name:expr, $about:expr, |$g:ident| $place:expr) => {
+        Gene { group: $group, name: $name, about: $about, get: |$g| $place, set: |$g, v| $place = v }
     };
 }
 const OPENS: &str = "Enzymes that open such walls. Without them, a wall keeps most eaters out";
 
 #[rustfmt::skip]
 const GENES: [Gene; 92] = [
-    Gene { group: 1, name: "Size", about: "Bigger cells are harder to swallow, but slower and hungrier", get: |g| scale(g.size, 40.0, 1150.0), set: |g, v| g.size = back(v, 40.0, 1150.0), does: [-30, 38, 12, 34, 0, -26] },
-    gene!(1, "Long", "Long cells glide faster but turn worse, and are harder to swallow", |g| g.form[0], [24, 2, 0, 12, 0, 0]),
-    gene!(1, "Arms", "Arms catch more food and protect, but slow the cell down", |g| g.form[1], [-22, 8, 0, 18, 24, 0]),
-    gene!(1, "Number of arms", "From three to five", |g| g.form[2], [0; 6]),
-    gene!(1, "Bent", "Curved like a banana", |g| g.form[3], [-6, 0, 0, 4, 0, 0]),
-    Gene { group: 1, name: "Color", about: "Changes the glow and nothing else", get: |g| g.hue, set: |g, v| g.hue = v.min(0.999), does: [0; 6] },
-    part!(2, 1, [-20, 14, -30, 46, 0, -14]),
-    Gene { group: 2, name: VERSIONS[5].name, about: VERSIONS[5].about, get: |g| g.wall_kinds()[0], set: |g, v| wall(g, 0, v), does: [0, 2, 0, 6, 0, 0] },
-    Gene { group: 2, name: VERSIONS[6].name, about: VERSIONS[6].about, get: |g| g.wall_kinds()[1], set: |g, v| wall(g, 1, v), does: [2, -2, 0, 2, 0, 2] },
-    Gene { group: 2, name: VERSIONS[7].name, about: VERSIONS[7].about, get: |g| g.wall_kinds()[2], set: |g, v| wall(g, 2, v), does: [2, 4, 0, 10, 0, -2] },
-    Gene { group: 2, name: VERSIONS[8].name, about: VERSIONS[8].about, get: |g| g.wall_kinds()[3], set: |g, v| wall(g, 3, v), does: [-10, 3, 0, 18, 0, -3] },
-    version!(2, 0, |g| g.skin[0], [4, 0, 0, -6, 4, 4]),
-    version!(2, 1, |g| g.skin[1], [-3, 4, 0, 14, -4, -4]),
-    version!(2, 2, |g| g.skin[2], [0, 9, 0, 14, -5, -6]),
-    version!(2, 3, |g| g.skin[3], [-9, 7, 0, 20, 0, -3]),
-    version!(2, 4, |g| g.ether, [-3, 4, 0, 16, 0, -4]),
-    version!(2, COPIES + 5, |g| g.kinds[5], [-8, 7, 0, 22, 0, -5]),
-    gene!(2, "Chalk shell", "Strong armour made of carbon dioxide. It is heavy, so the cell sinks", |g| g.coat[0], [-22, 6, -8, 34, 0, -8]),
-    gene!(2, "Sunscreen", "Dark pigment against harsh light. It also catches some useful light", |g| g.coat[2], [0, 4, 0, 10, -4, 0]),
-    Gene { group: 2, name: "Light skin", about: "Light-catching membranes, as in the first cells that lived from sunlight", get: |g| g.skin_light * 2.0, set: |g, v| g.skin_light = v * 0.5, does: [0, -20, 0, 0, 6, 6] },
-    gene!(2, "Vent skin", "Lives from the chemicals of hot vents, without any light", |g| g.skin_vent, [0, -14, 0, 0, 6, 4]),
-    part!(3, 20, [52, 26, 0, 0, 6, -4]),
-    version!(3, COPIES, |g| g.kinds[0], [9, 3, 0, 0, 0, 0]),
-    version!(3, COPIES + 1, |g| g.kinds[1], [-4, -3, 0, 0, 8, 0]),
-    gene!(3, "Tail in front", "Pulls instead of pushing: slower, but it steers better", |g| g.rear, [-7, 0, 0, 0, 10, 0]),
-    part!(3, 21, [20, 12, 6, 0, 8, -2]),
-    version!(3, COPIES + 2, |g| g.kinds[2], [12, 8, 0, 0, 0, -2]),
-    version!(3, COPIES + 3, |g| g.kinds[3], [-6, 3, 0, 0, 14, 0]),
-    part!(3, 18, [14, 8, 14, 0, 4, 0]),
-    version!(3, COPIES + 27, |g| g.kinds[27], [8, 3, 0, 0, 4, 0]),
-    version!(3, COPIES + 26, |g| g.kinds[26], [6, 4, 0, 3, 4, 0]),
-    gene!(3, "Floats", "Gas and oil lift the cell without swimming", |g| g.coat[1], [-4, 5, 0, 0, 8, 0]),
-    gene!(3, "Stalk", "Holds on to rock or the seabed and filters food from the water", |g| g.coat[3], [-40, -14, 0, 4, 18, 4]),
-    part!(4, 12, [0, 14, 52, 0, 0, -4]),
-    gene!(4, "Hunts", "Plants on the left, animals on the right, both in the middle", |g| g.taste, [0, 12, 26, 0, 0, -8]),
-    part!(4, 10, [0, 6, 10, 0, 6, 0]),
-    version!(4, COPIES + 18, |g| g.kinds[18], [0, 2, 10, 0, 0, 2]),
-    version!(4, COPIES + 19, |g| g.kinds[19], [0, -7, 4, 0, 0, 2]),
-    gene!(4, "Pierces", "Drills a hole into others and sucks them out, even larger ones", |g| g.eat[0], [-3, 6, 20, 0, 0, 0]),
-    gene!(4, "Bursts others", "Its poison makes holes in others nearby, and it drinks what leaks out", |g| g.eat[1], [0, 9, 16, 6, 0, -3]),
-    gene!(4, "Bites off pieces", "Takes bites out of others that are too large to swallow", |g| g.eat[2], [0, 3, 14, 0, 4, 0]),
-    gene!(4, "Hunts in groups", "Together, several of them bring down much larger prey", |g| g.eat[3], [0, 3, 22, 6, 8, -3]),
-    gene!(4, "Digests outside", "Sends its enzymes out to dissolve scraps, as fungi do, and slowly digs into chalk", |g| g.outside, [-6, 5, 4, 0, 16, 0]),
-    version!(4, COPIES + 28, |g| g.leftover, [0, -5, 0, 0, 14, 3]),
-    version!(4, COPIES + 16, |g| g.kinds[16], [0, 0, 0, 0, 10, -2]),
-    gene!(4, "Eats its own", "From half on, an eater also swallows smaller cells of its own species", |g| g.cannibal, [0, 2, 12, 0, 10, -10]),
-    gene!(4, "Cuts cellulose", OPENS, |g| g.cut[0], [0, 2, 8, 0, 4, 0]),
-    gene!(4, "Cuts bacterial mesh", OPENS, |g| g.cut[1], [0, 2, 6, 0, 4, 0]),
-    gene!(4, "Cuts chitin", OPENS, |g| g.cut[2], [0, 2, 6, 0, 4, 0]),
-    gene!(4, "Cuts glass", OPENS, |g| g.cut[3], [0, 3, 8, 0, 4, 0]),
-    gene!(5, "Spikes", "Hard to swallow, and they hurt whoever does. They slow the cell down", |g| g.spikes, [-14, 8, 0, 34, 0, -4]),
-    gene!(5, "Darts", "Shot at strangers that touch it, and at attackers", |g| g.arms[0], [0, 10, 16, 16, 0, -3]),
-    gene!(5, "Venom", "Leaks out and hurts strangers nearby. Darts carry more of it", |g| g.arms[1], [0, 12, 16, 20, 0, -5]),
-    gene!(5, "Antidote", "Takes the venom of others apart", |g| g.arms[2], [0, 4, 0, 12, 0, -1]),
-    gene!(5, "Snap muscles", "Shorten the body in a blink, to jerk away from an attacker", |g| g.arms[3], [8, 5, 0, 12, 0, 0]),
-    gene!(5, "Alarm light", "Flashes when attacked, which startles the attacker", |g| g.glow, [0, 3, 0, 10, 0, 0]),
-    part!(5, 19, [-4, 4, 0, 14, 0, -2]),
-    version!(5, GUESTS + 3, |g| g.ill[1], [0, 2, 0, 14, 0, 0]),
-    gene!(5, "Skin mark", "Viruses hold on to it. Each virus only fits marks that are like its own", |g| g.ill[0], [0; 6]),
-    part!(6, 22, [0, 3, 0, 4, 16, 0]),
-    version!(6, COPIES + 4, |g| g.kinds[4], [0, 2, 0, 6, 12, 0]),
-    version!(6, COPIES + 23, |g| g.kinds[23], [0, -9, 0, -3, -8, 4]),
-    version!(6, COPIES + 24, |g| g.kinds[24], [0, 1, 0, 4, 8, 2]),
-    version!(6, COPIES + 25, |g| g.kinds[25], [0, 2, 0, 14, 4, 0]),
-    gene!(6, "Own smell", "Relatives smell alike and find each other by it. Prey that smells like its hunter often gets away", |g| g.odor, [0; 6]),
-    part!(7, 8, [12, -24, 4, 0, 0, 16]),
-    version!(7, COPIES + 8, |g| g.kinds[8], [-4, -12, 0, 0, 0, 3]),
-    version!(7, GUESTS, |g| g.guest[0], [-6, -3, 0, 4, 0, 0]),
-    version!(7, GUESTS + 2, |g| g.guest[2], [-10, 4, 0, 0, 0, 4]),
-    part!(7, 9, [-8, -40, 0, 0, 0, 14]),
-    version!(7, GUESTS + 1, |g| g.guest[1], [0, -8, 0, 0, 0, 3]),
-    version!(7, 9, |g| g.nitro, [-3, 9, 0, 0, 0, 14]),
-    version!(7, COPIES + 17, |g| g.kinds[17], [0, -3, 0, 0, 0, -2]),
-    version!(7, GUESTS + 6, |g| g.bond[1], [0, 2, 0, 0, 0, 10]),
-    version!(7, GUESTS + 7, |g| g.bond[2], [0, 2, 0, 4, 0, 12]),
-    version!(7, GUESTS + 8, |g| g.bond[3], [0, 2, 0, 0, 0, 10]),
-    version!(7, GUESTS + 9, |g| g.guest[3], [0, 2, 0, -4, 0, 9]),
-    part!(7, 2, [0, 6, 0, 8, 0, 6]),
-    version!(7, COPIES + 6, |g| g.kinds[6], [0, 4, 0, 0, 0, 12]),
-    version!(7, COPIES + 7, |g| g.kinds[7], [0, 7, 0, 8, 0, 10]),
-    part!(7, 13, [-4, -4, 0, 0, 0, 2]),
-    version!(7, COPIES + 10, |g| g.kinds[10], [-2, -6, 0, 0, 0, 2]),
-    version!(7, COPIES + 11, |g| g.kinds[11], [0, -2, 0, 0, 0, 7]),
-    part!(7, 14, [0, 4, 0, 6, 0, 0]),
-    version!(7, COPIES + 9, |g| g.kinds[9], [0, 5, 0, 8, 0, 0]),
-    Gene { group: 8, name: "Likes warmth", about: "The warmth in which it lives best. The sea is about 20 degrees warm on average", get: |g| scale(g.warm, 0.4, 2.0), set: |g, v| g.warm = back(v, 0.4, 2.0), does: [0; 6] },
-    gene!(8, "Helper proteins", "Keep other proteins in shape in heat and cold", |g| g.helper, [0, 8, 0, 14, 0, -2]),
-    gene!(8, "DNA repair", "Mends broken DNA, which takes energy", |g| g.repair, [0, 8, 0, 12, 0, -6]),
-    version!(8, COPIES + 20, |g| g.kinds[20], [0, 2, 0, 20, 0, -3]),
-    version!(8, COPIES + 12, |g| g.kinds[12], [0, -3, 0, 4, 0, 2]),
-    version!(8, COPIES + 13, |g| g.kinds[13], [-3, 2, 0, 4, 0, 0]),
-    version!(8, COPIES + 14, |g| g.kinds[14], [3, -2, 0, 0, 0, 3]),
+    Gene { group: 1, name: "Size", about: "Bigger cells are harder to swallow, but slower and hungrier", get: |g| scale(g.size, 40.0, 1150.0), set: |g, v| g.size = back(v, 40.0, 1150.0) },
+    gene!(1, "Long", "Long cells glide faster but turn worse, and are harder to swallow", |g| g.form[0]),
+    gene!(1, "Arms", "Arms catch more food and protect, but slow the cell down", |g| g.form[1]),
+    gene!(1, "Number of arms", "From three to five", |g| g.form[2]),
+    gene!(1, "Bent", "Curved like a banana", |g| g.form[3]),
+    Gene { group: 1, name: "Color", about: "Changes the glow and nothing else", get: |g| g.hue, set: |g, v| g.hue = v.min(0.999) },
+    part!(2, 1),
+    Gene { group: 2, name: VERSIONS[5].name, about: VERSIONS[5].about, get: |g| g.wall_kinds()[0], set: |g, v| wall(g, 0, v) },
+    Gene { group: 2, name: VERSIONS[6].name, about: VERSIONS[6].about, get: |g| g.wall_kinds()[1], set: |g, v| wall(g, 1, v) },
+    Gene { group: 2, name: VERSIONS[7].name, about: VERSIONS[7].about, get: |g| g.wall_kinds()[2], set: |g, v| wall(g, 2, v) },
+    Gene { group: 2, name: VERSIONS[8].name, about: VERSIONS[8].about, get: |g| g.wall_kinds()[3], set: |g, v| wall(g, 3, v) },
+    version!(2, 0, |g| g.skin[0]),
+    version!(2, 1, |g| g.skin[1]),
+    version!(2, 2, |g| g.skin[2]),
+    version!(2, 3, |g| g.skin[3]),
+    version!(2, 4, |g| g.ether),
+    version!(2, COPIES + 5, |g| g.kinds[5]),
+    gene!(2, "Chalk shell", "Strong armour made of carbon dioxide. It is heavy, so the cell sinks", |g| g.coat[0]),
+    gene!(2, "Sunscreen", "Dark pigment against harsh light. It also catches some useful light", |g| g.coat[2]),
+    Gene { group: 2, name: "Light skin", about: "Light-catching membranes, as in the first cells that lived from sunlight", get: |g| g.skin_light * 2.0, set: |g, v| g.skin_light = v * 0.5 },
+    gene!(2, "Vent skin", "Lives from the chemicals of hot vents, without any light", |g| g.skin_vent),
+    part!(3, 20),
+    version!(3, COPIES, |g| g.kinds[0]),
+    version!(3, COPIES + 1, |g| g.kinds[1]),
+    gene!(3, "Tail in front", "Pulls instead of pushing: slower, but it steers better", |g| g.rear),
+    part!(3, 21),
+    version!(3, COPIES + 2, |g| g.kinds[2]),
+    version!(3, COPIES + 3, |g| g.kinds[3]),
+    part!(3, 18),
+    version!(3, COPIES + 27, |g| g.kinds[27]),
+    version!(3, COPIES + 26, |g| g.kinds[26]),
+    gene!(3, "Floats", "Gas and oil lift the cell without swimming", |g| g.coat[1]),
+    gene!(3, "Stalk", "Holds on to rock or the seabed and filters food from the water", |g| g.coat[3]),
+    part!(4, 12),
+    gene!(4, "Hunts", "Plants on the left, animals on the right, both in the middle", |g| g.taste),
+    part!(4, 10),
+    version!(4, COPIES + 18, |g| g.kinds[18]),
+    version!(4, COPIES + 19, |g| g.kinds[19]),
+    gene!(4, "Pierces", "Drills a hole into others and sucks them out, even larger ones", |g| g.eat[0]),
+    gene!(4, "Bursts others", "Its poison makes holes in others nearby, and it drinks what leaks out", |g| g.eat[1]),
+    gene!(4, "Bites off pieces", "Takes bites out of others that are too large to swallow", |g| g.eat[2]),
+    gene!(4, "Hunts in groups", "Together, several of them bring down much larger prey", |g| g.eat[3]),
+    gene!(4, "Digests outside", "Sends its enzymes out to dissolve scraps, as fungi do, and slowly digs into chalk", |g| g.outside),
+    version!(4, COPIES + 28, |g| g.leftover),
+    version!(4, COPIES + 16, |g| g.kinds[16]),
+    gene!(4, "Eats its own", "From half on, an eater also swallows smaller cells of its own species", |g| g.cannibal),
+    gene!(4, "Cuts cellulose", OPENS, |g| g.cut[0]),
+    gene!(4, "Cuts bacterial mesh", OPENS, |g| g.cut[1]),
+    gene!(4, "Cuts chitin", OPENS, |g| g.cut[2]),
+    gene!(4, "Cuts glass", OPENS, |g| g.cut[3]),
+    gene!(5, "Spikes", "Hard to swallow, and they hurt whoever does. They slow the cell down", |g| g.spikes),
+    gene!(5, "Darts", "Shot at strangers that touch it, and at attackers", |g| g.arms[0]),
+    gene!(5, "Venom", "Leaks out and hurts strangers nearby. Darts carry more of it", |g| g.arms[1]),
+    gene!(5, "Antidote", "Takes the venom of others apart", |g| g.arms[2]),
+    gene!(5, "Snap muscles", "Shorten the body in a blink, to jerk away from an attacker", |g| g.arms[3]),
+    gene!(5, "Alarm light", "Flashes when attacked, which startles the attacker", |g| g.glow),
+    part!(5, 19),
+    version!(5, GUESTS + 3, |g| g.ill[1]),
+    gene!(5, "Skin mark", "Viruses hold on to it. Each virus only fits marks that are like its own", |g| g.ill[0]),
+    part!(6, 22),
+    version!(6, COPIES + 4, |g| g.kinds[4]),
+    version!(6, COPIES + 23, |g| g.kinds[23]),
+    version!(6, COPIES + 24, |g| g.kinds[24]),
+    version!(6, COPIES + 25, |g| g.kinds[25]),
+    gene!(6, "Own smell", "Relatives smell alike and find each other by it. Prey that smells like its hunter often gets away", |g| g.odor),
+    part!(7, 8),
+    version!(7, COPIES + 8, |g| g.kinds[8]),
+    version!(7, GUESTS, |g| g.guest[0]),
+    version!(7, GUESTS + 2, |g| g.guest[2]),
+    part!(7, 9),
+    version!(7, GUESTS + 1, |g| g.guest[1]),
+    version!(7, 9, |g| g.nitro),
+    version!(7, COPIES + 17, |g| g.kinds[17]),
+    version!(7, GUESTS + 6, |g| g.bond[1]),
+    version!(7, GUESTS + 7, |g| g.bond[2]),
+    version!(7, GUESTS + 8, |g| g.bond[3]),
+    version!(7, GUESTS + 9, |g| g.guest[3]),
+    part!(7, 2),
+    version!(7, COPIES + 6, |g| g.kinds[6]),
+    version!(7, COPIES + 7, |g| g.kinds[7]),
+    part!(7, 13),
+    version!(7, COPIES + 10, |g| g.kinds[10]),
+    version!(7, COPIES + 11, |g| g.kinds[11]),
+    part!(7, 14),
+    version!(7, COPIES + 9, |g| g.kinds[9]),
+    Gene { group: 8, name: "Likes warmth", about: "The warmth in which it lives best. The sea is about 20 degrees warm on average", get: |g| scale(g.warm, 0.4, 2.0), set: |g, v| g.warm = back(v, 0.4, 2.0) },
+    gene!(8, "Helper proteins", "Keep other proteins in shape in heat and cold", |g| g.helper),
+    gene!(8, "DNA repair", "Mends broken DNA, which takes energy", |g| g.repair),
+    version!(8, COPIES + 20, |g| g.kinds[20]),
+    version!(8, COPIES + 12, |g| g.kinds[12]),
+    version!(8, COPIES + 13, |g| g.kinds[13]),
+    version!(8, COPIES + 14, |g| g.kinds[14]),
 ];
 /// The rest, which would not fit into the same table without making it hard to read.
 #[rustfmt::skip]
-const MORE: [Gene; 20] = [
-    version!(8, COPIES + 15, |g| g.kinds[15], [0, -5, 0, 0, 0, 2]),
-    Gene { group: 9, name: "Lifespan", about: "How long it lives if nobody eats it", get: |g| scale(g.life, 30.0, 5000.0), set: |g, v| g.life = back(v, 30.0, 5000.0), does: [0, 6, 0, 6, 0, -8] },
-    version!(9, COPIES + 21, |g| g.kinds[21], [0, 3, 0, 0, 0, -10]),
-    version!(9, COPIES + 22, |g| g.kinds[22], [0, 3, 0, 0, 0, 14]),
-    version!(9, GUESTS + 5, |g| g.bond[0], [0, 2, 0, 4, 0, -3]),
-    version!(9, GUESTS + 10, |g| g.pact[0], [0, 3, 0, 6, 0, 3]),
-    version!(9, GUESTS + 11, |g| g.pact[1], [0, -6, 0, 0, 0, 4]),
-    version!(9, GUESTS + 12, |g| g.pact[2], [0, 1, 0, 2, 0, 2]),
-    version!(9, GUESTS + 4, |g| g.ill[3], [0, 3, 0, -3, 0, 0]),
-    part!(9, 16, [0, 2, 0, 0, 0, 8]),
-    part!(7, 0, [0, 0, 0, 4, 4, 0]),
-    part!(7, 3, [0, 3, 0, 0, 0, 4]),
-    part!(7, 4, [0, 8, 0, 0, 0, 14]),
-    part!(7, 5, [0, 4, 0, 0, 0, 6]),
-    part!(7, 6, [0, 3, 0, 0, 0, 4]),
-    part!(7, 7, [0, 3, 0, 0, 0, 4]),
-    part!(7, 11, [0, 2, 0, 5, 0, 0]),
-    part!(7, 15, [0, 2, 0, 4, 0, 2]),
-    part!(7, 17, [2, 2, 0, 0, 0, 2]),
-    part!(7, 23, [0, 8, 0, 4, 4, 0]),
+const MORE: [Gene; 26] = [
+    version!(8, COPIES + 15, |g| g.kinds[15]),
+    Gene { group: 9, name: "Lifespan", about: "How long it lives if nobody eats it", get: |g| scale(g.life, 30.0, 5000.0), set: |g, v| g.life = back(v, 30.0, 5000.0) },
+    version!(9, COPIES + 21, |g| g.kinds[21]),
+    version!(9, COPIES + 22, |g| g.kinds[22]),
+    version!(9, GUESTS + 5, |g| g.bond[0]),
+    version!(9, GUESTS + 10, |g| g.pact[0]),
+    version!(9, GUESTS + 11, |g| g.pact[1]),
+    version!(9, GUESTS + 12, |g| g.pact[2]),
+    version!(9, GUESTS + 4, |g| g.ill[3]),
+    part!(9, 16),
+    part!(7, 0),
+    part!(7, 3),
+    part!(7, 4),
+    part!(7, 5),
+    part!(7, 6),
+    part!(7, 7),
+    part!(7, 11),
+    part!(7, 15),
+    part!(7, 17),
+    part!(7, 23),
+    gene!(8, "Stands salt", "Pumps and thick fluid against salt water, which draws the water out of other cells", |g| g.sea[0]),
+    gene!(8, "Stands pressure", "A stiff inside for the deep, where the weight of the water squeezes other cells", |g| g.sea[1]),
+    gene!(5, "Alarm smell", "Whoever is attacked smells of it, and its kin nearby can flee in time", |g| g.sea[2]),
+    gene!(2, "Slime mat", "Sticky slime holds relatives together. In a mat they cover each other, but they move slowly", |g| g.sea[3]),
+    gene!(4, "Parasite", "Slips into larger cells and lives from their food. A cell like that has to stay small, and can hardly feed itself", |g| g.lodge[0]),
+    gene!(6, "Learns quickly", "What went well or badly changes its brain up to three times as fast. Instincts fade sooner, and it costs energy", |g| g.lodge[1]),
 ];
 fn all() -> impl Iterator<Item = &'static Gene> {
     static GENES_: [Gene; 92] = GENES;
-    static MORE_: [Gene; 20] = MORE;
+    static MORE_: [Gene; 26] = MORE;
     GENES_.iter().chain(MORE_.iter())
+}
+/// What the player calls a gene that has this place in `Genes`, counted in numbers of 4 bytes.
+pub(super) fn name_of(place: usize) -> Option<&'static str> {
+    static NAMES: std::sync::OnceLock<Vec<Option<&'static str>>> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let plain = crate::species::founders(1, crate::species::Start::Full)[0].genes;
+        let numbers = size_of::<Genes>() / 4;
+        let with = |n: usize, by: f32| {
+            let mut g = plain;
+            let all: &mut [f32] = bytemuck::cast_slice_mut(bytemuck::bytes_of_mut(&mut g));
+            all[n] = if n == 24 || n == 26 { 200.0 + 400.0 * by } else { 0.2 + 0.4 * by };
+            g
+        };
+        // The gene that grows with this number the most.
+        let of = |n: usize| {
+            let (a, b) = (with(n, 0.0), with(n, 0.5));
+            all().map(|gene| ((gene.get)(&b) - (gene.get)(&a), gene.name)).filter(|x| x.0 > 0.01).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+        };
+        (0..numbers).map(|n| if n == 27 || (31..44).contains(&n) { None } else { of(n) }).collect()
+    });
+    names.get(place).copied().flatten()
 }
 fn named(name: &str) -> &'static Gene {
     all().find(|g| g.name == name).unwrap()
@@ -251,27 +276,6 @@ const IDEAS: [Idea; 9] = [
     Idea { name: "A good partner", about: "Docks, shares and remembers cheaters", icon: icons::CARE, color: [120, 220, 200], genes: &[("Docks to partners", 0.9), ("Shares", 0.8), ("Remembers cheaters", 0.7)] },
 ];
 
-/// Speed, energy need, bite, protection, finding food and offspring, each from 0 to 100. This is an estimate from its genes.
-pub(super) fn points(g: &Genes) -> [f32; 6] {
-    let mut p = [26.0, 34.0, 4.0, 14.0, 26.0, 46.0];
-    for gene in all() {
-        let mut v = (gene.get)(g).clamp(0.0, 1.0);
-        match gene.name {
-            // An average cell is the measure here.
-            "Size" => v -= 0.5,
-            "Lifespan" => v -= 0.5,
-            // Only something with a mouth hunts.
-            "Hunts" if g.want[12] < 0.03 => v = 0.0,
-            // Walls only count as far as there is one.
-            "Cellulose" | "Bacterial mesh" | "Chitin" | "Glass" => v *= (g.want[1] / LARGEST).sqrt(),
-            _ => {}
-        }
-        for (p, d) in p.iter_mut().zip(gene.does) {
-            *p += v * d as f32;
-        }
-    }
-    p.map(|v| v.clamp(2.0, 100.0))
-}
 /// The value of a gene in the words that fit it.
 fn value(gene: &Gene, g: &Genes) -> String {
     match gene.name {
@@ -415,7 +419,7 @@ impl App {
         let new = g.tidy();
         let changed = self.menus.wish.is_some();
         k.line(vec![r.left_top(), r.right_top()], 1.0, pale(0.18));
-        let (now, then) = (points(own), points(&new));
+        let (now, then) = (crate::body::points(own), crate::body::points(&new));
         let half = (r.width() - 22.0) / 2.0;
         for (n, name) in POINTS.into_iter().enumerate() {
             let at = pos2(r.left() + (half + 22.0) * (n / 3) as f32, r.top() + 22.0 + 26.0 * (n % 3) as f32);
@@ -483,7 +487,7 @@ impl App {
             let mut roll = crate::species::Dice(save::now() as u32 ^ (k.time * 1000.0) as u32);
             let mut g = *g;
             for _ in 0..5 {
-                let n = (roll.roll() * 105.0) as usize;
+                let n = (roll.roll() * all().count() as f32) as usize;
                 if let Some(e) = all().nth(n).filter(|e| !locked(e, &g)) {
                     (e.set)(&mut g, roll.roll());
                 }

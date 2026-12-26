@@ -165,8 +165,8 @@ impl Kept {
         let all = bytemuck::bytes_of_mut(&mut more);
         let n = given.len().min(all.len());
         all[..n].copy_from_slice(&given[..n]);
-        let Reactions { switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond, guest, pact } = more;
-        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond, guest, pact };
+        let Reactions { switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond, guest, pact, sea, lodge } = more;
+        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond, guest, pact, sea, lodge };
         let brain = parts.find_map(|b| b.trim().strip_prefix('b')).filter(|b| b.len() == LINKS * 8 && b.is_ascii());
         let link = |n: usize| u32::from_str_radix(&brain?[n * 8..][..8], 16).ok();
         // Each link starts at one of the signals and ends at one of those that a cell decides.

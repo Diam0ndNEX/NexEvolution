@@ -38,10 +38,14 @@ pub struct Listener {
     mood: Mood,
     /// How many events of the world the music already knows.
     told: usize,
+    /// Deaths by viruses and gifts of partners at the last look, and when it was.
+    sums: Option<(Instant, u64, u64)>,
+    /// When an outbreak and partners were last heard.
+    news: [Option<Instant>; 2],
 }
 impl Listener {
     pub fn new(device: &wgpu::Device, world: &World) -> Self {
-        Self { ears: Ears::new(device, world), mood: Mood::default(), told: world.tree.events.len() }
+        Self { ears: Ears::new(device, world), mood: Mood::default(), told: world.tree.events.len(), sums: None, news: [None; 2] }
     }
 }
 
@@ -134,6 +138,20 @@ impl App {
                     }
                 }
                 l.told = tree.events.len();
+                let tale = &live.world.tale;
+                let (ill, gifts) = (tale.fates[crate::tale::LYSED], tale.trades);
+                let (when, was_ill, had) = *l.sums.get_or_insert((Instant::now(), ill, gifts));
+                if when.elapsed().as_secs() >= 8 {
+                    l.sums = Some((Instant::now(), ill, gifts));
+                    // Each of them only now and then, or it would get on the nerves.
+                    let loud = [ill > was_ill + 15 + s.alive as u64 / 200, had == 0 && gifts > 0];
+                    for (n, e) in [Event::Outbreak, Event::Bond].into_iter().enumerate() {
+                        if loud[n] && l.news[n].is_none_or(|t| t.elapsed().as_secs() > 180) {
+                            l.news[n] = Some(Instant::now());
+                            h.sound.event(e);
+                        }
+                    }
+                }
                 if lost > 0.0 {
                     h.sound.event(Event::Loss(lost));
                 }

@@ -129,9 +129,6 @@ impl App {
     }
     /// Lets something happen in the sea, at `x` from 0 to 1. Returns whether it will.
     pub(super) fn call_up(&mut self, call: u32, x: f32) -> bool {
-        if self.forbidden(None) {
-            return false;
-        }
         if let Some(why) = self.no_place(call) {
             self.tell(why, SOFT);
             return false;

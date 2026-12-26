@@ -34,13 +34,21 @@ pub(super) fn discovery(n: usize) -> (&'static str, &'static str) {
         12 => (tr("First giant"), tr("Far bigger than all the others")),
         13 => (tr("First new species"), tr("Children that are no longer like their parents")),
         14 => (tr("First extinction"), tr("Not everyone makes it")),
-        _ => (tr("Generation 100"), tr("A hundred mothers in a row")),
+        15 => (tr("Generation 100"), tr("A hundred mothers in a row")),
+        16 => (tr("First parasite"), tr("Small cells that move into larger ones")),
+        17 => (tr("First slime mat"), tr("Relatives stick together")),
+        18 => (tr("First immunity"), tr("Enzymes that cut viruses to pieces")),
+        19 => (tr("First partnership"), tr("Two species that feed each other")),
+        20 => (tr("First glass house"), tr("A wall of silica")),
+        21 => (tr("First warning"), tr("The attacked warn their kin with a smell")),
+        22 => (tr("Life in brine"), tr("Pumps that hold out against salt")),
+        _ => (tr("Life under pressure"), tr("Built for the weight of the deep")),
     }
 }
-fn record_name(n: usize) -> &'static str {
+pub(super) fn record_name(n: usize) -> &'static str {
     [tr("The largest"), tr("The fastest"), tr("The oldest"), tr("The deadliest"), tr("The longest line")][n % 5]
 }
-fn record_value(n: usize, v: f32) -> String {
+pub(super) fn record_value(n: usize, v: f32) -> String {
     match n {
         0 => fill("Size {}", &[&thousands(v as u32)]),
         1 => fill("Speed {}", &[&tenths(v)]),
@@ -241,6 +249,8 @@ impl App {
                     }
                 }
             };
+            let tree = &self.live.as_ref().unwrap().world.tree;
+            super::facts::Spot { x: x - 205.0, wide: 410.0, y: 710.0 + low }.abilities(k, tree, &s.genes, KINDS[s.kind]);
             if all.len() > 2 {
                 if k.knob(if side == 0 { "left before" } else { "right before" }, pos2(x - 60.0, 662.0 + low), 24.0, icons::LEFT, crate::ui::Fill::Hollow, "").clicked() {
                     self.menus.book.pair[side] = step(all.len() - 1);
@@ -303,7 +313,7 @@ impl App {
         k.words(pos2(1040.0, 132.0), LEFT, tr("In all your worlds"), text(19.0), SOFT);
         let mut y = 200.0;
         for n in 0..RECORDS.len() {
-            let r = Rect::from_min_max(pos2(620.0, y - 42.0), pos2(k.size.x - 60.0, y + 62.0));
+            let r = Rect::from_min_max(pos2(620.0, y - 42.0), pos2(1300.0, y + 62.0));
             let a = k.press(("record", n), r);
             if chosen == n || a.hovered() {
                 k.ui.painter().rect_filled(r, 24.0, faint(BONE, if chosen == n { 0.1 } else { 0.05 }));
@@ -339,11 +349,44 @@ impl App {
         let tree = &self.live.as_ref().unwrap().world.tree;
         let age = self.live.as_ref().unwrap().world.age();
         let lived = |l: &tree::Line| if l.alive() { age - l.born } else { l.ended - l.born };
-        let many = tree.lines.iter().max_by_key(|l| l.peak);
-        let long = tree.lines.iter().max_by(|a, b| lived(a).total_cmp(&lived(b)).then(a.peak.cmp(&b.peak)));
-        if let (Some(m), Some(l)) = (many, long) {
-            k.words(pos2(650.0, y + 6.0), LEFT, fill("Most numerous species: {}, once {}", &[&m.name(), &cells(m.peak)]), text(19.0), SOFT);
-            k.words(pos2(650.0, y + 34.0), LEFT, fill("Longest-lived species: {}, for {}", &[&l.name(), &clock(lived(l))]), text(19.0), SOFT);
+        let tale = &self.live.as_ref().unwrap().world.tale;
+        // The best of the living and the dead in each respect, and in words how good it was.
+        let best = |v: &dyn Fn(usize) -> f64, t: &dyn Fn(f64) -> String| (0..tree.lines.len()).map(|n| (n, v(n))).filter(|b| b.1 > 0.0).max_by(|a, b| a.1.total_cmp(&b.1).then(tree.lines[a.0].peak.cmp(&tree.lines[b.0].peak))).map(|b| (b.0, t(b.1)));
+        let mut young = vec![0u32; tree.lines.len()];
+        (0..tree.lines.len()).filter_map(|n| tree.real_parent(n)).for_each(|p| young[p] += 1);
+        let mut meals = vec![0.0; tree.lines.len()];
+        for (p, w) in &tale.web {
+            if let Some(m) = meals.get_mut(crate::tale::unpair(*p).0 as usize) {
+                *m += w[0] as f64;
+            }
+        }
+        let list = [
+            (tr("Most numerous now"), best(&|n| tree.lines[n].now as f64, &|v| cells(v as u32))),
+            (tr("Most numerous ever"), best(&|n| tree.lines[n].peak as f64, &|v| cells(v as u32))),
+            (tr("Lived the longest"), best(&|n| lived(&tree.lines[n]), &|v| clock(v))),
+            (tr("Most new species from it"), best(&|n| young[n] as f64, &|v| if v < 1.5 { tr("1 species").into() } else { fill("{} species", &[&v]) })),
+            (tr("Ate the most"), best(&|n| meals[n], &|v| fill("{} swallowed", &[&cells(v as u32)]))),
+            (tr("Most widely spread"), best(&|n| if tree.lines[n].alive() { tale.folks.get(n).map_or(0.0, |f| f.range.iter().map(|r| r.count_ones()).sum::<u32>() as f64 / 96.0) } else { 0.0 }, &|v| fill("in {} of the sea", &[&cell::percent(v as f32)]))),
+        ];
+        let x = 1340.0;
+        k.words(pos2(x, 132.0), LEFT, tr("Among the species"), text(19.0), SOFT);
+        let mut go = None;
+        for (n, (what, b)) in list.into_iter().enumerate() {
+            let y = 186.0 + 116.0 * n as f32;
+            k.words(pos2(x, y - 14.0), LEFT, what, jost(21.0), BONE);
+            let Some((line, t)) = b else {
+                k.words(pos2(x, y + 14.0), LEFT, tr("nobody yet"), text(18.0), SOFT);
+                continue;
+            };
+            let l = &tree.lines[line];
+            k.dot(pos2(x + 6.0, y + 16.0), 5.0, KINDS[l.genes.kind as usize % 4]);
+            if k.quiet(("record species", n), pos2(x + 20.0, y + 16.0), LEFT, l.name(), 20.0, BONE).clicked() {
+                go = Some(line);
+            }
+            k.words(pos2(x + 20.0, y + 40.0), LEFT, t, text(17.0), SOFT);
+        }
+        if let Some(n) = go {
+            self.open_species(n);
         }
     }
 
@@ -356,7 +399,7 @@ impl App {
         let hall = self.menus.hall.as_ref().unwrap_or(&none);
         let of = |list: &[Find], n: usize| list.iter().find(|f| f.what == n).cloned();
         k.words(pos2(100.0, 132.0), LEFT, fill("This world has invented {} of {} things. In all your worlds it is {}.", &[&mine.len(), &FINDS, &hall.finds.len()]), text(20.0), SOFT);
-        let (across, down) = (4, FINDS.div_ceil(4));
+        let (across, down) = (if k.size.x > 1500.0 { 6 } else { 5 }, FINDS.div_ceil(if k.size.x > 1500.0 { 6 } else { 5 }));
         let step = vec2((k.size.x - 160.0) / across as f32, (k.size.y - 210.0) / down as f32);
         for n in 0..FINDS {
             let at = pos2(80.0 + step.x * (n % across) as f32, 178.0 + step.y * (n / across) as f32);

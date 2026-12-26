@@ -112,6 +112,7 @@ impl App {
         for (icon, name, to) in [
             (icons::BOOK, tr("Field book"), To::Page(Page::Book)),
             (icons::BOOK, tr("Library"), To::Tab(book::Tab::Library)),
+            (icons::GENES, tr("Evolution"), To::Tab(book::Tab::Evolution)),
             (icons::GRAIN, tr("Food web"), To::Tab(book::Tab::Web)),
             (icons::MAPS, tr("Atlas"), To::Tab(book::Tab::Atlas)),
             (icons::HISTORY, tr("Life stories"), To::Tab(book::Tab::Stories)),

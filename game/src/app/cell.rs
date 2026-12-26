@@ -120,9 +120,17 @@ pub const SENSES: [&str; 16] = [
 pub const MORE_SENSES: [&str; 13] = ["Warmth", "Salt", "Sourness", "Oxygen", "Movement nearby", "Up to one side", "Up ahead", "Own kind", "Flashes", "Broken DNA", "Stress", "Smell of its kind", "Its kind to one side"];
 /// The senses in signals 48 to 55.
 pub const NEW_SENSES: [&str; 8] = ["Food it can use", "Usable food to one side", "Usable food ahead", "Danger here", "Danger to one side", "Danger ahead", "Rough water", "Poisoned"];
+/// The senses in signals 64 to 75.
+pub const SIGHTS: [&str; 12] = ["Prey in sight to one side", "Prey in sight ahead", "Enemy in sight to one side", "Enemy in sight ahead", "Flash to one side", "Flash ahead", "Touch to one side", "Touch ahead", "Alarm smell", "Alarm smell to one side", "Pressure", "Parasite inside"];
+/// Signals 16 to 19 and 56 to 63 only speak to other parts of the brain.
+pub const THOUGHTS: [&str; 12] = ["Thought 1", "Thought 2", "Thought 3", "Thought 4", "Thought 5", "Thought 6", "Thought 7", "Thought 8", "Thought 9", "Thought 10", "Thought 11", "Thought 12"];
 /// What signals 20 to 31 make a cell do.
 pub const DEEDS: [&str; 12] = ["Alarm", "Stretch", "Smell", "Flash", "Sink", "Grip", "Grow", "Rest", "Swim", "Turn", "Eat", "Divide"];
 
+/// After how many seconds a thought has mostly faded that is linked to itself this strongly. See `fades` in life.wgsl.
+fn remembers(link: f32) -> f32 {
+    (4.1 * link.abs() / 2.4).exp() - 1.0
+}
 /// The name of a signal: a sense, something the cell does, or a thought of its own.
 pub(super) fn signal_name(n: usize) -> &'static str {
     match n {
@@ -130,7 +138,10 @@ pub(super) fn signal_name(n: usize) -> &'static str {
         20..32 => tr(DEEDS[n - 20]),
         32..45 => tr(MORE_SENSES[n - 32]),
         48..56 => tr(NEW_SENSES[n - 48]),
-        _ => tr("Own signal"),
+        64..76 => tr(SIGHTS[n - 64]),
+        16..20 => tr(THOUGHTS[n - 16]),
+        56..64 => tr(THOUGHTS[n - 52]),
+        _ => "",
     }
 }
 
@@ -187,7 +198,7 @@ impl App {
             1 => self.body(k, &close, area),
             2 => {
                 k.plain(area.min + vec2(2.0, 18.0), LEFT, tr("How it decides"), jost(25.0), BONE);
-                let y = k.lines(area.min + vec2(2.0, 38.0), area.width() - 10.0, tr("Senses on the left, decisions on the right. Bright lines are the strongest messages at this moment."), text(17.0), SOFT, Align::Min).bottom();
+                let y = k.lines(area.min + vec2(2.0, 38.0), area.width() - 10.0, tr("Senses on the left, decisions on the right. Thoughts only speak to other parts of the brain. Point at something to see its links, and click a sense to switch it off or on."), text(17.0), SOFT, Align::Min).bottom();
                 let b = Rect::from_min_size(pos2(area.left(), area.bottom() - 46.0), vec2(area.width(), 46.0));
                 if k.button("senses", b, Some(icons::EYE), tr("See the sea as it does"), true).clicked() {
                     self.toggle_senses();
@@ -353,7 +364,7 @@ impl App {
         let b = c.body().max(1) as f32;
         let doing = super::meals::doing(live, close);
         let because = super::sense::because(close);
-        let mut story = None;
+        let (mut story, mut kin) = (None, None);
         k.scroll("cell life", Rect::from_min_max(area.min, area.max + vec2(12.0, 0.0)), |k, r| {
             let mut y = r.top();
             let card = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 78.0));
@@ -375,6 +386,15 @@ impl App {
             y += 82.0 * 2.0 + 10.0;
             let voltage = format!("{:.0} mV", c.voltage).replace('-', "\u{2212}");
             let warm = format!("{:.0}°", close.water[14] as f32 / 50.0);
+            let viruses = if c.virus > 0.0 {
+                (tr("Viruses"), fill("{} full", &[&percent(c.virus.min(1.0))]), tr("A virus builds copies of itself in it. When it is full, it bursts. You can heal it."))
+            } else if c.virus < 0.0 {
+                (tr("Viruses"), tr("one sleeps in it").into(), tr("A virus hides in its DNA. It keeps others like it out, but it can wake up when the cell is weak."))
+            } else if close.genes.ill[2] > 0.0 {
+                (tr("Viruses"), tr("knows one").into(), tr("It has cut up a virus before and knows one like it at once."))
+            } else {
+                (tr("Viruses"), tr("knows none").into(), tr("It does not know any virus yet."))
+            };
             let rows = [
                 (tr("Water inside"), percent(c.volume / b), tr("Too little and it shrivels, too much and it bursts")),
                 (tr("Voltage"), voltage, tr("The charge across its skin, which drives many of its pumps")),
@@ -383,7 +403,7 @@ impl App {
                 (tr("Venom inside"), percent(c.venom.min(1.0)), tr("Poison of others that got into it")),
                 (tr("Warmth around it"), warm, tr("How warm the water is where it swims")),
                 (tr("Cells swallowed"), thousands(c.meals.max(0.0) as u32), tr("In its whole life")),
-                (tr("Viruses"), if close.genes.ill[2] > 0.0 { tr("knows one").into() } else { tr("knows none").into() }, if close.genes.ill[2] > 0.0 { tr("It has cut up a virus before and knows one like it at once.") } else { tr("It does not know any virus yet.") }),
+                viruses,
             ];
             for (n, (name, v, about)) in rows.into_iter().enumerate() {
                 let r = Rect::from_min_size(pos2(r.left(), y + 30.0 * n as f32), vec2(r.width(), 30.0));
@@ -391,9 +411,37 @@ impl App {
                 k.plain(pos2(r.left() + 4.0, r.center().y), LEFT, name, text(18.0), SOFT);
                 k.plain(pos2(r.right() - 6.0, r.center().y), RIGHT, v, text(18.0), BONE);
             }
-            y += 30.0 * 8.0 + 20.0;
-            // Its story.
+            y += 30.0 * 8.0 + 14.0;
             let tale = &live.world.tale;
+            let mut spot = super::facts::Spot { x: r.left() + 4.0, wide: r.width() - 10.0, y };
+            spot.title(k, tr("Its life"));
+            spot.row(k, tr("Age"), fill("{} of about {}", &[&clock(c.age as f64), &clock(close.genes.life as f64)]));
+            spot.row(k, tr("Generation"), thousands(c.generation));
+            spot.row(k, tr("Energy spent in this life"), thousands(c.burnt.max(0.0) as u32));
+            if let Some(n) = live.world.tree.lines.iter().position(|l| l.slot == c.species) {
+                let l = &live.world.tree.lines[n];
+                if k.press("its species", Rect::from_min_size(pos2(spot.x, spot.y - 13.0), vec2(spot.wide, 27.0))).clicked() {
+                    kin = Some(n);
+                }
+                spot.row(k, tr("Its species"), format!("{}, {}", l.name(), crate::lang::cells(l.now)));
+                if let Some(p) = live.world.tree.real_parent(n) {
+                    spot.row(k, tr("Came from"), live.world.tree.lines[p].name().into());
+                }
+            }
+            spot.diet(k, tr("What it lived from lately"), &groups::remembered(c.food));
+            spot.title(k, tr("The water around it"));
+            let deep = c.pos[1] / live.world.size[1];
+            for (name, v) in [(tr("Depth"), percent(deep.clamp(0.0, 1.0))), (tr("Light"), percent(c.light.clamp(0.0, 1.0)))] {
+                spot.row(k, name, v);
+            }
+            // How much there is, compared with what is much for cells.
+            for (name, n, much) in [(tr("Oxygen"), 1, 400.0), (tr("Carbon dioxide"), 0, 400.0), (tr("Sugar"), 3, 60.0), (tr("Scraps"), 4, 60.0), (tr("Ammonium"), 2, 60.0), (tr("Alarm smell"), 22, 10.0)] {
+                let v = close.water[n].max(0) as f32 / much;
+                let t = if v < 0.05 { tr("hardly any") } else if v < 0.4 { tr("a little") } else if v < 1.2 { tr("enough") } else { tr("very much") };
+                spot.row(k, name, t.into());
+            }
+            y = spot.y + 6.0;
+            // Its story.
             k.plain(pos2(r.left() + 2.0, y + 12.0), LEFT, tr("Its story so far"), jost(23.0), BONE);
             y += 34.0;
             let Some(n) = tale.lives.iter().rposition(|l| l.slot == close.slot && !l.over) else {
@@ -420,6 +468,9 @@ impl App {
         if let Some(n) = story {
             self.open_story(n);
         }
+        if let Some(n) = kin {
+            self.open_species(n);
+        }
     }
 
     /// What it is made of, what goes on inside, and all its substances.
@@ -428,6 +479,7 @@ impl App {
         let all = flows(c, g);
         let (mut flow, now) = (self.menus.body.flow, k.time);
         let (mut chosen, mut change) = (self.menus.organelle, None);
+        let tree = &self.live.as_ref().unwrap().world.tree;
         k.scroll("cell body", Rect::from_min_max(area.min, area.max + vec2(12.0, 0.0)), |k, r| {
             // What type of cell it is, and why.
             let why = Type::why(g).join(" ");
@@ -437,6 +489,9 @@ impl App {
             k.plain(card.min + vec2(18.0, 24.0), LEFT, tr(Type::of(g).name()), jost(22.0), BONE);
             k.ui.painter().galley(card.min + vec2(18.0, 42.0), words, SOFT);
             let mut y = card.bottom() + 20.0;
+            let mut spot = super::facts::Spot { x: r.left() + 4.0, wide: r.width() - 8.0, y: y - 12.0 };
+            spot.abilities(k, tree, g, KINDS[g.kind as usize % 4]);
+            y = spot.y;
             // What goes on inside.
             k.plain(pos2(r.left() + 2.0, y + 8.0), LEFT, tr("Watch it work"), jost(22.0), BONE);
             y += 28.0;
@@ -556,55 +611,124 @@ impl App {
     }
 
     /// The cell's own network: what it senses on the left, and what it does with that on the right.
-    pub(super) fn brain(&self, k: &mut Kit, close: &Closeup, r: Rect) {
-        let (x0, x1) = (r.left() + 168.0, r.right() - 122.0);
-        // All senses stand in one row, the later ones below the first.
-        const ROWS: usize = SENSES.len() + MORE_SENSES.len() + NEW_SENSES.len();
-        let gap = (r.height() / ROWS as f32).min(29.0);
-        // What the network works out stands on the right: 16 to 31, then 56 to 63.
-        const OUT: usize = 24;
-        let far = gap * (ROWS - 1) as f32 / (OUT - 1) as f32;
+    pub(super) fn brain(&mut self, k: &mut Kit, close: &Closeup, r: Rect) {
+        let worked = |n: usize| (16..32).contains(&n) || (56..64).contains(&n);
+        let off: Vec<usize> = self.menus.muted.iter().filter(|m| m.0 == close.cell.seed).map(|m| m.1).collect();
+        // Only the senses that this brain listens to have a place, so that they stay readable.
+        let mut senses: Vec<usize> = (0..76).filter(|n| !worked(*n) && !(45..48).contains(n)).filter(|n| off.contains(n) || close.links.iter().any(|l| l.0 == *n)).collect();
+        let all = senses.len();
+        senses.truncate(60);
+        let outs: Vec<usize> = (16..32).chain(56..64).collect();
+        let (x0, x1) = (r.left() + 196.0, r.right() - 122.0);
+        let gap = (r.height() / all.max(12) as f32).min(29.0);
         let top = r.top() + gap / 2.0;
-        let small = (gap * 0.8).clamp(13.0, 17.0);
-        let sense = |n: usize| match n { 0..16 => n, 16..48 => n - 16, _ => n - 19 };
-        let worked = |n: usize| (16..32).contains(&n) || n >= 56;
-        let out = |n: usize| if n < 32 { n - 16 } else { n - 40 };
+        let far = (r.height().min(gap * all.max(20) as f32) - gap) / (outs.len() - 1) as f32;
+        let small = (gap * 0.85).clamp(12.0, 17.0);
         let s = &close.signals;
+        let dot = |n: usize| match outs.iter().position(|o| *o == n) {
+            Some(i) => pos2(x1, top + i as f32 * far),
+            None => pos2(x0, top + senses.iter().position(|o| *o == n).unwrap_or(0) as f32 * gap),
+        };
+        // First where the mouse is, since that changes the picture.
+        let mut flip = None;
+        let mut at = None;
+        for n in senses.iter().chain(&outs).copied() {
+            let p = dot(n);
+            let area = if worked(n) { Rect::from_min_max(pos2(p.x - 12.0, p.y - far / 2.0), pos2(r.right(), p.y + far / 2.0)) } else { Rect::from_min_max(pos2(r.left(), p.y - gap / 2.0), pos2(p.x + 12.0, p.y + gap / 2.0)) };
+            let a = if worked(n) { k.ui.interact(area, egui::Id::unique(("signal", n)), egui::Sense::hover()) } else { k.press(("signal", n), area) };
+            if a.hovered() {
+                at = Some(n);
+                let list = |of: Vec<(usize, f32)>| {
+                    let mut of = of;
+                    of.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+                    of.dedup_by_key(|l| l.0);
+                    of.iter().take(4).map(|l| if l.1 < 0.0 { fill("less with {}", &[&signal_name(l.0)]) } else { signal_name(l.0).to_string() }).collect::<Vec<_>>().join(", ")
+                };
+                let hears = list(close.links.iter().filter(|l| l.1 == n && l.0 != n).map(|l| (l.0, l.2)).collect());
+                let drives = list(close.links.iter().filter(|l| l.0 == n && l.1 != n).map(|l| (l.1, l.2)).collect());
+                let mut t = vec![signal_name(n).to_string()];
+                if !hears.is_empty() {
+                    t.push(fill("Listens to: {}", &[&hears]));
+                }
+                if !drives.is_empty() {
+                    t.push(fill("Drives: {}", &[&drives]));
+                }
+                if let Some(l) = close.links.iter().filter(|l| l.0 == n && l.1 == n && (n < 20 || n >= 56)).map(|l| remembers(l.2)).reduce(f32::max).filter(|s| *s >= 0.5) {
+                    t.push(fill("Remembers for about {} seconds", &[&(l.round().max(1.0) as u32)]));
+                }
+                if off.contains(&n) {
+                    t.push(tr("Switched off. Click to switch it on again.").into());
+                }
+                a.clone().on_hover_text(t.join("\n"));
+            }
+            if a.clicked() && !worked(n) {
+                flip = Some(n);
+            }
+        }
         // The strongest messages at this moment flow, the others are thin threads.
         let force = |l: &(usize, usize, f32)| (l.2 * s[l.0]).abs();
-        let mut links: Vec<_> = close.links.iter().filter(|l| !worked(l.0) && worked(l.1)).copied().collect();
+        let mut links: Vec<_> = close.links.iter().filter(|l| worked(l.1) && (!worked(l.0) || at == Some(l.0) || at == Some(l.1)) && !off.contains(&l.0)).copied().collect();
         links.sort_by(|a, b| force(a).total_cmp(&force(b)));
         let strong = links.len().saturating_sub(9);
-        let dot = |n: usize| if worked(n) { pos2(x1, top + out(n) as f32 * far) } else { pos2(x0, top + sense(n) as f32 * gap) };
         for (i, l) in links.iter().enumerate() {
             let (a, b) = (dot(l.0), dot(l.1));
             let f = force(l);
             let color = if l.2 < 0.0 { TROUBLE } else { BONE };
+            let mine = at.is_some_and(|n| l.0 == n || l.1 == n);
+            // Between two that stand on the same side, the line makes a bow.
+            let bow = if worked(l.0) { 70.0 } else { 0.0 };
             let points: Vec<Pos2> = (0..=14)
                 .map(|i| {
                     let t = i as f32 / 14.0;
-                    pos2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t * t * (3.0 - 2.0 * t))
+                    pos2(a.x + (b.x - a.x) * t - bow * (t * PI).sin(), a.y + (b.y - a.y) * t * t * (3.0 - 2.0 * t))
                 })
                 .collect();
-            if i >= strong && f > 0.15 {
-                k.flow(&points, 1.7, faint(color, 0.35 + f));
-            } else {
-                k.line(points, 1.0, faint(color, 0.13));
+            match at {
+                Some(_) if mine => k.flow(&points, 1.7, faint(color, 0.45 + f)),
+                Some(_) => k.line(points, 1.0, faint(color, 0.05)),
+                None if i >= strong && f > 0.15 => k.flow(&points, 1.7, faint(color, 0.35 + f)),
+                None => k.line(points, 1.0, faint(color, 0.13)),
             }
         }
-        for n in (0..45).chain(48..64) {
-            let (p, v) = (dot(n), s[n]);
-            let r = if worked(n) { 8.5 } else { 7.0 };
+        for n in senses.iter().chain(&outs).copied() {
+            let (p, v) = (dot(n), if off.contains(&n) { 0.0 } else { s[n] });
+            let r = if worked(n) { 8.5 } else { (gap * 0.4).min(7.0) };
             k.dot(p, r, Color32::from_rgb(11, 31, 44));
             k.ring(p, r, 1.0, faint(BONE, 0.35));
             k.dot(p, r * v.abs().sqrt().min(1.0), if v < 0.0 { TROUBLE } else { BONE });
-            if !worked(n) {
-                k.plain(p - vec2(15.0, 0.0), RIGHT, signal_name(n), text(small), faint(SOFT, 0.55 + 0.45 * v.abs().min(1.0)));
+            let hot = if at == Some(n) { 1.0 } else { 0.0 };
+            if worked(n) {
+                k.plain(p + vec2(16.0, 0.0), LEFT, signal_name(n), bold(if (20..32).contains(&n) { 17.0 } else { 15.0 }), faint(BONE, (if (20..32).contains(&n) { 0.6 } else { 0.4 }) + 0.4 * v.abs().min(1.0) + hot));
+            } else {
+                let name = k.cut(signal_name(n), text(small), 180.0);
+                let t = k.plain(p - vec2(13.0, 0.0), RIGHT, name, text(small), faint(SOFT, if off.contains(&n) { 0.35 } else { 0.55 + 0.45 * v.abs().min(1.0) } + hot));
+                if off.contains(&n) {
+                    k.line(vec![pos2(t.left(), p.y), pos2(t.right(), p.y)], 1.5, TROUBLE);
+                }
             }
         }
-        for n in (16..32).chain(56..64) {
-            k.plain(dot(n) + vec2(16.0, 0.0), LEFT, signal_name(n), bold(17.0), faint(BONE, 0.6 + 0.4 * s[n].abs().min(1.0)));
+        if let Some(n) = flip {
+            self.flip_sense(close, n);
         }
+    }
+
+    /// Switches one sense of a cell off, or on again as it was.
+    fn flip_sense(&mut self, close: &Closeup, n: usize) {
+        let seed = close.cell.seed;
+        let mut brain = close.brain.clone();
+        let mine = |m: &(u32, usize, Vec<(usize, u32)>)| m.0 == seed && m.1 == n;
+        let Some(who) = self.who() else { return };
+        if let Some(i) = self.menus.muted.iter().position(mine) {
+            let (_, _, had) = self.menus.muted.remove(i);
+            had.into_iter().for_each(|(at, link)| brain[at] = link);
+            self.tell(fill("{}: switched on", &[&signal_name(n)]), BONE);
+        } else {
+            let had: Vec<(usize, u32)> = brain.iter().copied().enumerate().filter(|(_, l)| (l & 127) as usize == n && l >> 16 != 0).collect();
+            had.iter().for_each(|(at, _)| brain[*at] &= 0xffff);
+            self.menus.muted.push((seed, n, had));
+            self.tell(fill("{}: switched off", &[&signal_name(n)]), BONE);
+        }
+        self.act(crate::god::Act::Rewire(who, brain));
     }
 }
 

@@ -21,6 +21,9 @@ pub struct Glance<'a> {
     pub cell: Option<&'a Closeup>,
     /// The age at which each way of life was first seen, in the order of `Group::ALL`.
     pub ways: &'a [Option<f64>],
+    /// How many cells viruses have burst so far, and how often partners gave each other something.
+    pub ill: u64,
+    pub trades: u64,
 }
 
 pub struct Line {
@@ -49,6 +52,9 @@ enum Topic {
     Meals,
     Cysts,
     Lead,
+    Outbreak,
+    Partners,
+    Lodgers,
     Cell(u32),
     Fact,
 }
@@ -59,13 +65,13 @@ impl Topic {
             Topic::Fact | Topic::New | Topic::Gone => 75.0,
             Topic::Welcome | Topic::Joined | Topic::Way(_) | Topic::Most(_) => f64::INFINITY,
             Topic::End | Topic::Nature(tree::ERUPTION | tree::PASS_SHUT | tree::PASS_OPEN) => 600.0,
-            Topic::Lead => 900.0,
+            Topic::Lead | Topic::Partners | Topic::Lodgers => 900.0,
             _ => 300.0,
         }
     }
     /// Things that may cut into the quiet between two lines.
     fn urgent(self) -> bool {
-        matches!(self, Topic::Welcome | Topic::End | Topic::Joined | Topic::Nature(_) | Topic::Way(_) | Topic::KindGone(_) | Topic::Cell(_))
+        matches!(self, Topic::Welcome | Topic::End | Topic::Joined | Topic::Nature(_) | Topic::Way(_) | Topic::KindGone(_) | Topic::Outbreak | Topic::Cell(_))
     }
 }
 
@@ -81,6 +87,8 @@ pub struct Narrator {
     line: Option<Line>,
     said: Vec<(Topic, f64)>,
     seen: VecDeque<(f64, Stats)>,
+    /// The time, the deaths by viruses and the gifts of partners at the last looks.
+    sums: VecDeque<(f64, u64, u64)>,
     /// Events of the world that were taken in.
     told: Option<usize>,
     facts: usize,
@@ -102,6 +110,10 @@ impl Narrator {
         let fresh = &events[from..];
         let before = self.seen.front().map_or_else(|| g.stats.clone(), |s| s.1.clone());
         self.seen.push_back((now, g.stats.clone()));
+        self.sums.push_back((now, g.ill, g.trades));
+        while self.sums.front().is_some_and(|s| now - s.0 > MEMORY) {
+            self.sums.pop_front();
+        }
         while self.seen.front().is_some_and(|s| now - s.0 > MEMORY) {
             self.seen.pop_front();
         }
@@ -129,6 +141,9 @@ impl Narrator {
         self.line = Some(Line { text, at: now, lasts });
         // Changes are counted from here on.
         self.seen.drain(..self.seen.len().saturating_sub(1));
+        if matches!(topic, Topic::Outbreak | Topic::Partners) {
+            self.sums.drain(..self.sums.len().saturating_sub(1));
+        }
         true
     }
 
@@ -242,6 +257,16 @@ impl Narrator {
                 out.push((Topic::Crash(k), t));
             }
         }
+        let (ill, gifts) = self.sums.front().map_or((0, 0), |b| (g.ill.saturating_sub(b.1), g.trades.saturating_sub(b.2)));
+        if ill > 40 && ill * 50 > s.alive as u64 {
+            out.push((Topic::Outbreak, fill("A virus is going round. Lately, {} cells have burst and set new viruses free.", &[&thousands(ill as u32)])));
+        }
+        if s.lodgers >= 5 {
+            out.push((Topic::Lodgers, fill("{} parasites live inside other cells. They eat with their hosts and weaken them.", &[&thousands(s.lodgers)])));
+        }
+        if gifts > 300 {
+            out.push((Topic::Partners, tr("Cells of different species sit side by side and feed each other. Each has what the other lacks.").into()));
+        }
         if s.resting > 50 && s.resting * 3 > s.alive {
             out.push((Topic::Cysts, fill("Food is scarce. {} cells rest in cysts and wait.", &[&thousands(s.resting)])));
         }
@@ -282,6 +307,12 @@ impl Narrator {
         let topic = Topic::Cell(c.seed);
         if c.divide > 0.0 {
             out.push((topic, tr("It is dividing. In a moment there will be two of them.").into()));
+        } else if c.host != 0 {
+            out.push((topic, tr("It lives inside another cell and eats what its host has swallowed.").into()));
+        } else if c.virus > 0.0 {
+            out.push((topic, tr("A virus has taken over. Instead of itself, this cell builds new viruses, until it bursts.").into()));
+        } else if c.lodgers >= 1.0 {
+            out.push((topic, tr("It is not alone. A parasite lives inside it and takes a share of its food.").into()));
         } else if c.rest > 0.0 {
             out.push((topic, tr("It has wrapped itself in a cyst. It can wait like this for a long time.").into()));
         } else if c.atp < body * 0.08 {
@@ -303,7 +334,7 @@ mod tests {
         Stats { kinds, alive: kinds.iter().sum(), ..Default::default() }
     }
     fn glance<'a>(stats: &'a Stats, tree: &'a Tree, history: &'a [Count]) -> Glance<'a> {
-        Glance { age: 10.0, stats, tree, history, mutation: 0.3, vents: false, cell: None, ways: &[] }
+        Glance { age: 10.0, stats, tree, history, mutation: 0.3, vents: false, cell: None, ways: &[], ill: 0, trades: 0 }
     }
 
     #[test]
@@ -329,6 +360,20 @@ mod tests {
         }
         assert!((3..6).contains(&facts.len()), "{facts:?}");
         assert!(facts.windows(2).all(|w| w[0] != w[1]));
+    }
+
+    #[test]
+    fn an_outbreak_is_told() {
+        let tree = Tree::default();
+        let s = stats([1000, 100, 20, 0]);
+        let mut n = Narrator::default();
+        let mut told = 0;
+        for t in 0..100 {
+            let mut g = glance(&s, &tree, &[]);
+            g.ill = 5000 + t * 3;
+            told += (n.look(t as f64, &g) && n.line.as_ref().unwrap().text.starts_with("A virus")) as u32;
+        }
+        assert_eq!(told, 1);
     }
 
     #[test]

@@ -309,6 +309,16 @@ impl App {
             k.plain(pos2(side, y + 12.0), LEFT, tr("Nothing worth telling yet"), italic(18.0), SOFT);
         }
 
+        // Below that, what those who live here live from.
+        let mut spot = super::facts::Spot { x: side, wide: end - side, y: y + 24.0 };
+        if spot.y + 190.0 < k.size.y {
+            let mut diet = [0.0; 8];
+            for (l, f) in list.iter().filter_map(|n| Some((&tree.lines[*n], live.world.tale.folks.get(*n)?))) {
+                diet.iter_mut().zip(&f.diet).for_each(|(s, d)| *s += d * l.now as f32);
+            }
+            spot.diet(k, tr("What its species live from"), &diet);
+        }
+
         let a = &mut self.menus.atlas;
         if compare {
             (a.picking, a.with) = (with.is_none() && !picking, None);

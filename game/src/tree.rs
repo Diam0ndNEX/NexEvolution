@@ -135,10 +135,12 @@ pub struct Tree {
     over: bool,
     /// After forgetting some lines: where each of the old ones is now, or `NONE`.
     pub moved: Option<Vec<u32>>,
+    /// A new species found no room at the last look.
+    pub full: bool,
 }
 impl Tree {
     pub fn new(lines: Vec<Line>, events: Vec<Event>) -> Self {
-        Self { joined: events.iter().any(|e| e.what == JOINED), over: events.iter().any(|e| e.what == LIFE_GONE), lines, events, closing: Vec::new(), moved: None }
+        Self { joined: events.iter().any(|e| e.what == JOINED), over: events.iter().any(|e| e.what == LIFE_GONE), lines, events, closing: Vec::new(), moved: None, full: false }
     }
 
     fn in_slot(&self, slot: u32) -> Option<usize> {
@@ -148,6 +150,7 @@ impl Tree {
     /// Takes in a new count. Returns the table entries that must change on the graphics card.
     pub fn update(&mut self, age: f64, alive: u32, joined: u32, counts: &[u32], strays: &[Stray]) -> Vec<(u32, Genes)> {
         let mut writes = Vec::new();
+        let before = self.lines.len();
         for s in std::mem::take(&mut self.closing) {
             if counts[s as usize] > 0 {
                 // Someone was born into it at the last moment.
@@ -182,13 +185,17 @@ impl Tree {
                 l.slot = NONE;
             }
         }
+        self.full = false;
         for s in strays {
             let Some(parent) = self.in_slot(s.slot) else { continue };
             // The same news often comes from several cousins.
             if self.lines.iter().any(|l| l.slot != NONE && (l.slot == s.slot || l.parent == parent as u32) && distance(&l.genes, &s.genes) < SPLIT) {
                 continue;
             }
-            let Some(slot) = (0..TABLE as u32).find(|n| !self.closing.contains(n) && self.in_slot(*n).is_none()) else { break };
+            let Some(slot) = (0..TABLE as u32).find(|n| !self.closing.contains(n) && self.in_slot(*n).is_none()) else {
+                self.full = true;
+                break;
+            };
             let genes = Genes { home: s.slot as f32, ..s.genes };
             let old = &self.lines[parent];
             let taken = |t: &str| self.lines.iter().any(|l| l.name() == t);
@@ -204,7 +211,8 @@ impl Tree {
             self.events.push(Event { age, what: LIFE_GONE, species: NONE });
         }
         self.over = alive == 0;
-        if self.lines.len() % 512 == 511 {
+        // Several species can come at once, so the length may jump over any single number.
+        if self.lines.len() / 512 > before / 512 {
             self.prune();
         }
         writes

@@ -205,6 +205,11 @@ impl Desk<'_> {
             (tale::BURST, _) => (fill("{} has burst", &[&name]), fill("Too much water got in, which nobody could have foreseen in the middle of a sea. The species once had {} cells.", &[&peak])),
             (tale::CROWDED, _) => (fill("{} crushed in the crowd", &[&name]), fill("The sea was too full. The species once had {} cells, and all of them wanted to sit in the same place.", &[&peak])),
             (tale::SUNBURN, _) => (fill("{} stayed in the sun too long", &[&name]), fill("The harsh light at the surface has burned the species away. It once had {} cells, and not a single bottle of sun cream.", &[&peak])),
+            (tale::WEATHER, _) => (fill("{} could not stand the weather", &[&name]), fill("Too hot for some, too cold for the rest. The species once had {} cells and never agreed on a temperature.", &[&peak])),
+            (tale::BROKEN, _) => (fill("{} lost the instructions", &[&name]), fill("Its DNA broke faster than anyone could mend it. The species once had {} cells, and in the end none of them could read the manual.", &[&peak])),
+            (tale::VENOM, _) => (fill("{} poisoned by the neighbours", &[&name]), fill("Venom in the water, and nobody admits to anything. The species once had {} cells. The neighbours describe themselves as quiet people.", &[&peak])),
+            (tale::ACID, _) => (fill("{} dissolved", &[&name]), fill("The water turned sour, and so did the mood. The species once had {} cells. Lemons have denied any involvement.", &[&peak])),
+            (tale::LYSED, _) => (fill("Virus wipes out {}", &[&name]), fill("The species had survived hunger, frost and hunters. Then something came that is not even alive, and used its cells as a printing shop. It once had {} cells. The paper asks its readers to keep their distance.", &[&peak])),
             (tale::REMOVED, _) => (fill("Giant hand takes {}", &[&name]), fill("A giant hand reached into the sea and removed the species, once {} cells strong. The hand was not available for comment.", &[&peak])),
             _ => (fill("{} has left us", &[&name]), fill("The species has died out, and nobody can say exactly why. It once had {} cells. Please send no flowers, they would only be eaten.", &[&peak])),
         };

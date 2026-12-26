@@ -306,7 +306,7 @@ impl App {
             }
             let e = k.words(pos2(x, top + 15.0), LEFT, v, jost(if many { number - 5.0 } else { number }), BONE).right() + 7.0;
             if many {
-                x = k.plain(pos2(e, top + 18.0), LEFT, tr(l.name), text(16.0), SOFT).right() + 20.0;
+                x = k.fitted(pos2(e, top + 18.0), LEFT, tr(l.name), 16.0, r.right() - e, SOFT).right() + 20.0;
             } else {
                 x = e;
             }

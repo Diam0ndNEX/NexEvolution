@@ -47,6 +47,25 @@ impl Group {
             Group::Unknown => "Unknown way of life",
         }
     }
+    /// What it takes to live like this, for the list of the ways of life.
+    pub fn about(self) -> &'static str {
+        match self {
+            Group::Plant => "Chloroplasts make sugar from sunlight. Everyone else lives from them in the end.",
+            Group::LightCatcher => "No nucleus, but colors in the skin that catch light",
+            Group::ChemicalEater => "Burns sulfide, methane or iron from the vents, even without sun",
+            Group::SugarDrinker => "Soaks up sugar that others lose, through its skin",
+            Group::Scavenger => "Lives from the scraps of the dead",
+            Group::FilterFeeder => "Beating hairs drive scraps from the water into its mouth",
+            Group::Grazer => "Swallows plants and simple cells",
+            Group::Hunter => "Swallows those who eat plants",
+            Group::TopHunter => "Lives mostly from other hunters",
+            Group::Omnivore => "Eats plants and animals, whatever comes along",
+            Group::GreenGrazer => "Catches light and eats plants as well",
+            Group::GreenHunter => "Catches light and hunts as well",
+            Group::Cannibal => "Eats its own species too",
+            Group::Unknown => "It has not eaten enough yet to tell",
+        }
+    }
     /// The group of cells with these genes that live from this.
     pub fn of(diet: &Diet, genes: &Genes) -> Self {
         let all: f32 = diet.iter().sum();

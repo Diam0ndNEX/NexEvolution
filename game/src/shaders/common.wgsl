@@ -44,6 +44,11 @@ struct Cell {
   food_a: u32, food_b: u32,
   virus: f32,                      // below 0: a virus sleeps in its DNA. Above 0: how far new ones are, at 1 they burst the cell
   strain: f32,                     // which skin that virus fits, from 0 to 1
+  glass: i32,                      // silica in its wall
+  host: u32, host_seed: u32,       // the cell that this one lives inside, as its slot + 1 and its seed, or 0
+  burnt: f32,                      // energy spent in this life
+  lodgers: f32,                    // how many parasites live inside it, eased
+  spare: f32,
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
@@ -90,6 +95,11 @@ struct Species {
   // Living together: how well it docks to partners of other species that dock, too, how much it gives them, and how much less
   // it gives to those who give nothing. The last one is free.
   pact: vec4f,
+  // Life in hard places and with its own kind: how much it does against salty water, how well its proteins stand the
+  // pressure of the deep, how strongly it smells of alarm when attacked, and how much slime it makes to stick to its kin.
+  sea: vec4f,
+  // How well it lives inside other cells, and how quickly it learns. The others are free.
+  lodge: vec4f,
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;
@@ -132,7 +142,7 @@ fn wind_over(x: f32, world: vec2f, wind: f32, at: f32) -> f32 {
 }
 // How deep it drags the water along. `side` is how many times deeper than a small sea this one is.
 fn wind_deep(world: vec2f, side: f32) -> f32 { return 0.1 * world.y / side; }
-// Water channels. Each patch of water holds 24 numbers. After both copies of the water comes the air, which
+// Water channels. Each patch of water holds 26 numbers. After both copies of the water comes the air, which
 // holds carbon dioxide, oxygen and nitrogen in the same order, and methane as the fourth.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;
 const DEBRIS_C = 4u; const DEBRIS_N = 5u; const PHOSPHATE = 6u; const SALT = 7u;
@@ -145,9 +155,11 @@ const ODOR = 17u;                 // all scents here, each times the `odor` of i
 // Ammonium that microbes turned into nitrate: 1 N + 1 O2. Methane: 1 C. Rust: 1 iron, whose little oxygen isn't counted.
 // Chalk of dead shells: 1 C + 1 O2.
 const NITRATE = 18u; const METHANE = 19u; const RUST = 20u; const CHALK = 21u;
-const VIRUS = 22u;                // free viruses: how many (lower 16 bits), and the sum of their strains (upper 16 bits)
-const WAYS = 23u;                 // how the water moves here, see `ways_at` in life.wgsl
-const CHANNELS = 24u;
+const ALARM = 22u;                // the smell of cells that are attacked
+const SILICA = 23u;               // dissolved glass: counted as matter, only glass walls take it in
+const VIRUS = 24u;                // free viruses: how many (lower 16 bits), and the sum of their strains (upper 16 bits)
+const WAYS = 25u;                 // how the water moves here, see `ways_at` in life.wgsl
+const CHANNELS = 26u;
 const PATCH_VOLUME = 600.0;       // turns amounts in a patch into concentrations
 
 // Which number of `kinds` stands for what, in the order of `VERSIONS` in parts.rs.

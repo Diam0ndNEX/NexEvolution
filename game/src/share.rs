@@ -264,7 +264,7 @@ mod tests {
                 mutation: RATES[any(4) as usize],
             };
             let c = code(&r).unwrap();
-            assert_eq!(c.len(), if matches!(r.start, Start::Pick(_)) { 21 } else { 14 } + if r.map.classic { 0 } else { 5 });
+            assert_eq!(c.len(), if matches!(r.start, Start::Pick(_)) { 21 } else { 14 } + if r.map.classic { 0 } else if r.map.planet == Planet::Blue { 5 } else { 10 });
             assert_eq!(decode(&c), Some(r), "{c}");
             assert_eq!(decode(&format!(" {} ", c.to_lowercase().replace('-', " ").replace('0', "o"))), Some(r));
             // One wrong letter is noticed nearly always, and a missing one always.

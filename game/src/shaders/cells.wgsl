@@ -17,7 +17,7 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
 }
 // Whether the player wants to see this species, while the others fade.
 fn spotted(id: u32) -> bool {
-  let s = cells[id].species & 511u;
+  let s = cells[id].species & 65535u;
   return ((C.spot[s >> 7u][(s >> 5u) & 3u] >> (s & 31u)) & 1u) == 1u;
 }
 // How visible a cell is then.

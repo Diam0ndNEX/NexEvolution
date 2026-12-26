@@ -89,7 +89,7 @@ pub struct Camera {
     pub layer: f32,
     pub slide: [f32; 4],
     /// One bit for each place in the table of species.
-    pub spot: [u32; 16],
+    pub spot: [u32; crate::species::MOST_KINDS / 32],
     /// How many times deeper than a small sea it is, then room for more. Filled in by `View::draw`.
     pub more: [f32; 4],
     /// A dead giant and the mouth of the river, as the simulation knows them.

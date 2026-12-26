@@ -43,7 +43,7 @@ struct Camera {
   reactor: f32, magnet: f32,
   layer: f32,                      // how deep the dark film of the last meteor lies under the seabed by now, or below 0
   slide: vec4f,                    // a landslide: where it is, how strong, and how far it reaches
-  spot: array<vec4u, 4>,           // one bit for each place in the table of species
+  spot: array<vec4u, 512>,           // one bit for each place in the table of species
   more: vec4f,                     // how many times deeper than a small sea it is, the planet, its noon, and the first row of water in view
   giant: vec4f,                    // a dead giant: where it is, how much of it is left, and a number of its own
   river: vec4f,                    // the mouth of a river: where, how strongly it pushes to the right, and how far

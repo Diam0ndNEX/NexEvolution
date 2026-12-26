@@ -6,7 +6,7 @@ use super::*;
 use crate::hall::Hall;
 use crate::lang::{cells, tenths, thousands};
 use crate::library::{self, traits, Card, Double, Order, Search, Section, Shelf, Spread, Term, SHELVES};
-use crate::species::TABLE;
+use crate::species::MOST_KINDS;
 use crate::tree::NONE;
 use crate::ui::{bold, faint, icons, italic, jost, jost_medium, text, BONE, KINDS, LEFT, MID, RIGHT, SOFT, TROUBLE};
 use egui::{pos2, vec2, Align, Pos2, Rect, Vec2};
@@ -63,7 +63,7 @@ pub struct Library {
     pub spot: Option<Spot>,
     /// How far everything else fades, and the species that shine, as the shaders want them.
     pub lit: f32,
-    pub mask: [u32; 16],
+    pub mask: Vec<u32>,
     /// The camera looks for a cell of this species.
     pub going: Option<usize>,
     cards: Vec<Card>,
@@ -131,8 +131,8 @@ impl Library {
         library::sort(&mut found, &world.tree, Order::Number);
         s.cells = found.iter().map(|c| c.now).sum();
         s.lines = found.iter().map(|c| c.line).collect();
-        self.mask = [0; 16];
-        for slot in s.lines.iter().map(|n| world.tree.lines[*n].slot).filter(|s| *s < TABLE as u32) {
+        self.mask = vec![0; MOST_KINDS / 32];
+        for slot in s.lines.iter().map(|n| world.tree.lines[*n].slot).filter(|s| *s < MOST_KINDS as u32) {
             self.mask[slot as usize / 32] |= 1 << (slot % 32);
         }
     }

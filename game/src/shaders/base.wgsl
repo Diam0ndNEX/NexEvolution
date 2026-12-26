@@ -25,25 +25,30 @@ const FIRE = 20u; const STRETCH = 21u; const SMELL = 22u; const FLASH = 23u; con
 const GRIP = 25u; const GROW = 26u; const REST = 27u; const SPLIT_NOW = 31u;
 const LINKS = 128u;
 const HAD_ENERGY = 45u; const HAD_DANGER = 46u;
-// Counts: 0 to 10 matter, 11 to 14 kinds, then every species, then what lasts for the whole life of a world.
-const S_KINDS = 11u; const S_SPECIES = 16u;
+// Counts: 0 to 10 matter, 11 to 14 kinds, and from S_BORN on what lasts for the whole life of a world.
+const S_KINDS = 11u;
 const S_BORN = 528u; const S_STARVED = 529u; const S_EATEN = 530u; const S_OLD = 531u; const S_JOINED = 532u; const S_MATED = 533u;
 // Cells that no longer fit their species: how many, then the slot of the old species and the genes.
 const S_STRAYS = 536u; const STRAYS = 6u; const S_STRAY_GENES = 15400u;
 const SPLIT = 0.35;
 const S_AIR = 534u;               // carbon dioxide and oxygen in the air
 // Notes for the watching tools, see notes.rs. Behind the counts lie the seeds of the cells that the player
-// watches, then for every species how its cells died and how many were born, then the notes themselves:
+// watches, then the notes themselves:
 // meals of anyone, and everything that happens to watched cells.
-const S_MEALS = 1024u; const S_OWN = 1025u; const S_FATES = 1040u;
+const S_MEALS = 1024u; const S_OWN = 1025u; 
 const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES = 13328u; const OWN_NOTES = 256u;
 // The seeds of the watched cells. After those of the player come the pet and its children, which the card enters itself.
 const S_WATCHED = 15376u; const PET = 8u; const WATCHED = 16u;
 // How easily viruses find a cell: large ones more easily, and all of them more easily where many live close together.
 const SPREAD = 0.04;
-// Behind the genes of new species: how many cells of each species rest in cysts.
-const S_CYSTS = 16896u;
-const S_SEA = 17408u;              // what the sea and the air hold, right behind the cysts
+// Behind everything else, a row for every species: how many cells, how many of them in cysts, how its cells died and how
+// many were born, then the first species that came from it and the next one with the same parent, each as its number + 1.
+const S_ROWS = 22433u; const ROW = 20u; const FIRST_CHILD = 18u; const NEXT_CHILD = 19u;
+fn row_of(kind: u32) -> u32 { return S_ROWS + kind * ROW; }
+fn fate_of(kind: u32, what: u32) -> u32 { return row_of(kind) + 2u + what; }
+// Where the genes of a species are. The first ones lie before the genes of the cells, all others behind them.
+fn entry_of(kind: u32) -> u32 { return select(kind, P.capacity + kind, kind >= TABLE); }
+const S_SEA = 17408u;              // what the sea and the air hold
 const S_DUG = 17424u; const DUG = 63u; // the latest patches of chalk that cells have dug into, see `bore`
 // What genes did for those who had them, by the four kinds of life and by how a life ended: divided, eaten, starved, old,
 // virus, poison, body, other. First how many, then the sum of every gene, then for each kind the sum of all squares.

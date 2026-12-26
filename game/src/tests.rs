@@ -1241,3 +1241,114 @@ fn thoughts_can_remember() {
     let (short, long) = (left(0), left(0x7000));
     assert!(short < 0.05 && long > 0.5, "{short} without a memory, {long} with one");
 }
+
+#[test]
+fn a_full_world_gets_more_room() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 1000, false, Start::Full, 5);
+    s.steps(&mut w, 240, 8);
+    let before = s.count(&mut w);
+    let (had, cells, reached) = (w.capacity(), s.cells(&mut w), reach(&s, &w));
+    assert!(!w.crowded(before.alive) && w.crowded(had / 4 * 3 + 1));
+    assert!(w.grow(&s.device, &s.queue, &s.pipes));
+    assert_eq!(w.capacity(), had * 2);
+    let after = s.count(&mut w);
+    assert_eq!((after.matter(), after.alive, after.kinds, after.born), (before.matter(), before.alive, before.kinds, before.born));
+    let now = s.cells(&mut w);
+    assert!(bytemuck::cast_slice::<Cell, u8>(&now[..had as usize]) == bytemuck::cast_slice::<Cell, u8>(&cells) && now[had as usize..].iter().all(|c| c.alive == 0));
+    assert_eq!(reach(&s, &w), reached, "empty memory costs no time");
+    // Life goes on beyond the old limit.
+    let who = now.iter().position(|c| c.alive == 1).unwrap();
+    let who = Who::new(who as u32, &now[who]);
+    for k in 0..(had / 50) as usize {
+        let at = [(k % 20) as f32 / 20.0 * w.size[0], ((k / 20) % 8) as f32 / 10.0 * w.size[1] + 2.0];
+        w.act(&s.device, &s.queue, &s.pipes, Act::Copy { who, at, radius: 5.0, count: 60 });
+    }
+    let many = s.count(&mut w);
+    assert!(many.alive > had, "{} of {had}", many.alive);
+    s.steps(&mut w, 240, 8);
+    let b = s.count(&mut w);
+    assert_eq!(b.matter(), many.matter());
+    // It opens again with all its room.
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &raw).unwrap();
+    assert_eq!((back.capacity(), s.count(&mut back).matter()), (had * 2, b.matter()));
+    s.steps(&mut back, 240, 8);
+    assert_eq!(s.count(&mut back).matter(), b.matter());
+}
+
+#[test]
+fn a_sea_holds_more_than_512_species() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 1000, false, Start::Full, 5);
+    // Cells that differ in so many genes that each is a species of its own.
+    let base = w.tree.lines[0].genes;
+    let mut dice = 1u32;
+    let mut roll = || {
+        dice = dice.wrapping_mul(1664525).wrapping_add(1013904223);
+        (dice >> 16) as f32 / 65535.0
+    };
+    for k in 0..700 {
+        let mut g = base;
+        g.want.iter_mut().for_each(|w| *w = (*w * (0.4 + 1.2 * roll())).max(0.02 * roll()));
+        [&mut g.arms, &mut g.form, &mut g.coat, &mut g.eat, &mut g.walls, &mut g.cut, &mut g.skin].into_iter().flatten().for_each(|v| *v = roll());
+        let at = [roll() * w.size[0], (0.05 + 0.5 * roll()) * w.size[1]];
+        w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes: g.tidy(), brain: vec![], parent: Some(k % 3), at, radius: 4.0, count: 1 });
+    }
+    let c = s.count(&mut w);
+    let far = |w: &World| w.tree.lines.iter().filter(|l| l.slot != crate::tree::NONE && l.slot as usize >= TABLE && l.now > 0).count();
+    assert!(c.kinds.iter().sum::<u32>() == c.alive && far(&w) > 100, "{} behind the first table", far(&w));
+    s.steps(&mut w, 480, 8);
+    let c2 = s.count(&mut w);
+    assert_eq!(c2.matter(), c.matter());
+    assert!(far(&w) > 50, "{} are left", far(&w));
+    // The card knows the genes of them all, also after loading.
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &raw).unwrap();
+    for w in [&w, &back] {
+        let table: Vec<Genes> = bytemuck::pod_collect_to_vec(&s.bytes(&w.species));
+        for l in w.tree.lines.iter().filter(|l| l.slot != crate::tree::NONE && l.slot as usize >= TABLE) {
+            assert!(table[w.capacity() as usize + l.slot as usize] == l.genes);
+        }
+    }
+    assert_eq!(s.count(&mut back).matter(), c.matter());
+    s.steps(&mut back, 240, 8);
+    assert_eq!(s.count(&mut back).matter(), c.matter());
+}
+
+/// Needs a card with 8 GB: `cargo test --release -- --ignored a_million --nocapture`
+#[test]
+#[ignore]
+fn a_million_places_fit() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 500_000, false, Start::Full, 5);
+    s.steps(&mut w, 240, 8);
+    let time = |s: &Soak, w: &mut World| {
+        let from = std::time::Instant::now();
+        s.steps(w, 1600, 8);
+        from.elapsed().as_secs_f64() * 5.0
+    };
+    time(&s, &mut w);
+    println!("{} places, {:.0} MB, {:.2} ms for a long step", w.capacity(), w.bytes as f64 / 1e6, time(&s, &mut w));
+    let a = s.count(&mut w);
+    let from = std::time::Instant::now();
+    assert!(w.grow(&s.device, &s.queue, &s.pipes));
+    let b = s.count(&mut w);
+    println!("grew in {:.0} ms", from.elapsed().as_secs_f64() * 1e3);
+    assert_eq!((b.matter(), b.alive, w.capacity()), (a.matter(), a.alive, crate::world::MAX_CELLS));
+    println!("{} places, {:.0} MB, {:.2} ms for a long step", w.capacity(), w.bytes as f64 / 1e6, time(&s, &mut w));
+    let b = s.count(&mut w);
+    assert_eq!(b.matter(), a.matter());
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    println!("{} cells, {:.0} MB to save", b.alive, raw.len() as f64 / 1e6);
+    let (recipe, age, tick, tree) = (w.recipe, w.age(), w.tick(), w.tree.clone());
+    drop(w);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, recipe, age, tick, tree, &raw).unwrap();
+    assert_eq!((back.capacity(), s.count(&mut back).matter()), (crate::world::MAX_CELLS, a.matter()));
+}

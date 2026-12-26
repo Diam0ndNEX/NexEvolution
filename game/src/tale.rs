@@ -8,7 +8,6 @@ use std::collections::HashMap;
 
 /// Where the notes of the graphics card begin, as in life.wgsl. All of these count numbers of 4 bytes.
 pub const S_MEALS: usize = 1024;
-const S_FATES: usize = 1040;
 const S_NOTES: usize = 9232;
 const NOTES: usize = 512;
 pub const S_OWN_NOTES: usize = 13328;
@@ -17,11 +16,9 @@ pub const S_WATCHED: usize = S_OWN_NOTES + OWN_NOTES * 8;
 /// Where the genes of new species are, in world.rs.
 pub const S_STRAY_GENES: usize = 15400;
 const _: () = assert!(S_WATCHED + SEATS <= S_STRAY_GENES);
-/// Cysts of each species.
-pub const S_CYSTS: usize = 16896;
-const _: () = assert!(S_STRAY_GENES + 6 * (4 + size_of::<crate::species::Genes>() / 4) <= S_CYSTS);
 /// What the sea and the air hold, see `Sea` in world.rs.
-pub const S_SEA: usize = S_CYSTS + crate::species::TABLE;
+pub const S_SEA: usize = 17408;
+const _: () = assert!(S_STRAY_GENES + 6 * (4 + size_of::<crate::species::Genes>() / 4) <= S_SEA);
 /// The latest patches of chalk that cells have dug into: how many there ever were, then a ring of them.
 pub const S_DUG: usize = S_SEA + 16;
 pub const DUG: usize = 63;
@@ -41,7 +38,11 @@ pub const S_SILICA: usize = S_GREW + 12;
 pub const S_LODGERS: usize = S_SILICA + 1;
 /// The part of the silica that is dissolved.
 pub const S_DISSOLVED: usize = S_LODGERS + 1;
-pub const S_END: usize = S_DISSOLVED + 1;
+/// Behind everything else, a row for every species: how many, how many of them in cysts, its fates, and two numbers with which
+/// the card finds the species that came from it.
+pub const S_ROWS: usize = S_DISSOLVED + 1;
+pub const ROW: usize = 2 + FATES + 2;
+pub const FIRST_CHILD: usize = 2 + FATES;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 /// Behind them sits the pet, and then its children, which the card enters by itself.
@@ -450,7 +451,7 @@ impl Tale {
     }
     /// Notes who owns which slot. Call this before the tree gives slots away.
     pub fn owners(&mut self, tree: &Tree) {
-        self.owner.resize(crate::species::TABLE, NONE);
+        self.owner.resize(self.owner.len().max(tree.high() as usize), NONE);
         for (n, l) in tree.lines.iter().enumerate().filter(|l| l.1.slot != NONE) {
             self.owner[l.slot as usize] = n as u32;
         }
@@ -459,13 +460,14 @@ impl Tale {
 
     /// Takes in the notes of the card.
     pub fn hear(&mut self, age: f64, v: &[u32]) {
-        if v.len() < S_END {
+        if v.len() < S_ROWS {
             return;
         }
         let owner = std::mem::take(&mut self.owner);
         let line = |slot: u32| owner.get(slot as usize).copied().unwrap_or(NONE);
-        self.before.resize(S_NOTES - S_FATES, 0);
-        for (n, now) in v[S_FATES..S_NOTES].iter().enumerate() {
+        let fates = v[S_ROWS..].chunks_exact(ROW).flat_map(|r| &r[2..2 + FATES]);
+        self.before.resize(self.before.len().max((v.len() - S_ROWS) / ROW * FATES), 0);
+        for (n, now) in fates.enumerate() {
             let more = now.wrapping_sub(self.before[n]);
             if more > 0 {
                 self.before[n] = *now;
@@ -804,14 +806,14 @@ mod tests {
         let mut t = Tale::default();
         let mut counts = vec![0; TABLE];
         (counts[0], counts[1]) = (400, 50);
-        tree.update(10.0, 450, 0, &counts, &[]);
+        tree.update(10.0, 450, 0, &counts, &[], TABLE);
         t.owners(&tree);
         let m = |count| Some(Measure { count, traits: [1.0; TRAITS], range: [1, 0, 0], diet: [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] });
         t.measure(&tree, 10.0, &[m(400), m(50)]);
         // 300 are eaten by the grazer, and 100 starve.
-        let mut v = vec![0; S_END];
-        v[S_FATES + EATEN] = 300;
-        v[S_FATES + STARVED] = 100;
+        let mut v = vec![0; S_ROWS + 2 * ROW];
+        v[S_ROWS + 2 + EATEN] = 300;
+        v[S_ROWS + 2 + STARVED] = 100;
         v[S_MEALS] = 1024;
         for n in 0..NOTES {
             v[S_NOTES + n * 8..][..8].copy_from_slice(&[EATEN as u32 | 7 << 8, 9, n as u32 + 100, 0, 5, 1, 0, 0]);
@@ -820,7 +822,7 @@ mod tests {
         assert_eq!(t.web[&pair(1, 0)], [1024.0; 2], "each note stands for two meals");
         assert_eq!(t.table(1, true), [(0, 1.0)]);
         counts[0] = 0;
-        tree.update(70.0, 50, 0, &counts, &[]);
+        tree.update(70.0, 50, 0, &counts, &[], TABLE);
         t.follow(&mut tree);
         let e = t.folks[0].end.clone().unwrap();
         assert_eq!((e.cause, e.share, e.peak, e.eater), (EATEN, 0.75, 400, Some((1, 1.0))));
@@ -858,7 +860,7 @@ mod tests {
         let mut t = Tale { owner: vec![0, 1], ..Default::default() };
         t.adopt(Life::new(7, 2, 1, 5.0, 3), "Pip".into(), None, 5.0);
         let mut say = |age, notes: &[[u32; 8]]| {
-            let mut v = vec![0; S_END];
+            let mut v = vec![0; S_ROWS];
             v[S_MEALS + 1] = notes.len() as u32;
             v[S_OWN_NOTES..][..notes.len() * 8].copy_from_slice(&notes.concat());
             t.hear(age, &v);
@@ -883,7 +885,7 @@ mod tests {
         let n = t.watch(77, 3, 1, 5.0, 4);
         assert_eq!((t.seat(n), t.seat(n), t.watch(77, 3, 1, 6.0, 4)), (Some(0), None, n));
         let say = |t: &mut Tale, age, notes: &[[u32; 8]]| {
-            let mut v = vec![0; S_END];
+            let mut v = vec![0; S_ROWS];
             v[S_MEALS + 1] = notes.len() as u32;
             v[S_OWN_NOTES..][..notes.len() * 8].copy_from_slice(&notes.concat());
             t.hear(age, &v);

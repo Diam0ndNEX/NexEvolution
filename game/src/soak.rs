@@ -30,7 +30,7 @@ impl Soak {
             left -= now;
         }
     }
-    fn bytes(&self, from: &wgpu::Buffer) -> Vec<u8> {
+    pub fn bytes(&self, from: &wgpu::Buffer) -> Vec<u8> {
         let back = self.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: from.size(), usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(from, 0, &back, 0, back.size());
@@ -256,6 +256,10 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     while w.age() < end - 1.0 {
         s.steps(&mut w, (every * 30.0) as u32, stride);
         last = s.count(&mut w);
+        if w.crowded(last.alive) && w.grow(&s.device, &s.queue, &s.pipes) {
+            say(format!("Room for {} cells now, {:.0} MB", w.capacity(), w.bytes as f64 / 1e6));
+            last = s.count(&mut w);
+        }
         let kinds = last.kinds;
         let same = last.matter() == start.matter();
         // Cells that are full of viruses, and cells where one sleeps.
@@ -304,7 +308,7 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     let mut top: Vec<_> = w.tree.lines.iter().filter(|l| l.alive()).collect();
     top.sort_by_key(|l| std::cmp::Reverse(l.now));
     // What each species lives from, and how many cells each group has.
-    let mut diets = vec![[0.0f32; 8]; crate::species::TABLE];
+    let mut diets = vec![[0.0f32; 8]; w.room_for_kinds()];
     for c in cells.iter().filter(|c| c.alive == 1) {
         let food = groups::remembered(c.food);
         diets[c.species as usize].iter_mut().zip(food).for_each(|(d, f)| *d += f);

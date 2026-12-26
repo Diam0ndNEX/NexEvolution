@@ -100,6 +100,8 @@ pub enum Start {
 pub const LINKS: usize = 128;
 /// How many species can live at the same time.
 pub const TABLE: usize = 512;
+/// The most species that can live at once. All behind the first `TABLE` lie behind the genes of the cells.
+pub const MOST_KINDS: usize = 1 << 16;
 /// How far genes may drift before a cell counts as another species. The same number is in life.wgsl.
 pub const SPLIT: f32 = 0.35;
 

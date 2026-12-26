@@ -165,6 +165,8 @@ struct Live {
     /// The last answer of the census, and when it was asked for.
     look: Option<census::Look>,
     looked: Instant,
+    /// When the cells were counted last.
+    counted: Instant,
     /// The chosen cell: whether an enemy is near it, since when, and whether it rests in a cyst.
     fear: Option<f64>,
     resting: Option<(u32, bool)>,
@@ -662,6 +664,7 @@ impl App {
             census: Census::new(&g.device, &g.census, &world),
             look: None,
             looked: Instant::now(),
+            counted: Instant::now(),
             fear: None,
             resting: None,
             world,
@@ -958,7 +961,9 @@ impl App {
     fn listen(&mut self) {
         let (Some(g), Some(live)) = (self.gfx.as_ref(), self.live.as_mut()) else { return };
         let had_click = self.click;
-        if live.world.ask_stats(&g.device, &g.queue, &g.life, self.click) {
+        // Counting takes the card about as long as a fifth of a step, so ten times a second is enough, except after a click.
+        if (self.click.is_some() || live.counted.elapsed().as_secs_f64() > 0.1) && live.world.ask_stats(&g.device, &g.queue, &g.life, self.click) {
+            live.counted = Instant::now();
             self.click = None;
         }
         if had_click.is_some() && self.click.is_none() {
@@ -995,6 +1000,7 @@ impl App {
             let full = live.world.tree.full && !live.full;
             live.full |= full;
             let mut new_age = None;
+            let room = live.world.room_for_kinds();
             if crate::ledger::look(&mut live.world, &s) || live.ages.is_empty() {
                 let ages = crate::ages::ages(&live.world.tale.ledger.whole);
                 // Told once, when an age has lasted long enough to deserve its name.
@@ -1002,10 +1008,19 @@ impl App {
                 new_age = ages.last().filter(|_| live.ages.len() < ages.len() && !live.ages.is_empty() && last(&live.ages) != last(&ages)).copied();
                 live.ages = ages;
             }
+            // Before the sea runs out of memory for cells, it gets more.
+            let g = self.gfx.as_ref().unwrap();
+            if live.world.crowded(s.alive) && live.world.grow(&g.device, &g.queue, &g.life) {
+                live.view = View::new(&g.device, &g.view, &live.world);
+                let (wish, rare) = (live.census.wish, live.census.rare);
+                live.census = Census::new(&g.device, &g.census, &live.world);
+                (live.census.wish, live.census.rare) = (wish, rare);
+                live.listener.hear_anew(&g.device, &live.world);
+            }
             live.now = Some(s);
             self.pet_news();
             if full {
-                self.tell(fill("{} species live here at once, the most this sea can tell apart. New ones count as their ancestors until others die out.", &[&crate::species::TABLE]), crate::ui::BONE);
+                self.tell(fill("{} species live here at once, the most this sea can tell apart. New ones count as their ancestors until others die out.", &[&room]), crate::ui::BONE);
             }
             if let Some(a) = new_age {
                 self.tell(fill("A new age: {}", &[&tr(a.name())]), crate::ui::BONE);
@@ -1239,7 +1254,7 @@ impl App {
                 focus: held.unwrap_or(u32::MAX),
                 map: self.menus.map as u32,
                 lit: self.menus.library.lit,
-                spot: self.menus.library.mask,
+                spot: self.menus.library.mask[..].try_into().unwrap_or([0; crate::species::MOST_KINDS / 32]),
                 food: u32::from(!self.menus.clear),
                 ..bytemuck::Zeroable::zeroed()
             },

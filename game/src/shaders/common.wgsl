@@ -190,7 +190,7 @@ fn genome_of(want: array<vec4f, 6>, kinds: array<vec4f, 7>, jumpers: f32) -> i32
 }
 
 // What each kind of wall holds out against someone without its enzyme.
-const TOUGH = vec4f(6.0, 4.0, 5.0, 6.0);
+const TOUGH = vec4f(6.8, 4.5, 5.6, 6.8);
 // The shares of each kind in a wall. Without a gene for it, a wall is of cellulose.
 fn wall_kinds(genes: vec4f) -> vec4f { let all = dot(genes, vec4f(1.0)); return select(genes / max(all, 0.01), vec4f(1.0, 0.0, 0.0, 0.0), all < 0.01); }
 

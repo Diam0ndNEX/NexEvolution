@@ -62,8 +62,8 @@ pub fn upkeep(g: &Genes) -> f32 {
     let meat = step(0.25, 0.75, g.taste);
     let calm = 0.045 * (180.0 / g.size.max(40.0)).powf(0.2) * if eats(g) { BALANCE[0] + (BALANCE[1] - BALANCE[0]) * meat } else { 1.0 };
     let strokes = w[FLAGELLA] * (1.4 + 0.3 * k[0] + 0.2 * k[1]) + w[CILIA] * 0.9 * (1.0 + 0.4 * k[2]);
-    let weapons = dot(g.arms, [0.004, 0.004, 0.002, 0.010]) + 0.0015 * g.glow + 0.008 * g.spikes + 0.16 * shell(g) + 0.003 * g.ill[1];
-    let build = 0.001 * (g.form[0] + g.form[1]) + 0.002 * (g.coat[1] + g.coat[2] + g.coat[3]) + 0.001 * g.repair + 0.002 * g.helper + dot(g.sea, [0.001, 0.001, 0.001, 0.003]) + 0.003 * g.lodge[0] + 0.002 * g.lodge[1];
+    let weapons = dot(g.arms, [0.004, 0.004, 0.002, 0.010]) + 0.0015 * g.glow + 0.008 * g.spikes + 0.07 * shell(g) + 0.003 * g.ill[1];
+    let build = 0.001 * (g.form[0] + g.form[1]) + 0.002 * (g.coat[1] + g.coat[2] + g.coat[3]) + 0.001 * g.repair + 0.002 * g.helper + dot(g.sea, [0.001, 0.001, 0.001, 0.0015]) + 0.002 * g.lodge[0] + 0.002 * g.lodge[1];
     let skins = dot(g.wall_kinds(), [0.008, 0.0, 0.01, 0.006]) * w[WALL] + dot(g.skin, [0.0006, 0.0012, 0.002, 0.006]) + 0.003 * g.ether;
     let mouth = 0.002 * g.cut.iter().sum::<f32>() + dot(g.eat, [0.004, 0.006, 0.004, 0.002]) + 0.005 * g.outside + 0.001 * g.leftover;
     let versions = 0.0012 * (k[10] + k[11] + k[14] + k[15]) + 0.005 * k[5] + 0.0015 * (k[4] + k[18] + k[19] + k[20]) + 0.001 * (k[21] + k[24] + k[25] + k[12] + k[13]) + 0.0032 * k[26];
@@ -82,13 +82,13 @@ pub fn bite(g: &Genes) -> f32 {
 /// What a mouth has to be stronger than. See `scatter`.
 pub fn defence(g: &Genes) -> f32 {
     let w = &g.want;
-    let tough = dot(g.wall_kinds(), [6.0, 4.0, 5.0, 6.0]) * w[WALL].min(0.3);
+    let tough = dot(g.wall_kinds(), [6.8, 4.5, 5.6, 6.8]) * w[WALL].min(0.3);
     let armour = 1.4 * w[SKIN].min(0.3) + 1.2 * w[FILAMENTS] + 0.8 * shell(g) + 0.12 + 0.05 * g.form[0] + 0.08 * g.form[1] + 0.25 * g.spikes + 0.25 * g.skin[3] + 0.12 * g.skin[1] + 0.25 * g.sea[3]
         // Many have no enzyme for a wall, so it counts for half.
         + 0.5 * tough;
     1.5 * (1.0 - (-armour / 1.5).exp())
         // Weapons scare off, and who jerks away or startles gets out of a mouth.
-        + 0.2 * g.arms[0] + 0.15 * g.arms[1] + 0.2 * g.arms[3] + 0.15 * g.glow
+        + 0.2 * g.arms[0] + 0.15 * g.arms[1] + 0.2 * g.arms[3] * (1.0 - 0.8 * (14.0 * w[WALL]).min(1.0)) + 0.15 * g.glow
         // Only larger ones can swallow it at all.
         + 0.25 * (g.size / 300.0).max(0.1).log2()
 }
@@ -115,10 +115,10 @@ pub fn income(g: &Genes) -> f32 {
 pub fn load(g: &Genes) -> f32 {
     let k = &g.kinds;
     dot(g.arms, [0.05, 0.05, 0.03, 0.09]) + 0.02 * g.glow + 0.08 * g.spikes + 0.02 * (g.helper + g.repair)
-        + 0.01 * g.form[0] + 0.025 * g.form[1] + dot(g.coat, [0.07, 0.025, 0.02, 0.02]) + dot(g.eat, [0.08, 0.05, 0.05, 0.03])
-        + 0.015 * g.cut.iter().sum::<f32>() + dot(g.skin, [0.008, 0.015, 0.03, 0.06]) + 0.04 * g.ether + 0.045 * g.outside + 0.02 * g.leftover
-        + 0.06 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.02, 0.02]) + 0.02 * g.guest[3] + 0.01 * (g.pact[0] + g.pact[1] + g.pact[2])
-        + dot(g.sea, [0.02, 0.02, 0.015, 0.04]) + 0.03 * g.lodge[0] + 0.02 * g.lodge[1] + 0.05 * (k[5] + k[26])
+        + 0.01 * g.form[0] + 0.025 * g.form[1] + dot(g.coat, [0.09, 0.025, 0.01, 0.02]) + dot(g.eat, [0.12, 0.05, 0.09, 0.03])
+        + 0.015 * g.cut.iter().sum::<f32>() + dot(g.skin, [0.015, 0.008, 0.03, 0.06]) + 0.04 * g.ether + 0.045 * g.outside + 0.02 * g.leftover
+        + 0.075 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.04, 0.025]) + 0.02 * g.guest[3] + 0.01 * (g.pact[0] + g.pact[1] + g.pact[2])
+        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.02 * g.lodge[0] + 0.02 * g.lodge[1] + 0.05 * k[5] + 0.09 * k[26] + 0.03 * (k[8] + k[16])
         + 0.01 * k.iter().sum::<f32>()
 }
 /// How many times longer everything takes to build because of that.
@@ -131,10 +131,11 @@ pub fn growing(g: &Genes) -> f32 {
     let w = &g.want;
     let k = &g.kinds;
     let genome = g.genome() as f32;
-    let far = if eats(g) { 1.0 } else { (200.0 / g.size.max(40.0)).powf(0.7).min(1.1) };
-    let quick = (1.0 - genome / g.size.max(40.0)).max(0.3).powi(2) * far / slowed(g);
+    let far = if eats(g) { 1.0 } else { (240.0 / g.size.max(40.0)).powf(0.9).min(1.1) };
+    let packed = if g.want[2] > 0.0 { 1.0 } else { 1.5 };
+    let quick = (400.0 / g.life.max(60.0)).powf(0.15) * (1.0 - genome * packed / g.size.max(40.0)).max(0.3).powi(2) * far / slowed(g);
     let build = 0.5 / (0.95 * w[RIBOSOMES].max(0.01) * 0.35 * quick);
-    let copy = genome / (3.5 * (1.0 + 0.6 * k[22] - 0.3 * k[21]));
+    let copy = genome / (3.5 * (1.0 + 0.6 * k[22] - 0.15 * k[21]));
     let split = 5.0 / (1.0 + 0.9 * k[22] - 0.4 * k[21]);
     // Without power stations there is less energy to build with.
     let power = 0.7 + 0.3 * (w[MITOCHONDRIA] / 0.08).min(1.3);

@@ -192,7 +192,7 @@ pub fn report_error(e: &str) {
 fn main() {
     let o = options();
     if let Some(minutes) = o.soak {
-        match soak::run(o.recipe(), o.from.as_deref(), minutes, o.stride, o.out.as_deref()) {
+        match soak::run(o.recipe(), o.from.as_deref(), minutes, o.stride, &o.only, o.out.as_deref()) {
             Ok(true) => {}
             Ok(false) => std::process::exit(1),
             Err(e) => {

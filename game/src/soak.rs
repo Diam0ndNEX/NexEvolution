@@ -239,7 +239,7 @@ fn ends_of(w: &World, kind: u32) -> [u32; crate::tale::FATES] {
 }
 /// Returns false if life died out or matter changed.
 /// Goes on from a saved moment if there is one, which stays as it is.
-pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
+pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride: u32, only: &str, out: Option<&std::path::Path>) -> Result<bool, String> {
     let mut file = out.map(std::fs::File::create).transpose().map_err(|e| e.to_string())?;
     let mut say = |line: String| {
         println!("{line}");
@@ -256,6 +256,22 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
         None => World::new(&s.device, &s.queue, &s.pipes, recipe),
     };
     let recipe = w.recipe;
+    // Is it the water or the genes that keep an old world from recovering? "sow" lets fresh cells of every kind hatch
+    // in it, and "swap" takes away all that lived there before.
+    if only == "swap" {
+        w.act(&s.device, &s.queue, &s.pipes, crate::god::Act::Remove(crate::god::Cells::Around { at: [0.0; 2], radius: 1e6 }));
+        s.steps(&mut w, 8, 8);
+    }
+    if matches!(only, "swap" | "sow") {
+        let fresh = crate::species::founders(5, crate::species::Start::Full);
+        let mut dice = crate::species::Dice(77);
+        for n in 0..240 {
+            let genes = fresh[n % fresh.len()].genes;
+            let at = [dice.roll() * w.size[0], (0.03 + 0.3 * dice.roll()) * w.size[1]];
+            w.act(&s.device, &s.queue, &s.pipes, crate::god::Act::Hatch { genes, line: 0, at, radius: 30.0, count: 50 });
+            s.steps(&mut w, 8, 8);
+        }
+    }
     let end = w.age() + minutes * 60.0;
     s.wait();
     let start = s.count(&mut w);

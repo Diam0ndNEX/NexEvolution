@@ -115,10 +115,10 @@ pub fn income(g: &Genes) -> f32 {
 pub fn load(g: &Genes) -> f32 {
     let k = &g.kinds;
     dot(g.arms, [0.05, 0.05, 0.03, 0.09]) + 0.04 * g.glow + 0.125 * g.spikes + 0.02 * (g.helper + g.repair)
-        + 0.01 * g.form[0] + 0.025 * g.form[1] + dot(g.coat, [0.18, 0.025, 0.01, 0.02]) + dot(g.eat, [0.12, 0.05, 0.1, 0.03])
+        + 0.01 * g.form[0] + 0.025 * g.form[1] + dot(g.coat, [0.18, 0.025, 0.01, 0.02]) + dot(g.eat, [0.16, 0.05, 0.15, 0.03])
         + 0.015 * g.cut.iter().sum::<f32>() + dot(g.skin, [0.015, 0.008, 0.03, 0.075]) + 0.04 * g.ether + 0.045 * g.outside + 0.02 * g.leftover
-        + 0.23 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.07, 0.06]) + 0.02 * g.guest[3] + dot([g.pact[0], g.pact[1], g.pact[2], 0.0], [0.09, 0.01, 0.01, 0.0])
-        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.04 * g.lodge[0] + 0.02 * g.lodge[1] + 0.125 * k[5] + 0.09 * k[26] + 0.06 * (k[8] + k[16])
+        + 0.3 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.07, 0.06]) + 0.02 * g.guest[3] + dot([g.pact[0], g.pact[1], g.pact[2], 0.0], [0.09, 0.01, 0.01, 0.0])
+        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.04 * g.lodge[0] + 0.02 * g.lodge[1] + 0.125 * k[5] + 0.11 * k[26] + 0.06 * (k[8] + k[16])
         + 0.01 * k.iter().sum::<f32>()
 }
 /// How many times longer everything takes to build because of that.

@@ -601,7 +601,8 @@ fn trade_with_partner(me: u32) {
   // Whole numbers from here on, so that what leaves one cell is what reaches the other.
   let mine = vec3i(species[TABLE + me].pact.xyz * 16.0);
   let theirs = vec3i(species[TABLE + who].pact.xyz * 16.0);
-  let trust = 16 - select(0, mine.z, theirs.y < 2);
+  // Whoever gives nothing gets half at most, and less from those who remember it.
+  let trust = 16 - select(0, 8 + mine.z / 2, theirs.y < 2);
   let part = min(mine.x, theirs.x) * mine.y * trust * clamp(i32(P.stride), 1, 4) * 12 / 4096;     // in 256ths
   if (part <= 0) { return; }
   var size = 1;
@@ -676,7 +677,8 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   // A flash startles the attacker, and snap muscles jerk the body away, unless a wall holds it stiff.
   let escape = (1.0 - 0.25 * species[TABLE + id.x].spikes) * (1.0 - 0.5 * species[TABLE + id.x].glow * f32(c.flash > 0.4)) * (1.0 - 0.3 * species[TABLE + id.x].arms.w * f32(c.spark > 0.4) * (1.0 - c.rest) * (1.0 - 0.8 * clamp(f32(c.org[WALL]) / f32(max(body(&c), 1)) * 14.0, 0.0, 1.0)));
   // Hunters spare what smells like their own children. Prey that copies their smell slips by.
-  if (partners(id.x, eater - 1u) && !is_torn(id.x) && roll() > 0.1) { return; }
+  // Partners are spared for what they give. Who only takes is prey like anyone else.
+  if (partners(id.x, eater - 1u) && !is_torn(id.x) && roll() < 0.9 * min(2.0 * species[TABLE + id.x].pact.y, 1.0)) { return; }
   let alike = 1.0 - clamp(abs(species[TABLE + id.x].odor - species[TABLE + eater - 1u].odor) * 12.0, 0.0, 1.0);
   let fooled = 1.0 - 0.7 * alike * f32(animal && cells[eater - 1u].species != c.species && species[TABLE + eater - 1u].cannibal < 0.5);
   // Where both are heading counts: prey that swims away often gets free, and a hunter that goes for it gets it sooner.
@@ -1190,10 +1192,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // Whatever a cell can do besides living takes up ribosomes that could build its body, and the more of it there is, the
     // more they get in each other's way. So nobody can have everything. The same sum as `load` in body.rs.
     let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.04 * sp.glow + 0.125 * sp.spikes + 0.02 * (sp.helper + sp.repair)
-      + dot(sp.form.xy, vec2f(0.01, 0.025)) + dot(sp.coat, vec4f(0.18, 0.025, 0.01, 0.02)) + dot(sp.eat, vec4f(0.12, 0.05, 0.1, 0.03))
+      + dot(sp.form.xy, vec2f(0.01, 0.025)) + dot(sp.coat, vec4f(0.18, 0.025, 0.01, 0.02)) + dot(sp.eat, vec4f(0.16, 0.05, 0.15, 0.03))
       + 0.015 * dot(sp.cut, vec4f(1.0)) + dot(sp.skin, vec4f(0.015, 0.008, 0.03, 0.075)) + 0.04 * sp.ether + 0.045 * sp.outside + 0.02 * sp.leftover
-      + 0.23 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.07, 0.06)) + 0.02 * sp.guest.w + dot(sp.pact.xyz, vec3f(0.09, 0.01, 0.01))
-      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.02)) + 0.04 * sp.lodge.x + 0.02 * sp.lodge.y + 0.125 * k1.y + 0.09 * k6.z + 0.06 * (sp.kinds[2].x + sp.kinds[4].x)
+      + 0.3 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.07, 0.06)) + 0.02 * sp.guest.w + dot(sp.pact.xyz, vec3f(0.09, 0.01, 0.01))
+      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.02)) + 0.04 * sp.lodge.x + 0.02 * sp.lodge.y + 0.125 * k1.y + 0.11 * k6.z + 0.06 * (sp.kinds[2].x + sp.kinds[4].x)
       + 0.01 * dot(k0 + k1 + sp.kinds[2] + odd + sp.kinds[4] + k5 + k6, vec4f(1.0));
     slow *= fitting / (1.0 + load * (1.0 + 2.0 * load));
     // Who is made to live fast builds fast, and who is made to last builds with care.

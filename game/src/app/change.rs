@@ -99,7 +99,7 @@ const GENES: [Gene; 92] = [
     gene!(1, "Arms", "Arms catch more food and protect, but slow the cell down", |g| g.form[1]),
     gene!(1, "Number of arms", "From three to five", |g| g.form[2]),
     gene!(1, "Bent", "Curved like a banana", |g| g.form[3]),
-    Gene { group: 1, name: "Color", about: "Changes the glow and nothing else", get: |g| g.hue, set: |g, v| g.hue = v.min(0.999) },
+    Gene { group: 1, name: "Color", about: "The glow. In plants, it is also the color of light that they catch", get: |g| g.hue, set: |g, v| g.hue = v.min(0.999) },
     part!(2, 1),
     Gene { group: 2, name: VERSIONS[5].name, about: VERSIONS[5].about, get: |g| g.wall_kinds()[0], set: |g, v| wall(g, 0, v) },
     Gene { group: 2, name: VERSIONS[6].name, about: VERSIONS[6].about, get: |g| g.wall_kinds()[1], set: |g, v| wall(g, 1, v) },

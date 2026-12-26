@@ -472,7 +472,7 @@ impl Nature {
         }
         w.climate = self.climate(age) as f32;
         if !self.classic {
-            w.wind = self.wind(age) as f32 * (1.0 + 0.3 * w.climate) + 0.6 * w.storm;
+            w.wind = self.wind(age) as f32 * (1.0 + 0.5 * w.climate) + 0.6 * w.storm;
             w.wind_at = (age / (5.0 * DAY)).fract() as f32;
         }
         if self.wild.calm() || self.classic {
@@ -566,7 +566,12 @@ impl Nature {
 
     /// Light and warmth with the weather in them, as factors of what they would be without.
     pub fn light(w: &Weather) -> f32 {
-        (1.0 - 0.45 * w.storm - 0.12 * w.rain) * (1.0 - 0.9 * w.eclipse) * (1.0 - 0.72 * w.dust)
+        (1.0 - 0.45 * w.storm - 0.12 * w.rain) * (1.0 - 0.9 * w.eclipse) * (1.0 - 0.62 * w.dust)
+    }
+    /// How much ash and dust falls into the sea, from 0 to 1. It darkens nothing by itself, but feeds the algae with iron:
+    /// volcanoes throw it up, and in an ice age the wind carries it from dry land.
+    pub fn ash(w: &Weather) -> f32 {
+        w.eruption.max(0.5 * w.climate).max(0.6 * w.dust).clamp(0.0, 1.0)
     }
     pub fn warmth(w: &Weather) -> f32 {
         1.0 - 0.05 * w.climate - 0.04 * w.dust

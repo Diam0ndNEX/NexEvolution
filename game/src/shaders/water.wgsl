@@ -328,7 +328,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     // sunlight dissolve the rust again, so the plants near the surface don't run out of it.
     let holds = 6.0 + 60.0 * foul;
     let rusting = min(whole(max(f32(v[IRON]) - holds, 0.0) * 0.0008 * fresh * stride), v[IRON]);
-    let thawed = min(whole(f32(v[RUST]) * (0.0004 * max(1.0 - f32(v[IRON]) / holds, 0.0) + 0.002 * foul + 0.003 * shade_of(g) * exp(-6.0 * depth_of(2.0 * f32(y))) + 0.01 * vent_of(g) * f32(!white(g))) * stride), v[RUST]);
+    let thawed = min(whole(f32(v[RUST]) * (0.0004 * max(1.0 - f32(v[IRON]) / holds, 0.0) + 0.002 * foul + (0.003 * shade_of(g) + 0.008 * P.fall.w) * exp(-6.0 * depth_of(2.0 * f32(y))) + 0.01 * vent_of(g) * f32(!white(g))) * stride), v[RUST]);
     v[IRON] += thawed - rusting; v[RUST] += rusting - thawed;
     // Chalk lies on the bottom for ages, unless the water is sour or a black vent melts it.
     let etched = min(whole(f32(v[CHALK]) * (0.00004 + 0.0006 * clamp(f32(v[CO2]) / 350.0 - 1.2, 0.0, 2.0) + 0.004 * vent_of(g) * f32(!white(g))) * stride), v[CHALK]);
@@ -345,6 +345,8 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       // Hardly any methane stays in the water.
       let bubble = min(whole(f32(v[METHANE]) * 0.04 * (1.0 + P.storm) * stride), v[METHANE]);
       v[METHANE] -= bubble; puff(AIR_METHANE, bubble);
+      // Ash and dust bring nitrogen with them, and their acid dissolves the rust below, see `thawed`.
+      v[NITRATE] += breathe(NITROGEN, whole(0.012 * P.fall.w * stride));
       // Lightning burns the nitrogen of the air to nitrate, and rain washes it into the sea.
       if (P.storm > 0.3) {
         let struck = min(whole(0.015 * P.storm * stride), v[OXYGEN]);

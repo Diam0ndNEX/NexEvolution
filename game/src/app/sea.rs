@@ -302,7 +302,7 @@ impl App {
             k.head(pos2(r.left() + 2.0, y), tr("Events"));
             y += 18.0;
             for (n, c) in nature::CALLS.into_iter().enumerate() {
-                let (name, about) = nature::call_words(c);
+                let (name, about) = (nature::call_words(c).0, nature::call_about(c));
                 if k.tile(("call", n), spot(n, y), nature::call_icon(c), name, hand == Some(Hand::Call(c)), Some(nature::deed_color(c))).on_hover_text(about).clicked() {
                     call = Some(c);
                 }

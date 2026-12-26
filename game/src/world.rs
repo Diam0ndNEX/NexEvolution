@@ -832,6 +832,8 @@ pub struct World {
     pub tale: Tale,
     /// The mark of the viruses that the player brings in.
     pub strain: f32,
+    /// Weather that a test holds on to.
+    pub force: Option<fn(&mut Weather)>,
 }
 
 impl Stats {
@@ -1016,6 +1018,7 @@ impl World {
             tree: Tree::new(lines, Vec::new()),
             tale: Tale::default(),
             strain: 0.5,
+            force: None,
         };
         world.breathe([co2, o2, 0].map(|n| n as u32 * w as u32));
         world
@@ -1181,6 +1184,9 @@ impl World {
     /// Finds out how bright and warm it is now.
     fn look_up(&mut self) {
         self.weather = self.nature.weather(&self.sites, self.age);
+        if let Some(change) = self.force {
+            change(&mut self.weather);
+        }
         let sky = crate::nature::sky(self.age, &self.weather);
         (self.params.day, self.params.season) = (sky.day, sky.season);
         (self.params.storm, self.params.tide, self.params.wind, self.params.wind_at) = (self.weather.storm, self.weather.tide, self.weather.wind, self.weather.wind_at);
@@ -1196,7 +1202,7 @@ impl World {
         let hot = if a.meteor >= 0.0 && since > 0.0 { (1.0 - since / 30.0).max(0.0) } else { 0.0 };
         self.params.giant = [a.giant[0] * 2.0, a.giant[1] * 2.0, a.giant[2], a.giant[3]];
         self.params.river = river(&self.sites, &a, high);
-        self.params.fall = [a.meteor_at * wide, hot, (wide * 0.05).max(12.0), 0.0];
+        self.params.fall = [a.meteor_at * wide, hot, (wide * 0.05).max(12.0), Nature::ash(&a)];
         let now = self.nature.drifting(&self.sites, self.params.water_w as usize, self.age);
         self.params.floats = [[0.0; 4]; FLOATS];
         for (to, (id, [x, half, deep])) in self.params.floats.iter_mut().zip(&now) {

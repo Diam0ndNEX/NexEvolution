@@ -45,6 +45,7 @@ enum Try {
     Brush(Shape),
     Act(fn(Cells) -> Act),
     Call(u32),
+    Weather(fn(&mut crate::nature::Weather)),
 }
 
 /// Lets a world grow for `first` minutes and then tries everything on copies of it.
@@ -74,6 +75,13 @@ pub fn powers(recipe: Recipe, first: u32, only: &str, out: Option<&std::path::Pa
     for (name, call) in [("storm", tree::CALL_STORM), ("eruption", tree::CALL_ERUPTION), ("earthquake", tree::CALL_QUAKE), ("landslide", tree::CALL_SLIDE), ("ice age", tree::CALL_ICE), ("warm age", tree::CALL_WARM), ("meteor", tree::CALL_METEOR)] {
         all.push((format!("call: {name}"), Try::Call(call)));
     }
+    // These last for all of the test, much longer than in a real sea.
+    all.push(("weather: no wind".into(), Try::Weather(|w| w.wind = 0.15)));
+    all.push(("weather: strong wind".into(), Try::Weather(|w| w.wind = 1.5)));
+    all.push(("weather: weak magnetic field".into(), Try::Weather(|w| w.magnet = 0.05)));
+    all.push(("weather: rain".into(), Try::Weather(|w| (w.rain, w.storm) = (0.7, 0.0))));
+    all.push(("weather: ash".into(), Try::Weather(|w| w.eruption = 1.0)));
+    all.push(("weather: dust in the air".into(), Try::Weather(|w| w.dust = 1.0)));
     all.retain(|(name, _)| name.starts_with("nothing") || name.contains(only));
     let mut text = format!("{}, {} cells, ring at {at:.0?} with {} cells\n", s.card, recipe.scale, inside(&cells, at, wide).0);
     text += "what: cells in the ring (health) after 3 seconds, 1 and 4 minutes | plants/grazers/hunters/simple after 1, 4 and 12 minutes | deaths in 12 minutes, of what\n";
@@ -96,6 +104,10 @@ pub fn powers(recipe: Recipe, first: u32, only: &str, out: Option<&std::path::Pa
             }
             Try::Call(call) => {
                 done = w.call_up(call, at[0] / wide);
+                s.steps(&mut w, 4 * TOUCHES, 1);
+            }
+            Try::Weather(force) => {
+                w.force = Some(force);
                 s.steps(&mut w, 4 * TOUCHES, 1);
             }
             Try::Nothing => s.steps(&mut w, 4 * TOUCHES, 1),

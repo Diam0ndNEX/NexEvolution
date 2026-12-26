@@ -72,6 +72,19 @@ pub(super) fn call_words(call: u32) -> (&'static str, &'static str) {
         _ => (tr("Warm age"), tr("For about eight days, the ice draws back and the sea grows warm")),
     }
 }
+/// What a call does, with what is good and what is bad about it.
+pub(super) fn call_about(call: u32) -> String {
+    let name = match call {
+        tree::CALL_STORM => "Storm",
+        tree::CALL_METEOR => "Meteor",
+        tree::CALL_ERUPTION => "Eruption",
+        tree::CALL_QUAKE => "Earthquake",
+        tree::CALL_SLIDE => "Landslide",
+        tree::CALL_ICE => "Ice age",
+        _ => "Warm age",
+    };
+    std::iter::once(call_words(call).1.to_string()).chain(crate::why::lines(name).map(|l| l.0)).collect::<Vec<_>>().join("\n")
+}
 pub(super) fn call_icon(call: u32) -> crate::ui::icons::Icon {
     use crate::ui::icons::*;
     match call {

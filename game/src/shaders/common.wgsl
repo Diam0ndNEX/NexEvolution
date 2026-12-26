@@ -127,7 +127,7 @@ struct Params {
   reactor: f32,                    // how hard the reactor in the ore works, from 0 to 1
   magnet: f32,                     // how strong the magnetic field is, from 0 to 1
   slide: vec4f,                    // a landslide: where it is now, how strongly it rushes down, and how far it reaches
-  fall: vec4f,                     // where a meteor just came down, how strongly it still works there, and how far
+  fall: vec4f,                     // where a meteor just came down, how strongly it still works there, how far, and how much ash falls everywhere
   deep: vec4u,                     // x: the first row of the deep water, which hardly mixes with what lies above
   giant: vec4f,                    // a dead giant: where it is, how much of it is left, and a number of its own
   river: vec4f,                    // the mouth of a river: where, how strongly it pushes to the right, and how far

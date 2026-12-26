@@ -232,6 +232,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Docks to partners", "Dockt an Partner an"),
     ("Holds on to cells of other species that dock, too, and hardly ever eats them. What it gives goes straight to them", "Hält sich an Zellen anderer Arten fest, die auch andocken, und frisst sie fast nie. Was sie gibt, geht direkt an sie"),
     ("Shares", "Teilt"),
+    ("A good partner", "Ein guter Partner"),
+    ("Docks, shares and remembers cheaters", "Dockt an, teilt und merkt sich Betrüger"),
     ("Gives its partner what it has plenty of, such as sugar from light or ammonium from food", "Gibt ihrem Partner, wovon sie viel hat, etwa Zucker aus Licht oder Ammonium aus Nahrung"),
     ("Remembers cheaters", "Merkt sich Betrüger"),
     ("Gives less to partners that take without giving", "Gibt Partnern weniger, die nehmen, ohne zu geben"),

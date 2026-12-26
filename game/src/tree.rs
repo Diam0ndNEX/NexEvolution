@@ -148,6 +148,7 @@ impl Tree {
     /// Takes in a new count. Returns the table entries that must change on the graphics card.
     pub fn update(&mut self, age: f64, alive: u32, joined: u32, counts: &[u32], strays: &[Stray]) -> Vec<(u32, Genes)> {
         let mut writes = Vec::new();
+        let before = self.lines.len();
         for s in std::mem::take(&mut self.closing) {
             if counts[s as usize] > 0 {
                 // Someone was born into it at the last moment.
@@ -204,7 +205,8 @@ impl Tree {
             self.events.push(Event { age, what: LIFE_GONE, species: NONE });
         }
         self.over = alive == 0;
-        if self.lines.len() % 512 == 511 {
+        // Several species can come at once, so the length may jump over any single number.
+        if self.lines.len() / 512 > before / 512 {
             self.prune();
         }
         writes

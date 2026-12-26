@@ -375,6 +375,15 @@ impl App {
             y += 82.0 * 2.0 + 10.0;
             let voltage = format!("{:.0} mV", c.voltage).replace('-', "\u{2212}");
             let warm = format!("{:.0}°", close.water[14] as f32 / 50.0);
+            let viruses = if c.virus > 0.0 {
+                (tr("Viruses"), fill("{} full", &[&percent(c.virus.min(1.0))]), tr("A virus builds copies of itself in it. When it is full, it bursts. You can heal it."))
+            } else if c.virus < 0.0 {
+                (tr("Viruses"), tr("one sleeps in it").into(), tr("A virus hides in its DNA. It keeps others like it out, but it can wake up when the cell is weak."))
+            } else if close.genes.ill[2] > 0.0 {
+                (tr("Viruses"), tr("knows one").into(), tr("It has cut up a virus before and knows one like it at once."))
+            } else {
+                (tr("Viruses"), tr("knows none").into(), tr("It does not know any virus yet."))
+            };
             let rows = [
                 (tr("Water inside"), percent(c.volume / b), tr("Too little and it shrivels, too much and it bursts")),
                 (tr("Voltage"), voltage, tr("The charge across its skin, which drives many of its pumps")),
@@ -383,7 +392,7 @@ impl App {
                 (tr("Venom inside"), percent(c.venom.min(1.0)), tr("Poison of others that got into it")),
                 (tr("Warmth around it"), warm, tr("How warm the water is where it swims")),
                 (tr("Cells swallowed"), thousands(c.meals.max(0.0) as u32), tr("In its whole life")),
-                (tr("Viruses"), if close.genes.ill[2] > 0.0 { tr("knows one").into() } else { tr("knows none").into() }, if close.genes.ill[2] > 0.0 { tr("It has cut up a virus before and knows one like it at once.") } else { tr("It does not know any virus yet.") }),
+                viruses,
             ];
             for (n, (name, v, about)) in rows.into_iter().enumerate() {
                 let r = Rect::from_min_size(pos2(r.left(), y + 30.0 * n as f32), vec2(r.width(), 30.0));

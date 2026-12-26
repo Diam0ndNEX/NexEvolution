@@ -419,11 +419,13 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       // Darts and leaking venom reach a little further than the body.
       let armed = f32((o.y & 31u) | ((ok >> 16u) & 0xe0u)) / 255.0;
       let stranger = o.w >> 23u != me.w >> 23u;
-      if (stranger && armed > 0.0 && l2 < (reach + DARTS) * (reach + DARTS)) {
+      // Partners, which hold on to each other, don't hurt each other.
+      let pals = stranger && ((me.x & o.x) & 16u) != 0u;
+      let foe = stranger && !pals;
+      if (foe && armed > 0.0 && l2 < (reach + DARTS) * (reach + DARTS)) {
         hurt += many * armed * clamp((reach + DARTS - sqrt(l2)) / DARTS, 0.0, 1.0);
       }
       // Partners pull each other close and hold on.
-      let pals = stranger && ((me.x & o.x) & 16u) != 0u;
       if (pals && l2 > reach * reach && l2 < (reach + 2.0) * (reach + 2.0)) {
         let gap = sqrt(l2) - reach;
         f -= many * d / (gap + reach) * 0.05 * min(gap + 0.1, 1.0) * min(4.0 - 2.0 * gap, 1.0);
@@ -445,7 +447,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
         let force = max(theirs.x, theirs.y) * or;
         if (force > strongest) { strongest = force; eater = (ok & ID) + 1u; }
       }
-      if (stranger && other.z != 0u) {
+      if (foe && other.z != 0u) {
         let way = unpack4x8unorm(other.z);
         holes += many * way.y;
         // Piercing and biting need no larger mouth, only one that gets through the skin. A group can bring down anyone.
@@ -929,7 +931,7 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   s[52] = clamp((dl - dr) / (dl + dr + 0.2) * 3.0, -1.0, 1.0);
   s[53] = clamp((dl + dr - 2.0 * dh) / (dl + dr + 0.4) * 2.0, -1.0, 1.0);
   // Storms churn the upper water.
-  s[54] = clamp(P.storm * exp(-7.0 * c.pos.y / P.world.y) * 1.5, 0.0, 1.0);
+  s[54] = clamp(P.storm * exp(-7.0 * depth_of(c.pos.y)) * 1.5, 0.0, 1.0);
   // Poison of others in its body.
   s[55] = min(c.venom, 1.0);
   var acc: array<f32, 64>;
@@ -1869,7 +1871,8 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Thick water: speed follows effort at once. Small cells also jitter, as real ones do.
   // Long bodies glide well, and arms and shells hold them back. A tail in front pulls less but steers better.
   let shape_of = species[TABLE + id.x].form; let front = species[TABLE + id.x].rear;
-  let heavy = min(f32(c.shell) / b, 0.3);
+  // Chalk shells weigh much, and glass walls half as much.
+  let heavy = min((f32(c.shell) + 0.5 * wall_kinds(species[TABLE + id.x].walls).w * f32(c.org[WALL])) / b, 0.3);
   let agile = (1.0 + 0.4 * species[TABLE + id.x].kinds[0].y) * (1.0 - 0.35 * shape_of.x) * (1.0 + 0.7 * front);
   // Tails spin like a screw, which suits small cells, whip, which suits large ones, or bend the whole skin in waves,
   // which steers well and works between others. Hairs that beat in rows push harder. Fused into legs, they walk.
@@ -2429,6 +2432,10 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   if (cells[id.x].alive == 0u || cells[id.x].health > 0.0) { return; }
   var c = cells[id.x];
   let at = spot(c.pos);
+  // What the water around it was like, before its own insides spill into it.
+  let stale = look(at, BROTH) / PATCH_VOLUME;
+  let nit = look(at, NITROGEN);
+  let oxy = f32(c.o2) / max(c.volume, 1.0);
   // Walls of cellulose and chitin leave tough fibers.
   let fibrous = wall_kinds(species[TABLE + id.x].walls);
   let strands = i32(f32(c.org[WALL]) * 2.0 * (fibrous.x + fibrous.z));
@@ -2454,11 +2461,11 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   else if (c.virus >= 1.0) { cause = LYSED; }
   else if (killer != 0u) { cause = EATEN; }
   else if (old) { cause = OLD_AGE; }
-  else if (c.venom > 0.2) { cause = VENOMOUS; }
+  else if (c.venom > 0.2 || holes_of(id.x) > 0.3) { cause = VENOMOUS; }
   else if (c.atp <= 0.0) { cause = STARVED; }
-  else if (sourness(at) > 1.0) { cause = ACID; }
+  else if (sourness(at) > 1.0 || stale > 0.9) { cause = ACID; }
   else if (c.volume / b > 1.45 && c.rest == 0.0) { cause = BURST; }
-  else if (c.peroxide / b > 0.03) { cause = POISONED; }
+  else if (c.peroxide / b > 0.03 || nit > 500.0 || (species[TABLE + id.x].guest.w > 0.3 && oxy > 0.25)) { cause = POISONED; }
   else if (burns(c.pos, f32(c.org[WALL]) / b, c.rest + 4.0 * f32(c.shell) / b + species[TABLE + id.x].coat.z) > 0.3) { cause = SUNBURN; }
   else if (c.stress > 0.1 || c.stress < -0.15) { cause = WEATHER; }
   else if (c.harm > 1.0) { cause = BROKEN; }
@@ -2518,6 +2525,7 @@ fn touch_cells(@builtin(global_invocation_id) id: vec3u) {
     cells[i].peroxide = 0.0;
     cells[i].harm = 0.0;
     cells[i].venom = 0.0;
+    cells[i].virus = 0.0;
     cells[i].rest = 0.0;
     cells[i].age = min(c.age, 0.3 * species[TABLE + i].life);
   } else if (what == BREED) {

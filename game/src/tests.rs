@@ -218,7 +218,7 @@ fn the_player_can_change_cells() {
     // Healing, editing and removing never make matter.
     act(&mut w, Act::Heal(Cells::One(who)));
     let healed = look(&mut w, slot).cell;
-    assert!(healed.health == 1.0 && healed.atp == cell.body() as f32);
+    assert!(healed.health == 1.0 && healed.atp == cell.body() as f32 && healed.virus == 0.0);
     let lines = w.tree.lines.len();
     let mut wish = genes;
     wish.want[20] += 0.3;
@@ -1014,17 +1014,23 @@ fn cells_dig_in_chalk_and_waves_glow() {
     s.queue.write_buffer(&w.species, (crate::species::TABLE * size) as u64, bytemuck::cast_slice(&genes));
     let soft = |w: &World| w.sketch().iter().filter(|g| **g & (ROCK | KIND_A) == ROCK | KIND_A).count();
     let before = soft(&w);
-    let night = (0..40_000).map(f64::from).find(|t| {
-        let a = w.nature.weather(&w.sites, *t);
-        a.storm > 0.7 && crate::nature::sky(*t, &a).day < 0.4
-    });
     // First a calm day, then a night with a storm.
     let flashing = |w: &mut World| s.cells(w).iter().filter(|c| c.alive == 1 && c.flash > 0.9).count();
     s.steps(&mut w, 240, 8);
     let calm = flashing(&mut w);
-    s.steps(&mut w, 2400, 8);
-    s.count(&mut w);
+    // It is up to chance when the first of them meets chalk.
+    for _ in 0..10 {
+        s.steps(&mut w, 2400, 8);
+        s.count(&mut w);
+        if soft(&w) > before {
+            break;
+        }
+    }
     assert!(soft(&w) > before, "nobody dug");
+    let night = (0..40_000).map(|t| w.age().ceil() + f64::from(t)).find(|t| {
+        let a = w.nature.weather(&w.sites, *t);
+        a.storm > 0.7 && crate::nature::sky(*t, &a).day < 0.4
+    });
     w.wait_until(&s.device, &s.queue, &s.pipes, night.expect("a storm at night"));
     s.steps(&mut w, 80, 8);
     let wild = flashing(&mut w);

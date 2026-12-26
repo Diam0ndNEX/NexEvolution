@@ -160,6 +160,14 @@ const SILICA = 23u;               // dissolved glass: counted as matter, only gl
 const VIRUS = 24u;                // free viruses: how many (lower 16 bits), and the sum of their strains (upper 16 bits)
 const WAYS = 25u;                 // how the water moves here, see `ways_at` in life.wgsl
 const CHANNELS = 26u;
+// Where the numbers of a patch lie in the water buffer. `code` says on which side the upper water is (bit 0) and the deep
+// (bit 1), and above that where the deep begins, see `water_code` in world.rs.
+fn water_start(patch_id: u32, wide: u32, high: u32, code: u32) -> u32 {
+  let side = (code >> u32(patch_id / wide >= (code >> 2u))) & 1u;
+  return (side * wide * high + patch_id) * CHANNELS;
+}
+// Where the air lies: behind both sides, at the next multiple of 256 bytes. The same as `air_at` in world.rs.
+fn air_start(patches: u32) -> u32 { return (2u * patches * CHANNELS + 63u) & ~63u; }
 const PATCH_VOLUME = 600.0;       // turns amounts in a patch into concentrations
 
 // Which number of `kinds` stands for what, in the order of `VERSIONS` in parts.rs.

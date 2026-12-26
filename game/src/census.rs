@@ -79,7 +79,7 @@ struct Ask {
     rare: u32,
     world: [f32; 2],
     luck: u32,
-    offset: u32,
+    code: u32,
     water: [u32; 2],
     pad: [u32; 2],
 }
@@ -167,7 +167,7 @@ impl Census {
             self.asked = self.wish;
             self.looks += 1;
         }
-        let ask = Ask { capacity: w.capacity(), phase: self.phase, wish: self.asked, rare: self.rare, world: w.size, luck: self.looks.wrapping_mul(2654435761), offset: w.water_offset(), water: w.water_size(), pad: [0; 2] };
+        let ask = Ask { capacity: w.capacity(), phase: self.phase, wish: self.asked, rare: self.rare, world: w.size, luck: self.looks.wrapping_mul(2654435761), code: w.water_code(), water: w.water_size(), pad: [0; 2] };
         queue.write_buffer(&self.ask[n], 0, bytemuck::bytes_of(&ask));
         let mut enc = device.create_command_encoder(&Default::default());
         {

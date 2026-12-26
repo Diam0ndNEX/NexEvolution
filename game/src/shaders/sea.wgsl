@@ -8,7 +8,7 @@
 // Oxygen, carbon dioxide and methane in the air. 1 is as much as in a green world, and for methane very much.
 fn air_now() -> vec3f {
   let n = C.water_w * C.water_h;
-  let at = 2u * n * CHANNELS;
+  let at = air_start(n);
   return vec3f(vec3i(max(water[at + OXYGEN], 0), max(water[at + CO2], 0), max(water[at + 3u], 0))) / (vec3f(100.0, 112.0, 20.0) * f32(n));
 }
 // The last row, see `Sea`: what the sky needs to know.
@@ -46,7 +46,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   if (id.y == C.water_h) { above(id.x); return; }
   if (id.x >= C.water_w || id.y > C.water_h) { return; }
   let i = id.y * C.water_w + id.x;
-  let a = (C.water_offset + i) * CHANNELS;
+  let a = water_start(i, C.water_w, C.water_h, C.water_code);
   // How clear it looks is what glides, not the amount: a heap of matter would light up at once.
   let now = 60.0 / (60.0 + max(vec2f(f32(water[a + SUGAR]), f32(water[a + DEBRIS_C])), vec2f(0.0)));
   var s = sea[i];

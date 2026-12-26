@@ -365,9 +365,9 @@ fn food(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path) -> Resu
     let raw = s.read(w.water.size(), |enc, buf| enc.copy_buffer_to_buffer(&w.water, 0, buf, 0, w.water.size()));
     let water: Vec<i32> = bytemuck::pod_collect_to_vec(&raw);
     let [wide, high] = w.water_size().map(|n| n as usize);
-    let (per, first) = (water.len() / 2 / (wide * high), w.water_offset() as usize);
+    let per = crate::world::CHANNELS as usize;
     for (name, k) in [("sugar", 3), ("dead matter", 4), ("oxygen", 1)] {
-        let mut a: Vec<i32> = (0..wide * high).map(|i| water[(first + i) * per + k]).collect();
+        let mut a: Vec<i32> = (0..wide * high).map(|i| water[w.water_at(i as u32) as usize * per + k]).collect();
         a.sort_unstable();
         println!("{name}: {:?} at 10, 50, 90, 99 and 100 percent", [10, 50, 90, 99, 100].map(|p| a[(a.len() - 1) * p / 100]));
     }
@@ -422,10 +422,8 @@ fn film(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path, speed: 
         const SEA: usize = crate::view::SEA_BYTES as usize;
         let water: Vec<i32> = bytemuck::pod_collect_to_vec(&raw_water);
         let patches = w.water_size().iter().product::<u32>() as usize;
-        let channels = water.len() / 2 / patches;
-        let first = w.water_offset() as usize;
         let drawn: Vec<f32> = raw_sea.chunks(SEA).take(patches).map(|c| 1.0 - bytemuck::pod_read_unaligned::<f32>(&c[12..])).collect();
-        seas.push([(0..drawn.len()).map(|i| water[(first + i) * channels + 4].max(0) as f32).map(|n| n / (n + 60.0)).collect(), drawn]);
+        seas.push([(0..drawn.len()).map(|i| water[(w.water_at(i as u32) * crate::world::CHANNELS) as usize + 4].max(0) as f32).map(|n| n / (n + 60.0)).collect(), drawn]);
         paths.push(raw.chunks(80).map(|c| bytemuck::pod_read_unaligned(&c[..8])).collect());
     }
     for (k, name) in ["water", "picture of the water"].into_iter().enumerate() {

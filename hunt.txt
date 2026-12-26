@@ -1,0 +1,2 @@
+llvmpipe (LLVM 20.1.2, 256 bits)
+minute 0: 3563 cells, 0 squares miscounted [], 0 cells with broken numbers

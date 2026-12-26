@@ -16,7 +16,7 @@ const K_HYDRO = 19u; const K_CHROMA = 20u; const K_NITRO = 21u; const K_MITOSOME
 
 struct Camera {
   center: vec2f, zoom: f32, alpha: f32, screen: vec2f, world: vec2f,
-  time: f32, capacity: u32, water_w: u32, water_h: u32, water_offset: u32,
+  time: f32, capacity: u32, water_w: u32, water_h: u32, water_code: u32,
   selected: u32,
   ease: f32,                       // how far each picture moves towards the newest state
   passed: f32,                     // calm time since the last picture

@@ -46,7 +46,7 @@ pub struct Camera {
     pub capacity: u32,
     pub water_w: u32,
     pub water_h: u32,
-    pub water_offset: u32,
+    pub water_code: u32,
     pub selected: u32,
     /// Filled in by `View::draw`.
     pub ease: f32,
@@ -406,7 +406,7 @@ impl View {
         cam.capacity = w.capacity();
         [cam.water_w, cam.water_h] = w.water_size();
         cam.more[0] = w.side;
-        cam.water_offset = w.water_offset();
+        cam.water_code = w.water_code();
         let (now, age) = (Instant::now(), w.age());
         let mut pace = self.pace.get().unwrap_or(Pace { drawn: now, age, rate: 1.0, calm: cam.time as f64 });
         let dt = self.beat.get().unwrap_or((now - pace.drawn).as_secs_f64());

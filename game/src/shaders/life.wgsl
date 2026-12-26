@@ -68,10 +68,14 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
   if (P.founders > 1u) {
     // Plants start in the light and vent cells at the vents, but nobody inside rock.
     // In a deep sea they all start in one part of it and above the border to the deep, close enough to find each other.
-    let part = select(bitcast<vec2f>(P.deep.zw), vec2f(0.0, 1.0), sp.skin_vent > 0.0);
+    // Those made for the brine or for the deep start there, if there is such a place.
+    let salty = sp.sea.x > 0.8; let low = sp.sea.y > 0.55 && sp.skin_vent == 0.0;
+    let far_off = salty || low;
+    let part = select(bitcast<vec2f>(P.deep.zw), vec2f(0.0, 1.0), sp.skin_vent > 0.0 || far_off);
     let near = min(1.9 * f32(P.deep.x) / f32(P.water_h), 1.0);
-    for (var t = 0u; t < 200u; t++) {
-      c.pos = vec2f(fract(part.x + part.y * roll()), roll() * select(near * select(0.5, 0.35, sp.kind == 0u), 1.0, sp.skin_vent > 0.0)) * (P.world - 8.0) + 4.0;
+    for (var t = 0u; t < select(200u, 900u, far_off); t++) {
+      c.pos = vec2f(fract(part.x + part.y * roll()), roll() * select(near * select(0.5, 0.35, sp.kind == 0u), 1.0, sp.skin_vent > 0.0 || far_off)) * (P.world - 8.0) + 4.0;
+      if (t < 800u && ((salty && area_of(ground[patch_of(c.pos)]) != AREA_BRINE) || (low && c.pos.y < 0.75 * P.world.y))) { continue; }
       if (!solid(c.pos) && vent_of(ground[patch_of(c.pos)]) >= sp.skin_vent * 0.1) { break; }
     }
   }

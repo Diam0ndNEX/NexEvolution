@@ -696,7 +696,10 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
                     (Kind::Plant, 4) => [0.6, 0.0, 0.0, 0.0],
                     (Kind::Plant, 1) => [0.0, 0.0, 0.5, 0.0],
                     (Kind::Grazer, 1) => [0.0, 0.0, 0.4, 0.0],
-                    _ if brewer && i == 1 => [0.0, 0.3, 0.0, 0.4],
+                    // One lives from the methane of salty pools, two from what the deep has: ammonium, and what sinks down.
+                    _ if brewer && i == 0 => [0.9, 0.0, 0.0, 0.0],
+                    _ if brewer && i == 1 => [0.0, 0.6, 0.0, 0.4],
+                    _ if fungus && i == 1 => [0.0, 0.6, 0.0, 0.0],
                     _ => [0.0; 4],
                 }
             };

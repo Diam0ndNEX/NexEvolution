@@ -122,7 +122,7 @@ const AIR_METHANE = 3u;
 fn sun(p: vec2f) -> f32 { return light_at(p, P.world, P.time) * shade_of(ground[patch_of(p)]) + 0.0001; }
 fn look(at: u32, what: u32) -> f32 { return f32(max(wet(at + what), 0)); }
 // How well a mouth with this taste takes plants (x) and animals (y). Who eats both is a little worse at each.
-fn diet(taste: f32) -> vec2f { let meat = smoothstep(0.25, 0.75, taste); return vec2f(1.0 - pow(meat, 1.2), 1.0 - pow(1.0 - meat, 1.2)); }
+fn diet(taste: f32) -> vec2f { let meat = smoothstep(0.25, 0.75, taste); return vec2f(1.0 - pow(meat, 1.7), 1.0 - pow(1.0 - meat, 1.7)); }
 fn prey_at(at: u32, likes: vec2f) -> f32 { return look(at, SCENT_PLANT) * likes.x + look(at, SCENT_GRAZER) * likes.y; }
 // How much the water there smells like a cell with this odor: 1 for its own kind only, below 0 for strangers only.
 fn familiar(at: u32, odor: f32) -> f32 {

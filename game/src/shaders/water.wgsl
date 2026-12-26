@@ -279,6 +279,11 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let made = min(whole(0.5 * vent_of(g) * stride), v[0]); v[0] -= made; v[1] += made; v[BROTH] += made;
       let gas = min(whole(0.12 * vent_of(g) * stride), v[0]); v[0] -= gas; v[1] += gas; v[METHANE] += gas;
     }
+    // Brine pools lie on old salt, and what seeps through it feeds whoever can stand the salt.
+    if (area_of(g) == AREA_BRINE) {
+      let gas = min(whole(0.35 * stride), v[0]); v[0] -= gas; v[1] += gas; v[METHANE] += gas;
+      v[SULFIDE] += whole(0.5 * stride);
+    }
     v[SULFIDE] -= min(whole(f32(v[SULFIDE]) * 0.004 * stride * (0.1 + f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 150.0))), v[SULFIDE]);
     // Everywhere in the water live microbes too small to show. With oxygen some of them turn ammonium into nitrate, but
     // not in bright light. Without it others breathe that nitrate, and its nitrogen goes into the air.

@@ -398,7 +398,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
         let bite = select(theirs.x, theirs.y, my_kind == 1u || my_kind == 2u);
         let tool = max(way.x, way.z);
         let lot = rnd(ok ^ (P.tick * 2654435769u) ^ (key << 7u));
-        if (tool > 0.1 && bite * (0.5 + 0.8 * tool) > shell && or > 0.35 * r) {
+        if (tool > 0.1 && bite * (0.4 + 0.7 * tool) > shell && or > 0.35 * r) {
           tearing += tool * or;
           if (lot * tearing < tool * or) { tearer = (ok & ID) + 1u; }
         }
@@ -1150,7 +1150,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   // Enzymes, tools and better skins all cost energy. A mesh is the cheapest wall, and glass needs little, too.
   let wall_cost = dot(wall_kinds(sp.walls), vec4f(0.008, 0.0, 0.01, 0.006)) * f32(c.org[WALL]);
-  spent += dt * pace * (wall_cost + bf * (0.002 * dot(sp.cut, vec4f(1.0)) + dot(sp.eat, vec4f(0.008, 0.006, 0.009, 0.002)) + dot(sp.skin, vec4f(0.0006, 0.0012, 0.002, 0.006)) + 0.003 * sp.ether));
+  spent += dt * pace * (wall_cost + bf * (0.002 * dot(sp.cut, vec4f(1.0)) + dot(sp.eat, vec4f(0.015, 0.006, 0.02, 0.002)) + dot(sp.skin, vec4f(0.0006, 0.0012, 0.002, 0.006)) + 0.003 * sp.ether));
 
   spent += dt * pace * bf * (0.02 * torn + 0.004 * sp.kinds[4].x);
   // Second versions of parts have their price, too. Every link of the brain costs a little.
@@ -1187,11 +1187,11 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     var slow = clamp(1.4 - bf / sp.size, 0.0, 1.0) * clamp(1.0 + 0.6 * act_b.y, 0.4, 1.6);
     // Whatever a cell can do besides living takes up ribosomes that could build its body, and the more of it there is, the
     // more they get in each other's way. So nobody can have everything. The same sum as `load` in body.rs.
-    let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.04 * sp.glow + 0.08 * sp.spikes + 0.02 * (sp.helper + sp.repair)
-      + dot(sp.form.xy, vec2f(0.01, 0.025)) + dot(sp.coat, vec4f(0.12, 0.025, 0.01, 0.02)) + dot(sp.eat, vec4f(0.12, 0.05, 0.09, 0.03))
+    let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.04 * sp.glow + 0.1 * sp.spikes + 0.02 * (sp.helper + sp.repair)
+      + dot(sp.form.xy, vec2f(0.01, 0.025)) + dot(sp.coat, vec4f(0.15, 0.025, 0.01, 0.02)) + dot(sp.eat, vec4f(0.12, 0.05, 0.09, 0.03))
       + 0.015 * dot(sp.cut, vec4f(1.0)) + dot(sp.skin, vec4f(0.015, 0.008, 0.03, 0.06)) + 0.04 * sp.ether + 0.045 * sp.outside + 0.02 * sp.leftover
-      + 0.15 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.07, 0.035)) + 0.02 * sp.guest.w + dot(sp.pact.xyz, vec3f(0.03, 0.01, 0.01))
-      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.02)) + 0.02 * sp.lodge.x + 0.02 * sp.lodge.y + 0.07 * k1.y + 0.09 * k6.z + 0.06 * (sp.kinds[2].x + sp.kinds[4].x)
+      + 0.18 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.07, 0.035)) + 0.02 * sp.guest.w + dot(sp.pact.xyz, vec3f(0.05, 0.01, 0.01))
+      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.02)) + 0.02 * sp.lodge.x + 0.02 * sp.lodge.y + 0.1 * k1.y + 0.09 * k6.z + 0.06 * (sp.kinds[2].x + sp.kinds[4].x)
       + 0.01 * dot(k0 + k1 + sp.kinds[2] + odd + sp.kinds[4] + k5 + k6, vec4f(1.0));
     slow *= fitting / (1.0 + load * (1.0 + 2.0 * load));
     // Who is made to live fast builds fast, and who is made to last builds with care.
@@ -1200,7 +1200,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // up for that with what they swallow.
     // Loose DNA takes more room than DNA that a nucleus packs.
     let spare_room = max(1.0 - f32(genome) * select(1.5, 1.0, c.org[NUCLEUS] > 0) / bf, 0.3);
-    slow *= spare_room * spare_room * select(min(pow(300.0 / bf, 0.9), 1.15), 1.0, animal);
+    slow *= spare_room * spare_room * select(min(pow(320.0 / bf, 1.2), 1.15), 1.0, animal);
     // Animals grow slower where their own kind is crowded.
     if (animal) { slow /= 1.0 + max(mix(look(at, SCENT_GRAZER), look(at, SCENT_HUNTER), meat) - bf * 0.2, 0.0) / mix(P.crowd.x, P.crowd.y, meat); }
     let tr = some(c.nucleo, whole(dt * 0.025 * bf * able(c.org[NUCLEUS], 0.08, bf) * (1.0 + 0.3 * k1.z * min(bf / 400.0, 1.5) + 0.6 * k1.w * min(bf / 500.0, 1.5)) * slow * f32(c.dna) / f32(genome)));

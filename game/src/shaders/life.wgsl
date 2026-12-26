@@ -371,9 +371,9 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       // A mouth that is only just strong enough often slips, and a weak one gets lucky now and then. So every bit of bite or
       // defence counts, and none makes a cell safe all at once. Who has a chance at all doesn't push the other one away.
       let grip = 0.65 + 0.7 * rnd(ok ^ (P.tick * 1540483477u) ^ (key << 3u));
-      let may_eat = (stranger || ((o.x >> 2u) & 1u) == 1u) && bites(theirs * 1.35, or, my_kind, r, shell);
-      let they_eat = may_eat && bites(theirs * grip, or, my_kind, r, shell);
-      let i_eat = (stranger || ((me.x >> 2u) & 1u) == 1u) && bites(mine * 1.35, r, their_kind, or, theirs.z + holds_out(other.y, also.x));
+      let may_eat = (stranger || ((o.x >> 2u) & 1u) == 1u) && bites(theirs * 1.35, or * 1.12, my_kind, r, shell);
+      let they_eat = may_eat && bites(theirs * grip, or * (0.69 + 0.32 * grip), my_kind, r, shell);
+      let i_eat = (stranger || ((me.x >> 2u) & 1u) == 1u) && bites(mine * 1.35, r * 1.12, their_kind, or, theirs.z + holds_out(other.y, also.x));
       touch += (reach - l) * many;
       to_touch -= d / l * many * 0.5;
       if (!stranger) { kin += many; }
@@ -891,7 +891,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Nobody is a master of everything. Who makes its own food and has a mouth as well needs the machines for both, and
   // enzymes that digest prey also gnaw at its own workshops. Each half works worse, so such a cell is at its best where
   // neither way alone is enough.
-  let mouthy = clamp(12.0 * min(f32(c.org[LYSOSOMES]), 1.5 * f32(c.org[FOOD_VACUOLES])) / bf, 0.0, 1.0);
+  let mouthy = clamp(25.0 * min(f32(c.org[LYSOSOMES]), 1.5 * f32(c.org[FOOD_VACUOLES])) / bf, 0.0, 1.0);
   let maker = clamp(max((f32(c.org[CHLOROPLASTS]) + sp.skin_light * outside) / (0.06 * bf), 2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0))), 0.0, 1.0);
   let torn = maker * mouthy;
   var gassy = 0.0;
@@ -969,7 +969,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Fungi send their enzymes out and drink what these dissolve. Others nearby get some of it, too.
   if (sp.outside > 0.02) {
     let near = look(at, DEBRIS_C);
-    let loose = take(at, DEBRIS_C, whole(dt * 0.18 * bf * sp.outside * open * power * near / (70.0 + near) * clamp(1.0 - f32(c.sugar) / (0.7 * bf), 0.0, 1.0)));
+    let loose = take(at, DEBRIS_C, whole(dt * 0.18 * (1.0 - 0.75 * mouthy) * bf * sp.outside * open * power * near / (70.0 + near) * clamp(1.0 - f32(c.sugar) / (0.7 * bf), 0.0, 1.0)));
     let loose_n = take(at, DEBRIS_N, whole(f32(loose) * look(at, DEBRIS_N) / max(near, 1.0)));
     give(at, SUGAR, loose / 3); c.sugar += loose - loose / 3;
     c.ammonium += loose_n;
@@ -1118,7 +1118,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Whoever brews venom without an antidote poisons itself a little.
   c.health -= dt * pace * 0.004 * max(sp.arms.y - sp.arms.z - 0.2, 0.0);
 
-  spent += dt * pace * bf * (0.001 * (sp.form.x + sp.form.y) + 0.002 * (sp.coat.y + sp.coat.z + sp.coat.w) + 0.008 * sp.spikes + 0.08 * f32(c.shell) / bf);
+  spent += dt * pace * bf * (0.001 * (sp.form.x + sp.form.y) + 0.002 * (sp.coat.y + sp.coat.z + sp.coat.w) + 0.008 * sp.spikes + 0.16 * f32(c.shell) / bf);
   // Salt, pressure, alarm, slime and hiding from a host.
   spent += dt * pace * bf * (dot(sp.sea, vec4f(0.001, 0.001, 0.001, 0.003)) + 0.003 * sp.lodge.x + 0.002 * sp.lodge.y);
   // Lasting long takes constant repair, and living fast is cheap.
@@ -1246,7 +1246,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // where these bring in more than staying alive costs.
   // Large bodies burn less for each part, as in all real life (Kleiber's law).
   let upkeep = 0.045 * bf * pow(180.0 / max(bf, 40.0), 0.2) * select(1.0, mix(P.cost.x, P.cost.y, meat), animal);
-  let fare = 14.0 * hands * skin * drive * sug / (40.0 * calm + sug) + fixed + gassy + 0.18 * bf * sp.outside * power * deb / (70.0 + deb)
+  let fare = 14.0 * hands * skin * drive * sug / (40.0 * calm + sug) + fixed + gassy + 0.18 * (1.0 - 0.75 * mouthy) * bf * sp.outside * power * deb / (70.0 + deb)
     + 0.5 * (1.0 + 9.0 * sp.leftover) * skin * broth / (30.0 + broth);
   let earns = fare + 4.2 * min(fare, 1.1 * breath * oxy / (0.08 + oxy));
   let starving = c.divide <= 0.0 && c.gut_c < 8 && f32(c.sugar) < bf * 0.05 && c.atp < atp_max * 0.2;
@@ -1500,7 +1500,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let sinking = 1.5 * awake * strong * act_a.z * (1.0 + 1.5 * coat.y) + 5.0 * heavy * (1.0 - 0.5 * species[g_at].spikes)
     // Fat is lighter than water, starch heavier.
     + clamp(0.8 * f32(c.starch) / b - 0.7 * f32(c.lipid) / b, -0.6, 0.6) - 1.1 * coat.y * awake * smoothstep(0.05, 0.15, depth_of(c.pos.y));
-  var p = c.pos + (fwd * (speed + crawl + 9.0 * snap) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, sinking)) * P.dt + jitter + hit.xy;
+  var p = c.pos + (fwd * (speed + crawl + 4.0 * snap) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, sinking)) * P.dt + jitter + hit.xy;
   // A stalk grows where the cell leans on rock or the seabed, and holds it at a distance from there.
   var anchor = vec2f(c.anchor_x, c.anchor_y);
   if (anchor.y > 0.0) {
@@ -1838,12 +1838,17 @@ fn mutate(g: ptr<function, Species>) {
     // A copied gene that drifted apart makes something new.
     invent(g, k);
   } else if (what < 0.91) {
-    if (had < 0.02) { (*g).want[k / 4u][k % 4u] = 0.0; }
+    // Losing a gene is the easiest mistake of all. A small part goes at once, and a large one now and then.
+    let lost = roll();
+    if (lost < 0.25) { (*g).skin_light = 0.0; }
+    else if (lost < 0.35) { (*g).skin_vent = 0.0; }
+    else if (had < 0.02 || lost < 0.5) { (*g).want[k / 4u][k % 4u] = 0.0; }
   } else if (what < 0.955) {
-    if ((*g).skin_light > 0.0) { (*g).skin_light = min((*g).skin_light * exp((roll() - 0.5) * 0.5), 0.5); }
+    // Many that found something better have lost the way to live from light, as parasites and fungi did.
+    if ((*g).skin_light > 0.0) { (*g).skin_light = select(min((*g).skin_light * exp((roll() - 0.5) * 0.5), 0.5), 0.0, roll() < 0.35); }
     else if (roll() < 0.1) { (*g).skin_light = 0.06; }
   } else {
-    if ((*g).skin_vent > 0.0) { (*g).skin_vent = min((*g).skin_vent * exp((roll() - 0.5) * 0.5), 1.0); }
+    if ((*g).skin_vent > 0.0) { (*g).skin_vent = select(min((*g).skin_vent * exp((roll() - 0.5) * 0.5), 1.0), 0.0, roll() < 0.35); }
     else if (roll() < 0.1) { (*g).skin_vent = 0.1; }
   }
   // The colour drifts. In plants it is that of the chloroplasts, and now and then it changes more.
@@ -1868,7 +1873,7 @@ fn settle(g: ptr<function, Species>) {
   let mouth = (*g).want[3].x + (*g).want[2].z;
   let skin = min((*g).want[0].x, 0.4);
   let makes = max((*g).want[2].y + (*g).skin_light * skin, 0.5 * skin * ((*g).skin_vent + dot((*g).bond.yzw, vec3f(1.0))));
-  if ((*g).want[3].x > 0.03 && (*g).want[2].z > 0.03 && mouth > 2.0 * makes) { (*g).kind = select(1u, 2u, (*g).taste > 0.5); }
+  if ((*g).want[3].x > 0.015 && (*g).want[2].z > 0.015 && mouth > 2.0 * makes) { (*g).kind = select(1u, 2u, (*g).taste > 0.5); }
   else { (*g).kind = select(3u, 0u, (*g).want[2].y > 0.01); }
 }
 // How different two sets of genes are. The same sum as `distance` in species.rs.

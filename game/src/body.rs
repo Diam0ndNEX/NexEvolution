@@ -37,7 +37,7 @@ fn torn(g: &Genes) -> f32 {
     let w = &g.want;
     let outside = w[SKIN].min(0.4) * (130.0 / g.size.max(40.0)).sqrt().min(1.0);
     let maker = ((w[CHLOROPLASTS] + g.skin_light * outside) / 0.06).max(2.0 * (g.skin_vent + g.bond[1] + g.bond[2] + g.bond[3])).clamp(0.0, 1.0);
-    maker * (12.0 * w[LYSOSOMES].min(1.5 * w[FOOD_VACUOLES])).clamp(0.0, 1.0)
+    maker * (25.0 * w[LYSOSOMES].min(1.5 * w[FOOD_VACUOLES])).clamp(0.0, 1.0)
 }
 
 /// Units of the world in a second, at full strength in water of 20 degrees. See `swim`.
@@ -57,7 +57,7 @@ pub fn upkeep(g: &Genes) -> f32 {
     let meat = step(0.25, 0.75, g.taste);
     let calm = 0.045 * (180.0 / g.size.max(40.0)).powf(0.2) * if eats(g) { BALANCE[0] + (BALANCE[1] - BALANCE[0]) * meat } else { 1.0 };
     let strokes = w[FLAGELLA] * (1.4 + 0.3 * k[0] + 0.2 * k[1]) + w[CILIA] * 0.9 * (1.0 + 0.4 * k[2]);
-    let weapons = dot(g.arms, [0.004, 0.004, 0.002, 0.010]) + 0.0015 * g.glow + 0.008 * g.spikes + 0.08 * shell(g) + 0.003 * g.ill[1];
+    let weapons = dot(g.arms, [0.004, 0.004, 0.002, 0.010]) + 0.0015 * g.glow + 0.008 * g.spikes + 0.16 * shell(g) + 0.003 * g.ill[1];
     let build = 0.001 * (g.form[0] + g.form[1]) + 0.002 * (g.coat[1] + g.coat[2] + g.coat[3]) + 0.001 * g.repair + 0.002 * g.helper + dot(g.sea, [0.001, 0.001, 0.001, 0.003]) + 0.003 * g.lodge[0] + 0.002 * g.lodge[1];
     let skins = dot(g.wall_kinds(), [0.008, 0.0, 0.01, 0.006]) * w[WALL] + dot(g.skin, [0.0006, 0.0012, 0.002, 0.006]) + 0.003 * g.ether;
     let mouth = 0.002 * g.cut.iter().sum::<f32>() + dot(g.eat, [0.004, 0.006, 0.004, 0.002]) + 0.005 * g.outside + 0.001 * g.leftover;

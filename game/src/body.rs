@@ -36,7 +36,7 @@ pub fn eats(g: &Genes) -> bool {
 fn torn(g: &Genes) -> f32 {
     let w = &g.want;
     let outside = w[SKIN].min(0.4) * (130.0 / g.size.max(40.0)).sqrt().min(1.0);
-    let maker = ((w[CHLOROPLASTS] + g.skin_light * outside) / 0.12).max(1.2 * (g.skin_vent + g.bond[1] + g.bond[2] + g.bond[3])).clamp(0.0, 1.0);
+    let maker = ((w[CHLOROPLASTS] + g.skin_light * outside) / 0.06).max(2.0 * (g.skin_vent + g.bond[1] + g.bond[2] + g.bond[3])).clamp(0.0, 1.0);
     maker * (8.0 * w[LYSOSOMES].min(1.5 * w[FOOD_VACUOLES])).clamp(0.0, 1.0)
 }
 
@@ -55,17 +55,17 @@ pub fn speed(g: &Genes) -> f32 {
 pub fn upkeep(g: &Genes) -> f32 {
     let (w, k) = (&g.want, &g.kinds);
     let meat = step(0.25, 0.75, g.taste);
-    let calm = 0.045 * (250.0 / g.size.max(40.0)).powf(0.15) * if eats(g) { BALANCE[0] + (BALANCE[1] - BALANCE[0]) * meat } else { 1.0 };
-    let strokes = w[FLAGELLA] * (2.0 + 0.4 * k[0] + 0.2 * k[1]) + w[CILIA] * 1.2 * (1.0 + 0.4 * k[2]);
-    let weapons = dot(g.arms, [0.005, 0.006, 0.003, 0.003]) + 0.0015 * g.glow + 0.004 * g.spikes + 0.003 * g.ill[1];
+    let calm = 0.045 * (250.0 / g.size.max(40.0)).powf(0.2) * if eats(g) { BALANCE[0] + (BALANCE[1] - BALANCE[0]) * meat } else { 1.0 };
+    let strokes = w[FLAGELLA] * (1.4 + 0.3 * k[0] + 0.2 * k[1]) + w[CILIA] * 0.9 * (1.0 + 0.4 * k[2]);
+    let weapons = dot(g.arms, [0.004, 0.004, 0.002, 0.007]) + 0.0015 * g.glow + 0.008 * g.spikes + 0.03 * shell(g) + 0.003 * g.ill[1];
     let build = 0.001 * (g.form[0] + g.form[1]) + 0.002 * (g.coat[1] + g.coat[2] + g.coat[3]) + 0.001 * g.repair + 0.002 * g.helper + dot(g.sea, [0.001, 0.001, 0.001, 0.003]) + 0.003 * g.lodge[0] + 0.002 * g.lodge[1];
-    let skins = dot(g.wall_kinds(), [0.008, 0.0, 0.01, 0.006]) * w[WALL] + dot(g.skin, [0.0006, 0.0012, 0.003, 0.004]) + 0.003 * g.ether;
-    let mouth = 0.002 * g.cut.iter().sum::<f32>() + dot(g.eat, [0.004, 0.006, 0.004, 0.002]) + 0.003 * g.outside + 0.001 * g.leftover;
-    let versions = 0.0012 * (k[10] + k[11] + k[14] + k[15]) + 0.0015 * (k[4] + k[5] + k[18] + k[19] + k[20]) + 0.001 * (k[21] + k[24] + k[25] + k[12] + k[13]) + 0.0032 * k[26];
+    let skins = dot(g.wall_kinds(), [0.008, 0.0, 0.01, 0.006]) * w[WALL] + dot(g.skin, [0.0006, 0.0012, 0.002, 0.006]) + 0.003 * g.ether;
+    let mouth = 0.002 * g.cut.iter().sum::<f32>() + dot(g.eat, [0.004, 0.006, 0.004, 0.002]) + 0.005 * g.outside + 0.001 * g.leftover;
+    let versions = 0.0012 * (k[10] + k[11] + k[14] + k[15]) + 0.005 * k[5] + 0.0015 * (k[4] + k[18] + k[19] + k[20]) + 0.001 * (k[21] + k[24] + k[25] + k[12] + k[13]) + 0.0032 * k[26];
     let others = 0.0005 * g.bond[0] + 0.001 * (g.bond[1] + g.bond[2] + g.bond[3]) + 0.001 * g.guest[3] + 0.0006 * (g.pact[0] + g.pact[1] + g.pact[2]) + 0.002 * g.nitro;
     let long = 0.0025 * (g.life.max(60.0) / 300.0).log2();
-    let brain = 0.002 * (128.0 - 16.0 * (6.8 * k[23]).floor()) / g.size.max(40.0);
-    (calm + 0.5 * strokes + weapons + build + skins + mouth + versions + others + long + brain + 0.012 * torn(g)).max(0.0)
+    let brain = 0.001 * (128.0 - 16.0 * (6.8 * k[23]).floor()) / g.size.max(40.0);
+    (calm + 0.5 * strokes + weapons + build + skins + mouth + versions + others + long + brain + 0.016 * torn(g)).max(0.0)
 }
 /// How hard it bites, and the weapons that hurt without a bite. See `scatter`.
 pub fn bite(g: &Genes) -> f32 {
@@ -78,11 +78,11 @@ pub fn bite(g: &Genes) -> f32 {
 pub fn defence(g: &Genes) -> f32 {
     let w = &g.want;
     let tough = dot(g.wall_kinds(), [6.0, 4.0, 5.0, 6.0]) * w[WALL].min(0.3);
-    1.4 * w[SKIN].min(0.3) + 1.2 * w[FILAMENTS] + 1.5 * shell(g) + 0.12 + 0.05 * g.form[0] + 0.08 * g.form[1] + 0.35 * g.spikes + 0.25 * g.skin[3] + 0.12 * g.skin[1] + 0.25 * g.sea[3]
+    1.4 * w[SKIN].min(0.3) + 1.2 * w[FILAMENTS] + 1.2 * shell(g) + 0.12 + 0.05 * g.form[0] + 0.08 * g.form[1] + 0.25 * g.spikes + 0.25 * g.skin[3] + 0.12 * g.skin[1] + 0.25 * g.sea[3]
         // Many have no enzyme for a wall, so it counts for half.
         + 0.5 * tough
         // Weapons scare off, and who jerks away or startles gets out of a mouth.
-        + 0.2 * g.arms[0] + 0.15 * g.arms[1] + 0.25 * g.arms[3] + 0.15 * g.glow
+        + 0.2 * g.arms[0] + 0.15 * g.arms[1] + 0.2 * g.arms[3] + 0.15 * g.glow
         // Only larger ones can swallow it at all.
         + 0.25 * (g.size / 300.0).max(0.1).log2()
 }
@@ -93,7 +93,7 @@ pub fn income(g: &Genes) -> f32 {
     let light = 0.35 * (1.0 - 0.3 * g.coat[2]);
     let green = 1.7 * light * (w[CHLOROPLASTS] + g.skin_light * outside);
     let stone = 1.7 * outside * (0.4 * g.skin_vent + 0.3 * (g.bond[1] + g.bond[2] + g.bond[3]));
-    let scraps = 0.15 * (0.9 * g.outside + 0.5 * g.leftover * w[SKIN]) + if eats(g) { 0.3 * w[LYSOSOMES].min(2.0 * w[FOOD_VACUOLES]) * (1.0 + 1.5 * g.coat[3]) } else { 0.0 };
+    let scraps = 0.15 * (0.2 * g.outside + 0.5 * g.leftover * w[SKIN]) + if eats(g) { 0.3 * w[LYSOSOMES].min(2.0 * w[FOOD_VACUOLES]) * (1.0 + 1.5 * g.coat[3]) } else { 0.0 };
     // What comes into reach of its mouth, and how well it knows where to go.
     let hunts = if eats(g) {
         let radius = 0.045 * g.size.sqrt() * (1.0 + 0.4 * g.form[1]);
@@ -103,7 +103,7 @@ pub fn income(g: &Genes) -> f32 {
     } else {
         0.0
     };
-    (green + stone) * (1.0 - 0.5 * torn(g)) + scraps + hunts
+    (green + stone) * (1.0 - 0.7 * torn(g)) + scraps + hunts
 }
 /// Seconds from birth to division with enough food, and how many children there are for each. See `live`.
 pub fn growing(g: &Genes) -> f32 {

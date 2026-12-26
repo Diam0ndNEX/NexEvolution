@@ -123,6 +123,28 @@ pub fn timing(recipe: Recipe, minutes: u32, out: Option<&std::path::Path>) -> Re
         s.wait();
     }
     text += &format!("{:<12}{:.4}, with {} cells at the end\n", "plain", clock.elapsed().as_secs_f64() * 1000.0 / (PLAIN * 16) as f64, s.count(&mut w).alive);
+    // The same world with its cells moved, taking turns with one that was only loaded. Each line is a later stretch of steps.
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().ok_or("the card did not answer")?;
+    let near = w.neighbours_first(&raw);
+    for (name, raw) in [("loaded", &raw), ("moved", &near), ("loaded", &raw), ("moved", &near)] {
+        let mut w = World::restore(&s.device, &s.queue, &s.pipes, recipe, w.age(), w.tick(), w.tree.clone(), raw).ok_or("its size does not fit")?;
+        let matter = s.count(&mut w).matter();
+        for stretch in 0..6 {
+            let (mut whole, mut sums) = (0.0, Vec::new());
+            for _ in 0..25 {
+                whole += w.timed_steps(&s.device, &s.queue, &s.pipes, STEPS, 8.0, &mut sums);
+            }
+            let each = 1.0 / (25 * STEPS) as f64;
+            text += &format!("{name} {stretch}: {:.3} |", whole * each);
+            for (name, t, _) in sums.iter().filter(|p| p.1 * each > 0.05) {
+                text += &format!(" {name} {:.3}", t * each);
+            }
+            text.push('\n');
+        }
+        text += &format!("{} cells, matter {}\n", s.count(&mut w).alive, if s.count(&mut w).matter() == matter { "exact" } else { "CHANGED" });
+    }
     // What the game asks for beside the steps: a count of everything, and the census.
     let clock = std::time::Instant::now();
     for _ in 0..PLAIN {

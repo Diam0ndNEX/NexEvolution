@@ -2283,6 +2283,9 @@ const WORDS: &[(&str, &str)] = &[
     ("Catches light and hunts as well", "Fängt Licht und jagt auch"),
     ("Eats its own species too", "Frisst auch die eigene Art"),
     ("It has not eaten enough yet to tell", "Sie hat noch nicht genug gefressen, um es zu sagen"),
+    ("They come together, so it may be any of them", "Sie treten zusammen auf, also kann es jedes davon sein"),
+    ("From {} to {}, today's most common", "Von {} zu {}, der häufigsten von heute"),
+    ("{} is the most common, and it is still one of the first species.", "{} ist die häufigste und noch immer eine der ersten Arten."),
 ];
 
 #[cfg(test)]

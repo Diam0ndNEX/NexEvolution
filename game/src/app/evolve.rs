@@ -80,7 +80,17 @@ impl App {
         k.words(pos2(left, 186.0), LEFT, tr("What helps them right now"), jost(26.0), BONE);
         let mut y = k.lines(pos2(left, 206.0), half, tr("Each cell that divides or dies is counted with its genes. A gene that dividers have more of than the dead spreads."), text(17.0), SOFT, Align::Min).bottom() + 26.0;
         let tale = &live.world.tale;
-        let all: Vec<(Why, &str)> = tale.pick.why(kind).into_iter().filter_map(|w| Some((w, name(&w)?))).collect();
+        let mut each: Vec<(Why, &str)> = tale.pick.why(kind).into_iter().filter_map(|w| Some((w, name(&w)?))).collect();
+        each.sort_by(|a, b| b.0.gain.total_cmp(&a.0.gain));
+        // Genes that a whole species shares rise and fall together, and nobody can tell which of them does it. They get one line.
+        let mut all: Vec<(Why, Vec<&str>)> = Vec::new();
+        for (w, gene) in each {
+            match all.last_mut().filter(|a| (a.0.gain - w.gain).abs() < 0.012 && a.0.end == w.end && (a.0.gain > 0.0) == (w.gain > 0.0)) {
+                Some(a) => a.1.push(tr(gene)),
+                None => all.push((w, vec![tr(gene)])),
+            }
+        }
+        all.sort_by(|a, b| b.0.gain.abs().total_cmp(&a.0.gain.abs()));
         if all.is_empty() {
             let t = if tale.pick.lives(kind) < 400.0 { tr("Too few of them have lived and died so far. Give the world a little time.") } else { tr("Nothing stands out. Those that divide are just like those that die, so it is mostly luck now.") };
             k.lines(pos2(left, y), half, t, text(19.0), BONE, Align::Min);
@@ -93,11 +103,13 @@ impl App {
         let mut bad: Vec<_> = all.iter().filter(|a| a.0.gain < 0.0).take(rows - shown.len()).collect();
         bad.sort_by(|a, b| b.0.gain.total_cmp(&a.0.gain));
         let most = shown.iter().chain(&bad).map(|a| a.0.gain.abs()).fold(0.2, f32::max);
-        for (w, gene) in shown.into_iter().chain(bad) {
+        for (w, genes) in shown.into_iter().chain(bad) {
             let good = w.gain > 0.0;
             let color = if good { GOOD } else { TROUBLE };
-            k.words(pos2(left, y), LEFT, tr(gene), bold(19.0), BONE);
-            k.words(pos2(left, y + 21.0), LEFT, words(w), text(16.0), SOFT);
+            let names = k.cut(&genes.join(", "), bold(19.0), half - 230.0);
+            k.words(pos2(left, y), LEFT, names, bold(19.0), BONE);
+            let about = if genes.len() > 1 { format!("{}. {}", words(w), tr("They come together, so it may be any of them")) } else { words(w).to_string() };
+            k.fitted(pos2(left, y + 21.0), LEFT, &about, 16.0, half - 230.0, SOFT);
             let bar = Rect::from_min_max(pos2(left + half - 210.0, y + 4.0), pos2(left + half - 78.0, y + 12.0));
             k.ui.painter().rect_filled(bar, 4.0, faint(BONE, 0.12));
             k.ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * w.gain.abs() / most).clamp(4.0, bar.width()), 8.0)), 4.0, color);
@@ -176,6 +188,22 @@ impl App {
                 k.lines(pos2(at, area(0).bottom() + 36.0), wide, t, bold(20.0), color, Align::Min);
             } else {
                 k.meter(Rect::from_min_size(pos2(at, area(0).bottom() + 46.0), vec2(wide, 6.0)), r.done(), KINDS[kind]);
+            }
+        }
+        // Before a race, there is room for what evolution has done to the largest species.
+        if let (None, Some(n)) = (r, best) {
+            let live = self.live.as_ref().unwrap();
+            let tree = &live.world.tree;
+            let (root, _) = first(tree, n, &live.world.recipe);
+            let mut spot = super::facts::Spot { x: at, wide: wide.min(560.0), y: y + 14.0 };
+            if root != n {
+                k.words(pos2(at, spot.y), LEFT, fill("From {} to {}, today's most common", &[&tree.lines[root].name(), &tree.lines[n].name()]), text(19.0), BONE);
+                spot.y += 14.0;
+                spot.changed(k, &tree.lines[root].genes, &tree.lines[n].genes);
+            } else {
+                k.words(pos2(at, spot.y), LEFT, fill("{} is the most common, and it is still one of the first species.", &[&tree.lines[n].name()]), text(19.0), BONE);
+                spot.y += 24.0;
+                spot.abilities(k, tree, &tree.lines[n].genes, KINDS[kind]);
             }
         }
         let busy = self.menus.race.as_ref().is_some_and(|r| !r.over());

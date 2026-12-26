@@ -465,9 +465,9 @@ const PLANS: [(Kind, usize, f32, [f32; PARTS]); 7] = [
 
 // Signals 0 to 15 are senses, 28 swims, 29 turns, 30 opens the mouth.
 const WIRING: [&[(u32, u32, f32)]; 4] = [
-    &[(0, 28, 0.3), (1, 28, -0.4), (3, 28, 0.3), (2, 29, 0.7), (8, 29, -0.8), (15, 29, 0.5), (0, 30, -1.5)],
-    &[(0, 28, 0.6), (7, 28, 0.6), (6, 29, 1.4), (8, 29, -0.5), (0, 30, 1.0), (15, 29, 0.5)],
-    &[(0, 28, 0.75), (7, 28, 0.7), (6, 29, 1.9), (4, 29, 0.2), (0, 30, 1.2), (12, 28, -0.4), (15, 29, 0.6), (14, 29, 0.25)],
+    &[(0, 28, 0.5), (3, 28, 0.2), (2, 29, 0.5), (8, 29, -0.8), (15, 29, 0.5), (0, 30, -1.5)],
+    &[(0, 28, 0.42), (7, 28, 0.4), (6, 29, 1.1), (8, 29, -0.4), (0, 30, 1.0), (15, 29, 0.2)],
+    &[(0, 28, 0.6), (7, 28, 0.6), (6, 29, 1.6), (4, 29, 0.2), (0, 30, 1.2), (12, 28, -0.4), (15, 29, 0.6), (14, 29, 0.25)],
     &[(0, 28, 0.2), (1, 28, -0.6), (5, 28, 0.6), (4, 29, 0.8), (15, 29, 0.8)],
 ];
 
@@ -667,7 +667,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             let mut links = wired(k, &mut d);
             if lift != 0.0 {
                 // The more light, the less it wants to rise. This takes the place of a random link.
-                (links[LINKS - 1], links[LINKS - 2]) = (link(1, 24, -0.6 * lift), link(0, 24, 0.05 * lift));
+                (links[LINKS - 1], links[LINKS - 2]) = (link(1, 24, -0.25 * lift), link(0, 24, 0.02 * lift));
             }
             let spread = i as f32 / (count - 1) as f32;
             // Vent cells glow in a deep blue of their own.

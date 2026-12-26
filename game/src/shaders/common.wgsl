@@ -98,7 +98,7 @@ struct Species {
   // Life in hard places and with its own kind: how much it does against salty water, how well its proteins stand the
   // pressure of the deep, how strongly it smells of alarm when attacked, and how much slime it makes to stick to its kin.
   sea: vec4f,
-  // How well it lives inside other cells. The others are free.
+  // How well it lives inside other cells, and how quickly it learns. The others are free.
   lodge: vec4f,
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.

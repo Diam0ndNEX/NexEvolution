@@ -2225,6 +2225,9 @@ const WORDS: &[(&str, &str)] = &[
     ("Thought 10", "Gedanke 10"),
     ("Thought 11", "Gedanke 11"),
     ("Thought 12", "Gedanke 12"),
+    ("Remembers for about {} seconds", "Merkt sich etwas für etwa {} Sekunden"),
+    ("Learns quickly", "Lernt schnell"),
+    ("What went well or badly changes its brain up to three times as fast. Instincts fade sooner, and it costs energy", "Was gut oder schlecht ausging, verändert ihr Gehirn bis zu dreimal so schnell. Instinkte verblassen dadurch eher, und es kostet Energie"),
 ];
 
 #[cfg(test)]

@@ -50,7 +50,7 @@ pub fn upkeep(g: &Genes) -> f32 {
     let calm = 0.045 * if eats(g) { BALANCE[0] + (BALANCE[1] - BALANCE[0]) * meat } else { 1.0 };
     let strokes = w[FLAGELLA] * (2.0 + 0.4 * k[0] + 0.2 * k[1]) + w[CILIA] * 1.2 * (1.0 + 0.4 * k[2]);
     let weapons = dot(g.arms, [0.005, 0.006, 0.003, 0.003]) + 0.0015 * g.glow + 0.004 * g.spikes + 0.003 * g.ill[1];
-    let build = 0.001 * (g.form[0] + g.form[1]) + 0.002 * (g.coat[1] + g.coat[2] + g.coat[3]) + 0.001 * g.repair + 0.002 * g.helper + dot(g.sea, [0.001, 0.001, 0.001, 0.003]) + 0.003 * g.lodge[0];
+    let build = 0.001 * (g.form[0] + g.form[1]) + 0.002 * (g.coat[1] + g.coat[2] + g.coat[3]) + 0.001 * g.repair + 0.002 * g.helper + dot(g.sea, [0.001, 0.001, 0.001, 0.003]) + 0.003 * g.lodge[0] + 0.002 * g.lodge[1];
     let skins = dot(g.wall_kinds(), [0.012, 0.0, 0.016, 0.004]) * w[WALL] + dot(g.skin, [0.0006, 0.0012, 0.003, 0.004]) + 0.003 * g.ether;
     let mouth = 0.002 * g.cut.iter().sum::<f32>() + dot(g.eat, [0.004, 0.006, 0.004, 0.002]) + 0.003 * g.outside + 0.001 * g.leftover;
     let versions = 0.0012 * (k[10] + k[11] + k[14] + k[15]) + 0.0015 * (k[4] + k[5] + k[18] + k[19] + k[20]) + 0.001 * (k[21] + k[24] + k[25] + k[12] + k[13]) + 0.0032 * k[26];

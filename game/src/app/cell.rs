@@ -127,6 +127,10 @@ pub const THOUGHTS: [&str; 12] = ["Thought 1", "Thought 2", "Thought 3", "Though
 /// What signals 20 to 31 make a cell do.
 pub const DEEDS: [&str; 12] = ["Alarm", "Stretch", "Smell", "Flash", "Sink", "Grip", "Grow", "Rest", "Swim", "Turn", "Eat", "Divide"];
 
+/// After how many seconds a thought has mostly faded that is linked to itself this strongly. See `fades` in life.wgsl.
+fn remembers(link: f32) -> f32 {
+    (4.1 * link.abs() / 2.4).exp() - 1.0
+}
 /// The name of a signal: a sense, something the cell does, or a thought of its own.
 pub(super) fn signal_name(n: usize) -> &'static str {
     match n {
@@ -605,14 +609,17 @@ impl App {
                     of.dedup_by_key(|l| l.0);
                     of.iter().take(4).map(|l| if l.1 < 0.0 { fill("less with {}", &[&signal_name(l.0)]) } else { signal_name(l.0).to_string() }).collect::<Vec<_>>().join(", ")
                 };
-                let hears = list(close.links.iter().filter(|l| l.1 == n).map(|l| (l.0, l.2)).collect());
-                let drives = list(close.links.iter().filter(|l| l.0 == n).map(|l| (l.1, l.2)).collect());
+                let hears = list(close.links.iter().filter(|l| l.1 == n && l.0 != n).map(|l| (l.0, l.2)).collect());
+                let drives = list(close.links.iter().filter(|l| l.0 == n && l.1 != n).map(|l| (l.1, l.2)).collect());
                 let mut t = vec![signal_name(n).to_string()];
                 if !hears.is_empty() {
                     t.push(fill("Listens to: {}", &[&hears]));
                 }
                 if !drives.is_empty() {
                     t.push(fill("Drives: {}", &[&drives]));
+                }
+                if let Some(l) = close.links.iter().filter(|l| l.0 == n && l.1 == n && (n < 20 || n >= 56)).map(|l| remembers(l.2)).reduce(f32::max).filter(|s| *s >= 0.5) {
+                    t.push(fill("Remembers for about {} seconds", &[&(l.round().max(1.0) as u32)]));
                 }
                 if off.contains(&n) {
                     t.push(tr("Switched off. Click to switch it on again.").into());

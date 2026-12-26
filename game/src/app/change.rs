@@ -189,7 +189,7 @@ const GENES: [Gene; 92] = [
 ];
 /// The rest, which would not fit into the same table without making it hard to read.
 #[rustfmt::skip]
-const MORE: [Gene; 25] = [
+const MORE: [Gene; 26] = [
     version!(8, COPIES + 15, |g| g.kinds[15]),
     Gene { group: 9, name: "Lifespan", about: "How long it lives if nobody eats it", get: |g| scale(g.life, 30.0, 5000.0), set: |g, v| g.life = back(v, 30.0, 5000.0) },
     version!(9, COPIES + 21, |g| g.kinds[21]),
@@ -215,10 +215,11 @@ const MORE: [Gene; 25] = [
     gene!(5, "Alarm smell", "Whoever is attacked smells of it, and its kin nearby can flee in time", |g| g.sea[2]),
     gene!(2, "Slime mat", "Sticky slime holds relatives together. In a mat they cover each other, but they move slowly", |g| g.sea[3]),
     gene!(4, "Parasite", "Slips into larger cells and lives from their food. A cell like that has to stay small, and can hardly feed itself", |g| g.lodge[0]),
+    gene!(6, "Learns quickly", "What went well or badly changes its brain up to three times as fast. Instincts fade sooner, and it costs energy", |g| g.lodge[1]),
 ];
 fn all() -> impl Iterator<Item = &'static Gene> {
     static GENES_: [Gene; 92] = GENES;
-    static MORE_: [Gene; 25] = MORE;
+    static MORE_: [Gene; 26] = MORE;
     GENES_.iter().chain(MORE_.iter())
 }
 /// What the player calls a gene that has this place in `Genes`, counted in numbers of 4 bytes.

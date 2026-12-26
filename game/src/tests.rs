@@ -1214,3 +1214,30 @@ fn brains_of_both_parents_mix() {
     }
     assert!(mixed > 0, "no child has links of both");
 }
+
+/// A thought that is linked to itself stays for a while after its cause is gone, and others fade at once.
+#[test]
+fn thoughts_can_remember() {
+    let s = Soak::new().unwrap();
+    let left = |own: u32| {
+        let mut w = world(&s, 2000, false, Start::Full, 5);
+        let plant = w.tree.lines.iter().find(|l| l.genes.kind == 0).unwrap().genes;
+        // The sense that is always on wakes thought 57, which may be linked to itself. All other links do nothing.
+        let mut brain = vec![40u32 << 8; LINKS];
+        brain[0] = 57 << 8 | 0x7000_0000;
+        brain[1] = 57 | 57 << 8 | own << 16;
+        w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes: Genes { hue: 0.1, ..plant }, brain: brain.clone(), parent: None, at: [w.size[0] * 0.5, w.size[1] * 0.1], radius: 1.0, count: 1 });
+        s.steps(&mut w, 60, 1);
+        let c = (0..w.capacity()).map(|n| { w.ask_cell(&s.device, &s.queue, n, [0.0; 2]); s.wait(); w.cell().unwrap() }).find(|c| c.cell.alive == 1 && c.brain[1] == brain[1]).unwrap();
+        assert!(c.signals[57] > 0.7, "{}", c.signals[57]);
+        // Its cause goes away.
+        brain[0] = 57 << 8;
+        w.act(&s.device, &s.queue, &s.pipes, Act::Rewire(Who::new(c.slot, &c.cell), brain));
+        s.steps(&mut w, 60, 1);
+        w.ask_cell(&s.device, &s.queue, c.slot, [0.0; 2]);
+        s.wait();
+        w.cell().unwrap().signals[57]
+    };
+    let (short, long) = (left(0), left(0x7000));
+    assert!(short < 0.05 && long > 0.5, "{short} without a memory, {long} with one");
+}

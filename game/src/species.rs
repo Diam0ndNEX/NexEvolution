@@ -182,7 +182,7 @@ pub struct Genes {
     /// Life in hard places and with its own kind: against salty water, against the pressure of the deep, the smell of alarm,
     /// and slime that holds relatives together.
     pub sea: [f32; 4],
-    /// How well it lives inside other cells. The others are free.
+    /// How well it lives inside other cells, and how quickly it learns. The others are free.
     pub lodge: [f32; 4],
 }
 /// How many bytes of the genes came before the switches, as in saves of version 2.
@@ -262,7 +262,7 @@ pub struct Reactions {
     /// Life in hard places and with its own kind: against salty water, against the pressure of the deep, the smell of alarm,
     /// and slime that holds relatives together.
     pub sea: [f32; 4],
-    /// How well it lives inside other cells. The others are free.
+    /// How well it lives inside other cells, and how quickly it learns. The others are free.
     pub lodge: [f32; 4],
 }
 /// Enzymes that common eaters have: most against cellulose, some against the mesh of bacteria.
@@ -484,6 +484,14 @@ fn wired(kind: usize, d: &mut Dice) -> Vec<[u32; 2]> {
     }
     if kind != 2 {
         links.push(link(66, 29, -1.2 * (0.85 + 0.3 * d.roll())));
+    }
+    // Whoever smelled alarm keeps swimming for some seconds, and a few other thoughts remember, too. A link from a thought
+    // to itself sets for how long.
+    if kind != 0 {
+        links.extend([link(72, 57, 1.2), link(57, 57, 0.8), link(57, 28, 0.5)]);
+    }
+    for n in [58, 60, 62] {
+        links.push(link(n, n, d.roll()));
     }
     while links.len() < LINKS {
         // Any signal but the free ones, to any that the network works out.

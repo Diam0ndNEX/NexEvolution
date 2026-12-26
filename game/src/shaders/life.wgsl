@@ -899,6 +899,14 @@ fn shorten(i: u32) {
 @compute @workgroup_size(64)
 fn shorten_all(@builtin(global_invocation_id) id: vec3u) { if (id.x < P.capacity) { shorten(id.x); } }
 
+// The twelve signals that neither sense nor move anything.
+fn is_thought(n: u32) -> bool { return n < 20u || n >= 56u; }
+// A thought comes up at once, and fades after a time that its link to itself sets: not at all without one, and after a
+// minute with the strongest. The brain page shows the same time, see `remembers` in cell.rs.
+fn fades(was: f32, now: f32, hold: f32, settles: f32, since: f32) -> f32 {
+  if (hold <= 0.0 || abs(now) >= abs(was)) { return settles; }
+  return min(settles, 1.0 - exp(-since / max(exp(4.1 * hold) - 1.0, 0.01)));
+}
 @compute @workgroup_size(64)
 fn decide(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= P.capacity) { return; }
@@ -1014,6 +1022,8 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   s[74] = clamp(depth_of(c.pos.y) - 1.0, -1.0, 1.0);
   s[75] = min(c.lodgers * 0.5, 1.0);
   var acc: array<f32, 64>;
+  // A link from a thought to itself says how long the thought remembers, see `fades`.
+  var hold: array<f32, 64>;
   let first = id.x * LINKS;
   // A small brain uses only the first of its links.
   let used = LINKS - u32(small_brain * 6.8) * 16u;
@@ -1028,13 +1038,15 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
     let better = clamp((energy - signals[base + HAD_ENERGY]) * 12.0, -1.0, 1.0) + clamp((signals[base + HAD_DANGER] - harm) * 6.0, -1.0, 1.0);
     signals[base + HAD_ENERGY] = energy;
     signals[base + HAD_DANGER] = harm;
-    let mood = 0.04 * clamp(better, -1.0, 1.0) + 0.004 * clamp(energy - 0.4, -1.0, 1.0) - 0.04 * mind.y * min(c.spark + 2.0 * c.venom, 1.0);
+    let mood = (1.0 + 2.0 * species[TABLE + id.x].lodge.y) * (0.04 * clamp(better, -1.0, 1.0) + 0.004 * clamp(energy - 0.4, -1.0, 1.0) - 0.04 * mind.y * min(c.spark + 2.0 * c.venom, 1.0));
     for (var n = first; n < first + used; n++) {
       let q = links[n];
       let learned = unpack2x16snorm(q.y);
       let dst = (q.x >> 8u) & 63u;
-      let v = s[min(q.x & 127u, SIGNALS - 1u)];
-      acc[dst] += (unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3) * v;
+      let src = q.x & 127u;
+      let v = s[min(src, SIGNALS - 1u)];
+      let strength = unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3;
+      if (src == dst && is_thought(dst)) { hold[dst] = max(hold[dst], abs(strength) / 2.4); } else { acc[dst] += strength * v; }
       let trace = learned.y * 0.43 + 0.57 * v * s[dst];
       links[n].y = pack2x16snorm(vec2f(clamp(learned.x * 0.992 + mood * trace, -1.0, 1.0), trace));
     }
@@ -1043,8 +1055,10 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
     let at = (P.capacity * 2u + id.x) * (LINKS / 2u);
     for (var n = at; n < at + used / 2u; n++) {
       let q = links[n];
-      acc[(q.x >> 8u) & 63u] += f32(bitcast<i32>(q.x) >> 16u) * (2.4 / 32767.0) * s[min(q.x & 127u, SIGNALS - 1u)];
-      acc[(q.y >> 8u) & 63u] += f32(bitcast<i32>(q.y) >> 16u) * (2.4 / 32767.0) * s[min(q.y & 127u, SIGNALS - 1u)];
+      let src = q & vec2u(127u); let dst = (q >> vec2u(8u)) & vec2u(63u);
+      let strength = vec2f(bitcast<vec2i>(q) >> vec2u(16u)) / 32767.0;
+      if (src.x == dst.x && is_thought(dst.x)) { hold[dst.x] = max(hold[dst.x], abs(strength.x)); } else { acc[dst.x] += 2.4 * strength.x * s[min(src.x, SIGNALS - 1u)]; }
+      if (src.y == dst.y && is_thought(dst.y)) { hold[dst.y] = max(hold[dst.y], abs(strength.y)); } else { acc[dst.y] += 2.4 * strength.y * s[min(src.y, SIGNALS - 1u)]; }
     }
   }
   // Senses are only kept for gene switches and for those who watch. In long steps, each cell writes them down
@@ -1056,8 +1070,8 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
     for (var n = 64u; n < 76u; n++) { signals[base + n] = s[n]; }
   }
   let settles = min(0.5 * P.stride, 1.0);
-  for (var n = 16u; n < 32u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), settles); }
-  for (var n = 56u; n < 64u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), settles); }
+  for (var n = 16u; n < 32u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), fades(s[n], tanh(acc[n]), hold[n], settles, since)); }
+  for (var n = 56u; n < 64u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), fades(s[n], tanh(acc[n]), hold[n], settles, since)); }
   cells[id.x].acts = pack_acts(base);
   // Flagella and cilia need a moment to change their beat.
   let ready = 1.0 - exp(-8.0 * since);
@@ -1729,7 +1743,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   spent += dt * pace * bf * (0.001 * (sp.form.x + sp.form.y) + 0.002 * (sp.coat.y + sp.coat.z + sp.coat.w) + 0.004 * sp.spikes);
   // Salt, pressure, alarm, slime and hiding from a host.
-  spent += dt * pace * bf * (dot(sp.sea, vec4f(0.001, 0.001, 0.001, 0.003)) + 0.003 * sp.lodge.x);
+  spent += dt * pace * bf * (dot(sp.sea, vec4f(0.001, 0.001, 0.001, 0.003)) + 0.003 * sp.lodge.x + 0.002 * sp.lodge.y);
   // Lasting long takes constant repair, and living fast is cheap.
   spent += dt * pace * bf * 0.0025 * log2(max(sp.life, 60.0) / 300.0);
 
@@ -2193,6 +2207,35 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
 // A sense to listen to, or a signal of the network itself.
 fn any_signal() -> u32 { let n = u32(roll() * 73.0) % 73u; return select(n, n + 3u, n >= 45u); }
 // One of the 24 signals that the network works out.
+fn a_thought() -> u32 { let n = u32(roll() * 12.0) % 12u; return select(16u + n, 52u + n, n >= 4u); }
+// A whole thought is copied with everything that it listens to and drives, in place of another one. Both share the old
+// work until the copy changes. Real brains won new skills like this.
+fn copy_thought(slot: u32) {
+  let a = a_thought(); let b = a_thought();
+  if (a == b) { return; }
+  let first = slot * LINKS;
+  var found: array<u32, 16>;
+  var many = 0u;
+  for (var n = 0u; n < LINKS; n++) {
+    let q = links[first + n].x;
+    if (((q & 127u) == a || ((q >> 8u) & 63u) == a) && many < 16u) { found[many] = first + n; many++; }
+  }
+  var next = 0u;
+  for (var n = 0u; n < LINKS; n++) {
+    let q = links[first + n].x;
+    if ((q & 127u) != b && ((q >> 8u) & 63u) != b) { continue; }
+    if (next >= many) { links[first + n].x = q & 0xffffu; continue; }
+    let from_ = found[next]; next++;
+    var old = links[from_].x;
+    let src = old & 127u; let dst = (old >> 8u) & 63u;
+    if (src == a && dst != a) {
+      // What it drives is shared between the two.
+      old = (old & 0xffffu) | (pack2x16snorm(vec2f(0.0, unpack2x16snorm(old).y * 0.5)) & 0xffff0000u);
+      links[from_].x = old;
+    }
+    links[first + n].x = select(src, b, src == a) | (select(dst, b, dst == a) << 8u) | (old & 0xffff0000u);
+  }
+}
 fn any_thought() -> u32 { let n = u32(roll() * 24.0) % 24u; return select(16u + n, 40u + n, n >= 16u); }
 // Changes how genes are switched, and how a cell copes with heat, cold and broken DNA.
 fn rewire(g: ptr<function, Species>) {
@@ -2385,12 +2428,13 @@ fn neighbour(me: u32, pos: vec2f) -> u32 {
   let who = sorted[from_ + u32(roll() * f32(to - from_)) % (to - from_)].z & ID;
   return select(me, who, cells[who].alive == 1u);
 }
-// Salt, pressure, alarm, slime mats, living in others, and how long a life lasts.
+// Salt, pressure, alarm, slime mats, living in others, how fast it learns, and how long a life lasts.
 fn harden(g: ptr<function, Species>) {
-  let k = u32(roll() * 8.0) % 8u;
+  let k = u32(roll() * 9.0) % 9u;
   let by = (roll() - 0.45) * 0.5;
   if (k < 4u) { (*g).sea[k] = clamp((*g).sea[k] + by, 0.0, 1.0); }
   else if (k == 4u) { if ((*g).size < 500.0 || (*g).lodge.x > 0.0) { (*g).lodge.x = clamp((*g).lodge.x + by, 0.0, 1.0); } }
+  else if (k == 5u) { (*g).lodge.y = clamp((*g).lodge.y + by, 0.0, 1.0); }
   else { (*g).life = clamp((*g).life * exp((roll() - 0.5) * 0.6), 80.0, 3000.0); }
 }
 fn mutate(g: ptr<function, Species>) {
@@ -2601,6 +2645,9 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
       let w = (roll() + roll() - 1.0) * 0.4;
       links[new_at].x = any_signal() | (any_thought() << 8u) | (pack2x16snorm(vec2f(0.0, w)) & 0xffff0000u);
     }
+    // A thought learns to remember, or a whole thought is copied.
+    if (roll() < 0.12) { let t = a_thought(); links[slot * LINKS + u32(roll() * f32(LINKS)) % LINKS].x = t | (t << 8u) | (pack2x16snorm(vec2f(0.0, 0.6 * roll())) & 0xffff0000u); }
+    if (roll() < 0.12) { copy_thought(slot); }
   }
   shorten(slot);
   atomicAdd(&stats[S_BORN], 1u);

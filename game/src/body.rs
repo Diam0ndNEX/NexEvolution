@@ -86,7 +86,7 @@ pub fn defence(g: &Genes) -> f32 {
     let armour = 1.4 * w[SKIN].min(0.3) + 1.2 * w[FILAMENTS] + 0.8 * shell(g) + 0.12 + 0.05 * g.form[0] + 0.08 * g.form[1] + 0.25 * g.spikes + 0.25 * g.skin[3] + 0.12 * g.skin[1] + 0.25 * g.sea[3]
         // Many have no enzyme for a wall, so it counts for half.
         + 0.5 * tough;
-    1.5 * (1.0 - (-armour / 1.5).exp())
+    1.1 * (1.0 - (-armour / 1.1).exp())
         // Weapons scare off, and who jerks away or startles gets out of a mouth.
         + 0.2 * g.arms[0] + 0.15 * g.arms[1] + 0.2 * g.arms[3] * (1.0 - 0.8 * (14.0 * w[WALL]).min(1.0)) + 0.15 * g.glow
         // Only larger ones can swallow it at all.

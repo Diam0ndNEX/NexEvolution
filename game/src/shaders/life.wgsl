@@ -210,7 +210,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   let arms = species[g_at].arms;
   let weapon = (1.0 - c.rest) * (0.05 * arms.y + f32(c.spark > 0.5 && c.packed > 0) * arms.x * (0.25 + 0.75 * arms.y));
   let slimy = species[g_at].skin.w;
-  let defence = 1.5 * c.rest + (1.4 * min(f32(c.org[MEMBRANE]), 0.3 * b) + 1.2 * f32(c.org[FILAMENTS]) + 0.8 * f32(c.shell)) / b + 0.12
+  let defence = 2.5 * c.rest + (1.4 * min(f32(c.org[MEMBRANE]), 0.3 * b) + 1.2 * f32(c.org[FILAMENTS]) + 0.8 * f32(c.shell)) / b + 0.12
     // Long bodies and arms are hard to get into a mouth.
     + 0.05 * species[g_at].form.x + 0.08 * species[g_at].form.y + 0.25 * species[g_at].spikes
     // Slime slips away, and stiff skin gives no hold.
@@ -246,7 +246,7 @@ const ID = 0xfffffu;
 fn holds_out(wall: u32, cut: u32) -> f32 { return 3.0 * dot(unpack4x8unorm(wall), 1.0 - 0.85 * unpack4x8unorm(cut)); }
 // What a mouth has to be stronger than. The more armour there already is, the less a further layer adds, so a mouth that is made
 // for it gets through anything. Without that, long worlds end with cells that nobody can eat.
-fn tight_skin(armour: f32) -> f32 { return 1.5 * (1.0 - exp(-armour / 1.5)); }
+fn tight_skin(armour: f32) -> f32 { return 1.1 * (1.0 - exp(-armour / 1.1)); }
 // Bite for plants, bite for animals and defence of a cell in `sorted`.
 fn strength_of(more: u32) -> vec3f { return vec3f(f32(more & 255u), f32((more >> 8u) & 127u) * 255.0 / 127.0, f32((more >> 15u) & 255u)) * (4.0 / 255.0); }
 // Anyone can become prey: size, bite and skin decide. Only cannibals swallow their own species. `bite` is that of the eater for

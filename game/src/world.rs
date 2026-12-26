@@ -407,6 +407,11 @@ pub fn shader(device: &wgpu::Device, label: &str, text: String) -> wgpu::ShaderM
     // Safe because the text is part of the game: see above. Places outside of arrays and buffers are still checked.
     unsafe { device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) }, checks) }
 }
+/// For measuring only: 0 with all checks, 1 without those of loops, 2 without any.
+fn tried(device: &wgpu::Device, label: &str, text: String, how: u32) -> wgpu::ShaderModule {
+    let checks = [wgpu::ShaderRuntimeChecks::checked(), wgpu::ShaderRuntimeChecks { force_loop_bounding: false, int_div_checks: false, ..wgpu::ShaderRuntimeChecks::checked() }, wgpu::ShaderRuntimeChecks::unchecked()][how as usize];
+    unsafe { device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) }, checks) }
+}
 pub fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu::Buffer]) -> wgpu::BindGroup {
     let entries: Vec<_> = bufs.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() }).collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
@@ -486,9 +491,10 @@ impl LifePipelines {
         // What all cells can only change together goes through atomics, which is slow. The two parts that take longest don't need
         // them for the water, so they see it in another way than the rest does.
         const BASE: &str = include_str!("shaders/base.wgsl");
-        let life = shader(device, "life", format!("{COMMON}\n{BASE}\n{life}"));
-        let water = shader(device, "water", format!("{COMMON}\n{BASE}\n{}", include_str!("shaders/water.wgsl")));
-        let decide = shader(device, "decide", format!("{COMMON}\n{BASE}\n{}", include_str!("shaders/decide.wgsl")));
+        let all = std::env::var("NEX_CHECKS").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).min(2);
+        let life = tried(device, "life", format!("{COMMON}\n{BASE}\n{life}"), all);
+        let water = tried(device, "water", format!("{COMMON}\n{BASE}\n{}", include_str!("shaders/water.wgsl")), all);
+        let decide = tried(device, "decide", format!("{COMMON}\n{BASE}\n{}", include_str!("shaders/decide.wgsl")), all);
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let make = |entry: &'static str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {

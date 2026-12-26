@@ -4,7 +4,7 @@
 @group(0) @binding(3) var<storage, read_write> counts: array<atomic<u32>>;
 @group(0) @binding(4) var<storage, read_write> starts: array<u32>;
 @group(0) @binding(5) var<storage, read_write> sorted: array<vec4u>;    // what neighbours need to know of a cell, see `scatter`
-@group(0) @binding(6) var<storage, read_write> signals: array<f32>;     // 32 per cell
+@group(0) @binding(6) var<storage, read_write> signals: array<f32>;     // 64 per cell
 @group(0) @binding(7) var<storage, read_write> links: array<vec2u>;     // 128 per cell: from|to|strength, learned
 @group(0) @binding(8) var<storage, read_write> water: array<atomic<i32>>;
 @group(0) @binding(9) var<storage, read_write> meals: array<atomic<i32>>; // carbon and nitrogen swallowed, per slot
@@ -14,8 +14,9 @@
 @group(0) @binding(13) var<storage, read_write> founder_links: array<vec2u>;
 @group(0) @binding(14) var<storage, read_write> ground: array<u32>;
 
-// Signals 0 to 15 are senses, 16 to 31 are worked out by the network, and 32 to 47 are more senses.
-const SIGNALS = 48u;
+// Signals 0 to 15 are senses, 16 to 31 are worked out by the network, 32 to 55 are more senses (45 to 47 are still
+// free), and 56 to 63 are worked out by the network too.
+const SIGNALS = 64u;
 // What the network can do besides swim (28), turn (29) and eat (30). At 0 the body follows its reflexes.
 const FIRE = 20u; const STRETCH = 21u; const SMELL = 22u; const FLASH = 23u; const DIVE = 24u;
 const GRIP = 25u; const GROW = 26u; const REST = 27u; const SPLIT_NOW = 31u;
@@ -722,11 +723,24 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // ---- 4. chemical signals: how a cell decides ----
+// How much a cell finds here that it can live from: the chemicals its enzymes are for, each counted against the amount
+// that feeds it half as fast as can be, and for plants the salts they grow from.
+fn usable(at: u32, fuel: vec4f, soup: f32, green: f32) -> f32 {
+  let chem = vec4f(look(at, SULFIDE), look(at, METHANE), look(at, NITROGEN), look(at, IRON));
+  return dot(fuel, chem) + soup * look(at, BROTH) + green * (look(at, NITROGEN) + look(at, NITRATE)) / 50.0;
+}
+// How much harms it here: sour water, too much ammonium, viruses, harsh light, warmth it isn't made for, and for those
+// who breathe, water without oxygen. From 1 on it is in real trouble.
+fn danger(at: u32, p: vec2f, breathes: f32, warm: f32) -> f32 {
+  let sick = viruses_at(at).x;
+  return sourness(at) + max(look(at, NITROGEN) / 450.0 - 1.0, 0.0) + sick / (sick + 20.0) + 2.0 * burns(p, 0.0, 0.0)
+    + max(abs(look(at, HEAT) / 1000.0 - warm) - 0.25, 0.0) + breathes * max(1.0 - look(at, OXYGEN) / 60.0, 0.0);
+}
 // The second part of `links` holds a short copy of every link, two in a pair: where it starts and ends,
 // and how strong it is with all it has learned. Deciding reads only these, which is half as much.
 fn short(q: vec2u, learned: f32) -> u32 {
   let strength = f32(bitcast<i32>(q.x) >> 16u) * (2.0 / 32767.0) + learned * 0.3;
-  return (q.x & 0x1f3fu) | (pack2x16snorm(vec2f(0.0, strength / 2.4)) & 0xffff0000u);
+  return (q.x & 0x3f3fu) | (pack2x16snorm(vec2f(0.0, strength / 2.4)) & 0xffff0000u);
 }
 fn shorten(i: u32) {
   for (var n = 0u; n < LINKS; n += 2u) {
@@ -757,8 +771,9 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   dice = pcg(c.seed ^ (P.tick * 2654435769u));
   let b = f32(max(body(&c), 1));
   let base = id.x * SIGNALS;
-  var s: array<f32, 48>;
+  var s: array<f32, 64>;
   for (var n = 16u; n < 32u; n++) { s[n] = signals[base + n]; }
+  for (var n = 56u; n < 64u; n++) { s[n] = signals[base + n]; }
   let fwd = vec2f(cos(c.angle), sin(c.angle));
   let side = vec2f(-fwd.y, fwd.x);
   let reach = c.radius + 2.5;
@@ -815,7 +830,26 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   let odor = species[TABLE + id.x].odor;
   s[43] = familiar(here, odor);
   s[44] = clamp((familiar(l, odor) - familiar(r, odor)) * 3.0, -1.0, 1.0);
-  var acc: array<f32, 32>;
+  // What it can live from in the water, and what harms it there. Each cell smells both by what its own genes make of
+  // them, here, to the left and to the right. So the same senses serve on every kind of water.
+  let green = f32(c.org[CHLOROPLASTS] > 0);
+  let fuel = vec4f(species[TABLE + id.x].skin_vent / 60.0, species[TABLE + id.x].bond.y / 8.0, species[TABLE + id.x].bond.z / 50.0, species[TABLE + id.x].bond.w / 6.0);
+  let soup = species[TABLE + id.x].leftover / 40.0;
+  let uh = usable(here, fuel, soup, green); let ul = usable(l, fuel, soup, green); let ur = usable(r, fuel, soup, green);
+  s[48] = uh / (1.0 + uh);
+  s[49] = clamp((ul - ur) / (ul + ur + 0.4) * 3.0, -1.0, 1.0);
+  s[50] = clamp((ul + ur - 2.0 * uh) / (ul + ur + 0.8) * 2.0, -1.0, 1.0);
+  let breathes = f32(c.org[MITOCHONDRIA] > 0);
+  let made_for = species[TABLE + id.x].warm;
+  let dh = danger(here, c.pos, breathes, made_for); let dl = danger(l, pl, breathes, made_for); let dr = danger(r, pr, breathes, made_for);
+  s[51] = min(dh, 1.0);
+  s[52] = clamp((dl - dr) / (dl + dr + 0.2) * 3.0, -1.0, 1.0);
+  s[53] = clamp((dl + dr - 2.0 * dh) / (dl + dr + 0.4) * 2.0, -1.0, 1.0);
+  // Storms churn the upper water.
+  s[54] = clamp(P.storm * exp(-7.0 * c.pos.y / P.world.y) * 1.5, 0.0, 1.0);
+  // Poison of others in its body.
+  s[55] = min(c.venom, 1.0);
+  var acc: array<f32, 64>;
   let first = id.x * LINKS;
   // A small brain uses only the first of its links.
   let used = LINKS - u32(small_brain * 6.8) * 16u;
@@ -827,7 +861,7 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
     for (var n = first; n < first + used; n++) {
       let q = links[n];
       let learned = unpack2x16snorm(q.y);
-      let dst = (q.x >> 8u) & 31u;
+      let dst = (q.x >> 8u) & 63u;
       let v = s[q.x & 63u];
       acc[dst] += (unpack2x16snorm(q.x).y * 2.0 + learned.x * 0.3) * v;
       let trace = learned.y * 0.43 + 0.57 * v * s[dst];
@@ -838,17 +872,19 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
     let at = (P.capacity * 2u + id.x) * (LINKS / 2u);
     for (var n = at; n < at + used / 2u; n++) {
       let q = links[n];
-      acc[(q.x >> 8u) & 31u] += f32(bitcast<i32>(q.x) >> 16u) * (2.4 / 32767.0) * s[q.x & 63u];
-      acc[(q.y >> 8u) & 31u] += f32(bitcast<i32>(q.y) >> 16u) * (2.4 / 32767.0) * s[q.y & 63u];
+      acc[(q.x >> 8u) & 63u] += f32(bitcast<i32>(q.x) >> 16u) * (2.4 / 32767.0) * s[q.x & 63u];
+      acc[(q.y >> 8u) & 63u] += f32(bitcast<i32>(q.y) >> 16u) * (2.4 / 32767.0) * s[q.y & 63u];
     }
   }
   // Senses are only kept for gene switches and for those who watch. In long steps, each cell writes them down
   // in every eighth step, 64 neighbours in the list at once, because writing takes long.
   if (P.stride < 2.0 || (((id.x >> 6u) + P.tick) & 7u) == 0u) {
     for (var n = 0u; n < 16u; n++) { signals[base + n] = s[n]; }
-    for (var n = 32u; n < SIGNALS; n++) { signals[base + n] = s[n]; }
+    for (var n = 32u; n < 56u; n++) { signals[base + n] = s[n]; }
   }
-  for (var n = 16u; n < 32u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), min(0.5 * P.stride, 1.0)); }
+  let settles = min(0.5 * P.stride, 1.0);
+  for (var n = 16u; n < 32u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), settles); }
+  for (var n = 56u; n < 64u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), settles); }
   cells[id.x].acts = pack_acts(base);
   // Flagella and cilia need a moment to change their beat.
   let ready = 1.0 - exp(-8.0 * since);
@@ -1771,7 +1807,9 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
 // ---- 8. division: every pool is split between the two daughters ----
 // Small mistakes in copying the genes. Which of them last is up to the world.
 // A sense to listen to, or a signal of the network itself.
-fn any_signal() -> u32 { let n = u32(roll() * 45.0) % 45u; return n; }
+fn any_signal() -> u32 { let n = u32(roll() * 61.0) % 61u; return select(n, n + 3u, n >= 45u); }
+// One of the 24 signals that the network works out.
+fn any_thought() -> u32 { let n = u32(roll() * 24.0) % 24u; return select(16u + n, 40u + n, n >= 16u); }
 // Changes how genes are switched, and how a cell copes with heat, cold and broken DNA.
 fn rewire(g: ptr<function, Species>) {
   let what = roll();
@@ -2154,7 +2192,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
     let at = slot * LINKS + u32(roll() * f32(LINKS)) % LINKS;
     let old = links[at].x;
     var ends = old & 0xffffu;
-    if (roll() < 0.25) { ends = any_signal() | ((16u + u32(roll() * 16.0) % 16u) << 8u); }
+    if (roll() < 0.25) { ends = any_signal() | (any_thought() << 8u); }
     let strength = unpack2x16snorm(old).y + (roll() + roll() - 1.0) * 0.2;
     links[at].x = ends | (pack2x16snorm(vec2f(0.0, strength)) & 0xffff0000u);
   }

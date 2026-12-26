@@ -66,7 +66,7 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
   let lot = 1.0 + 3000.0 * rnd(c.seed ^ A.luck);
   let awake = c.rest <= 0.0;
   let eats = g.kind == 1u || g.kind == 2u;
-  let s = i * 48u;
+  let s = i * 64u;
   vote(0u, b, i);
   vote(1u, speed * 400.0, i);
   vote(2u, c.age, i);

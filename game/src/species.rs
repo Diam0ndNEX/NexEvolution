@@ -205,7 +205,7 @@ impl Switch {
         if !ok {
             return Self::NONE;
         }
-        Self { signal: self.signal.trunc().clamp(-45.0, 45.0), from: self.from.clamp(-1.0, 1.0), part: self.part.trunc().clamp(0.0, PARTS as f32 - 1.0), change: self.change.clamp(-2.0, 2.0) }
+        Self { signal: self.signal.trunc().clamp(-64.0, 64.0), from: self.from.clamp(-1.0, 1.0), part: self.part.trunc().clamp(0.0, PARTS as f32 - 1.0), change: self.change.clamp(-2.0, 2.0) }
     }
 }
 /// How cells react that were saved before they could.
@@ -447,8 +447,16 @@ const WIRING: [&[(u32, u32, f32)]; 4] = [
 /// The control network that cells of a kind start with. The rest of it is weak and random: raw material for evolution.
 fn wired(kind: usize, d: &mut Dice) -> Vec<[u32; 2]> {
     let mut links: Vec<[u32; 2]> = WIRING[kind].iter().map(|&(a, b, w)| link(a, b, w * (0.85 + 0.3 * d.roll()))).collect();
+    // Everyone turns away from the side where more harms it. Those without chloroplasts or a mouth, which may live from
+    // chemicals, turn toward what they can use.
+    links.push(link(52, 29, -0.8 * (0.85 + 0.3 * d.roll())));
+    if kind == 3 {
+        links.push(link(49, 29, 0.8 * (0.85 + 0.3 * d.roll())));
+    }
     while links.len() < LINKS {
-        let (a, b) = ((d.roll() * 32.0) as u32 % 32, 16 + (d.roll() * 16.0) as u32 % 16);
+        // Any signal but the free ones, to any that the network works out.
+        let (a, b) = ((d.roll() * 61.0) as u32 % 61, (d.roll() * 24.0) as u32 % 24);
+        let (a, b) = (if a >= 45 { a + 3 } else { a }, if b >= 16 { 40 + b } else { 16 + b });
         links.push(link(a, b, (d.roll() - 0.5) * 0.25));
     }
     links

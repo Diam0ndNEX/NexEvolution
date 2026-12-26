@@ -242,7 +242,9 @@ pub struct Cell {
     pub strain: f32,
 }
 /// The network of a cell: 16 senses, 16 signals of its own and 16 more senses.
-pub const SIGNALS: usize = 48;
+pub const SIGNALS: usize = 64;
+/// How many signals saves of version 3 to 8 kept.
+pub const SIGNALS_7: usize = 48;
 /// Bytes at the end of a cell that saves of version 2 don't have, and how many signals those kept.
 pub const NEW_IN_3: usize = 64;
 /// The same for saves of version 3 and 4.
@@ -521,7 +523,11 @@ pub fn rows(version: u32, scale: u32, raw: usize) -> Vec<(usize, usize)> {
             2 => NEW_IN_5 + NEW_IN_3,
             _ => NEW_IN_5 + NEW_IN_3 + NEWER_CELL,
         };
-    let signals = if version > 2 { SIGNALS } else { OLDER_SIGNALS } * 4;
+    let signals = match version {
+        9.. => SIGNALS,
+        3..=8 => SIGNALS_7,
+        _ => OLDER_SIGNALS,
+    } * 4;
     // Until version 3 a world had fewer slots, and then what is behind them is far too large for the sea.
     let row = cell + signals + LINKS * 8 + 4;
     let sea = |n: u32| raw.checked_sub(n as usize * row).map_or(usize::MAX, |rest| rest.abs_diff(scale as usize * 200));
@@ -564,7 +570,7 @@ fn add_slots(raw: &[u8], had: usize, now: usize) -> Vec<u8> {
     let more = now - had;
     let mut out = Vec::with_capacity(raw.len() / had * now);
     let mut rest = raw;
-    for size in [size_of::<Cell>() - NEW_IN_5, SIGNALS * 4, LINKS * 8] {
+    for size in [size_of::<Cell>() - NEW_IN_5, SIGNALS_7 * 4, LINKS * 8] {
         let (part, after) = rest.split_at(had * size);
         out.extend_from_slice(part);
         out.resize(out.len() + more * size, 0);
@@ -1228,28 +1234,23 @@ impl World {
         Export { buf, rx, capacity: self.params.capacity as usize, base: self.base.clone() }
     }
 
-    /// Makes a world exactly as it was saved. Fails if the copy does not fit the recipe.
-    pub fn restore(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, age: f64, tick: u32, tree: Tree, raw: &[u8]) -> Option<Self> {
-        let mut w = Self::new(device, queue, p, recipe);
-        // Seas that change also keep their ground without the changes.
-        let (raw, base) = raw.split_at(raw.len().checked_sub(w.base.len() * 4)?);
-        if !base.is_empty() {
-            w.base = Arc::new(bytemuck::pod_collect_to_vec(base));
-        }
-        let parts = w.parts();
-        let whole7 = parts.iter().map(|p| p.2).sum::<u64>() as usize;
-        let before_water = parts[..3].iter().map(|p| p.2).sum::<u64>() as usize;
+    /// Brings the parts of a world of an earlier version into the layout of today.
+    fn up_to_date(w: &mut Self, recipe: Recipe, tree: Tree, raw: &[u8], whole8: usize) -> Option<Vec<u8>> {
+        let now = w.params.capacity as usize;
+        // Version 7 had fewer signals for each cell.
+        let less = now * (SIGNALS - SIGNALS_7) * 4;
+        let whole7 = whole8 - less;
+        let before_water = w.parts()[..3].iter().map(|p| p.2).sum::<u64>() as usize - less;
         // Before version 4 the water held fewer substances, and there was no air above it.
         let patches = (w.params.water_w * w.params.water_h) as usize;
-        let now = w.params.capacity as usize;
         let whole5 = whole7 - patches * (CHANNELS as usize - CHANNELS_6) * 4;
         let more_genes = size_of::<Genes>() - GENES_3;
         let all = whole5 - AIR as usize - patches * 4 - patches * (CHANNELS_6 - OLDER_CHANNELS) * 4 - (TABLE + now) * more_genes - now * NEW_IN_5;
         // Bytes that each slot took in version 3: its cell, signals and links, a place in the stack of empty slots, and genes.
-        let slot = size_of::<Cell>() - NEW_IN_5 + SIGNALS * 4 + LINKS * 8 + 4 + GENES_3;
+        let slot = size_of::<Cell>() - NEW_IN_5 + SIGNALS_7 * 4 + LINKS * 8 + 4 + GENES_3;
         let fits = |count: usize| {
             let whole = all - now * slot + count * slot;
-            let less = count * (NEW_IN_3 + (SIGNALS - OLDER_SIGNALS) * 4) + (TABLE + count) * (GENES_3 - OLDER_GENES);
+            let less = count * (NEW_IN_3 + (SIGNALS_7 - OLDER_SIGNALS) * 4) + (TABLE + count) * (GENES_3 - OLDER_GENES);
             let first = whole - less - (count * NEWER_CELL + (TABLE + count) * OLDER_GENES + 16);
             [whole, whole - less, first].contains(&raw.len())
         };
@@ -1263,7 +1264,7 @@ impl World {
         let mut older = Vec::new();
         if from_4 {
             let (cells, rest) = raw.split_at(now * cell4);
-            let (inner, rest) = rest.split_at(now * (SIGNALS * 4 + LINKS * 8));
+            let (inner, rest) = rest.split_at(now * (SIGNALS_7 * 4 + LINKS * 8));
             let (water, rest) = rest.split_at(patches * water4);
             let (rest, end) = rest.split_at(rest.len() - AIR as usize - patches * 4);
             let (same, genes) = rest.split_at(rest.len() - (TABLE + now) * GENES_4);
@@ -1275,7 +1276,7 @@ impl World {
         }
         // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
         let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_5 - NEW_IN_3, OLDER_SIGNALS * 4);
-        let (cell3, inner3) = (size_of::<Cell>() - NEW_IN_5, SIGNALS * 4);
+        let (cell3, inner3) = (size_of::<Cell>() - NEW_IN_5, SIGNALS_7 * 4);
         let genes = (TABLE + count) * GENES_3;
         let between = whole - count * (cell3 + inner3) - genes;
         let whole2 = count * (cell2 + inner2) + between + (TABLE + count) * OLDER_GENES;
@@ -1313,7 +1314,7 @@ impl World {
             let (inner, rest) = rest.split_at(count * inner2);
             let (same, genes) = rest.split_at(between);
             new.extend(widen(cells, cell2, &[0; NEW_IN_3]));
-            new.extend(widen(inner, inner2, &[0; (SIGNALS - OLDER_SIGNALS) * 4]));
+            new.extend(widen(inner, inner2, &[0; (SIGNALS_7 - OLDER_SIGNALS) * 4]));
             new.extend_from_slice(same);
             new.extend(widen(genes, OLDER_GENES, &bytemuck::bytes_of(&PLAIN)[..GENES_3 - OLDER_GENES]));
             older = new;
@@ -1357,6 +1358,34 @@ impl World {
         if raw.len() != whole7 {
             return None;
         }
+        // The new signals start at rest.
+        let had = now * SIGNALS_7 * 4;
+        let begin = w.parts()[0].2 as usize;
+        let signals = widen(&raw[begin..][..had], SIGNALS_7 * 4, &[0; (SIGNALS - SIGNALS_7) * 4]);
+        Some([&raw[..begin], &signals, &raw[begin + had..]].concat())
+    }
+
+    /// Makes a world exactly as it was saved. Fails if the copy does not fit the recipe.
+    pub fn restore(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, age: f64, tick: u32, tree: Tree, raw: &[u8]) -> Option<Self> {
+        let mut w = Self::new(device, queue, p, recipe);
+        // Seas that change also keep their ground without the changes.
+        let (raw, base) = raw.split_at(raw.len().checked_sub(w.base.len() * 4)?);
+        if !base.is_empty() {
+            w.base = Arc::new(bytemuck::pod_collect_to_vec(base));
+        }
+        let whole8 = w.parts().iter().map(|p| p.2).sum::<u64>() as usize;
+        let upgraded;
+        let raw = if raw.len() == whole8 {
+            w.tree = tree;
+            raw
+        } else {
+            upgraded = Self::up_to_date(&mut w, recipe, tree, raw, whole8)?;
+            &upgraded
+        };
+        if raw.len() != whole8 {
+            return None;
+        }
+        let patches = (w.params.water_w * w.params.water_h) as usize;
         let parts = w.parts();
         let mut at = 0;
         for (to, start, size) in parts {
@@ -1521,7 +1550,7 @@ impl World {
         let links = links.chunks_exact(8).map(|l| {
             let [x, y]: [u32; 2] = bytemuck::pod_read_unaligned(l);
             let part = |v: u32| v as u16 as i16 as f32 / 32767.0;
-            ((x & 63) as usize, (x >> 8 & 31) as usize, part(x >> 16) * 2.0 + part(y) * 0.3)
+            ((x & 63) as usize, (x >> 8 & 63) as usize, part(x >> 16) * 2.0 + part(y) * 0.3)
         });
         Some(Closeup {
             slot: self.cell_back.tag,

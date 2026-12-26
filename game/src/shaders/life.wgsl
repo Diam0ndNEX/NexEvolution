@@ -806,6 +806,18 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.stress = sign(off) * max(abs(off) - width, 0.0);
   // Even within that range enzymes work best at the warmth they are made for.
   let fitting = 1.0 - 0.6 * min(off * off / (width * width), 1.0);
+  // Each part of a cell has a warmth of its own that it works best in, as in real cells.
+  // Catching light hardly speeds up with warmth, while eating and breathing do, and chloroplasts are the first to break in heat.
+  let green_warm = pow(quick, -0.5) * (1.0 - 0.8 * smoothstep(0.5, 1.3, off / width));
+  // Warm water makes the enzyme that catches carbon dioxide mistake oxygen for it. The slow, exact kind isn't fooled.
+  let fooled = 0.45 * clamp(warmth - 1.15, 0.0, 1.0);
+  // The tubes that carry things and pull chromosomes apart fall to pieces in the cold, unless a cell is made for it.
+  let icy = clamp((0.6 - warmth) / 0.5, 0.0, 1.0) * (1.0 - 0.8 * clamp(1.3 - 1.4 * sp.warm + 0.6 * sp.helper, 0.0, 1.0));
+  let tubes = 1.0 - 0.75 * icy;
+  // Ribosomes stall in the cold, so cells there need more of them.
+  let stalled = exp2(1.1 * min(warmth - 1.0, 0.0));
+  // In warm water cells divide while they are still small, about a fortieth smaller for each degree. Cold seas have giants.
+  let aim = sp.size * clamp(1.0 + 0.5 * (1.0 - warmth), 0.65, 1.4);
   let heat = max(c.stress, 0.0);
   let cold = max(-c.stress, 0.0);
   let animal = sp.kind == 1u || sp.kind == 2u;
@@ -900,9 +912,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let ferr = look(at, IRON);
   c.iron += take(at, IRON, whole(dt * 1.5 * skin * drive * ferr / (3.0 * thin + ferr) * clamp(1.0 - f32(c.iron) / (0.015 * bf), 0.0, 1.0)));
   // Nitroplasts turn nitrogen from the air into ammonium. That costs much energy, so they only work when it is scarce.
+  // They work best at about 27 degrees, which is why their kind blooms in the tropics.
   // Oxygen breaks their enzyme. Large cells with a nucleus shield it better.
   if (sp.nitro > 0.02) {
-    let fixed = take(air(), NITROGEN, whole(dt * 0.034 * bf * sp.nitro * power / (1.0 + 5.0 * f32(c.o2) / vol * (1.0 - 0.6 * f32(c.org[NUCLEUS] > 0))) * clamp(1.0 - f32(c.ammonium) / (0.08 * bf), 0.0, 1.0)));
+    let fixed = take(air(), NITROGEN, whole(dt * 0.034 * bf * sp.nitro * max(exp(-pow((warmth - 1.35) / 0.55, 2.0)), 0.6 * sp.ether) * power / (1.0 + 5.0 * f32(c.o2) / vol * (1.0 - 0.6 * f32(c.org[NUCLEUS] > 0))) * clamp(1.0 - f32(c.ammonium) / (0.08 * bf), 0.0, 1.0)));
     c.ammonium += fixed; spent += f32(fixed) * 5.0 + dt * pace * bf * 0.002 * sp.nitro;
   }
   // Glass walls take silica, and give back what is too much.
@@ -963,7 +976,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let co2 = f32(c.co2) / vol;
   let full = clamp(f32(c.sugar + c.starch) / (bf * 0.9 + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
   // The enzyme that catches carbon dioxide is quick and sloppy, or slow and exact.
-  let fixed = 1.7 * (1.0 - 0.3 * sp.kinds[4].y) * work * co2 / (0.12 * (1.0 - 0.75 * sp.kinds[4].y) + co2);
+  let fixed = 1.7 * (1.0 - 0.3 * sp.kinds[4].y) * (1.0 - fooled * (1.0 - sp.kinds[4].y)) * green_warm * work * co2 / (0.12 * (1.0 - 0.75 * sp.kinds[4].y) + co2);
   let could = some(c.co2, whole(dt * fixed * lit * (1.0 - full * full)));
   var made = could;
   if (by_stone > 0.0) {
@@ -1097,7 +1110,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.health -= dt * 0.03 * clamp(stale - 0.8, 0.0, 2.0) * (1.0 - 0.9 * max(odd.z, sp.leftover)) * (1.0 - 0.8 * c.rest);   // cause of death: acid
 
   // Breathing leaves peroxide behind. Peroxisomes destroy it before it does damage.
-  c.peroxide += f32(burn) * 0.055 * (1.0 - 0.6 * thrift);
+  // In warm water their membranes leak more of it.
+  c.peroxide += f32(burn) * 0.055 * (1.0 - 0.6 * thrift) * (1.0 + 0.8 * clamp(warmth - 1.2, 0.0, 1.0));
   c.peroxide -= dt * c.peroxide * (0.05 + 40.0 * f32(c.org[PEROXISOMES]) / bf);
   let poison = c.peroxide / bf;
   if (poison > 0.03) { c.health -= dt * min(poison - 0.03, 0.1) * 0.4; }
@@ -1106,7 +1120,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let tough = c.rest * sp.kinds[5].x;
   let burnt = (1.0 - inside) * burns(c.pos, f32(c.org[WALL]) / bf, c.rest + 4.0 * tough + 4.0 * f32(c.shell) / bf + sp.coat.z);
   c.health -= dt * 0.02 * burnt;   // cause of death: sunburn
-  c.health -= dt * (1.0 - 0.85 * tough) * (0.4 * max(heat - 0.05, 0.0) + 0.1 * max(cold - 0.1, 0.0));   // cause of death: heat or cold
+  // Where water is about to freeze, ice crystals pierce the skin of whoever has no proteins against them.
+  let crystals = clamp(1.0 - warmth / 0.08, 0.0, 1.0) * clamp(sp.warm * 1.5 - 0.3 - sp.helper, 0.0, 1.0);
+  c.health -= dt * (1.0 - 0.85 * tough) * (0.4 * max(heat - 0.05, 0.0) + 0.1 * max(cold - 0.1, 0.0) + 0.06 * crystals);   // cause of death: heat or cold
   // Harsh light and peroxide break DNA. Mending it costs energy, and what stays broken is copied wrongly.
   // More genes mean more that can break. A nucleus keeps most harm away, so only cells with one can carry many.
   let genome = genome_of(sp.want, sp.kinds, sp.ill.w);
@@ -1195,7 +1211,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.amino -= nt; c.phosphate -= nt; c.nucleo += nt; spent += f32(nt) * 0.3;
 
     // DNA to RNA: genes in the nucleus are copied to messengers, which wear out again.
-    var slow = clamp(1.4 - bf / sp.size, 0.0, 1.0) * clamp(1.0 + 0.6 * act_b.y, 0.4, 1.6);
+    var slow = clamp(1.4 - bf / aim, 0.0, 1.0) * clamp(1.0 + 0.6 * act_b.y, 0.4, 1.6);
     // Whatever a cell can do besides living takes up ribosomes that could build its body, and the more of it there is, the
     // more they get in each other's way. So nobody can have everything. The same sum as `load` in body.rs.
     let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.04 * sp.glow + 0.125 * sp.spikes + 0.02 * (sp.helper + sp.repair)
@@ -1225,7 +1241,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // Building pauses while finished proteins wait for fat to be delivered with.
     let queue = clamp(1.5 - f32(c.raw + c.packed + c.folded) / (0.1 * bf), 0.0, 1.0);
     let message = 1.2 * f32(c.mrna) / (f32(c.mrna) + 0.045 * bf);
-    let tl = some(c.amino, whole(dt * 1.2 * f32(c.org[RIBOSOMES]) * message * slow * power * queue));
+    let tl = some(c.amino, whole(dt * 1.2 * f32(c.org[RIBOSOMES]) * message * slow * stalled * power * queue));
     c.amino -= tl;
     c.raw += tl; spent += f32(tl) * 2.0;
     // Rough ER folds them. Some come out wrong and are thrown away.
@@ -1241,7 +1257,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.folded -= pa;
     c.packed += pa; spent += f32(pa) * 0.2;
     // Vesicles travel along microtubules to where parts are missing, and fuse there.
-    var go = min(whole(dt * 0.8 * f32(c.packed) * able(c.org[MICROTUBULES], 0.03, bf)), min(c.packed, c.lipid / 2));
+    var go = min(whole(dt * 0.8 * f32(c.packed) * able(c.org[MICROTUBULES], 0.03, bf) * tubes), min(c.packed, c.lipid / 2));
     if (go > 0) {
       var best = 0u;
       var most = -1.0;
@@ -1256,11 +1272,13 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       c.org[best] += go; c.packed -= go; c.lipid -= go * 2; spent += f32(go) * 0.4;
     }
     // Before dividing, the whole DNA is copied.
-    if (bf > 0.8 * sp.size && c.dna < 2 * genome) {
+    if (bf > 0.8 * aim && c.dna < 2 * genome) {
       let copy = min(some(c.nucleo, whole(dt * 3.5 * (1.0 + 0.6 * k5.z - 0.15 * k5.y))), 2 * genome - c.dna);
       c.nucleo -= copy;
       c.dna += copy; spent += f32(copy);
       c.harm += 0.012 * f32(copy) * max(at_risk - 0.8, 0.0);
+      // Harsh light harms DNA most while it lies open to be copied, so many algae wait for the night.
+      c.harm += 0.02 * f32(copy) * min(burnt, 2.0);
     }
   }
   let out_mrna = some(c.mrna, whole(dt * 0.08 * f32(c.mrna) * pace));
@@ -1394,8 +1412,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.health -= dt * 0.05 * packed * (0.35 + hungry) * max(pace, 0.5) * select(1.0, 0.2, fauna);
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
-  if (c.divide > 0.0) { c.divide += dt / 5.0 * (1.0 + 0.9 * k5.z - 0.4 * k5.y) * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)); }
-  else if (bf >= sp.size * (1.0 - 0.2 * clamp(act_b.w, 0.0, 1.0)) && act_b.w > -0.6 && c.dna >= 2 * genome && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
+  if (c.divide > 0.0) { c.divide += dt / 5.0 * (1.0 + 0.9 * k5.z - 0.4 * k5.y) * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)) * tubes; }
+  else if (bf >= aim * (1.0 - 0.2 * clamp(act_b.w, 0.0, 1.0)) && act_b.w > -0.6 && c.dna >= 2 * genome && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
 
   let smell = pace * bf * 0.05 * P.stride * (1.0 + 0.4 * awake * act_a.y);
   give(at, ODOR, whole(smell * sp.odor));
@@ -1517,7 +1535,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Chalk shells weigh much, and glass walls half as much.
   let heavy = min(f32(c.shell + c.glass) / b, 0.3);
   // Cold water is thick, warm water thin.
-  let thick = clamp(0.55 + 0.45 * look(spot(c.pos), HEAT) / 1000.0, 0.6, 1.3);
+  let thick = clamp(0.45 + 0.55 * look(spot(c.pos), HEAT) / 1000.0, 0.5, 1.35);
   let agile = (1.0 + 0.4 * species[TABLE + id.x].kinds[0].y) * (1.0 - 0.35 * shape_of.x) * (1.0 + 0.7 * front);
   // Tails spin like a screw, which suits small cells, whip, which suits large ones, or bend the whole skin in waves,
   // which steers well and works between others. Hairs that beat in rows push harder. Fused into legs, they walk.
@@ -2062,7 +2080,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   // Jumping genes copy themselves, unless the cell keeps its DNA in good order. Each jump can break something.
   if (g.ill.w > 0.0) { g.ill.w = clamp(g.ill.w + 0.02 * roll() - 0.025 * g.repair * roll(), 0.0, 1.0); }
   // Broken DNA is copied wrongly, so cells that divide before they have mended it make more mistakes.
-  if (roll() < P.mutation * (1.0 + 3.0 * d.harm) * (1.0 + 1.5 * g.kinds[5].z - 0.7 * g.kinds[5].y) * (1.0 + g.ill.w)) { mutate(&g); mutate(&g); }
+  if (roll() < P.mutation * (1.0 + 3.0 * d.harm + 2.0 * min(abs(d.stress), 1.0)) * (1.0 + 1.5 * g.kinds[5].z - 0.7 * g.kinds[5].y) * (1.0 + g.ill.w)) { mutate(&g); mutate(&g); }
   if (g.want[0].z == 0.0 && roll() < P.mutation * (1.0 - 0.8 * g.ill.y)) { let who = neighbour(id.x, mid); if (who != id.x) { pick_up(&g, who); } }
   species[TABLE + slot] = g;
   d.species = sort_out(&g, c.species);

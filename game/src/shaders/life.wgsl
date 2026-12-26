@@ -377,10 +377,11 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       let shell = tight_skin(mine.z + holds_out(also.y, other.x));
       // A mouth that is only just strong enough often slips, and a weak one gets lucky now and then. So every bit of bite or
       // defence counts, and none makes a cell safe all at once. Who has a chance at all doesn't push the other one away.
+      // With luck it even gets hold of someone a little larger than itself, so growing large helps, but only so far.
       let grip = 0.65 + 0.7 * rnd(ok ^ (P.tick * 1540483477u) ^ (key << 3u));
-      let may_eat = (stranger || ((o.x >> 2u) & 1u) == 1u) && bites(theirs * 1.35, or * 1.21, my_kind, r, shell);
-      let they_eat = may_eat && bites(theirs * grip, or * (0.6 + 0.45 * grip), my_kind, r, shell);
-      let i_eat = (stranger || ((me.x >> 2u) & 1u) == 1u) && bites(mine * 1.35, r * 1.21, their_kind, or, tight_skin(theirs.z + holds_out(other.y, also.x)));
+      let may_eat = (stranger || ((o.x >> 2u) & 1u) == 1u) && bites(theirs * 1.35, or * 1.33, my_kind, r, shell);
+      let they_eat = may_eat && bites(theirs * grip, or * (0.45 + 0.65 * grip), my_kind, r, shell);
+      let i_eat = (stranger || ((me.x >> 2u) & 1u) == 1u) && bites(mine * 1.35, r * 1.33, their_kind, or, tight_skin(theirs.z + holds_out(other.y, also.x)));
       touch += (reach - l) * many;
       to_touch -= d / l * many * 0.5;
       if (!stranger) { kin += many; }
@@ -397,7 +398,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
         let bite = select(theirs.x, theirs.y, my_kind == 1u || my_kind == 2u);
         let tool = max(way.x, way.z);
         let lot = rnd(ok ^ (P.tick * 2654435769u) ^ (key << 7u));
-        if (tool > 0.1 && bite * (0.6 + 0.9 * tool) > shell && or > 0.35 * r) {
+        if (tool > 0.1 && bite * (0.5 + 0.8 * tool) > shell && or > 0.35 * r) {
           tearing += tool * or;
           if (lot * tearing < tool * or) { tearer = (ok & ID) + 1u; }
         }
@@ -633,7 +634,7 @@ fn stay_inside(me: u32) {
   dice = pcg(cells[me].seed ^ (P.tick * 83492791u));
   // Lysosomes hunt for whatever doesn't belong there. Good parasites hide from them.
   let teeth = min(f32(cells[h].org[LYSOSOMES]) / f32(cells[h].org[MEMBRANE] + 1), 1.0);
-  if (roll() < P.dt * 0.03 * teeth * (1.05 - species[TABLE + me].lodge.x)) {
+  if (roll() < P.dt * 0.006 * teeth * (1.05 - species[TABLE + me].lodge.x)) {
     var c = cells[me];
     let sort = c.species;
     let mine = species[TABLE + me].kind;
@@ -686,7 +687,7 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   // Eaters get practice with what they caught last, and are clumsy with anything else. So whoever is common is eaten more
   // often, and rare species get a chance.
   // A large body is hit more easily than a small one, and more worth the trouble.
-  let bulk = 0.5 + 0.7 * min(c.radius / max(hunter.radius, 0.1), 1.2);
+  let bulk = 0.3 + min(c.radius / max(hunter.radius, 0.1), 1.2);
   let practice = select(select(0.65, 1.5, hunter.habit == f32(c.species + 1u)), 1.0, hunter.habit == 0.0);
   if (roll() > P.grip[u32(animal)] * chase * practice * bulk * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
   if (roll() < 0.5) { atomicStore(&meals[(eater - 1u) * 8u + 6u], i32(c.species + 1u)); }
@@ -811,7 +812,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Skin compared with what is inside: small cells have more of it.
   // Cold makes it stiff, and then less gets through.
   let skin = c.radius * (0.5 + 4.0 * f32(c.org[MEMBRANE]) / bf) * (1.0 - min(cold, 0.7)) * (1.0 + 0.12 * sp.form.x + 0.18 * sp.form.y)
-    * (1.0 + dot(sp.skin, vec4f(0.1, -0.12, -0.15, -0.08)) - 0.15 * sp.ether);
+    * (1.0 + dot(sp.skin, vec4f(0.1, -0.06, -0.15, -0.08)) - 0.15 * sp.ether);
   let vol = max(c.volume, 1.0);
 
   // Ions leak through the membrane down their gradients. Pumps push them back: 3 sodium out, 2 potassium in.
@@ -847,7 +848,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.volume += dt * 0.6 * bf * pace * (salty_in - salty_out - turgor);
   let squeeze = dt * 7.0 * (1.0 + 0.7 * sp.kinds[2].y) * f32(c.org[CONTRACTILE]) * power * clamp((swell - 0.98) * 5.0, 0.0, 1.0);
   c.volume -= squeeze;
-  spent += squeeze * 0.12 * (1.0 + 0.6 * sp.kinds[2].y);
+  spent += squeeze * 0.12 * (1.0 + 0.25 * sp.kinds[2].y);
   c.volume = clamp(c.volume, bf * 0.5, bf * 2.0);
   if (swell > 1.45 && c.rest == 0.0) { c.health -= dt * 0.25 * (swell - 1.45); }     // about to burst
   if (swell < 0.72 && c.rest == 0.0) { c.health -= dt * 0.12 * (0.72 - swell); }     // cause of death: dried out by salt
@@ -928,7 +929,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Crowded plants shade each other.
   let depth = c.pos.y / P.world.y;
   let shining = P.day * shade_of(here) * rays_at(c.pos / P.world, P.time);
-  let light = shining * caught(depth, rosy(sp.hue)) * (1.0 - 0.3 * sp.coat.z) / (1.0 + max(look(at, SCENT_PLANT) - select(0.0, 0.25 * bf, sp.kind == 0u), 0.0) / P.shade);
+  let light = shining * caught(depth, rosy(sp.hue)) * (1.0 - 0.15 * sp.coat.z) / (1.0 + max(look(at, SCENT_PLANT) - select(0.0, 0.25 * bf, sp.kind == 0u), 0.0) / P.shade);
   c.light = light;
   let green = f32(c.org[CHLOROPLASTS]) + sp.skin_light * film;
   // Who lives from light shades others and is crowded like a plant, even if it can swallow, too.
@@ -1186,14 +1187,14 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // Whatever a cell can do besides living takes up ribosomes that could build its body, and the more of it there is, the
     // more they get in each other's way. So nobody can have everything. The same sum as `load` in body.rs.
     let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.02 * sp.glow + 0.08 * sp.spikes + 0.02 * (sp.helper + sp.repair)
-      + dot(sp.form.xy, vec2f(0.01, 0.025)) + dot(sp.coat, vec4f(0.09, 0.025, 0.01, 0.02)) + dot(sp.eat, vec4f(0.12, 0.05, 0.09, 0.03))
+      + dot(sp.form.xy, vec2f(0.01, 0.025)) + dot(sp.coat, vec4f(0.12, 0.025, 0.01, 0.02)) + dot(sp.eat, vec4f(0.12, 0.05, 0.09, 0.03))
       + 0.015 * dot(sp.cut, vec4f(1.0)) + dot(sp.skin, vec4f(0.015, 0.008, 0.03, 0.06)) + 0.04 * sp.ether + 0.045 * sp.outside + 0.02 * sp.leftover
-      + 0.075 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.04, 0.025)) + 0.02 * sp.guest.w + 0.01 * dot(sp.pact.xyz, vec3f(1.0))
-      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.02)) + 0.02 * sp.lodge.x + 0.02 * sp.lodge.y + 0.05 * k1.y + 0.09 * k6.z + 0.03 * (sp.kinds[2].x + sp.kinds[4].x)
+      + 0.1 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.04, 0.025)) + 0.02 * sp.guest.w + 0.01 * dot(sp.pact.xyz, vec3f(1.0))
+      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.02)) + 0.02 * sp.lodge.x + 0.02 * sp.lodge.y + 0.05 * k1.y + 0.09 * k6.z + 0.06 * (sp.kinds[2].x + sp.kinds[4].x)
       + 0.01 * dot(k0 + k1 + sp.kinds[2] + odd + sp.kinds[4] + k5 + k6, vec4f(1.0));
     slow *= fitting / (1.0 + load * (1.0 + 2.0 * load));
     // Who is made to live fast builds fast, and who is made to last builds with care.
-    slow *= pow(400.0 / max(sp.life, 60.0), 0.15);
+    slow *= pow(400.0 / max(sp.life, 60.0), 0.3);
     // The DNA fills a small cell and leaves less room for ribosomes. In a large one everything has further to go. Eaters make
     // up for that with what they swallow.
     // Loose DNA takes more room than DNA that a nucleus packs.
@@ -1506,7 +1507,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let k0 = species[TABLE + id.x].kinds[0]; let k6 = species[TABLE + id.x].kinds[6];
   let tail = 1.0 + 0.3 * k0.x * clamp((b - 200.0) / 300.0, -1.0, 1.0) - 0.15 * k0.y;
   let hairs = 0.5 * (1.0 + 0.7 * k0.z) * (1.0 - 0.6 * k0.w);
-  let speed = (1.0 + 0.2 * shape_of.x - 0.25 * shape_of.y) * (1.0 - 0.2 * front) * (1.0 - 1.2 * heavy) * thick * 26.0 * sqrt((f32(c.org[FLAGELLA]) * tail * tail + hairs * f32(c.org[CILIA])) / b) * c.thrust * strong * (1.0 - 0.25 * species[TABLE + id.x].spikes - 0.15 * species[TABLE + id.x].skin.w - 0.2 * species[TABLE + id.x].sea.w) * (1.0 - 0.7 * min(c.divide * 4.0, 1.0)) * (1.0 + 0.15 * long) * (1.0 - clamp(-c.stress, 0.0, 0.7)) * (1.0 - 0.6 * min(c.venom, 1.0));
+  let speed = (1.0 + 0.2 * shape_of.x - 0.25 * shape_of.y) * (1.0 - 0.2 * front) * (1.0 - 0.8 * heavy) * thick * 26.0 * sqrt((f32(c.org[FLAGELLA]) * tail * tail + hairs * f32(c.org[CILIA])) / b) * c.thrust * strong * (1.0 - 0.25 * species[TABLE + id.x].spikes - 0.15 * species[TABLE + id.x].skin.w - 0.2 * species[TABLE + id.x].sea.w) * (1.0 - 0.7 * min(c.divide * 4.0, 1.0)) * (1.0 + 0.15 * long) * (1.0 - clamp(-c.stress, 0.0, 0.7)) * (1.0 - 0.6 * min(c.venom, 1.0));
   // Snap muscles: the body shortens in a blink and shoots forward.
   let g_at = TABLE + id.x;
   let form = species[g_at].form; let coat = species[g_at].coat; let rear = species[g_at].rear;
@@ -1540,7 +1541,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Floats lift the cell, a shell drags it down, and with floats it changes depth faster when it wants to.
   let sinking = 1.5 * awake * strong * act_a.z * (1.0 + 1.5 * coat.y) + 5.0 * heavy * (1.0 - 0.5 * species[g_at].spikes)
     // Fat is lighter than water, starch heavier.
-    + clamp(0.8 * f32(c.starch) / b - 0.7 * f32(c.lipid) / b, -0.6, 0.6) - 1.1 * coat.y * awake * smoothstep(0.05, 0.15, depth_of(c.pos.y));
+    + clamp(0.8 * f32(c.starch) / b - 0.7 * f32(c.lipid) / b, -0.6, 0.6) - 1.1 * coat.y * awake * smoothstep(0.12, 0.35, depth_of(c.pos.y));
   var p = c.pos + (fwd * (speed + crawl + 4.0 * snap) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, sinking)) * P.dt + jitter + hit.xy;
   // A stalk grows where the cell leans on rock or the seabed, and holds it at a distance from there.
   var anchor = vec2f(c.anchor_x, c.anchor_y);

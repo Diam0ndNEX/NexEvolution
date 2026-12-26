@@ -51,7 +51,7 @@ pub fn speed(g: &Genes) -> f32 {
     let heavy = (shell(g) + 0.5 * g.wall_kinds()[3] * w[WALL]).min(0.3);
     let tail = 1.0 + 0.3 * k[0] * ((g.size - 200.0) / 300.0).clamp(-1.0, 1.0) - 0.15 * k[1];
     let hairs = 0.5 * (1.0 + 0.7 * k[2]) * (1.0 - 0.6 * k[3]);
-    let still = (1.0 + 0.2 * g.form[0] - 0.25 * g.form[1]) * (1.0 - 0.2 * g.rear) * (1.0 - 1.2 * heavy) * (1.0 - 0.25 * g.spikes - 0.15 * g.skin[3] - 0.2 * g.sea[3]);
+    let still = (1.0 + 0.2 * g.form[0] - 0.25 * g.form[1]) * (1.0 - 0.2 * g.rear) * (1.0 - 0.8 * heavy) * (1.0 - 0.25 * g.spikes - 0.15 * g.skin[3] - 0.2 * g.sea[3]);
     let swims = 26.0 * ((w[FLAGELLA] * tail * tail + hairs * w[CILIA]).max(0.0)).sqrt();
     // Those who hold on to the ground stay where they are.
     still.max(0.0) * swims * (1.0 - 0.8 * step(0.1, 0.5, g.coat[3])) / 1.1
@@ -115,10 +115,10 @@ pub fn income(g: &Genes) -> f32 {
 pub fn load(g: &Genes) -> f32 {
     let k = &g.kinds;
     dot(g.arms, [0.05, 0.05, 0.03, 0.09]) + 0.02 * g.glow + 0.08 * g.spikes + 0.02 * (g.helper + g.repair)
-        + 0.01 * g.form[0] + 0.025 * g.form[1] + dot(g.coat, [0.09, 0.025, 0.01, 0.02]) + dot(g.eat, [0.12, 0.05, 0.09, 0.03])
+        + 0.01 * g.form[0] + 0.025 * g.form[1] + dot(g.coat, [0.12, 0.025, 0.01, 0.02]) + dot(g.eat, [0.12, 0.05, 0.09, 0.03])
         + 0.015 * g.cut.iter().sum::<f32>() + dot(g.skin, [0.015, 0.008, 0.03, 0.06]) + 0.04 * g.ether + 0.045 * g.outside + 0.02 * g.leftover
-        + 0.075 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.04, 0.025]) + 0.02 * g.guest[3] + 0.01 * (g.pact[0] + g.pact[1] + g.pact[2])
-        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.02 * g.lodge[0] + 0.02 * g.lodge[1] + 0.05 * k[5] + 0.09 * k[26] + 0.03 * (k[8] + k[16])
+        + 0.1 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.04, 0.025]) + 0.02 * g.guest[3] + 0.01 * (g.pact[0] + g.pact[1] + g.pact[2])
+        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.02 * g.lodge[0] + 0.02 * g.lodge[1] + 0.05 * k[5] + 0.09 * k[26] + 0.06 * (k[8] + k[16])
         + 0.01 * k.iter().sum::<f32>()
 }
 /// How many times longer everything takes to build because of that.
@@ -133,7 +133,7 @@ pub fn growing(g: &Genes) -> f32 {
     let genome = g.genome() as f32;
     let far = if eats(g) { 1.0 } else { (300.0 / g.size.max(40.0)).powf(0.9).min(1.15) };
     let packed = if g.want[2] > 0.0 { 1.0 } else { 1.5 };
-    let quick = (400.0 / g.life.max(60.0)).powf(0.15) * (1.0 - genome * packed / g.size.max(40.0)).max(0.3).powi(2) * far / slowed(g);
+    let quick = (400.0 / g.life.max(60.0)).powf(0.3) * (1.0 - genome * packed / g.size.max(40.0)).max(0.3).powi(2) * far / slowed(g);
     let build = 0.5 / (1.2 * w[RIBOSOMES].max(0.01) * 0.35 * quick);
     let copy = genome / (3.5 * (1.0 + 0.6 * k[22] - 0.15 * k[21]));
     let split = 5.0 / (1.0 + 0.9 * k[22] - 0.4 * k[21]);

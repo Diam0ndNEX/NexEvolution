@@ -1581,43 +1581,6 @@ impl World {
         end - self.params.capacity as usize * size_of::<Genes>()..end
     }
 
-    /// An export with its cells moved, so that those who live side by side also lie side by side in memory, the living first.
-    pub fn neighbours_first(&self, raw: &[u8]) -> Vec<u8> {
-        let n = self.params.capacity as usize;
-        let sizes = self.parts().map(|p| p.2 as usize);
-        let start = |k: usize| sizes[..k].iter().sum::<usize>();
-        let mut cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&raw[..sizes[0]]);
-        // The bits of both places take turns, so that near places get near numbers in both directions.
-        let spread = |v: u32| (0..16).fold(0u32, |all, b| all | (v >> b & 1) << (2 * b));
-        let key = |c: &Cell| if c.alive == 1 { spread((c.pos[0] / 2.0) as u32) | spread((c.pos[1] / 2.0) as u32) << 1 } else { u32::MAX };
-        let mut order: Vec<u32> = (0..n as u32).collect();
-        order.sort_by_cached_key(|i| key(&cells[*i as usize]));
-        let mut place = vec![0u32; n];
-        for (new, old) in order.iter().enumerate() {
-            place[*old as usize] = new as u32;
-        }
-        let alive = cells.iter().filter(|c| c.alive == 1).count();
-        for c in cells.iter_mut().filter(|c| c.host != 0) {
-            c.host = place[c.host as usize - 1] + 1;
-        }
-        let mut out = raw.to_vec();
-        let mut lay = |at: usize, all: &[u8]| {
-            let each = all.len() / n;
-            for (to, old) in out[at..at + all.len()].chunks_exact_mut(each).zip(&order) {
-                to.copy_from_slice(&all[*old as usize * each..][..each]);
-            }
-        };
-        lay(0, bytemuck::cast_slice(&cells));
-        for k in [1, 2] {
-            lay(start(k), &raw[start(k)..start(k + 1)]);
-        }
-        let genes = self.genes_in_export();
-        lay(genes.start, &raw[genes]);
-        let free: Vec<i32> = std::iter::once((n - alive) as i32).chain((alive..n).rev().map(|i| i as i32)).chain(std::iter::repeat_n(0, alive)).collect();
-        out[start(5)..start(6)].copy_from_slice(bytemuck::cast_slice(&free));
-        out
-    }
-
     /// Copies the world as it is now, to be saved.
     pub fn export(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines) -> Export {
         if self.halfway {

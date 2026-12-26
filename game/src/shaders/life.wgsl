@@ -538,7 +538,7 @@ fn tears(who: u32) -> bool { let way = species[TABLE + who].eat; return max(max(
 // How much sulfide, ammonium and iron one atom of sugar costs.
 const FUEL = vec3f(2.0, 3.0, 1.0);
 // How often a bacterium slips into a cell that it touches, per 1/30 s, and how often it then stays.
-const SLIPS = 0.00003; const STAYS = 0.02;
+const SLIPS = 0.00003; const STAYS = 0.05;
 // A living guest becomes a part of its host, as mitochondria and chloroplasts once did. There is no other way to
 // get them. Those who breathe turn into mitochondria, light catchers into chloroplasts, and those who
 // live from the nitrogen of the air into nitroplasts.
@@ -685,7 +685,7 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   log_it(EATEN, id.x, c.seed, c.species, eater - 1u, cells[eater - 1u].seed, winner, c.pos);
   // Very rarely a swallowed cell stays alive inside and becomes part of its eater, as mitochondria
   // and chloroplasts once did.
-  if (roll() < 0.002 * P.mutation) { move_in(id.x, eater - 1u, c.pos); }
+  if (roll() < 0.006 * P.mutation) { move_in(id.x, eater - 1u, c.pos); }
   // The drawing shows the prey inside its eater.
   cells[id.x].touched = f32(eater);
   release_slot(id.x);

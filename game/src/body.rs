@@ -59,7 +59,7 @@ pub fn speed(g: &Genes) -> f32 {
 /// Energy in a second for each part of the body, while it swims half the time. See `live`.
 pub fn upkeep(g: &Genes) -> f32 {
     let (w, k) = (&g.want, &g.kinds);
-    let meat = step(0.25, 0.75, g.taste);
+    let meat = step(0.35, 0.65, g.taste);
     let calm = 0.045 * (180.0 / g.size.max(40.0)).powf(0.2) * if eats(g) { BALANCE[0] + (BALANCE[1] - BALANCE[0]) * meat } else { 1.0 };
     let strokes = w[FLAGELLA] * (0.8 + 0.2 * k[0] + 0.1 * k[1]) + w[CILIA] * 0.5 * (1.0 + 0.4 * k[2]);
     let weapons = dot(g.arms, [0.004, 0.004, 0.002, 0.010]) + 0.0015 * g.glow + 0.008 * g.spikes + 0.07 * shell(g) + 0.003 * g.ill[1];
@@ -114,11 +114,11 @@ pub fn income(g: &Genes) -> f32 {
 /// How much of its ribosomes' work goes into abilities instead of its body. The same sum as `load` in `live`.
 pub fn load(g: &Genes) -> f32 {
     let k = &g.kinds;
-    dot(g.arms, [0.05, 0.05, 0.03, 0.09]) + 0.04 * g.glow + 0.1 * g.spikes + 0.02 * (g.helper + g.repair)
-        + 0.01 * g.form[0] + 0.025 * g.form[1] + dot(g.coat, [0.15, 0.025, 0.01, 0.02]) + dot(g.eat, [0.12, 0.05, 0.09, 0.03])
-        + 0.015 * g.cut.iter().sum::<f32>() + dot(g.skin, [0.015, 0.008, 0.03, 0.06]) + 0.04 * g.ether + 0.045 * g.outside + 0.02 * g.leftover
-        + 0.18 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.07, 0.035]) + 0.02 * g.guest[3] + dot([g.pact[0], g.pact[1], g.pact[2], 0.0], [0.05, 0.01, 0.01, 0.0])
-        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.02 * g.lodge[0] + 0.02 * g.lodge[1] + 0.1 * k[5] + 0.09 * k[26] + 0.06 * (k[8] + k[16])
+    dot(g.arms, [0.05, 0.05, 0.03, 0.09]) + 0.04 * g.glow + 0.125 * g.spikes + 0.02 * (g.helper + g.repair)
+        + 0.01 * g.form[0] + 0.025 * g.form[1] + dot(g.coat, [0.18, 0.025, 0.01, 0.02]) + dot(g.eat, [0.12, 0.05, 0.1, 0.03])
+        + 0.015 * g.cut.iter().sum::<f32>() + dot(g.skin, [0.015, 0.008, 0.03, 0.075]) + 0.04 * g.ether + 0.045 * g.outside + 0.02 * g.leftover
+        + 0.23 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.07, 0.06]) + 0.02 * g.guest[3] + dot([g.pact[0], g.pact[1], g.pact[2], 0.0], [0.09, 0.01, 0.01, 0.0])
+        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.04 * g.lodge[0] + 0.02 * g.lodge[1] + 0.125 * k[5] + 0.09 * k[26] + 0.06 * (k[8] + k[16])
         + 0.01 * k.iter().sum::<f32>()
 }
 /// How many times longer everything takes to build because of that.
@@ -131,7 +131,7 @@ pub fn growing(g: &Genes) -> f32 {
     let w = &g.want;
     let k = &g.kinds;
     let genome = g.genome() as f32;
-    let far = if eats(g) { 1.0 } else { (320.0 / g.size.max(40.0)).powf(1.2).min(1.15) };
+    let far = if eats(g) { 1.0 } else { (320.0 / g.size.max(40.0)).powf(1.4).min(1.15) };
     let packed = if g.want[2] > 0.0 { 1.0 } else { 1.5 };
     let quick = (400.0 / g.life.max(60.0)).powf(0.3) * (1.0 - genome * packed / g.size.max(40.0)).max(0.3).powi(2) * far / slowed(g);
     let build = 0.5 / (1.2 * w[RIBOSOMES].max(0.01) * 0.35 * quick);

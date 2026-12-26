@@ -313,7 +313,14 @@ impl App {
             "species" => (self.menus.hud.drawer, self.menus.hud.life) = (Some(sea::Drawer::Life), 0),
             "one-species" => self.menus.hud.line = Some(self.newest()),
             "ways" => (self.menus.hud.life, self.menus.hud.line) = (1, None),
-            "counters" => self.menus.hud.life = 2,
+            "counters" => {
+                // Two buoys that measure the water from here on.
+                let size = self.live.as_ref().unwrap().world.size;
+                for x in [0.4, 0.55] {
+                    self.mark_place([size[0] * x, size[1] * 0.08], self.goal);
+                }
+                self.menus.hud.life = 2
+            }
             "events" => self.menus.hud.drawer = Some(sea::Drawer::Story),
             "until" => (self.menus.hud.drawer, self.menus.hud.over) = (None, Some(sea::Over::Until)),
             "sky" => self.menus.hud.over = Some(sea::Over::Sky),

@@ -303,10 +303,10 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
     // Slime slips away, and stiff skin gives no hold.
     + 0.25 * slimy + 0.12 * species[g_at].skin.y;
   // Neighbours need all of this, and looking it up in the cells themselves would be slow. The place counts in parts of
-  // the world, so that distances work across the seam. Its last bits are free: speed, cannibal and flash go with x, and most
+  // the world, so that distances work across the seam. Its last bits are free: speed, cannibal, flash and docking go with x, and most
   // of the weapon with y. Then slot, kind, the rest of the weapon and radius. Then bites, defence and species.
   let place = vec2u(clamp(c.pos / P.world, vec2f(0.0), vec2f(0.9999999)) * 4294967296.0) & PLACE;
-  let signs = u32(clamp(c.thrust * (1.0 - c.rest), 0.0, 1.0) * 3.0) | (u32(species[g_at].cannibal > 0.5) << 2u) | (u32(c.flash > 0.5) << 3u);
+  let signs = u32(clamp(c.thrust * (1.0 - c.rest), 0.0, 1.0) * 3.0) | (u32(species[g_at].cannibal > 0.5) << 2u) | (u32(c.flash > 0.5) << 3u) | (u32(species[g_at].pact.x > 0.05 && c.rest == 0.0) << 4u);
   let armed = u32(min(weapon, 1.0) * 255.0 + 0.5);
   let key = id.x | (species[g_at].kind << 19u) | ((armed >> 5u) << 21u) | (u32(clamp(c.radius * 100.0, 0.0, 255.0)) << 24u);
   let more = vec3u(clamp(vec3f(power * likes, defence) / 4.0, vec3f(0.0), vec3f(1.0)) * vec3f(255.0, 127.0, 255.0) + 0.5);
@@ -319,7 +319,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
 }
 
 // ---- 2. contacts, and who swallows whom ----
-const PLACE = vec2u(0xfffffff0u, 0xffffffe0u);
+const PLACE = vec2u(0xffffffe0u, 0xffffffe0u);
 // The bits of a slot number, see MAX_CELLS in world.rs.
 const ID = 0x7ffffu;
 // How well such a wall resists these enzymes.
@@ -418,6 +418,12 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       let stranger = o.w >> 23u != me.w >> 23u;
       if (stranger && armed > 0.0 && l2 < (reach + DARTS) * (reach + DARTS)) {
         hurt += many * armed * clamp((reach + DARTS - sqrt(l2)) / DARTS, 0.0, 1.0);
+      }
+      // Partners pull each other close and hold on.
+      let pals = stranger && ((me.x & o.x) & 16u) != 0u;
+      if (pals && l2 > reach * reach && l2 < (reach + 2.0) * (reach + 2.0)) {
+        let gap = sqrt(l2) - reach;
+        f -= many * d / (gap + reach) * 0.05 * min(gap + 0.1, 1.0) * min(4.0 - 2.0 * gap, 1.0);
       }
       if (l2 >= reach * reach) { continue; }
       let l = sqrt(max(l2, 1e-8));

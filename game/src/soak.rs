@@ -342,6 +342,10 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     say(format!("{} new species, {} of them alive. {} found in all.", new.len(), new.iter().filter(|l| l.alive()).count(), w.tree.lines.len()));
     let cells = s.cells(&mut w);
     let genes = s.genes(&mut w);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().ok_or("The water can't be read.")?;
+    let water: Vec<i32> = bytemuck::pod_collect_to_vec(&raw[w.water_in_export()]);
     let mut top: Vec<_> = w.tree.lines.iter().filter(|l| l.alive()).collect();
     top.sort_by_key(|l| std::cmp::Reverse(l.now));
     // What each species lives from, and how many cells each group has.
@@ -398,6 +402,17 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
             own.len(), each(&|c, g| c.body() as f32 / g.size), part(&|c| c.atp), part(&|c| c.sugar as f32), part(&|c| c.starch as f32), part(&|c| c.lipid as f32), part(&|c| c.amino as f32), part(&|c| c.ammonium as f32),
             part(&|c| c.phosphate as f32), part(&|c| (c.nucleo + c.mrna) as f32), part(&|c| c.iron as f32), part(&|c| c.o2 as f32), each(&|c, _| c.light), each(&|c, _| c.health), each(&|c, _| c.venom), each(&|c, _| c.stress), each(&|c, _| c.harm),
             each(&|c, _| c.virus), each(&|c, _| c.kin), each(&|c, _| c.voltage), each(&|c, g| c.age / g.life), each(&|c, _| c.pos[1] / w.size[1]), each(&|c, _| full[&square(c)][0]), each(&|c, _| full[&square(c)][1])));
+    }
+    // Is there anything left to grow from in the light, or did it all end up in the deep?
+    let [wide, high] = w.water_size().map(|n| n as usize);
+    let part = high.div_ceil(12);
+    for band in 0..high.div_ceil(part) {
+        let rows = band * part..((band + 1) * part).min(high);
+        let n = (rows.len() * wide) as f32;
+        let of = |what: usize| (rows.start * wide..rows.end * wide).map(|p| water[p * 26 + what].max(0) as f32).sum::<f32>() / n;
+        let living = cells.iter().filter(|c| c.alive == 1 && rows.contains(&((c.pos[1] / w.size[1] * high as f32) as usize))).map(|c| c.body() as f32).sum::<f32>() / n;
+        say(format!("From {:.2} deep: bodies {living:.0}, carbon dioxide {:.0}, oxygen {:.0}, ammonium {:.1}, nitrate {:.1}, phosphate {:.1}, potassium {:.1}, iron {:.2}, rust {:.2}, dead matter {:.0}, sugar {:.0}, plant smell {:.0}",
+            band as f32 * part as f32 / high as f32, of(0), of(1), of(2), of(18), of(6), of(8), of(13), of(20), of(4), of(3), of(9)));
     }
     // What it dies of, only in this run.
     let died: Vec<[u32; crate::tale::FATES]> = (0..4).map(|k| ends_of(&w, k)).collect();

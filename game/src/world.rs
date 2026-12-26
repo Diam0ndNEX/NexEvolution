@@ -1627,6 +1627,13 @@ impl World {
         end - self.params.capacity as usize * size_of::<Genes>()..end
     }
 
+    /// Where the water lies in an export, patch after patch from the top.
+    pub fn water_in_export(&self) -> std::ops::Range<usize> {
+        let parts = self.parts();
+        let from = parts[..3].iter().map(|p| p.2).sum::<u64>();
+        from as usize..(from + parts[3].2 + parts[4].2) as usize
+    }
+
     /// Copies the world as it is now, to be saved.
     pub fn export(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines) -> Export {
         if self.halfway {

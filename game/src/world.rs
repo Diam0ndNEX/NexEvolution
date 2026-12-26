@@ -541,7 +541,7 @@ impl LifePipelines {
         let first = ["grid_count", "sum1", "sum2", "scan2", "scan1", "scan0", "scatter", "contacts", "flow"];
         let second = ["decide", "swallow", "live", "swim", "divide", "die"];
         let count = ["stats_clear", "stats_cells", "stats_water"];
-        let god = ["touch_cells", "add_cells", "pour", "add_room"];
+        let god = ["touch_cells", "add_cells", "pour", "add_room", "hand_out"];
         let mut all = named(&[&init[..], &first, &second, &["flow"], &count, &god].concat()).into_iter();
         let mut next = |n: usize| all.by_ref().take(n).collect::<Vec<_>>();
         Self {
@@ -1094,7 +1094,7 @@ impl World {
             self.half_step(device, queue, p);
         }
         let had = self.params.capacity;
-        let now = (had * 2).min(MAX_CELLS);
+        let now = if had > MAX_CELLS / 3 { MAX_CELLS } else { had * 2 };
         let (n, more) = (had as u64, (now - had) as u64);
         let genes = size_of::<Genes>() as u64;
         let front = (TABLE as u64 + n) * genes;
@@ -1151,7 +1151,7 @@ impl World {
         self.params.pick = [more as f32, 0.0];
         self.put(queue, 0);
         self.params.pick = [-1e6; 2];
-        self.passes(&mut enc.begin_compute_pass(&Default::default()), Work { slot: 0, turned: 0, parts: &p.god[3..] });
+        self.passes(&mut enc.begin_compute_pass(&Default::default()), Work { slot: 0, turned: 0, parts: &p.god[3..4] });
         queue.submit([enc.finish()]);
         true
     }
@@ -1593,7 +1593,9 @@ impl World {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        self.put(queue, 0);
         let mut enc = device.create_command_encoder(&Default::default());
+        self.passes(&mut enc.begin_compute_pass(&Default::default()), Work { slot: 0, turned: 0, parts: &p.god[4..] });
         let mut at = 0;
         for (from, start, size) in parts {
             enc.copy_buffer_to_buffer(from, start, &buf, at, size);

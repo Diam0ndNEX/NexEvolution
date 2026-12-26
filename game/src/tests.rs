@@ -1169,6 +1169,13 @@ fn parasites_live_in_larger_cells() {
         let now = s.count(&mut w);
         assert_eq!(start.matter(), now.matter());
         most = most.max(now.lodgers);
+        // What hosts have just given to them is not lost when the world is saved.
+        s.steps(&mut w, 80, 8);
+        let copy = w.export(&s.device, &s.queue, &s.pipes);
+        s.wait();
+        let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &copy.read().unwrap()).unwrap();
+        assert_eq!(start.matter(), s.count(&mut back).matter());
+        assert_eq!(start.matter(), s.count(&mut w).matter());
     }
     assert!(most >= 5, "at most {most} lived in others");
 }

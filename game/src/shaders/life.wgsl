@@ -2221,6 +2221,17 @@ fn add_cells() {
   }
 }
 
+// What hosts gave to their parasites arrives with the next step. Before a world is saved, it arrives right away.
+@compute @workgroup_size(64)
+fn hand_out(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= P.capacity) { return; }
+  let gift = vec3i(atomicExchange(&meals[i * 8u], 0), atomicExchange(&meals[i * 8u + 1u], 0), atomicExchange(&meals[i * 8u + 2u], 0));
+  if (cells[i].alive == 0u) {
+    let at = spot(cells[i].pos);
+    give(at, DEBRIS_C, gift.x); give(at, DEBRIS_N, gift.y); give(at, PHOSPHATE, gift.z);
+  } else { cells[i].sugar += gift.x; cells[i].ammonium += gift.y; cells[i].phosphate += gift.z; }
+}
 // New empty slots were put under the stack, see `grow` in world.rs.
 @compute @workgroup_size(1)
 fn add_room() { atomicAdd(&free[0], i32(P.pick.x)); }
@@ -2243,7 +2254,7 @@ fn sum_up(at: u32, n: u32) {
 fn stats_cells(@builtin(global_invocation_id) id: vec3u, @builtin(subgroup_invocation_id) own_lane: u32) {
   lane = own_lane;
   if (id.x >= P.capacity) { return; }
-  // What was swallowed in this step and hasn't arrived yet. Between whole steps there is none.
+  // What was swallowed in this step and hasn't arrived yet. Between whole steps these are only gifts to parasites.
   let way = vec3i(atomicLoad(&meals[id.x * 8u]), atomicLoad(&meals[id.x * 8u + 1u]), atomicLoad(&meals[id.x * 8u + 2u]));
   if (any(way != vec3i(0))) { sum_up(1, u32(way.x)); sum_up(2, u32(way.y)); sum_up(8, u32(way.z)); }
   var c = cells[id.x];

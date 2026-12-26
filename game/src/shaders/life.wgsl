@@ -499,14 +499,17 @@ fn hill(x: u32, y: u32) -> f32 {
   let k = swirls();
   let t = P.time * 0.02;
   let p = vec2f(f32(x), f32(y)) * 2.0;
-  let calm = bitcast<f32>(ground[patches() + y * P.water_w + x % P.water_w]);
+  let calm = f32(ground[patches() + y * P.water_w + x % P.water_w] & 0xffffu) / 65535.0;
   // Warm water floats on the cold deep, and hardly any stream crosses the border. Only storms break through.
   let to_deep = (f32(y) - f32(P.deep.x)) / 14.0;
   let border = 1.0 - (0.95 - 0.5 * P.storm) * exp(-to_deep * to_deep);
   let far = tides();
   let off = from_slide(p);
   let rush = P.slide.z * P.slide.w * off.x * exp(-dot(off, off));
-  return -calm * border * (rush + stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
+  // The river pushes fresh water out along the surface.
+  let out = vec2f(p.x - P.river.x - P.world.x * round((p.x - P.river.x) / P.world.x), p.y - P.river.y) / P.river.w;
+  let push = -P.river.z * P.river.w * out.y * exp(-dot(out, out));
+  return -calm * border * (rush + push + stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
     + 0.7 * P.tide * sin(p.x * far.x) * sin(p.y * far.y) / max(far.x, far.y)
     - 0.8 * p.y * exp(-p.y / wind_deep(P.world, sea_side())) * wind_over(p.x, P.world, P.wind, P.wind_at));
 }
@@ -699,6 +702,35 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
         v[NITROGEN] += take(air(), NITROGEN, whole(1.2 * near * stride));
       }
       let bare = min(whole(f32(v[RUST]) * 0.02 * near * stride), v[RUST]); v[RUST] -= bare; v[IRON] += bare;
+    }
+    // A dead giant falls apart: its flesh comes from far away, which is the air as far as this sea is concerned.
+    if (P.giant.z > 0.0) {
+      let off = vec2f(f32(x) * 2.0 - P.giant.x - P.world.x * round((f32(x) * 2.0 - P.giant.x) / P.world.x), f32(y) * 2.0 - P.giant.y + 6.0) / vec2f(34.0, 11.0);
+      if (dot(off, off) < 1.0) {
+        let meat = take(air(), CO2, whole(0.5 * P.giant.z * stride)); v[DEBRIS_C] += meat; give(air(), OXYGEN, meat);
+        v[DEBRIS_N] += take(air(), NITROGEN, whole(0.12 * P.giant.z * stride));
+      }
+    }
+    // The river brings what rain washed off the land.
+    if (y < 5u && P.river.z != 0.0) {
+      let off = f32(x) * 2.0 - P.river.x - P.world.x * round((f32(x) * 2.0 - P.river.x) / P.world.x);
+      if (abs(off) < 0.4 * P.river.w) {
+        let much = 0.2 * abs(P.river.z) * stride;
+        let leaves = take(air(), CO2, whole(0.3 * much)); v[DEBRIS_C] += leaves; give(air(), OXYGEN, leaves);
+        v[NITROGEN] += take(air(), NITROGEN, whole(0.12 * much));
+      }
+    }
+    // Cold seeps: old methane bubbles out of the seabed, with some sulfide.
+    let note = ground[n + id.x];
+    if ((note & SEEP) != 0u) {
+      let gas = take(air(), CO2, whole(0.5 * stride)); v[METHANE] += gas; give(air(), OXYGEN, gas);
+      v[NITROGEN] += take(air(), NITROGEN, whole(0.02 * stride));
+      v[SULFIDE] += whole(0.5 * stride);
+    }
+    // Where many shells pile up in the light, they grow together to a reef. The ground changes in world.rs.
+    if (v[CHALK] > 40 && y > 4u && closed(gb) && shade_of(g) > 0.2 && roll() < 0.00004 * stride * f32(min(v[CHALK], 400)) / 100.0) {
+      let n_ = atomicAdd(&stats[S_DUG], 1u);
+      atomicStore(&stats[S_DUG + 1u + n_ % DUG], id.x | 0x40000000u);
     }
     // Vents give off sulfide, and so does rot where no oxygen is left. Oxygen turns it back into harmless sulfate,
     // of which the sea has more than enough, so sulfur isn't counted as matter.

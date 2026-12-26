@@ -26,6 +26,7 @@ pub(super) fn deed(what: u32) -> &'static str {
         tree::CALL_ICE => tr("You begin an ice age"),
         tree::CALL_WARM => tr("You begin a warm age"),
         tree::CALL_METEOR => tr("You send a meteor"),
+        tree::GIANT => tr("A dead giant sinks down from the open ocean"),
         _ => tr("A meteor hits the sea"),
     }
 }

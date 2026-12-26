@@ -116,6 +116,8 @@ struct Params {
   slide: vec4f,                    // a landslide: where it is now, how strongly it rushes down, and how far it reaches
   fall: vec4f,                     // where a meteor just came down, how strongly it still works there, and how far
   deep: vec4u,                     // x: the first row of the deep water, which hardly mixes with what lies above
+  giant: vec4f,                    // a dead giant: where it is, how much of it is left, and a number of its own
+  river: vec4f,                    // the mouth of a river: where, how strongly it pushes to the right, and how far
   floats: array<vec4f, FLOATS>,    // what drifts on the sea: its middle, half its width, how deep it is, and how far it moved in this step
 }
 const FLOATS = 8u;
@@ -211,4 +213,7 @@ fn rock_of(g: u32) -> f32 { return f32((g >> 28u) & 1u); }
 // What else is in a patch (bits 29 and 30), see `STUFF` in nature.rs. In rock: ore, chalk and mud. In water: rays of the
 // ore, a lamp, and an icicle of freezing brine.
 fn stuff(g: u32) -> u32 { return ((g >> 29u) & 3u) | ((g >> 26u) & 4u); }
+// More notes, in the upper half of the second number of each patch: methane that comes out of the seabed, its bubbles above,
+// and rock that shells have built.
+const SEEP = 0x10000u; const GAS = 0x20000u; const REEF = 0x40000u;
 const RAYS = 1u; const LAMP = 2u; const ICICLE = 3u; const ORE = 5u; const CHALKY = 6u; const MUD = 7u;

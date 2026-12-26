@@ -1,5 +1,5 @@
 //! Brushes that shape the sea itself: rock, warmth, light, and what is dissolved in the water.
-use crate::map::{calm, light_up, ICE, KIND_A, KIND_B, LAMP, ROCK, SHADE};
+use crate::map::{light_up, ICE, KIND_A, KIND_B, LAMP, ROCK, SHADE};
 use crate::world::{LifePipelines, World, CHANNELS};
 use std::sync::Arc;
 
@@ -141,7 +141,7 @@ impl World {
     pub(crate) fn lay_ground(&self, queue: &wgpu::Queue, rock: bool) {
         queue.write_buffer(&self.ground, 0, bytemuck::cast_slice(&self.land));
         if rock {
-            let calm = calm(&self.land, self.water_size()[0] as usize);
+            let calm = crate::nature::notes(&self.land, &self.base, &self.sites, self.water_size()[0] as usize);
             queue.write_buffer(&self.ground, self.land.len() as u64 * 4, bytemuck::cast_slice(&calm));
         }
     }

@@ -47,6 +47,10 @@ const METEORS: f64 = 24_000.0;
 const ECLIPSES: f64 = 3600.0;
 const SLIDES: f64 = 3100.0;
 const FLIPS: f64 = 13_000.0;
+const GIANTS: f64 = 1800.0;
+/// How long a dead giant sinks, and how long it feeds the seabed.
+const GIANT_SINKS: f64 = 90.0;
+const GIANT_LASTS: f64 = 900.0;
 /// How long the magnetic field is weak while its poles change places.
 const FLIP_LASTS: f64 = 900.0;
 /// How long a landslide rushes down.
@@ -116,6 +120,16 @@ pub struct Sites {
     pub ore_at: Option<[f32; 2]>,
     /// Soft white rock, built by the shells of long dead cells. Some cells dig into it.
     pub chalk: Vec<u32>,
+    /// Where the seabed of the deep is flat, so that mud settles: a patch of rock at its top, and how thick the mud gets there.
+    pub beds: Vec<(u32, u8)>,
+    /// Where a reef grows on rock in the sun: the patch, and when the reef gets there, from 0 to `MUD_STEPS`.
+    pub reefs: Vec<(u32, u8)>,
+    /// Cold places in the seabed where methane bubbles out.
+    pub seeps: Vec<[f32; 2]>,
+    /// Where something large that sinks from above would come to rest.
+    pub graves: Vec<[f32; 2]>,
+    /// Where a river runs into the sea, and to which side of it the water flows.
+    pub river: Option<([f32; 2], f32)>,
     /// The columns of the sea that are open at the surface, from left to right. What drifts goes around the islands
     /// between them.
     pub lanes: Vec<u32>,
@@ -152,6 +166,8 @@ pub struct State {
     slid: usize,
     /// Icicles of freezing brine below the ice: where, and how long they are.
     icicles: Vec<(f32, f32)>,
+    /// How far the mud on the seabed and the reefs have grown, from 0 to `MUD_STEPS`.
+    mud: u8,
 }
 impl State {
     /// How long all icicles of brine are together. For pictures.
@@ -167,6 +183,18 @@ pub const MUD: u32 = 3 << 29;
 pub const RAYS: u32 = 1 << 29;
 pub const ICICLE: u32 = 3 << 29;
 pub const STUFF: u32 = 3 << 29;
+
+// More of that has its place in the upper half of the second number of each patch, see `notes`.
+/// Water where methane bubbles out of the seabed, and above it, where the bubbles rise.
+pub const SEEP: u32 = 1 << 16;
+pub const GAS: u32 = 1 << 17;
+/// Rock that shells and corals have built.
+pub const REEF: u32 = 1 << 18;
+/// The same rock in the ground that is saved, where light has not been worked out yet.
+pub const BUILT: u32 = 4;
+/// In how many steps mud settles, and seconds for all of them.
+const MUD_STEPS: u8 = 16;
+const MUD_TIME: f64 = 14_000.0;
 
 /// The weather and the sky at one moment.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -205,6 +233,10 @@ pub struct Weather {
     /// How strongly a landslide rushes down right now, and where, from 0 to 1 across and down.
     pub slide: f32,
     pub slide_at: [f32; 2],
+    /// A dead giant from the open ocean: where it is in patches, how much of it is left, and a number of its own.
+    pub giant: [f32; 4],
+    /// How much water the river brings, about 1 in spring.
+    pub river: f32,
 }
 
 fn smooth(t: f64) -> f64 {
@@ -258,6 +290,7 @@ const K_ECLIPSE: u32 = 502;
 const K_WIND: u32 = 503;
 const K_SLIDE: u32 = 504;
 const K_FLIP: u32 = 505;
+const K_GIANT: u32 = 506;
 const K_BERG: u32 = 600;
 const K_RAFT: u32 = 700;
 const K_ICICLE: u32 = 800;
@@ -375,6 +408,16 @@ impl Nature {
                 w.quake = w.quake.max((1.0 - t / 9.0).max(0.0) as f32);
             }
         }
+        if self.wild != Wild::Off && !self.classic {
+            // Snow melts in spring, and rain swells the river, too.
+            let spring = 0.5 + 0.5 * (((age / DAY / YEAR).fract() - 0.125) * std::f64::consts::TAU).cos();
+            w.river = if sites.river.is_some() { 0.3 + 0.7 * spring as f32 + 0.7 * w.rain } else { 0.0 };
+            if let Some((at, t, seed)) = self.giant(sites, age) {
+                let down = smooth(t / GIANT_SINKS) as f32;
+                let left = smooth(t / 4.0) * (1.0 - smooth((t - GIANT_SINKS) / GIANT_LASTS));
+                w.giant = [at[0], at[1] * down, left as f32, seed];
+            }
+        }
         for k in 0..sites.passes.len() {
             for (t, _) in self.called(tree::CALL_QUAKE, k, age) {
                 w.quake = w.quake.max((0.9 * (1.0 - t / 9.0)).max(0.0) as f32);
@@ -477,6 +520,14 @@ impl Nature {
         much * (1.0 - 0.2 * (year * std::f64::consts::TAU).sin())
     }
     /// Whether the wind sleeps in this year.
+    /// Where the last dead giant comes to rest, how long ago it appeared, and a number from 0 to 1 of its own.
+    fn giant(&self, sites: &Sites, age: f64) -> Option<([f32; 2], f64, f32)> {
+        let (n, at) = self.last(K_GIANT, self.every(GIANTS), age)?;
+        self.grave(sites, n).map(|g| (g, age - at, self.roll(K_GIANT, n, 2) as f32))
+    }
+    fn grave(&self, sites: &Sites, n: i64) -> Option<[f32; 2]> {
+        sites.graves.get((self.roll(K_GIANT, n, 1) * sites.graves.len() as f64) as usize).copied()
+    }
     fn lazy(&self, year: i64) -> bool {
         !self.wild.calm() && year > 0 && self.roll(K_WIND, year, 0) < 0.24
     }
@@ -556,7 +607,9 @@ impl Nature {
         let bergs = self.floats(sites, w, age).into_iter().map(|b| Berg { x: near(b.x as f64, 0.5), half: near(b.half as f64, 0.5), deep: near(b.deep as f64, 0.5), ..b }).filter(|b| b.half >= 1.0).collect();
         let slid = if fixed || self.classic { 0 } else { (self.slides(age) as usize).min(sites.slopes.len()) };
         let icicles = sites.ice.filter(|_| !fixed && !self.classic).map_or(Vec::new(), |ice| self.icicles(ice, w as f64, age));
-        State { vents, grown: grown.collect(), open: open.collect(), sheet, bergs, slid, icicles }
+        // Some mud is there from the beginning.
+        let mud = if self.classic { 0 } else { (MUD_STEPS as f64 * (0.25 + 0.75 * age / MUD_TIME)).min(MUD_STEPS as f64) as u8 };
+        State { vents, grown: grown.collect(), open: open.collect(), sheet, bergs, slid, icicles, mud }
     }
     /// Where everything is right now that drifts on the sea: which one it is, where its middle is, half its width and how
     /// deep it reaches, all in patches.
@@ -701,6 +754,7 @@ impl Nature {
                     });
                 }
             }
+            each(K_GIANT, self.every(GIANTS), &mut |n, _| self.grave(sites, n).map(|g| (tree::GIANT, g)));
             if !self.wild.calm() {
                 for (k, v) in sites.volcanoes.iter().enumerate() {
                     each(K_ERUPT + k as u32, self.every(ERUPTIONS), &mut |_, _| Some((tree::ERUPTION, v.at)));
@@ -763,8 +817,23 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
             ground[i] &= !(ROCK | KIND_A | KIND_B);
         }
     }
-    // Slopes that came down, and the mud that they left at their feet.
     let mut stuff: Vec<(usize, u32)> = Vec::new();
+    // Mud settles on the flat seabed, soft enough for small cells to hide in.
+    for (top, thick) in &sites.beds {
+        for i in (0..(*thick as usize * state.mud as usize).div_ceil(MUD_STEPS as usize)).map(|k| *top as usize + k * w).take_while(|i| i + 2 * w < base.len()) {
+            if !own(i) && ground[i] & ROCK != 0 {
+                to_rock(&mut ground[i], KIND_A);
+                stuff.push((i, MUD));
+            }
+        }
+    }
+    for i in sites.reefs.iter().filter(|r| r.1 <= state.mud).map(|r| r.0 as usize) {
+        if !own(i) && ground[i] & ROCK == 0 {
+            to_rock(&mut ground[i], 0);
+            stuff.push((i, CHALKY));
+        }
+    }
+    // Slopes that came down, and the mud that they left at their feet.
     for s in sites.slopes.iter().take(state.slid) {
         for i in s.falls.iter().map(|i| *i as usize).filter(|i| !own(*i)) {
             ground[i] &= !(ROCK | KIND_A | KIND_B);
@@ -921,6 +990,11 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
     for (i, what) in stuff {
         ground[i] |= what;
     }
+    for i in (0..base.len()).filter(|i| base[*i] & (ROCK | BUILT) == ROCK | BUILT) {
+        if ground[i] & (ROCK | STUFF) == ROCK {
+            ground[i] |= CHALKY;
+        }
+    }
     for i in sites.chalk.iter().map(|i| *i as usize) {
         // Not where lava or mud lies over it.
         if ground[i] & (ROCK | STUFF) == ROCK && base[i] & (ROCK | KIND_A | KIND_B) == ground[i] & (ROCK | KIND_A | KIND_B) {
@@ -944,6 +1018,31 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
         }
     }
     ground
+}
+/// The second number of each patch: how freely the water streams there, and in its upper half what else is there.
+pub fn notes(ground: &[u32], base: &[u32], sites: &Sites, w: usize) -> Vec<u32> {
+    let mut out = crate::map::calm(ground, w);
+    let h = ground.len() / w;
+    for (i, _) in base.iter().enumerate().filter(|(i, b)| **b & BUILT != 0 && ground[*i] & (ROCK | STUFF) == ROCK | CHALKY) {
+        out[i] |= REEF;
+    }
+    for i in sites.reefs.iter().map(|r| r.0 as usize).filter(|i| base[*i] & ROCK == 0 && ground[*i] & (ROCK | STUFF) == ROCK | CHALKY) {
+        out[i] |= REEF;
+    }
+    for [x, y] in &sites.seeps {
+        for j in 0..34i32 {
+            // The bubbles spread a little on their way up.
+            let wide = 2 + j / 9;
+            for i in -wide..=wide {
+                let (px, py) = ((*x as i32 + i).rem_euclid(w as i32) as usize, *y as i32 + 1 - j);
+                if py < 0 || py >= h as i32 || ground[py as usize * w + px] & ROCK != 0 {
+                    continue;
+                }
+                out[py as usize * w + px] |= if j < 4 { SEEP | GAS } else { GAS };
+            }
+        }
+    }
+    out
 }
 /// How far the ore reaches from its middle, in patches.
 fn ore_size(h: f32) -> f32 {
@@ -1013,6 +1112,75 @@ pub fn find_sites(base: &[u32], w: usize, seed: u32, sites: &mut Sites) {
             break;
         }
     }
+    // The floors of the deep, also in caves, where at least some water is above them.
+    let floors: Vec<Vec<usize>> = (0..w as i32).map(|x| {
+        let mut water = 0;
+        (h * 45 / 100..h - 4).filter(|y| if rock(x, *y) { std::mem::take(&mut water) >= 12 } else { water += 1; false }).collect()
+    }).collect();
+    // Whether the floor goes on to both sides without steep steps.
+    let flat = |x: usize, y: usize, far: usize, most: usize| (1..=far).all(|k| [x + k, x + w - k].iter().all(|x| floors[x % w].iter().any(|o| o.abs_diff(y) <= most * k / far + 1)));
+    for x in 0..w {
+        for y in floors[x].iter().copied().filter(|y| away(x as f32, *y as f32, hf * 0.05)) {
+            // It thins out towards its edges.
+            let Some(edge) = [9, 7, 5, 3].into_iter().find(|far| flat(x, y, *far, *far)) else { continue };
+            let thick = 1.0 + (edge as f32 - 2.0) * (0.35 + 0.8 * crate::map::noise(seed ^ 0x3ad, x as f32 / 23.0, 0.5, (w as i32 / 23).max(2)));
+            if (0..thick as usize).all(|k| y + k + 2 < h && !taken[(y + k) * w + x]) {
+                sites.beds.push(((y * w + x) as u32, thick as u8));
+            }
+        }
+    }
+    // Heaps of mud from a landslide may cover what lies there.
+    let buried = |x: usize, y: usize| (-14..=14).step_by(7).any(|i| (0..3).any(|k| taken[(y.max(3) - k) * w + (x as i32 + i).rem_euclid(w as i32) as usize]));
+    // These have their own dice, so that the rest of the world stays the same.
+    let mut own = Dice(seed ^ 0x5eeb);
+    for n in 0..3000 {
+        let x = (own.roll() * wf) as usize % w;
+        let Some(y) = floors[x].get((own.roll() * floors[x].len() as f32) as usize).copied() else { continue };
+        let at = [x as f32 + 0.5, y as f32 - 0.5];
+        let apart = sites.seeps.iter().all(|o| ((o[0] - at[0]) - wf * ((o[0] - at[0]) / wf).round()).hypot(o[1] - at[1]) > hf * 0.15);
+        // Where there is nothing flat, a slope will do.
+        let steep = if n < 2000 { 5 } else { 12 };
+        if sites.seeps.len() < 4 && !buried(x, y) && flat(x, y, 5, steep) && away(at[0], at[1], hf * 0.1) && apart {
+            sites.seeps.push(at);
+        }
+    }
+    // Whatever sinks from above comes to rest on the first rock below it, where that is flattest.
+    let deep = |x: usize| floor((x % w) as i32, 0).unwrap_or(0);
+    let mut beds: Vec<(usize, [f32; 2])> = (0..600).filter_map(|_| {
+        let x = (own.roll() * wf) as usize % w;
+        // With room for its whole body.
+        let mut around = [x + w - 14, x + w - 7, x, x + 7, x + 14].map(deep);
+        around.sort();
+        let [first, _, top, _, low] = around;
+        (top as f32 > hf * 0.3).then_some((low - first + if buried(x, top) { h } else { 0 }, [x as f32 + 0.5, top as f32 - 0.5]))
+    }).collect();
+    beds.sort_by_key(|b| b.0);
+    for (steep, at) in beds {
+        let apart = sites.graves.iter().all(|o| ((o[0] - at[0]) - wf * ((o[0] - at[0]) / wf).round()).abs() > 12.0);
+        if apart && sites.graves.len() < if steep > 7.max(h / 40) { 2 } else { 10 } {
+            sites.graves.push(at);
+        }
+    }
+    // Reefs stand on rock near the surface, as stacks of many heights with gaps in between.
+    for x in 0..w {
+        let sunny = (hf * 0.2) as usize;
+        let mut from = 6;
+        while let Some(y) = floor(x as i32, from).filter(|y| *y < sunny) {
+            let room = (0..y).rev().take_while(|y| !rock(x as i32, *y)).count().min(y.saturating_sub(5));
+            let place = crate::map::noise(seed ^ 0xc0a1, x as f32 / 19.0, y as f32 / 30.0, (w as i32 / 19).max(2));
+            let stack = crate::map::noise(seed ^ 0xc0a2, x as f32 / 2.6, 0.5, (w as f32 / 2.6) as i32);
+            let high = ((place - 0.42).max(0.0) * 26.0 * (0.1 + 1.5 * stack)).min(room as f32 * 0.4) as usize;
+            for k in 1..=high.min(9) {
+                let i = (y - k) * w + x;
+                if taken[i] || base[i] & ROCK != 0 {
+                    break;
+                }
+                sites.reefs.push((i as u32, (k * MUD_STEPS as usize / 9) as u8));
+            }
+            let Some(under) = (y..h).find(|y| !rock(x as i32, *y)) else { break };
+            from = under;
+        }
+    }
     // Hills and cliffs of chalk, in the upper half where shells once rained down.
     let n = |i: usize, size: f32| crate::map::noise(seed ^ 0xc4a1, (i % w) as f32 / wf * (wf / size).round().max(2.0), (i / w) as f32 / size, (wf / size).round().max(2.0) as i32);
     // It gets rarer on the way down.
@@ -1031,7 +1199,7 @@ pub struct Fresh {
 impl Fresh {
     pub fn new(base: &[u32], sites: &Sites, state: State, w: usize, seed: u32, plan: &MapPlan) -> Self {
         let ground = lay(base, sites, &state, w, seed, plan);
-        let calm = crate::map::calm(&ground, w);
+        let calm = notes(&ground, base, sites, w);
         Self { fields: crate::map::fields(&ground, w as u32), spots: Map::spots(&ground, w as u32), ground, calm, state }
     }
 }
@@ -1151,6 +1319,9 @@ mod tests {
                     assert!(open * 5 > m.base.len() * 2, "{form:?} {scale} {seed}: only {open} of {} open", m.base.len());
                     assert!(joined * 100 >= open * 99, "{form:?} {scale} {seed}: {joined} of {open} hang together, places {:?}", m.places);
                     assert!(m.sites.vents.iter().any(|v| v.group >= m.sites.volcanoes.len()) && !m.sites.volcanoes.is_empty() && m.sites.passes.len() >= 2);
+                    let s = &m.sites;
+                    println!("{form:?} {scale} {seed}: beds {}, seeps {}, graves {}, reefs {}, river {:?}", s.beds.len(), s.seeps.len(), s.graves.len(), s.reefs.len(), s.river);
+                    assert!(!s.beds.is_empty() && !s.seeps.is_empty() && !s.graves.is_empty() && !s.reefs.is_empty() && s.river.is_some(), "{form:?} {scale} {seed}");
                     assert!(m.sites.passes.iter().all(|p| !p.ways[0].is_empty() && !p.ways[1].is_empty()), "{form:?} {scale} {seed}");
                 }
             }

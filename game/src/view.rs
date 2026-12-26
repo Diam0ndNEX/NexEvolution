@@ -90,6 +90,9 @@ pub struct Camera {
     pub spot: [u32; 16],
     /// How many times deeper than a small sea it is, then room for more. Filled in by `View::draw`.
     pub more: [f32; 4],
+    /// A dead giant and the mouth of the river, as the simulation knows them.
+    pub giant: [f32; 4],
+    pub river: [f32; 4],
 }
 
 /// How the microscope shows the world.
@@ -434,6 +437,8 @@ impl View {
         (cam.moon, cam.dust, cam.meteor, cam.meteor_at, cam.climate) = (weather.moon, weather.dust, weather.meteor, weather.meteor_at, weather.climate);
         (cam.wind, cam.wind_at) = (weather.wind, weather.wind_at);
         (cam.reactor, cam.magnet, cam.layer) = (weather.reactor, weather.magnet, weather.layer);
+        cam.giant = [weather.giant[0] * 2.0, weather.giant[1] * 2.0, weather.giant[2], weather.giant[3]];
+        cam.river = crate::world::river(&w.sites, &weather, w.size[1]);
         cam.slide = [weather.slide_at[0] * 2.0, weather.slide_at[1] * 2.0, weather.slide, (w.size[1] * 0.09).clamp(6.0, 60.0)];
         if weather.quake > 0.0 && cam.day == 0.0 {
             // The ground shakes by a few pixels.

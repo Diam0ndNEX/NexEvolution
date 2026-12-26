@@ -215,7 +215,7 @@ pub(crate) fn noise(seed: u32, x: f32, y: f32, wrap: i32) -> f32 {
 }
 
 /// How freely the water can stream at the upper left corner of each patch: 0 at rock and at the seabed, 1 far from
-/// them. These are the bits of numbers from 0 to 1.
+/// them, in 65535ths.
 pub fn calm(ground: &[u32], w: usize) -> Vec<u32> {
     let h = ground.len() / w;
     // Patches from the corner to the nearest rock, counted in two sweeps.
@@ -241,7 +241,7 @@ pub fn calm(ground: &[u32], w: usize) -> Vec<u32> {
             d[i] = near;
         }
     }
-    d.iter().map(|d| { let t = d / FAR; (t * t * (3.0 - 2.0 * t)).to_bits() }).collect()
+    d.iter().map(|d| { let t = d / FAR; (t * t * (3.0 - 2.0 * t) * 65535.0).round() as u32 }).collect()
 }
 
 /// Light falls from above and spreads a little sideways, so caves and overhangs are dark.

@@ -74,6 +74,14 @@ pub fn tenths(v: f32) -> String {
 
 #[rustfmt::skip]
 const WORDS: &[(&str, &str)] = &[
+    ("A dead giant sinks down from the open ocean", "Ein toter Riese sinkt aus dem offenen Ozean herab"),
+    ("Something huge has died far away, and now it sinks past us into the dark. Down there, its body is a feast that lasts for days.", "Etwas Riesiges ist weit weg gestorben und sinkt nun an uns vorbei ins Dunkel. Dort unten ist sein Körper ein Festmahl für viele Tage."),
+    ("Free buffet at the bottom", "Freies Buffet am Grund"),
+    ("A guest of remarkable size has come down to stay. Nobody knew them, but everyone wants a piece. The buffet is open until only bones are left.", "Ein Gast von bemerkenswerter Größe ist heruntergekommen, um zu bleiben. Niemand kannte ihn, aber alle wollen ein Stück. Das Buffet ist geöffnet, bis nur noch Knochen übrig sind."),
+    ("{} Seep", "{}-Methanquelle"),
+    ("{} Lagoon", "{}-Lagune"),
+    ("Cold water full of methane bubbles out of the seabed. Some microbes live from it", "Kaltes Wasser voller Methan sprudelt aus dem Meeresboden. Manche Mikroben leben davon"),
+    ("A shallow shelf by the shore: a river, tide pools, and a calm lagoon behind a rim of rock", "Eine flache Bank am Ufer: ein Fluss, Gezeitentümpel und eine ruhige Lagune hinter einem Rand aus Fels"),
     ("Buoys", "Bojen"),
     ("Buoy 1", "Boje 1"),
     ("Buoy 2", "Boje 2"),

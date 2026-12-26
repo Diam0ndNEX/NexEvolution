@@ -48,6 +48,40 @@ fn stuff_at(x: i32, y: i32, what: u32) -> f32 { return f32(stuff(ground[patch_id
 fn much_of(i: vec2i, t: vec2f, what: u32) -> f32 {
   return mix(mix(stuff_at(i.x, i.y, what), stuff_at(i.x + 1, i.y, what), t.x), mix(stuff_at(i.x, i.y + 1, what), stuff_at(i.x + 1, i.y + 1, what), t.x), t.y);
 }
+// The same for the notes in the second number of each patch.
+fn note_at(x: i32, y: i32, what: u32) -> f32 { return f32((ground[C.water_w * C.water_h + patch_id(x, y)] & what) != 0u); }
+fn notes_of(i: vec2i, t: vec2f, what: u32) -> f32 {
+  return mix(mix(note_at(i.x, i.y, what), note_at(i.x + 1, i.y, what), t.x), mix(note_at(i.x, i.y + 1, what), note_at(i.x + 1, i.y + 1, what), t.x), t.y);
+}
+// The dead giant: its color, and how much of it covers this place. First it is all flesh, and in the end only bones.
+fn giant_at(p: vec2f, light: f32) -> vec4f {
+  var q = vec2f(p.x - C.giant.x - C.world.x * round((p.x - C.giant.x) / C.world.x), p.y - C.giant.y + 6.0) / 36.0;
+  if (abs(q.x) > 1.4 || abs(q.y) > 0.8) { return vec4f(0.0); }
+  if (C.giant.w > 0.5) { q.x = -q.x; }
+  let lean = 0.2 * (C.giant.w - 0.5);
+  q = vec2f(q.x - q.y * lean, q.y + q.x * lean);
+  // Head to the left, tail to the right. The back is rounder than the belly.
+  let along = clamp(q.x, -1.0, 1.0);
+  let bend = 0.06 * along * along;
+  let y = q.y - bend;
+  let half = 0.27 * sqrt(max(1.0 - along * along, 0.0)) * (1.0 - 0.72 * smoothstep(-0.25, 0.95, along)) * select(1.0, 0.8, y > 0.0);
+  let px = 1.0 / (36.0 * C.zoom);
+  var body = smoothstep(px, -px, abs(y) - half) * f32(abs(q.x) < 1.0);
+  // The fluke of its tail.
+  let far = q.x - 0.84;
+  body = max(body, smoothstep(px, -px, abs(abs(y) - 0.55 * far) - 0.05 * (1.0 - far * 2.0)) * f32(far > 0.0 && far < 0.42));
+  let left = C.giant.z;
+  let lumps = cloud(p * 0.35) * 0.6 + cloud(p * 1.1 + 5.0) * 0.4;
+  let flesh = body * smoothstep(-0.05, 0.12, left * 1.15 - lumps * 0.95 + 0.05);
+  let skin = mix(vec3f(0.045, 0.05, 0.062), vec3f(0.11, 0.105, 0.1), smoothstep(-0.04, 0.14, y)) * (0.7 + 0.6 * lumps) + vec3f(0.05, 0.012, 0.012) * (1.0 - left);
+  // Its spine, its ribs, its skull and the hole of an eye.
+  let spine = smoothstep(0.022 + px, 0.022, abs(y + 0.03) - 0.008 * sin(along * 60.0)) * f32(along > -0.6 && along < 1.0);
+  let rib = smoothstep(0.16 + px * 13.0, 0.16, abs(fract((q.x + 0.35 * abs(y)) * 13.0) - 0.5)) * f32(along > -0.5 && along < 0.42 && abs(y) < half * 0.94);
+  let skull = smoothstep(0.02, -0.02, length(vec2f((q.x + 0.76) / 1.6, y)) - 0.13) * (1.0 - smoothstep(0.045 + px, 0.045, length(vec2f(q.x + 0.68, y + 0.04))));
+  let bone = max(max(spine, rib), skull);
+  let c = mix(skin, vec3f(0.17, 0.165, 0.14) * (0.75 + 0.4 * lumps), bone * (1.0 - 0.92 * flesh));
+  return vec4f(c * (0.35 + 1.2 * light), max(flesh * 0.96, bone * smoothstep(0.0, 0.03, left)));
+}
 // How much sugar and dead matter show in a patch, from 0 to 1.
 fn patch_at(x: i32, y: i32) -> vec2f {
   return 1.0 - sea[patch_id(x, y)].shown;
@@ -208,6 +242,33 @@ fn rock_near(p: vec2f) -> f32 {
     let puff = cloud(in.p * 0.09 + vec2f(0.0, -C.time * 1.5)) * 0.6 + cloud(in.p * 0.25 + vec2f(3.0, -C.time * 2.2)) * 0.4;
     c = mix(c, vec3f(0.03, 0.019, 0.011) * (0.6 + sun), C.slide.z * clamp(1.5 * exp(-0.6 * dot(off, off)) * (0.35 + puff) - 0.15, 0.0, 0.92));
   }
+  // Bubbles of methane from a cold seep, larger near the surface.
+  // They thin out towards the sides and the top.
+  let spread = notes_of(i, t, GAS);
+  let gas = spread * (note_at(i.x, i.y - 6, GAS) + note_at(i.x, i.y - 12, GAS) + note_at(i.x, i.y - 18, GAS) + note_at(i.x - 1, i.y, GAS) + note_at(i.x + 2, i.y, GAS)) / 5.0;
+  if (gas > 0.01) {
+    let size = 0.55;
+    let q = vec2f(in.p.x + 0.8 * sin(in.p.y * 0.35 + C.time), in.p.y + C.time * 5.0) * size;
+    let h = pcg(u32(i32(floor(q.x)) + 9000) * 7919u + u32(i32(floor(q.y)) + 90000));
+    let r = 0.1 + 0.2 * rnd(h);
+    let d = length(fract(q) - 0.5 - (vec2f(rnd(h + 1u), rnd(h + 2u)) - 0.5) * 0.4);
+    let px = size / C.zoom;
+    let there = gas * f32(rnd(h + 3u) > 1.0 - 0.6 * gas);
+    c += there * (vec3f(0.1, 0.16, 0.17) * smoothstep(0.05 + px, 0.02, abs(d - r)) + vec3f(0.012, 0.022, 0.025) * smoothstep(r + px, r, d));
+    c += vec3f(0.006, 0.014, 0.016) * gas * gas * gas;
+  }
+  // The river is brown with what it washed off the land.
+  if (C.river.z != 0.0) {
+    let off = vec2f(in.p.x - C.river.x - C.world.x * round((in.p.x - C.river.x) / C.world.x), in.p.y - C.river.y) / C.river.w;
+    let side = off.x * sign(C.river.z);
+    let plume = exp(-off.y * off.y * 3.0 - max(-side - 0.2, 0.0) * 4.0 - max(side, 0.0) * 0.55) * smoothstep(-1.6, -0.3, side);
+    let swirl = 0.45 + 0.75 * cloud(in.p * 0.08 - vec2f(C.time * 0.9 * sign(C.river.z), 0.0));
+    c = mix(c, vec3f(0.036, 0.034, 0.016) * (0.25 + sun), clamp(0.9 * plume * swirl * min(abs(C.river.z) / 5.0, 1.2), 0.0, 0.85));
+  }
+  if (C.giant.z > 0.0) {
+    let g = giant_at(in.p, sun);
+    c = mix(c, g.rgb, g.a);
+  }
   if (lamp > 0.01) {
     // Crystals: shards that point down from the roof, each with its own glow that swells slowly.
     let q = vec2f(in.p.x * 0.7 + 0.12 * in.p.y, in.p.y * 0.16);
@@ -262,6 +323,16 @@ fn rock_near(p: vec2f) -> f32 {
     let chalk = smoothstep(0.3, 0.7, much_of(i, t, CHALKY) / max(e.x, 0.01));
     let pale = vec3f(0.05, 0.05, 0.044) * (0.75 + 0.2 * sin(in.p.y * 0.9 + 6.0 * cloud(in.p * 0.03)) + 0.35 * lumps + 0.12 * speck) * (0.35 + 0.9 * sun);
     stone = mix(stone, mix(pale, vec3f(0.004, 0.006, 0.007), 0.85 * hole * soft), chalk);
+    // A reef: knobs and folds in the colors of what grows on it.
+    let reef = notes_of(i, t, REEF) / max(e.x, 0.01);
+    if (reef > 0.1) {
+      let tone = cloud(in.p * 0.06 + 31.0);
+      var coral = mix(vec3f(0.16, 0.035, 0.06), vec3f(0.17, 0.075, 0.02), smoothstep(0.35, 0.5, tone));
+      coral = mix(coral, vec3f(0.07, 0.035, 0.15), smoothstep(0.52, 0.66, tone));
+      let fold = abs(sin(in.p.x * 1.1 + 5.0 * cloud(in.p * 0.3)) * sin(in.p.y * 1.2 + 4.0 * cloud(in.p * 0.27 + 9.0)));
+      let polyp = smoothstep(0.3, 0.12, length(fract(in.p * 1.3) - 0.5)) * smoothstep(5.0, 12.0, C.zoom);
+      stone = mix(stone, coral * (0.35 + 0.75 * sqrt(fold) + 0.5 * polyp) * (0.3 + 0.9 * sun), smoothstep(0.1, 0.6, reef));
+    }
     // The dust of the last meteor: a thin dark line with metal in it, which follows the ground of that time.
     if (C.layer > 0.0) {
       let up = in.p.y - C.layer * (0.85 + 0.3 * cloud(in.p * vec2f(0.05, 0.0) + 3.0));

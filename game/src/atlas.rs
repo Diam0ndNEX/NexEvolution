@@ -15,6 +15,8 @@ pub enum Kind {
     Land(usize),
     Ice,
     Reactor,
+    Seep,
+    Lagoon,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
@@ -127,6 +129,13 @@ pub fn places(seed: u32, sites: &Sites, lands: &[(usize, [f32; 2])], w: usize, h
     }
     if let Some(at) = sites.ore_at {
         add(Kind::Reactor, [at[0] / wf, at[1] / hf], around(at[0] / wf, 0.12 * hf / wf), [(at[1] / hf - 0.15).max(0.0), 1.0]);
+    }
+    for at in &sites.seeps {
+        add(Kind::Seep, [at[0] / wf, at[1] / hf], around(at[0] / wf, 0.05 * hf / wf), [(at[1] / hf - 0.1).max(0.0), (at[1] / hf + 0.03).min(1.0)]);
+    }
+    if let Some(([x, _], side)) = sites.river {
+        let x = (x + side * 0.085 * hf) / wf;
+        add(Kind::Lagoon, [x, 0.02], around(x, 0.09 * hf / wf), [0.0, 0.06]);
     }
     all
 }

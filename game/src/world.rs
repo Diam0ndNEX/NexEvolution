@@ -67,6 +67,11 @@ fn home(ground: &[u32], w: usize, scale: usize, deep: Option<f32>) -> [f32; 2] {
     }
     [((mid + w - half) % w) as f32 / w as f32, (2 * half) as f32 / w as f32]
 }
+/// The mouth of the river: where the middle of its stream is, how strongly it pushes to the right, and how far it reaches.
+pub fn river(sites: &Sites, w: &Weather, high: f32) -> [f32; 4] {
+    let far = (high * 0.03).clamp(8.0, 40.0);
+    sites.river.map_or([0.0, 0.0, 0.0, far], |([x, y], side)| [(x + side * far * 0.25) * 2.0, y * 2.0, 5.0 * side * w.river, far])
+}
 /// Uniform data must start at multiples of this.
 const SLOT: u64 = 512;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and methane.
@@ -117,6 +122,8 @@ struct Params {
     /// The first row of the deep water. Then, as the bits of a float: how many times deeper than a small sea it is, and
     /// where the first cells start, see `home`.
     deep: [u32; 4],
+    giant: [f32; 4],
+    river: [f32; 4],
     floats: [[f32; 4]; FLOATS],
 }
 
@@ -748,7 +755,7 @@ impl World {
         let home = home(&map.ground, water_w as usize, scale as usize, plan.size.deep().filter(|_| !plan.classic));
         let ground = buf("ground", w * 8, st);
         queue.write_buffer(&ground, 0, bytemuck::cast_slice(&map.ground));
-        queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::map::calm(&map.ground, water_w as usize)));
+        queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::nature::notes(&map.ground, &map.base, &map.sites, water_w as usize)));
         // The air holds a quarter as much as the sea. Before there are plants, it has hardly any oxygen.
         let (co2, o2) = if start == Start::Early { (120, 20) } else { (112, 100) };
         let air = [co2, o2, 100, 0].map(|n| n * w as i32);
@@ -807,6 +814,8 @@ impl World {
             magnet: 1.0,
             slide: [0.0, 0.0, 0.0, 1.0],
             fall: [0.0, 0.0, 1.0, 0.0],
+            giant: [0.0; 4],
+            river: [0.0; 4],
             deep: [plan.size.deep().filter(|_| !plan.classic).map_or(u32::MAX / 2, |d| (d * water_h as f32) as u32), side.to_bits(), home[0].to_bits(), home[1].to_bits()],
             floats: [[0.0; 4]; FLOATS],
         };
@@ -939,6 +948,8 @@ impl World {
         self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 9.0 * a.slide, (high * 0.09).clamp(6.0, 60.0)];
         let since = a.meteor - crate::nature::FALL as f32;
         let hot = if a.meteor >= 0.0 && since > 0.0 { (1.0 - since / 30.0).max(0.0) } else { 0.0 };
+        self.params.giant = [a.giant[0] * 2.0, a.giant[1] * 2.0, a.giant[2], a.giant[3]];
+        self.params.river = river(&self.sites, &a, high);
         self.params.fall = [a.meteor_at * wide, hot, (wide * 0.05).max(12.0), 0.0];
         let now = self.nature.drifting(&self.sites, self.params.water_w as usize, self.age);
         self.params.floats = [[0.0; 4]; FLOATS];
@@ -975,7 +986,8 @@ impl World {
         ]
     }
 
-    /// Opens the chalk that cells have dug into since the last time: first to pores, then to water.
+    /// Opens the chalk that cells have dug into since the last time: first to pores, then to water. And where many shells
+    /// lie, a reef grows.
     fn dig(&mut self, ring: &[u32]) {
         let new = ring[0].wrapping_sub(self.dug).min(DUG as u32);
         self.dug = ring[0];
@@ -986,7 +998,15 @@ impl World {
         let base = Arc::make_mut(&mut self.base);
         for n in ring[0].wrapping_sub(new)..ring[0] {
             let note = ring[1 + n as usize % DUG];
-            let i = (note & 0x7fff_ffff) as usize;
+            let i = (note & 0x3fff_ffff) as usize;
+            if note >> 30 & 1 == 1 {
+                // Shells have piled up until they are rock. It never reaches the surface.
+                if i >= 4 * w && i < base.len() && base[i] & (crate::map::ROCK | 1) == 0 {
+                    base[i] = base[i] & !(crate::map::KIND_A | crate::map::KIND_B) | crate::map::ROCK | crate::nature::BUILT;
+                    self.state = None;
+                }
+                continue;
+            }
             // The seabed itself stays, and what the player built.
             if i + 2 * w >= base.len() || base[i] & crate::map::ROCK == 0 || base[i] & 1 != 0 {
                 continue;
@@ -995,7 +1015,7 @@ impl World {
             if note >> 31 == 0 {
                 base[i] |= crate::map::KIND_A;
             } else {
-                base[i] &= !crate::map::ROCK;
+                base[i] &= !(crate::map::ROCK | crate::nature::BUILT);
             }
             // The ground is laid out anew the next time.
             self.state = None;

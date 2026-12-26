@@ -27,7 +27,7 @@ impl Event {
     }
     /// The player called for it.
     pub fn called(&self) -> bool {
-        self.what >= CALLED
+        (CALLED..=CALL_METEOR).contains(&self.what)
     }
     /// Its place in `Tree::lines`, if it is about a species.
     pub fn line(&self) -> Option<usize> {
@@ -64,6 +64,8 @@ pub const CALL_SLIDE: u32 = 17;
 pub const CALL_ICE: u32 = 18;
 pub const CALL_WARM: u32 = 19;
 pub const CALL_METEOR: u32 = 20;
+/// Something huge died far away and sinks into this sea.
+pub const GIANT: u32 = 21;
 /// Packs a place, from 0 to 1 across and down, into the room of a species.
 pub fn place(x: f32, y: f32) -> u32 {
     let part = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u32;

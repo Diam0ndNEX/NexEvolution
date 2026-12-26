@@ -31,6 +31,8 @@ pub(super) fn title(p: &Place) -> String {
         Kind::Vents => fill("{} Vents", &[n]),
         Kind::Ice => fill("{} Ice", &[n]),
         Kind::Reactor => fill("{} Reactor", &[n]),
+        Kind::Seep => fill("{} Seep", &[n]),
+        Kind::Lagoon => fill("{} Lagoon", &[n]),
         Kind::Land(1) => fill("{} Islands", &[n]),
         Kind::Land(2) => fill("{} Trench", &[n]),
         Kind::Land(3) => fill("{} Hidden Sea", &[n]),
@@ -47,6 +49,8 @@ fn about(p: &Place) -> &'static str {
         Kind::Vents => tr("Hot water full of minerals. Vents go out, and others open nearby"),
         Kind::Ice => tr("The ice moves, grows and shrinks. Below it, it is dark and cold"),
         Kind::Reactor => tr("Ore in the rock heats itself. It warms the water and breaks DNA"),
+        Kind::Seep => tr("Cold water full of methane bubbles out of the seabed. Some microbes live from it"),
+        Kind::Lagoon => tr("A shallow shelf by the shore: a river, tide pools, and a calm lagoon behind a rim of rock"),
         Kind::Land(n) => tr(crate::land::ABOUT_LANDS[n % 8]),
     }
 }
@@ -57,6 +61,8 @@ pub(super) fn sign(p: &Place) -> (Icon, Color32) {
         Kind::Volcano | Kind::Vents => (icons::VENT, Color32::from_rgb(246, 130, 86)),
         Kind::Ice => (icons::ICE, Color32::from_rgb(170, 214, 240)),
         Kind::Reactor => (icons::HEAT, Color32::from_rgb(190, 236, 110)),
+        Kind::Seep => (icons::DROP, Color32::from_rgb(150, 190, 180)),
+        Kind::Lagoon => (icons::SEA, Color32::from_rgb(140, 226, 196)),
         Kind::Land(_) => (icons::AREA, GOLD),
     }
 }

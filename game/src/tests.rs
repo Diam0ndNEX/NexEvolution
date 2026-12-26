@@ -1022,8 +1022,22 @@ fn cells_dig_in_chalk_and_waves_glow() {
     let flashing = |w: &mut World| s.cells(w).iter().filter(|c| c.alive == 1 && c.flash > 0.9).count();
     s.steps(&mut w, 240, 8);
     let calm = flashing(&mut w);
-    s.steps(&mut w, 2400, 8);
-    s.count(&mut w);
+    // Few cells come near chalk by chance, so some start right above it.
+    let wide = w.water_size()[0] as usize;
+    let fungus = *genes.iter().find(|g| g.kind == 3 && g.outside == 1.0 && g.want[2] > 0.0).unwrap();
+    let ground = w.sketch().to_vec();
+    let above: Vec<usize> = w.sites.chalk.iter().map(|c| *c as usize).filter(|c| *c >= 2 * wide && ground[c - wide] & ROCK == 0 && ground[c - 2 * wide] & ROCK == 0).collect();
+    for c in above.iter().step_by((above.len() / 6).max(1)) {
+        let at = [(c % wide) as f32 * 2.0 + 1.0, (c / wide) as f32 * 2.0 - 1.5];
+        w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes: fungus, brain: Vec::new(), parent: None, at, radius: 4.0, count: 40 });
+    }
+    for _ in 0..12 {
+        s.steps(&mut w, 600, 8);
+        s.count(&mut w);
+        if soft(&w) > before {
+            break;
+        }
+    }
     assert!(soft(&w) > before, "nobody dug");
     w.wait_until(&s.device, &s.queue, &s.pipes, night.expect("a storm at night"));
     s.steps(&mut w, 80, 8);

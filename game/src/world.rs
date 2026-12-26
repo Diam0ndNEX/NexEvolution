@@ -1298,7 +1298,10 @@ impl World {
                 None if !lost => continue,
                 None => {
                     let others: Vec<_> = crate::species::founders(dice.0, crate::species::Start::Full).into_iter().filter(|f| f.genes.kind as usize == kind).collect();
-                    (others[(dice.roll() * others.len() as f32) as usize % others.len()].genes, *any)
+                    // Of all that drift in, those get going that find something they can eat.
+                    let prey: Vec<_> = self.tree.lines.iter().filter(|l| l.alive() && if kind == 1 { matches!(l.genes.kind, 0 | 3) } else { l.genes.kind == 1 }).collect();
+                    let best = others.iter().map(|f| fitted(f.genes, &prey)).map(|(g, luck)| (g, luck * (0.7 + 0.6 * dice.roll()))).max_by(|a, b| a.1.total_cmp(&b.1));
+                    (best.map_or(others[0].genes, |b| b.0), *any)
                 }
             };
             // A current carries them up to where the light and most of the others are.
@@ -2085,4 +2088,29 @@ impl World {
             water: bytemuck::pod_read_unaligned(water),
         })
     }
+}
+
+/// An eater with the enzymes and the size for the most common prey here, and the share of all prey that it can get through to.
+/// Plants stay as they are.
+fn fitted(mut g: Genes, prey: &[&crate::tree::Line]) -> (Genes, f32) {
+    let all = prey.iter().map(|l| l.now).sum::<u32>().max(1) as f32;
+    if !matches!(g.kind, 1 | 2) {
+        return (g, 1.0);
+    }
+    let mean = |f: &dyn Fn(&Genes) -> f32| prey.iter().map(|l| f(&l.genes) * l.now as f32).sum::<f32>() / all;
+    let walled = mean(&|p| p.want[1]);
+    for k in 0..4 {
+        if walled > 0.02 && mean(&|p| p.want[1] * p.wall_kinds()[k]) > 0.2 * walled {
+            g.cut[k] = g.cut[k].max(0.9);
+        }
+    }
+    g.size = (1.6 * mean(&|p| p.size)).clamp(0.6 * g.size, 1.6 * g.size);
+    let bite = crate::body::bite(&g);
+    let gets = |p: &Genes| {
+        let open: f32 = p.wall_kinds().iter().zip(g.cut).map(|(w, c)| w * c).sum();
+        let size = 0.25 * (g.size / p.size.max(40.0)).log2().clamp(-2.0, 1.0);
+        ((bite + size) / (crate::body::defence(p) * (1.0 - 0.4 * open)).max(0.05) - 0.5).clamp(0.0, 1.0)
+    };
+    let luck = mean(&gets);
+    (g, luck)
 }

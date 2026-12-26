@@ -694,7 +694,11 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   // A large body is hit more easily than a small one, and more worth the trouble.
   let bulk = 0.3 + min(c.radius / max(hunter.radius, 0.1), 1.2);
   let practice = select(select(0.65, 1.5, hunter.habit == f32(c.species + 1u)), 1.0, hunter.habit == 0.0);
-  if (roll() > P.grip[u32(animal)] * chase * practice * bulk * select(1.0, 0.6, is_torn(id.x)) * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
+  // Holes and pieces are easier to get out of soft bodies than out of plants, and a large grazer turns to each plant more
+  // slowly, so neither is best for everyone.
+  let torn_grip = select(1.0, select(0.35, 0.6, animal), is_torn(id.x));
+  let nimble = select(clamp(pow(500.0 / max(species[TABLE + eater - 1u].size, 40.0), 0.4), 0.6, 1.2), 1.0, animal);
+  if (roll() > P.grip[u32(animal)] * chase * practice * bulk * torn_grip * nimble * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
   if (roll() < 0.5) { atomicStore(&meals[(eater - 1u) * 8u + 6u], i32(c.species + 1u)); }
   if (is_torn(id.x)) { lose_a_piece(id.x, &c, eater - 1u, select(select(0u, sort, animal), 3u, cells[eater - 1u].species == c.species)); return; }
   atomicAdd(&stats[S_EATEN], 1u);
@@ -1194,8 +1198,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.04 * sp.glow + 0.125 * sp.spikes + 0.02 * (sp.helper + sp.repair)
       + dot(sp.form.xy, vec2f(0.01, 0.025)) + dot(sp.coat, vec4f(0.18, 0.025, 0.01, 0.02)) + dot(sp.eat, vec4f(0.16, 0.05, 0.15, 0.03))
       + 0.015 * dot(sp.cut, vec4f(1.0)) + dot(sp.skin, vec4f(0.015, 0.008, 0.03, 0.075)) + 0.04 * sp.ether + 0.045 * sp.outside + 0.02 * sp.leftover
-      + 0.3 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.07, 0.06)) + 0.02 * sp.guest.w + dot(sp.pact.xyz, vec3f(0.09, 0.01, 0.01))
-      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.02)) + 0.04 * sp.lodge.x + 0.02 * sp.lodge.y + 0.125 * k1.y + 0.11 * k6.z + 0.06 * (sp.kinds[2].x + sp.kinds[4].x)
+      + 0.38 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.07, 0.06)) + 0.02 * sp.guest.w + dot(sp.pact.xyz, vec3f(0.09, 0.01, 0.01))
+      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.02)) + 0.04 * sp.lodge.x + 0.02 * sp.lodge.y + 0.125 * k1.y + 0.16 * k6.z + 0.06 * (sp.kinds[2].x + sp.kinds[4].x)
       + 0.01 * dot(k0 + k1 + sp.kinds[2] + odd + sp.kinds[4] + k5 + k6, vec4f(1.0));
     slow *= fitting / (1.0 + load * (1.0 + 2.0 * load));
     // Who is made to live fast builds fast, and who is made to last builds with care.

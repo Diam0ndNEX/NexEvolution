@@ -384,6 +384,21 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     say(format!("In a patch: salt {:.0}, potassium {:.1}, ammonium {:.1}. In cells: {:.1} % of the salt and {:.1} % of the potassium. Swollen, by kind: {:.2?}. Voltage: {:.0}",
         (last.sodium as i64 - hold(|c| c.na)) as f64 / patches, (last.potassium as i64 - hold(|c| c.k)) as f64 / patches, last.free_nitrogen as f64 / patches,
         hold(|c| c.na) as f64 / last.sodium as f64 * 100.0, hold(|c| c.k) as f64 / last.potassium as f64 * 100.0, [0, 1, 2, 3].map(swell), cells.iter().filter(|c| c.alive == 1).map(|c| c.voltage).sum::<f32>() / last.alive.max(1) as f32));
+    // What holds them back: reserves for each part of the body, and how crowded the places are where they live.
+    let mut full: std::collections::HashMap<(i32, i32), [f32; 2]> = Default::default();
+    let square = |c: &crate::world::Cell| ((c.pos[0] / 16.0) as i32, (c.pos[1] / 16.0) as i32);
+    for (c, g) in cells.iter().zip(&genes).filter(|(c, _)| c.alive == 1) {
+        full.entry(square(c)).or_default()[(g.kind == 0 || g.kind == 3) as usize] += c.body() as f32;
+    }
+    for kind in 0..4 {
+        let own: Vec<_> = cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && c.rest <= 0.0 && g.kind == kind).collect();
+        let each = |f: &dyn Fn(&crate::world::Cell, &crate::species::Genes) -> f32| own.iter().map(|(c, g)| f(c, g)).sum::<f32>() / own.len().max(1) as f32;
+        let part = |f: &dyn Fn(&crate::world::Cell) -> f32| each(&|c, _| f(c) / c.body().max(1) as f32);
+        say(format!("Awake, kind {kind}: {} cells, grown to {:.2} of their size, energy {:.2}, sugar {:.2}, starch {:.2}, fat {:.2}, amino {:.3}, ammonium {:.3}, phosphate {:.3}, letters {:.3}, iron {:.3}, oxygen {:.2}, light {:.2}, health {:.2}, venom {:.2}, stress {:.2}, harm {:.2}, virus {:.2}, kin {:.2}, voltage {:.0}, age {:.2} of their life, depth {:.2}, neighbours {:.0} parts of eaters and {:.0} of others",
+            own.len(), each(&|c, g| c.body() as f32 / g.size), part(&|c| c.atp), part(&|c| c.sugar as f32), part(&|c| c.starch as f32), part(&|c| c.lipid as f32), part(&|c| c.amino as f32), part(&|c| c.ammonium as f32),
+            part(&|c| c.phosphate as f32), part(&|c| (c.nucleo + c.mrna) as f32), part(&|c| c.iron as f32), part(&|c| c.o2 as f32), each(&|c, _| c.light), each(&|c, _| c.health), each(&|c, _| c.venom), each(&|c, _| c.stress), each(&|c, _| c.harm),
+            each(&|c, _| c.virus), each(&|c, _| c.kin), each(&|c, _| c.voltage), each(&|c, g| c.age / g.life), each(&|c, _| c.pos[1] / w.size[1]), each(&|c, _| full[&square(c)][0]), each(&|c, _| full[&square(c)][1])));
+    }
     // What it dies of, only in this run.
     let died: Vec<[u32; crate::tale::FATES]> = (0..4).map(|k| ends_of(&w, k)).collect();
     say(format!("Deaths in this run (eaten, starved, old, poisoned, burst, removed, crowded, sunburn, weather, broken, venom, acid, then born, fed, joined, viruses): {:?}", died.iter().zip(&at_first).map(|(a, b)| std::array::from_fn::<u32, { crate::tale::FATES }, _>(|n| a[n].saturating_sub(b[n]))).collect::<Vec<_>>()));

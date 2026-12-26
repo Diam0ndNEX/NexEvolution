@@ -23,6 +23,7 @@ impl Find {
 enum To {
     Species(usize),
     Power(Hand),
+    Call(u32),
     Map(usize),
     Gene(usize),
     Part(usize),
@@ -86,8 +87,12 @@ impl App {
         for s in Shape::ALL {
             add(shape_icon(s), shape_color(s), tr(s.words().0), power.into(), To::Power(Hand::Sea(s)), 60);
         }
-        for (n, at) in &live.world.places {
-            add(icons::AREA, crate::ui::GOLD, tr(crate::land::LANDS[*n]), tr("Place in the sea").into(), To::Place(*at), 55);
+        for c in super::nature::CALLS {
+            add(super::nature::call_icon(c), super::nature::deed_color(c), super::nature::call_words(c).0, power.into(), To::Call(c), 60);
+        }
+        for p in &self.menus.atlas.all {
+            let (icon, color) = super::atlas::sign(p);
+            add(icon, color, &super::atlas::title(p), tr("Place in the sea").into(), To::Place(p.at), 55);
         }
         for (n, at) in live.world.spots.iter().enumerate().filter(|s| live.world.has[s.0]) {
             if let Some(at) = at {
@@ -108,6 +113,7 @@ impl App {
             (icons::BOOK, tr("Field book"), To::Page(Page::Book)),
             (icons::BOOK, tr("Library"), To::Tab(book::Tab::Library)),
             (icons::GRAIN, tr("Food web"), To::Tab(book::Tab::Web)),
+            (icons::MAPS, tr("Atlas"), To::Tab(book::Tab::Atlas)),
             (icons::HISTORY, tr("Life stories"), To::Tab(book::Tab::Stories)),
             (icons::GROUP, tr("Compare"), To::Tab(book::Tab::Compare)),
             (icons::CLOCK, tr("Statistics"), To::Tab(book::Tab::Traits)),
@@ -158,6 +164,7 @@ impl App {
     pub(super) fn find_window(&mut self, k: &mut Kit) {
         const ROW: f32 = 56.0;
         let mut f = std::mem::take(&mut self.menus.hud.find);
+        self.named_places();
         let hits = self.hits(&plain(f.text.trim()));
         let r = Rect::from_min_size(pos2(k.size.x / 2.0 - 340.0, 130.0), vec2(680.0, 92.0 + ROW * hits.len().max(1) as f32 + 14.0));
         k.panel(r, 25.0);
@@ -205,6 +212,7 @@ impl App {
                 self.menus.library.going = Some(n);
             }
             To::Species(n) => self.open_species(n),
+            To::Call(c) => self.pick_call(c),
             To::Power(h) => {
                 self.menus.brush = None;
                 self.hold_brush(h);

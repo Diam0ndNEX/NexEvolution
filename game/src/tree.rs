@@ -21,6 +21,14 @@ impl Event {
     pub fn nature(&self) -> bool {
         self.what >= ERUPTION
     }
+    /// It concerns one place, and not the whole sea.
+    pub fn local(&self) -> bool {
+        self.nature() && !matches!(self.what, ICE_AGE | WARM_AGE | AGE_OVER | FLIP | CALL_STORM | CALL_ICE | CALL_WARM)
+    }
+    /// The player called for it.
+    pub fn called(&self) -> bool {
+        (CALLED..=CALL_METEOR).contains(&self.what)
+    }
     /// Its place in `Tree::lines`, if it is about a species.
     pub fn line(&self) -> Option<usize> {
         (!self.nature() && self.species != NONE).then_some(self.species as usize)
@@ -44,6 +52,20 @@ pub const ICE_AGE: u32 = 8;
 pub const WARM_AGE: u32 = 9;
 pub const AGE_OVER: u32 = 10;
 pub const METEOR: u32 = 11;
+pub const SLIDE: u32 = 12;
+/// The magnetic poles change places.
+pub const FLIP: u32 = 13;
+// What the player called up. The sea follows from these, too, so they are kept with everything else that happened.
+pub const CALLED: u32 = 14;
+pub const CALL_STORM: u32 = 14;
+pub const CALL_ERUPTION: u32 = 15;
+pub const CALL_QUAKE: u32 = 16;
+pub const CALL_SLIDE: u32 = 17;
+pub const CALL_ICE: u32 = 18;
+pub const CALL_WARM: u32 = 19;
+pub const CALL_METEOR: u32 = 20;
+/// Something huge died far away and sinks into this sea.
+pub const GIANT: u32 = 21;
 /// Packs a place, from 0 to 1 across and down, into the room of a species.
 pub fn place(x: f32, y: f32) -> u32 {
     let part = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u32;

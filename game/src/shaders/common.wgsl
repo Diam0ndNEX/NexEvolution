@@ -87,6 +87,9 @@ struct Species {
   // (chromatophores), and mitochondria that shrank to mitosomes. The last number is no guest: how well it lives from
   // turning acids into methane, as some archaea do.
   guest: vec4f,
+  // Living together: how well it docks to partners of other species that dock, too, how much it gives them, and how much less
+  // it gives to those who give nothing. The last one is free.
+  pact: vec4f,
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;
@@ -111,15 +114,24 @@ struct Params {
   tide: f32,                       // which way the tide runs, and how strongly: from -1 to 1
   uv: f32, green: f32,             // how much harsh light the air lets through, and how warm its gases keep the sea: 1 is the air of today
   wind: f32, wind_at: f32,         // how strongly the wind blows over the sea, and how far its pattern has moved, from 0 to 1
+  reactor: f32,                    // how hard the reactor in the ore works, from 0 to 1
+  magnet: f32,                     // how strong the magnetic field is, from 0 to 1
+  slide: vec4f,                    // a landslide: where it is now, how strongly it rushes down, and how far it reaches
+  fall: vec4f,                     // where a meteor just came down, how strongly it still works there, and how far
+  deep: vec4u,                     // x: the first row of the deep water, which hardly mixes with what lies above
+  giant: vec4f,                    // a dead giant: where it is, how much of it is left, and a number of its own
+  river: vec4f,                    // the mouth of a river: where, how strongly it pushes to the right, and how far
+  floats: array<vec4f, FLOATS>,    // what drifts on the sea: its middle, half its width, how deep it is, and how far it moved in this step
 }
+const FLOATS = 8u;
 // The wind right over the water: which way it blows, and how strongly. It meets in some places and parts in others.
 // Where it parts, water comes up from below.
 fn wind_over(x: f32, world: vec2f, wind: f32, at: f32) -> f32 {
   let around = 6.2831853 * x / world.x;
   return wind * (0.8 * sin(2.0 * around - 6.2831853 * at) + 0.35 * sin(3.0 * around + 6.2831853 * at));
 }
-// How deep it drags the water along.
-fn wind_deep(world: vec2f) -> f32 { return 0.1 * world.y; }
+// How deep it drags the water along. `side` is how many times deeper than a small sea this one is.
+fn wind_deep(world: vec2f, side: f32) -> f32 { return 0.1 * world.y / side; }
 // Water channels. Each patch of water holds 24 numbers. After both copies of the water comes the air, which
 // holds carbon dioxide, oxygen and nitrogen in the same order, and methane as the fourth.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;
@@ -201,3 +213,10 @@ fn crumbly(g: u32) -> bool { return (g & 0x98000000u) == 0x18000000u; }
 fn mineral(g: u32) -> bool { return (g & 0x98000000u) == 0x90000000u; }
 fn white(g: u32) -> bool { return (g & 0x18000000u) == 0x08000000u; }
 fn rock_of(g: u32) -> f32 { return f32((g >> 28u) & 1u); }
+// What else is in a patch (bits 29 and 30), see `STUFF` in nature.rs. In rock: ore, chalk and mud. In water: rays of the
+// ore, a lamp, and an icicle of freezing brine.
+fn stuff(g: u32) -> u32 { return ((g >> 29u) & 3u) | ((g >> 26u) & 4u); }
+// More notes, in the upper half of the second number of each patch: methane that comes out of the seabed, its bubbles above,
+// and rock that shells have built.
+const SEEP = 0x10000u; const GAS = 0x20000u; const REEF = 0x40000u;
+const RAYS = 1u; const LAMP = 2u; const ICICLE = 3u; const ORE = 5u; const CHALKY = 6u; const MUD = 7u;

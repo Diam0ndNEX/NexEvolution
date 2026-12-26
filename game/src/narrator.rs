@@ -162,13 +162,18 @@ impl Narrator {
         // Fast-forward brings many at once, and only the latest is still news.
         if let Some(e) = fresh.iter().rev().find(|e| e.nature()) {
             let t = match e.what {
-                tree::ERUPTION => Some(tr("Down below, the seabed breaks open. The ash will feed whoever survives the heat.")),
+                tree::ERUPTION | tree::CALL_ERUPTION => Some(tr("Down below, the seabed breaks open. The ash will feed whoever survives the heat.")),
                 tree::PASS_SHUT => Some(tr("The ground shook, and rocks closed the way between two basins. From now on, life on each side goes its own way.")),
                 tree::PASS_OPEN => Some(tr("The ground shook, and a new way opened between two basins. Strangers will meet.")),
-                tree::VENT => None,
-                tree::ICE_AGE => Some(tr("It grows cold. The ice will spread from the edges and take the light away from the water below.")),
-                tree::WARM_AGE => Some(tr("The ice draws back. For a long time, this sea will be warm.")),
+                tree::VENT | tree::CALL_METEOR => None,
+                tree::CALL_STORM => Some(tr("You have called, and the wind has come. Whoever floats near the surface will be somewhere else tomorrow.")),
+                tree::CALL_QUAKE => Some(tr("You shake the ground, and a mountain gives in. Its way through is no longer where it was.")),
+                tree::ICE_AGE | tree::CALL_ICE => Some(tr("It grows cold. The ice will spread from the edges and take the light away from the water below.")),
+                tree::WARM_AGE | tree::CALL_WARM => Some(tr("The ice draws back. For a long time, this sea will be warm.")),
                 tree::AGE_OVER => Some(tr("The climate settles. The sea looks almost like it used to.")),
+                tree::SLIDE | tree::CALL_SLIDE => Some(tr("A slope gives way. Mud buries whoever lives below, and feeds the deep.")),
+                tree::GIANT => Some(tr("Something huge has died far away, and now it sinks past us into the dark. Down there, its body is a feast that lasts for days.")),
+                tree::FLIP => Some(tr("North becomes south. While the sky has no shield, children will differ more from their mothers.")),
                 _ => Some(tr("A stone from the sky has hit the sea. Dust will dim the sun for days, and the plants will feel it first.")),
             };
             out.extend(t.map(|t| (Topic::Nature(e.what), t.into())));

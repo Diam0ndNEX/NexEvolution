@@ -19,10 +19,15 @@ pub const S_STRAY_GENES: usize = 15400;
 const _: () = assert!(S_WATCHED + SEATS <= S_STRAY_GENES);
 /// Cysts of each species.
 pub const S_CYSTS: usize = 16896;
-const _: () = assert!(S_STRAY_GENES + 7 * size_of::<crate::species::Genes>() / 4 <= S_CYSTS);
+const _: () = assert!(S_STRAY_GENES + 6 * (4 + size_of::<crate::species::Genes>() / 4) <= S_CYSTS);
 /// What the sea and the air hold, see `Sea` in world.rs.
 pub const S_SEA: usize = S_CYSTS + crate::species::TABLE;
-pub const S_END: usize = S_SEA + 16;
+/// The latest patches of chalk that cells have dug into: how many there ever were, then a ring of them.
+pub const S_DUG: usize = S_SEA + 16;
+pub const DUG: usize = 63;
+/// How often partners gave each other something.
+pub const S_TRADED: usize = S_DUG + 1 + DUG;
+pub const S_END: usize = S_TRADED + 1;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 /// Behind them sits the pet, and then its children, which the card enters by itself.
@@ -304,6 +309,18 @@ pub enum Mark {
     Place { at: [f32; 2], zoom: f32 },
 }
 pub const MARKS: usize = 7;
+/// So many marked places measure the water around them.
+pub const BUOYS: usize = 5;
+/// What a buoy measures: living cells, warmth, oxygen, carbon dioxide, ammonium and sulfide.
+pub const PROBES: usize = 6;
+/// A buoy floats at a marked place. `ledger` keeps what it measures.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Buoy {
+    pub at: [f32; 2],
+    /// Empty until the first look, and inside rock.
+    #[serde(skip)]
+    pub now: Option<[f32; PROBES]>,
+}
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -314,6 +331,7 @@ pub struct Tale {
     pub web: HashMap<u64, [f32; 2]>,
     pub lives: Vec<Life>,
     pub marks: Vec<Mark>,
+    pub buoys: [Option<Buoy>; BUOYS],
     /// The cell that the player has adopted.
     pub pet: Option<Pet>,
     /// The pets before it, the newest last.
@@ -343,6 +361,10 @@ pub struct Tale {
     pub bets: Vec<Bet>,
     /// The `FATES` of all species together, also of those that are forgotten.
     pub fates: [u64; FATES],
+    /// How often partners of different species gave each other something, and what the card had counted when it was last read.
+    pub trades: u64,
+    #[serde(skip)]
+    traded: u32,
     /// The numbers of the statistics page over time.
     pub ledger: crate::ledger::Ledger,
     heard: f64,
@@ -377,6 +399,39 @@ pub fn unpair(p: u64) -> (u32, u32) {
 }
 
 impl Tale {
+    /// Puts a buoy at every marked place, as long as there are any, and takes in those whose mark is gone.
+    pub fn moor(&mut self) {
+        let marked = |marks: &[Mark], b: &Buoy| marks.iter().any(|m| matches!(m, Mark::Place { at, .. } if *at == b.at));
+        for n in 0..BUOYS {
+            if self.buoys[n].is_some_and(|b| !marked(&self.marks, &b)) {
+                self.buoys[n] = None;
+                self.ledger.drop_buoy(n);
+            }
+        }
+        for m in &self.marks {
+            let Mark::Place { at, .. } = m else { continue };
+            if self.buoy(*at).is_none() {
+                if let Some(free) = self.buoys.iter_mut().find(|b| b.is_none()) {
+                    *free = Some(Buoy { at: *at, now: None });
+                }
+            }
+        }
+    }
+    /// The number of the buoy at this place.
+    pub fn buoy(&self, at: [f32; 2]) -> Option<usize> {
+        self.buoys.iter().position(|b| b.is_some_and(|b| b.at == at))
+    }
+    /// Lets all buoys measure the part of the sea around them.
+    pub fn read_buoys(&mut self, size: [f32; 2], parts: &[crate::census::Here]) {
+        self.moor();
+        let [w, h] = crate::census::PARTS_OF_SEA;
+        for b in self.buoys.iter_mut().flatten() {
+            let of = |v: f32, whole: f32, n: usize| ((v / whole * n as f32).max(0.0) as usize).min(n - 1);
+            let Some(p) = parts.get(of(b.at[1], size[1], h) * w + of(b.at[0], size[0], w)) else { continue };
+            let mean = |sum: u32| sum as f32 / p.patches.max(1) as f32;
+            b.now = (p.patches > 0).then(|| [p.cells() as f32, mean(p.heat) / 50.0, mean(p.oxygen), mean(p.co2), mean(p.ammonium), mean(p.sulfide)]);
+        }
+    }
     /// Notes who owns which slot. Call this before the tree gives slots away.
     pub fn owners(&mut self, tree: &Tree) {
         self.owner.resize(crate::species::TABLE, NONE);
@@ -404,6 +459,8 @@ impl Tale {
                 }
             }
         }
+        self.trades += v[S_TRADED].wrapping_sub(self.traded) as u64;
+        self.traded = v[S_TRADED];
         let read = |from: usize, n: usize| -> Vec<Note> {
             v[from..from + n * 8]
                 .chunks_exact(8)
@@ -706,6 +763,22 @@ mod tests {
             Line::new(name, g, NONE, slot, 0.0)
         };
         Tree::new(vec![line("Alga", 0, 0), line("Grazer", 1, 1)], vec![])
+    }
+
+    #[test]
+    fn marked_places_get_buoys() {
+        let mut t = Tale::default();
+        let place = |n: usize| Mark::Place { at: [n as f32 * 10.0, 5.0], zoom: 1.0 };
+        t.marks = (0..MARKS).map(place).collect();
+        let mut parts = vec![crate::census::Here::default(); 64 * 16];
+        parts[1] = crate::census::Here { kinds: [3, 0, 1, 0], patches: 2, heat: 1000, oxygen: 80, ..Default::default() };
+        t.read_buoys([640.0, 160.0], &parts);
+        assert_eq!(t.buoys[1].unwrap().now, Some([4.0, 10.0, 40.0, 0.0, 0.0, 0.0]));
+        assert!(t.buoys[0].unwrap().now.is_none() && t.buoy([50.0, 5.0]).is_none());
+        // The number of a buoy that is taken in goes to the next place that waits for one.
+        t.marks.remove(1);
+        t.moor();
+        assert_eq!((t.buoy([10.0, 5.0]), t.buoy([50.0, 5.0]), t.buoy([20.0, 5.0])), (None, Some(1), Some(2)));
     }
 
     #[test]

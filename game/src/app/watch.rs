@@ -82,7 +82,7 @@ impl App {
                 continue;
             }
             if e.nature() {
-                let place = e.at().filter(|_| super::nature::has_place(e.what));
+                let place = e.at().filter(|_| e.local());
                 self.menus.news.push(News { at: Instant::now(), line: None, place, species: String::new(), text: super::nature::deed(e.what).into(), color: super::nature::deed_color(e.what) });
                 continue;
             }

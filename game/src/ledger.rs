@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// What the charts are sorted by. A topic without charts is not shown.
-pub const TOPICS: [&str; 8] = ["Overview", "Population", "Births and deaths", "Ways of life", "Bodies", "Air and water", "Weather", "World"];
+pub const TOPICS: [&str; 9] = ["Overview", "Population", "Births and deaths", "Ways of life", "Bodies", "Air and water", "Weather", "World", "Buoys"];
 pub const POPULATION: usize = 1;
 pub const TURNOVER: usize = 2;
 pub const WAYS: usize = 3;
@@ -15,6 +15,7 @@ pub const BODIES: usize = 4;
 pub const WATER: usize = 5;
 pub const WEATHER: usize = 6;
 pub const PLANET: usize = 7;
+pub const BUOYED: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Unit {
@@ -97,6 +98,16 @@ const TRAITS: [(&str, &str); tale::TRAITS] = [
     ("Energy", "How full the energy stores are"),
     ("Generation", "How many mothers in a row came before"),
 ];
+/// The keys of the buoys: what they measure, then one for each buoy.
+const BUOY: [[&str; tale::BUOYS]; tale::PROBES] = [
+    ["buoy.0.cells", "buoy.1.cells", "buoy.2.cells", "buoy.3.cells", "buoy.4.cells"],
+    ["buoy.0.warmth", "buoy.1.warmth", "buoy.2.warmth", "buoy.3.warmth", "buoy.4.warmth"],
+    ["buoy.0.oxygen", "buoy.1.oxygen", "buoy.2.oxygen", "buoy.3.oxygen", "buoy.4.oxygen"],
+    ["buoy.0.carbon", "buoy.1.carbon", "buoy.2.carbon", "buoy.3.carbon", "buoy.4.carbon"],
+    ["buoy.0.ammonium", "buoy.1.ammonium", "buoy.2.ammonium", "buoy.3.ammonium", "buoy.4.ammonium"],
+    ["buoy.0.sulfide", "buoy.1.sulfide", "buoy.2.sulfide", "buoy.3.sulfide", "buoy.4.sulfide"],
+];
+pub const BUOY_NAMES: [&str; tale::BUOYS] = ["Buoy 1", "Buoy 2", "Buoy 3", "Buoy 4", "Buoy 5"];
 /// Which trait a key stands for.
 pub fn trait_of(key: &str) -> Option<usize> {
     TRAIT.iter().position(|t| *t == key)
@@ -124,6 +135,7 @@ pub fn cards() -> Vec<Card> {
         Card::new(TURNOVER, "Sickness and poison", "Rises when viruses or venom spread", PerMinute, &[("died.viruses", "Viruses", Own(0)), ("died.venom", "Venom", Own(1)), ("died.poisoned", "Poisoned", Own(2))]),
         Card::new(TURNOVER, "Guests that moved in", "Swallowed cells that stayed alive and became a part of their eater", Count, &[("joined", "Guests that moved in", Own(0))]),
         Card::new(TURNOVER, "Mixed genes", "Divisions that took over genes of another cell", PerMinute, &[("mated", "Mixed genes", Own(0))]),
+        Card::new(TURNOVER, "Trade between partners", "How often docked cells of different species gave each other food", PerMinute, &[("traded", "Trade", Own(1))]),
     ];
     all.extend(Group::ALL.iter().zip(WAY).map(|(g, key)| Card::new(WAYS, g.name(), "", Count, &[(key, g.name(), Own(0))])));
     all.extend(TRAITS.iter().enumerate().map(|(n, (name, about))| {
@@ -147,6 +159,15 @@ pub fn cards() -> Vec<Card> {
         Card::new(PLANET, "Ice on the sea", "How much of the surface is frozen. Below it, it is dark and cold", Percent, &[("world.ice", "Ice on the sea", Own(0))]).first(),
         Card::new(PLANET, "Heat from below", "The share of the sea that hot vents and volcanoes warm", Percent, &[("world.vents", "Heat from below", Own(1))]),
     ]);
+    let buoys = [
+        ("Cells at the buoys", "How many cells live around each marked place", Count),
+        ("Warmth at the buoys", "Vents, ice and seasons reach every place differently", Degrees),
+        ("Oxygen at the buoys", "High where plants grow, low where much rots", Amount),
+        ("Carbon dioxide at the buoys", "Plants need it, and too much makes the water sour", Amount),
+        ("Ammonium at the buoys", "It feeds plants. Where it runs out, nothing grows", Amount),
+        ("Sulfide at the buoys", "It comes from black vents and foul water", Amount),
+    ];
+    all.extend(buoys.into_iter().enumerate().map(|(p, (name, about, unit))| Card::new(BUOYED, name, about, unit, &std::array::from_fn::<_, { tale::BUOYS }, _>(|n| (BUOY[p][n], BUOY_NAMES[n], Own(n))))));
     all
 }
 
@@ -168,6 +189,7 @@ fn measured(world: &World, s: &Stats) -> Vec<(&'static str, f64)> {
         ("died", died as f64),
         ("joined", s.joined as f64),
         ("mated", s.mated as f64),
+        ("traded", tale.trades as f64),
         ("air.oxygen", part(s.air[1], s.air[0] + s.air[1])),
         ("air.carbon", part(s.air[0], s.air[0] + s.air[1])),
         ("water.warmth", 0.2 * part(s.sea.heat, s.sea.patches)),
@@ -189,6 +211,9 @@ fn measured(world: &World, s: &Stats) -> Vec<(&'static str, f64)> {
         v.extend(TRAIT.iter().zip(mean).map(|(k, m)| (*k, m as f64)));
     }
     v.extend(world.outside());
+    for (n, now) in tale.buoys.iter().enumerate().filter_map(|(n, b)| Some((n, b.as_ref()?.now?))) {
+        v.extend(BUOY.iter().zip(now).map(|(keys, v)| (keys[n], v as f64)));
+    }
     let mut ways = [0u32; 14];
     for (n, l) in world.tree.lines.iter().enumerate().filter(|l| l.1.now > 0) {
         ways[tale.group(&world.tree, n) as usize] += l.now;
@@ -258,6 +283,13 @@ pub struct Ledger {
     every: f64,
 }
 impl Ledger {
+    /// Forgets what a buoy has measured, so that its number can go to another one.
+    pub fn drop_buoy(&mut self, n: usize) {
+        for keys in BUOY {
+            self.whole.values.remove(keys[n]);
+            self.late.values.remove(keys[n]);
+        }
+    }
     fn note(&mut self, age: f64, new: &[(&'static str, f64)]) {
         self.late.add(age, new);
         self.late.forget(age - WHILE);
@@ -271,14 +303,16 @@ impl Ledger {
     }
 }
 
-/// Takes in how the world is now, if it is time for it.
-pub fn look(world: &mut World, s: &Stats) {
+/// Takes in how the world is now, if it is time for it. Tells whether it was.
+pub fn look(world: &mut World, s: &Stats) -> bool {
     let age = s.tick as f64 / crate::world::STEPS_PER_SECOND;
     let last = world.tale.ledger.late.ages.last();
-    if last.is_none_or(|a| age - a >= OFTEN || age < *a) {
+    let due = last.is_none_or(|a| age - a >= OFTEN || age < *a);
+    if due {
         let new = measured(world, s);
         world.tale.ledger.note(age, &new);
     }
+    due
 }
 
 /// How much a sum grew in each minute. Many points become few, or the line would only be noise.

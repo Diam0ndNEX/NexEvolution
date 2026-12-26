@@ -1,5 +1,6 @@
 //! The window, the camera and the running of the world. The screens are in the files of this folder.
 mod annals;
+mod atlas;
 mod bets;
 pub mod book;
 mod camera;
@@ -154,6 +155,8 @@ struct Live {
     recount: u32,
     now: Option<Stats>,
     history: Vec<Count>,
+    /// The ages of this world, see ages.rs.
+    ages: Vec<crate::ages::Age>,
     history_every: u32,
     history_next: u32,
     selected: Option<(u32, u32)>,
@@ -284,6 +287,7 @@ struct App {
 /// What the screens remember.
 #[derive(Default)]
 struct Menus {
+    atlas: atlas::Atlas,
     stage: Option<stage::Stage>,
     draft: Option<menu::Draft>,
     /// Seas that were made before this one.
@@ -645,6 +649,7 @@ impl App {
             recount: 0,
             now: None,
             history: Vec::new(),
+            ages: Vec::new(),
             history_every: 30,
             history_next: 0,
             selected: alone.then_some((0, 0)),
@@ -965,9 +970,19 @@ impl App {
             } else {
                 live.first.get_or_insert_with(|| s.clone());
             }
-            crate::ledger::look(&mut live.world, &s);
+            let mut new_age = None;
+            if crate::ledger::look(&mut live.world, &s) || live.ages.is_empty() {
+                let ages = crate::ages::ages(&live.world.tale.ledger.whole);
+                // Told once, when an age has lasted long enough to deserve its name.
+                let last = |all: &[crate::ages::Age]| all.last().map(|a| (a.kind, a.nth));
+                new_age = ages.last().filter(|_| live.ages.len() < ages.len() && !live.ages.is_empty() && last(&live.ages) != last(&ages)).copied();
+                live.ages = ages;
+            }
             live.now = Some(s);
             self.pet_news();
+            if let Some(a) = new_age {
+                self.tell(fill("A new age: {}", &[&tr(a.name())]), crate::ui::BONE);
+            }
         }
         let (Some(g), Some(live)) = (self.gfx.as_ref(), self.live.as_mut()) else { return };
         // The census takes about a second, or longer when the world hardly moves on.
@@ -987,6 +1002,8 @@ impl App {
                 }
             }
             crate::hall::look(&mut live.world.tale, &live.world.tree, &look);
+            let size = live.world.size;
+            live.world.tale.read_buoys(size, &look.parts);
             live.look = Some(look);
             self.menus.library.refresh(&mut live.world, true);
         } else {

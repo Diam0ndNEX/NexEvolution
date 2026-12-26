@@ -82,9 +82,17 @@ pub struct Camera {
     pub climate: f32,
     pub wind: f32,
     pub wind_at: f32,
-    pub pad_end: [u32; 3],
+    pub reactor: f32,
+    pub magnet: f32,
+    pub layer: f32,
+    pub slide: [f32; 4],
     /// One bit for each place in the table of species.
     pub spot: [u32; 16],
+    /// How many times deeper than a small sea it is, then room for more. Filled in by `View::draw`.
+    pub more: [f32; 4],
+    /// A dead giant and the mouth of the river, as the simulation knows them.
+    pub giant: [f32; 4],
+    pub river: [f32; 4],
 }
 
 /// How the microscope shows the world.
@@ -397,6 +405,7 @@ impl View {
         cam.palette = crate::ui::palette::palette() as u32;
         cam.capacity = w.capacity();
         [cam.water_w, cam.water_h] = w.water_size();
+        cam.more[0] = w.side;
         cam.water_offset = w.water_offset();
         let (now, age) = (Instant::now(), w.age());
         let mut pace = self.pace.get().unwrap_or(Pace { drawn: now, age, rate: 1.0, calm: cam.time as f64 });
@@ -427,6 +436,17 @@ impl View {
         (cam.storm, cam.rain, cam.tide, cam.eclipse) = (weather.storm * seen, weather.rain * seen, weather.tide * seen, weather.eclipse * seen);
         (cam.moon, cam.dust, cam.meteor, cam.meteor_at, cam.climate) = (weather.moon, weather.dust, weather.meteor, weather.meteor_at, weather.climate);
         (cam.wind, cam.wind_at) = (weather.wind, weather.wind_at);
+        (cam.reactor, cam.magnet, cam.layer) = (weather.reactor, weather.magnet, weather.layer);
+        // On a planet that always turns the same side to its sun, the time of day belongs to the place.
+        let planet = w.recipe.map.planet;
+        let noon = crate::nature::noon(&w.recipe.map, &w.sites, w.water_size()[0] as usize);
+        (cam.more[1], cam.more[2]) = (planet as u32 as f32, noon.unwrap_or(0.0) * 2.0);
+        if let Some(noon) = noon {
+            cam.hour = (0.5 + noon * 2.0 / w.size[0] - cam.center[0] / w.size[0]).rem_euclid(1.0);
+        }
+        cam.giant = [weather.giant[0] * 2.0, weather.giant[1] * 2.0, weather.giant[2], weather.giant[3]];
+        cam.river = crate::world::river(&w.sites, &weather, w.size[1]);
+        cam.slide = [weather.slide_at[0] * 2.0, weather.slide_at[1] * 2.0, weather.slide, (w.size[1] * 0.09).clamp(6.0, 60.0)];
         if weather.quake > 0.0 && cam.day == 0.0 {
             // The ground shakes by a few pixels.
             let much = weather.quake * seen * cam.screen[1] * 0.006 / cam.zoom;

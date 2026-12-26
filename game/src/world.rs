@@ -1,9 +1,9 @@
 //! The living world on the graphics card.
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
-use crate::nature::{Fresh, Nature, Sites, State, Weather, Wild};
-use crate::species::{Genes, Start, GENES_3, GENES_4, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
-use crate::tale::{Life, Tale, PET, SEATS, S_CYSTS, S_MEALS, S_SEA, S_WATCHED};
+use crate::nature::{FLOATS, Fresh, Nature, Sites, State, Weather, Wild};
+use crate::species::{Genes, Start, GENES_3, GENES_4, GENES_7, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
+use crate::tale::{Life, Tale, DUG, PET, SEATS, S_CYSTS, S_DUG, S_MEALS, S_SEA, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
 use std::{mem::offset_of, sync::{mpsc, Arc}, thread::JoinHandle, time::Instant};
@@ -29,7 +29,7 @@ const S_SPECIES: usize = 16;
 const S_BORN: usize = 528;
 use crate::tale::S_STRAY_GENES;
 const S_STRAYS: usize = 536;
-const STRAYS: usize = 7;
+const STRAYS: usize = 6;
 /// The most steps that go to the card at once.
 pub const BATCH: u32 = 64;
 /// Settings for each half of a step: its own, and those for the extra turn of the water.
@@ -42,13 +42,38 @@ const LAY_EVERY: f64 = 4.0;
 const LAY_WAIT: f32 = 0.25;
 /// Width and height of a sea in patches.
 pub fn sea_size(scale: u32, plan: &MapPlan) -> [u32; 2] {
-    let area = scale as f32 * ROOM * if plan.classic { 1.0 } else { MORE_ROOM };
+    let area = scale as f32 * ROOM * if plan.classic { 1.0 } else { MORE_ROOM * plan.size.side().powi(2) };
     // Wide like an ocean, with a seam where left meets right.
     let wide = plan.form.wide();
     [((area * wide).sqrt() / 2.0).ceil() as u32, ((area / wide).sqrt() / 2.0).ceil() as u32]
 }
+/// Patches of open, sunny water that each cell of the chosen number gets at the start of a large sea.
+const HOME: f32 = 1.5;
+/// Where the first cells of a large sea start, from 0 to 1 across: from where, and how wide. In the whole sea they would be
+/// too far apart, and most grazers would starve before they find a plant. From its sunniest part, life spreads.
+fn home(ground: &[u32], w: usize, scale: usize, deep: Option<f32>) -> [f32; 2] {
+    let Some(deep) = deep else { return [0.0, 1.0] };
+    let rows = (ground.len() / w) as f32 * deep;
+    let (mut sun, mut open) = (vec![0; w], vec![0; w]);
+    for (i, g) in ground[..rows as usize * w].iter().enumerate().filter(|(_, g)| *g & crate::map::ROCK == 0) {
+        sun[i % w] += g & 255;
+        open[i % w] += 1;
+    }
+    let part = |from: usize| (0..w / 5).map(|x| sun[(from + x) % w]).sum::<u32>();
+    let mid = (0..w).step_by(4).max_by_key(|x| part(*x)).unwrap_or(0) + w / 10;
+    let mut half = w / 16;
+    while half < w / 2 && (mid + w - half..=mid + w + half).map(|x| open[x % w]).sum::<usize>() < (scale as f32 * HOME) as usize {
+        half += 1;
+    }
+    [((mid + w - half) % w) as f32 / w as f32, (2 * half) as f32 / w as f32]
+}
+/// The mouth of the river: where the middle of its stream is, how strongly it pushes to the right, and how far it reaches.
+pub fn river(sites: &Sites, w: &Weather, high: f32) -> [f32; 4] {
+    let far = (high * 0.03).clamp(8.0, 40.0);
+    sites.river.map_or([0.0, 0.0, 0.0, far], |([x, y], side)| [(x + side * far * 0.25) * 2.0, y * 2.0, 5.0 * side * w.river, far])
+}
 /// Uniform data must start at multiples of this.
-const SLOT: u64 = 256;
+const SLOT: u64 = 512;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and methane.
 const AIR: u64 = 16;
 /// Numbers in each patch of water.
@@ -90,6 +115,16 @@ struct Params {
     green: f32,
     wind: f32,
     wind_at: f32,
+    reactor: f32,
+    magnet: f32,
+    slide: [f32; 4],
+    fall: [f32; 4],
+    /// The first row of the deep water. Then, as the bits of a float: how many times deeper than a small sea it is, and
+    /// where the first cells start, see `home`.
+    deep: [u32; 4],
+    giant: [f32; 4],
+    river: [f32; 4],
+    floats: [[f32; 4]; FLOATS],
 }
 
 /// The few numbers that decide whether plants, grazers and hunters can live side by side:
@@ -598,6 +633,10 @@ fn high_of(stack: &[u8]) -> u32 {
     (capacity - untouched) as u32
 }
 
+/// Genes as version 7 kept them.
+fn narrow(genes: &[Genes]) -> Vec<u8> {
+    genes.iter().flat_map(|g| &bytemuck::bytes_of(g)[..GENES_7]).copied().collect()
+}
 /// Puts the same bytes behind every `size` bytes, for things that have grown since they were saved.
 pub fn widen(raw: &[u8], size: usize, more: &[u8]) -> Vec<u8> {
     raw.chunks_exact(size).flat_map(|c| [c, more].concat()).collect()
@@ -620,6 +659,8 @@ pub struct World {
     pub ground: wgpu::Buffer,
     /// The ground as the player has shaped it, see map.rs.
     pub land: Vec<u32>,
+    /// How many times wider and deeper than a small sea it is.
+    pub side: f32,
     /// Which of the six areas this sea has.
     pub has: [bool; 6],
     /// The landmarks of this sea, and where they lie.
@@ -629,6 +670,12 @@ pub struct World {
     pub(crate) base: Arc<Vec<u32>>,
     pub sites: Arc<Sites>,
     pub weather: Weather,
+    /// What drifts on the sea, as it was in the last step: which one it is, and where.
+    drifts: Vec<(u32, f32)>,
+    /// How many patches of chalk the cells had dug into when the stats were last read.
+    dug: u32,
+    /// How much harsh light the air would let through with a strong magnetic field.
+    ozone: f32,
     /// How the changing parts lie in `land`, and the next ones, which are worked out beside the game.
     pub(crate) state: Option<State>,
     pub(crate) fresh: Option<JoinHandle<Fresh>>,
@@ -681,6 +728,7 @@ impl World {
         let founders = crate::species::founders(seed, start);
         let capacity = slots(scale);
         let [water_w, water_h] = sea_size(scale, &plan);
+        let side = if plan.classic { 1.0 } else { plan.size.side() };
         let size = [water_w as f32 * 2.0, water_h as f32 * 2.0];
         let grid = size.map(|s| (s / 3.2) as u32);
         let squares = (grid[0] * grid[1]) as u64;
@@ -708,12 +756,14 @@ impl World {
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", STATS * 4, st);
         let map = crate::map::generate(water_w, water_h, seed, &plan);
+        let home = home(&map.ground, water_w as usize, scale as usize, plan.size.deep().filter(|_| !plan.classic));
         let ground = buf("ground", w * 8, st);
         queue.write_buffer(&ground, 0, bytemuck::cast_slice(&map.ground));
-        queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::map::calm(&map.ground, water_w as usize)));
+        queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::nature::notes(&map.ground, &map.base, &map.sites, water_w as usize)));
         // The air holds a quarter as much as the sea. Before there are plants, it has hardly any oxygen.
         let (co2, o2) = if start == Start::Early { (120, 20) } else { (112, 100) };
-        let air = [co2, o2, 100, 0].map(|n| n * w as i32);
+        let t = plan.planet.traits();
+        let air = [co2 as f32 * t.air[0], o2 as f32 * t.air[1], 100.0, 100.0 * t.air[2]].map(|n| (n * w as f32) as i32);
         queue.write_buffer(&water, w * CHANNELS * 8, bytemuck::cast_slice(&air));
         let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
         // The table of species, then the genes of each cell.
@@ -765,6 +815,14 @@ impl World {
             green: 1.0,
             wind: 0.0,
             wind_at: 0.0,
+            reactor: 0.0,
+            magnet: 1.0,
+            slide: [0.0, 0.0, 0.0, 1.0],
+            fall: [0.0, 0.0, 1.0, 0.0],
+            giant: [0.0; 4],
+            river: [0.0; 4],
+            deep: [plan.size.deep().filter(|_| !plan.classic).map_or(u32::MAX / 2, |d| (d * water_h as f32) as u32), side.to_bits(), home[0].to_bits(), home[1].to_bits()],
+            floats: [[0.0; 4]; FLOATS],
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
         let mut enc = device.create_command_encoder(&Default::default());
@@ -796,12 +854,16 @@ impl World {
             spots: crate::map::Map::spots(&map.ground, water_w),
             fields: crate::map::fields(&map.ground, water_w),
             land: map.ground,
+            side,
             has: map.has,
             places: map.places,
             nature: Nature::new(seed, &plan),
             base: Arc::new(map.base),
             sites: Arc::new(map.sites),
             weather: Weather::default(),
+            drifts: Vec::new(),
+            dug: 0,
+            ozone: 1.0,
             state: None,
             fresh: None,
             laid: (0.0, Instant::now()),
@@ -881,13 +943,34 @@ impl World {
         let sky = crate::nature::sky(self.age, &self.weather);
         (self.params.day, self.params.season) = (sky.day, sky.season);
         (self.params.storm, self.params.tide, self.params.wind, self.params.wind_at) = (self.weather.storm, self.weather.tide, self.weather.wind, self.weather.wind_at);
+        let a = self.weather;
+        let [wide, high] = self.size;
+        (self.params.reactor, self.params.magnet) = (a.reactor, a.magnet);
+        // The magnetic field keeps the wind of the sun away. While its poles change places, more of that reaches the sea.
+        let bare = 1.0 - a.magnet;
+        self.params.uv = self.ozone * (1.0 + 0.8 * bare) * a.planet.traits().uv;
+        self.params.mutation = self.recipe.mutation * (1.0 + bare);
+        self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 9.0 * a.slide, (high * 0.09).clamp(6.0, 60.0)];
+        let since = a.meteor - crate::nature::FALL as f32;
+        let hot = if a.meteor >= 0.0 && since > 0.0 { (1.0 - since / 30.0).max(0.0) } else { 0.0 };
+        self.params.giant = [a.giant[0] * 2.0, a.giant[1] * 2.0, a.giant[2], a.giant[3]];
+        self.params.river = river(&self.sites, &a, high);
+        self.params.fall = [a.meteor_at * wide, hot, (wide * 0.05).max(12.0), 0.0];
+        let now = self.nature.drifting(&self.sites, self.params.water_w as usize, self.age);
+        self.params.floats = [[0.0; 4]; FLOATS];
+        for (to, (id, [x, half, deep])) in self.params.floats.iter_mut().zip(&now) {
+            // It carries cells only as far as it moved since the last step.
+            let from = self.drifts.iter().find(|d| d.0 == *id).map_or(*x, |d| d.1);
+            *to = [x * 2.0, half * 2.0, deep * 2.0, (x - from) * 2.0];
+        }
+        self.drifts = now.into_iter().map(|(id, at)| (id, at[0])).collect();
     }
 
     /// What the air does to the sea: with oxygen comes ozone, which keeps harsh light out, and carbon dioxide and methane keep
     /// the warmth in. Twice as much of them adds about a degree and a half.
     fn breathe(&mut self, [co2, oxygen, methane]: [u32; 3]) {
         let n = (self.params.water_w * self.params.water_h) as f32;
-        self.params.uv = (2.4 - 1.4 * (oxygen as f32 / (100.0 * n)).sqrt()).clamp(0.8, 2.2);
+        self.ozone = (2.4 - 1.4 * (oxygen as f32 / (100.0 * n)).sqrt()).clamp(0.8, 2.2);
         self.params.green = (1.0 + 0.03 * ((co2 as f32 + 6.0 * methane as f32) / (112.0 * n)).max(0.05).log2()).clamp(0.9, 1.1);
     }
 
@@ -906,6 +989,42 @@ impl World {
             ("world.ice", share(&self.land[..w.min(self.land.len())], &ice)),
             ("world.vents", share(&self.land, &|g| g & crate::map::ROCK == 0 && g >> 16 & 255 > 12)),
         ]
+    }
+
+    /// Opens the chalk that cells have dug into since the last time: first to pores, then to water. And where many shells
+    /// lie, a reef grows.
+    fn dig(&mut self, ring: &[u32]) {
+        let new = ring[0].wrapping_sub(self.dug).min(DUG as u32);
+        self.dug = ring[0];
+        let w = self.params.water_w as usize;
+        if new == 0 || self.base.is_empty() || self.recipe.map.wild == Wild::Off {
+            return;
+        }
+        let base = Arc::make_mut(&mut self.base);
+        for n in ring[0].wrapping_sub(new)..ring[0] {
+            let note = ring[1 + n as usize % DUG];
+            let i = (note & 0x3fff_ffff) as usize;
+            if note >> 30 & 1 == 1 {
+                // Shells have piled up until they are rock. It never reaches the surface.
+                if i >= 4 * w && i < base.len() && base[i] & (crate::map::ROCK | 1) == 0 {
+                    base[i] = base[i] & !(crate::map::KIND_A | crate::map::KIND_B) | crate::map::ROCK | crate::nature::BUILT;
+                    self.state = None;
+                }
+                continue;
+            }
+            // The seabed itself stays, and what the player built.
+            if i + 2 * w >= base.len() || base[i] & crate::map::ROCK == 0 || base[i] & 1 != 0 {
+                continue;
+            }
+            base[i] &= !(crate::map::KIND_A | crate::map::KIND_B);
+            if note >> 31 == 0 {
+                base[i] |= crate::map::KIND_A;
+            } else {
+                base[i] &= !(crate::map::ROCK | crate::nature::BUILT);
+            }
+            // The ground is laid out anew the next time.
+            self.state = None;
+        }
     }
 
     /// Lets the sea change by itself, as far as it has not yet at this age. With `wait`, all of it is done at once.
@@ -946,6 +1065,21 @@ impl World {
         self.age = age;
         self.look_up();
         self.change(device, queue, p, true);
+    }
+    pub fn may_call(&self, what: u32) -> bool {
+        self.nature.may(&self.sites, what, self.age)
+    }
+    /// Lets something happen in the sea, at `x` from 0 to 1. Returns whether this sea has a place for it.
+    pub fn call_up(&mut self, what: u32, x: f32) -> bool {
+        if !self.may_call(what) {
+            return false;
+        }
+        let [w, h] = self.water_size().map(|n| n as usize);
+        let e = self.nature.call(&self.sites, w, h, what, self.age, x);
+        self.tree.events.push(e);
+        // It shows at once and not after the next look.
+        self.laid.0 = f64::NEG_INFINITY;
+        true
     }
     /// The ground as the player shaped it, without what changes by itself.
     pub fn sketch(&self) -> Vec<u32> {
@@ -1237,13 +1371,16 @@ impl World {
             w.base = Arc::new(bytemuck::pod_collect_to_vec(base));
         }
         let parts = w.parts();
-        let whole7 = parts.iter().map(|p| p.2).sum::<u64>() as usize;
+        let whole = parts.iter().map(|p| p.2).sum::<u64>() as usize;
+        // Before version 8 there were no genes for living together.
+        let new_in_8 = size_of::<Genes>() - GENES_7;
+        let whole7 = whole - (TABLE + w.params.capacity as usize) * new_in_8;
         let before_water = parts[..3].iter().map(|p| p.2).sum::<u64>() as usize;
         // Before version 4 the water held fewer substances, and there was no air above it.
         let patches = (w.params.water_w * w.params.water_h) as usize;
         let now = w.params.capacity as usize;
         let whole5 = whole7 - patches * (CHANNELS as usize - CHANNELS_6) * 4;
-        let more_genes = size_of::<Genes>() - GENES_3;
+        let more_genes = GENES_7 - GENES_3;
         let all = whole5 - AIR as usize - patches * 4 - patches * (CHANNELS_6 - OLDER_CHANNELS) * 4 - (TABLE + now) * more_genes - now * NEW_IN_5;
         // Bytes that each slot took in version 3: its cell, signals and links, a place in the stack of empty slots, and genes.
         let slot = size_of::<Cell>() - NEW_IN_5 + SIGNALS * 4 + LINKS * 8 + 4 + GENES_3;
@@ -1254,11 +1391,12 @@ impl World {
             [whole, whole - less, first].contains(&raw.len())
         };
         // Version 4 had no viruses in the water nor in the cells, and fewer genes.
-        let new_genes = size_of::<Genes>() - GENES_4;
+        let new_genes = GENES_7 - GENES_4;
         let (cell4, water4) = (size_of::<Cell>() - NEW_IN_5, (CHANNELS_6 - 1) * 4);
         let from_4 = raw.len() + now * NEW_IN_5 + (TABLE + now) * new_genes + patches * 4 == whole5;
         // How many slots it had when it was saved.
-        let count = if [whole5, whole7].contains(&raw.len()) || from_4 { now } else { [now, older_slots(recipe.scale) as usize].into_iter().find(|n| fits(*n))? };
+        let count = if [whole5, whole7, whole].contains(&raw.len()) || from_4 { now } else { [now, older_slots(recipe.scale) as usize].into_iter().find(|n| fits(*n))? };
+        let newest = whole;
         let whole = all - now * slot + count * slot;
         let mut older = Vec::new();
         if from_4 {
@@ -1269,9 +1407,9 @@ impl World {
             let (same, genes) = rest.split_at(rest.len() - (TABLE + now) * GENES_4);
             // Where water may flow lies behind the viruses.
             let water: Vec<u8> = water.chunks_exact(water4).flat_map(|c| [&c[..water4 - 4], &[0; 4], &c[water4 - 4..]].concat()).collect();
-            let mut genes: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(genes, GENES_4, &vec![0; new_genes]));
+            let mut genes: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(genes, GENES_4, &vec![0; new_genes + new_in_8]));
             genes.iter_mut().for_each(|g| *g = g.with_mark());
-            older = [&widen(cells, cell4, &[0; NEW_IN_5]), inner, &water, same, bytemuck::cast_slice(&genes), end].concat();
+            older = [&widen(cells, cell4, &[0; NEW_IN_5]), inner, &water, same, &narrow(&genes), end].concat();
         }
         // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
         let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_5 - NEW_IN_3, OLDER_SIGNALS * 4);
@@ -1337,10 +1475,10 @@ impl World {
             // No sulfide yet, some iron, average warmth, and nothing fermented or fibrous. The rest settles within seconds.
             let more: [i32; 8] = [0, 8, 1000, 0, 0, 0, 0, 0xcc00_0000u32 as i32];
             let (same, all) = rest.split_at(rest.len() - genes);
-            let mut all: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(all, GENES_3, &vec![0; more_genes]));
+            let mut all: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(all, GENES_3, &vec![0; more_genes + new_in_8]));
             all.iter_mut().for_each(|g| *g = g.with_enzymes());
             let air = [112, 100, 100, 0].map(|n| n * patches as i32);
-            older = [&cells[..], &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, bytemuck::cast_slice(&all), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
+            older = [&cells[..], &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, &narrow(&all), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
         }
         let raw = if older.is_empty() { raw } else { &older };
         let grown;
@@ -1354,7 +1492,16 @@ impl World {
         } else {
             raw
         };
-        if raw.len() != whole7 {
+        let wider;
+        let raw = if raw.len() == whole7 {
+            let (rest, end) = raw.split_at(raw.len() - AIR as usize - patches * 4);
+            let (same, genes) = rest.split_at(rest.len() - (TABLE + now) * GENES_7);
+            wider = [same, &widen(genes, GENES_7, &vec![0; new_in_8]), end].concat();
+            &wider
+        } else {
+            raw
+        };
+        if raw.len() != newest {
             return None;
         }
         let parts = w.parts();
@@ -1367,6 +1514,8 @@ impl World {
         set_reach(queue, &w.reach, high_of(&raw[free..][..parts[4].2 as usize]), w.params.capacity);
         w.land = bytemuck::pod_collect_to_vec(&raw[at - patches * 4..]);
         w.lay_ground(queue, true);
+        let [wide, high] = w.water_size().map(|n| n as usize);
+        w.nature.recall(&w.sites, wide, high, &w.tree.events);
         (w.age, w.told, w.laid.0) = (age, age, f64::NEG_INFINITY);
         let air = &raw[raw.len() - patches * 4 - AIR as usize..];
         let air: [u32; 4] = bytemuck::pod_read_unaligned(&air[..AIR as usize]);
@@ -1426,6 +1575,7 @@ impl World {
         self.tale.follow(&mut self.tree);
         let sea: Sea = bytemuck::pod_read_unaligned(bytemuck::cast_slice(&v[S_SEA..S_SEA + size_of::<Sea>() / 4]));
         self.breathe([v[S_BORN + 6], v[S_BORN + 7], sea.air_methane]);
+        self.dig(&v[S_DUG..S_DUG + 1 + DUG]);
         Some(Stats {
             tick: self.stats_back.tag,
             alive: v[0],

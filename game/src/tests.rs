@@ -6,7 +6,7 @@ use crate::{
     map::{generate, MapPlan, Wish, KIND_A, KIND_B, ROCK},
     shape::Shape,
     soak::Soak,
-    species::{Genes, Start, ESSENTIAL, GENES_3, GENES_4, LINKS, OLDER_GENES, TABLE},
+    species::{Genes, Start, ESSENTIAL, GENES_3, GENES_4, GENES_7, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
     world::{older_slots, CHANNELS, CHANNELS_6, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, YEAR},
 };
@@ -61,8 +61,16 @@ fn a_saved_world_goes_on_as_before() {
 /// How long a cell was in version 3.
 const CELL_3: usize = size_of::<Cell>() - NEW_IN_5;
 
+/// A saved world as version 7 kept it, without genes for living together.
+fn before_the_pacts(w: &World, raw: &[u8]) -> Vec<u8> {
+    let end = raw.len() - 16 - w.water_cells() * 4;
+    let genes = end - (TABLE + w.capacity() as usize) * size_of::<Genes>();
+    let fewer = raw[genes..end].chunks(size_of::<Genes>()).flat_map(|g| &g[..GENES_7]).copied();
+    raw[..genes].iter().copied().chain(fewer).chain(raw[end..].iter().copied()).collect()
+}
 /// A saved world as version 6 kept it, without nitrate, methane, rust and chalk.
 fn before_the_salts(w: &World, raw: &[u8]) -> Vec<u8> {
+    let raw = &before_the_pacts(w, raw)[..];
     let (n, patches) = (w.capacity() as usize, w.water_cells());
     let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
     let (water, rest) = rest.split_at(patches * CHANNELS as usize * 4);
@@ -82,7 +90,7 @@ fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
     let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
     let (water, rest) = rest.split_at(patches * CHANNELS_6 * 4);
     let rest = &rest[..rest.len() - 16 - patches * 4];
-    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_7);
     // Nobody could be ill.
     let (cells, inner) = cells.split_at(n * size_of::<Cell>());
     let mut old: Vec<u8> = cells.chunks(size_of::<Cell>()).flat_map(|c| &c[..CELL_3]).copied().collect();
@@ -94,7 +102,7 @@ fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
         bytemuck::pod_collect_to_vec::<i32, u8>(&v[..12])
     }));
     old.extend_from_slice(same);
-    old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| &c[..GENES_3]));
+    old.extend(genes.chunks(GENES_7).flat_map(|c| &c[..GENES_3]));
     old
 }
 /// What must stay the same when an older world gets its air and its iron.
@@ -444,6 +452,10 @@ fn the_card_notes_what_happens() {
     let look = look.unwrap();
     assert_eq!(look.all.iter().flatten().map(|m| m.count).sum::<u32>(), b.alive);
     assert_eq!(look.map.iter().sum::<u32>(), look.all[0].as_ref().map_or(0, |m| m.count));
+    let mut whole = crate::census::Here::default();
+    look.parts.iter().for_each(|p| whole.add(p));
+    assert_eq!(whole.kinds, b.kinds);
+    assert!(whole.patches > 100 && (500..2000).contains(&(whole.heat / whole.patches)), "{whole:?}");
     let big = look.pick(Pick::Largest).unwrap();
     w.ask_cell(&s.device, &s.queue, big.slot, [0.0; 2]);
     s.wait();
@@ -698,7 +710,8 @@ fn nobody_stays_inside_ice() {
         s.wait();
         bytemuck::pod_collect_to_vec(&copy.read().unwrap()[..w.capacity() as usize * size_of::<Cell>()])
     };
-    let caught = |cells: &[Cell]| cells.iter().filter(|c| c.alive == 1 && solid(c.pos)).count();
+    let caught = |cells: &[Cell]| cells.iter().filter(|c| c.alive == 1 && c.rest <= 0.0 && solid(c.pos)).count();
+    // Cysts may stay there until the ice melts.
     // Lock some cells into the ice, as older versions of the game did.
     let mut cells = read(&mut w);
     let ice: Vec<i32> = (0..wide).filter(|x| (0..3).all(|k| rock(x + k - 1, 0) > 0.0)).collect();
@@ -707,9 +720,15 @@ fn nobody_stays_inside_ice() {
         c.prev = c.pos;
     }
     assert!(caught(&cells) >= 300, "{} of 300", caught(&cells));
+    // Some of them sleep. They stay in there just as they are, until the ice melts.
+    let asleep: Vec<usize> = (0..cells.len()).filter(|i| cells[*i].alive == 1 && solid(cells[*i].pos) && map.ground[(cells[*i].pos[0] / 2.0) as usize] & ROCK != 0).take(40).collect();
+    asleep.iter().for_each(|i| cells[*i].rest = 1.0);
     s.queue.write_buffer(&w.cells, 0, bytemuck::cast_slice(&cells));
     s.steps(&mut w, 240, 1);
-    assert_eq!(caught(&read(&mut w)), 0);
+    let later = read(&mut w);
+    assert_eq!(caught(&later), 0);
+    let same = asleep.iter().filter(|i| later[**i].alive == 1 && later[**i].rest > 0.0 && later[**i].pos == cells[**i].pos && later[**i].atp == cells[**i].atp).count();
+    assert!(asleep.len() == 40 && same > 30, "{same} of {} still sleep", asleep.len());
     // And nobody gets in, also when time runs fast.
     s.steps(&mut w, 7200, 8);
     let cells = read(&mut w);
@@ -742,6 +761,25 @@ fn small_cells_live_in_crumbly_rock() {
 }
 
 #[test]
+fn worlds_saved_before_partners_open() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 300, 1);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    // As version 7 kept it.
+    let old = before_the_pacts(&w, &copy.read().unwrap());
+    let a = s.count(&mut w);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((a.matter(), a.alive, a.kinds, a.species), (b.matter(), b.alive, b.kinds, b.species));
+    s.steps(&mut back, 600, 1);
+    let c = s.count(&mut back);
+    assert_eq!(a.matter(), c.matter());
+    assert!(c.born > b.born);
+}
+
+#[test]
 fn worlds_saved_before_viruses_open() {
     let s = Soak::new().unwrap();
     let mut w = world(&s, 2000, false, Start::Full, 5);
@@ -756,12 +794,12 @@ fn worlds_saved_before_viruses_open() {
     let (inner, rest) = rest.split_at(n * (SIGNALS * 4 + LINKS * 8));
     let (water, rest) = rest.split_at(patches * size);
     let (rest, end) = rest.split_at(rest.len() - 16 - patches * 4);
-    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_7);
     let mut old: Vec<u8> = cells.chunks(size_of::<Cell>()).flat_map(|c| &c[..CELL_3]).copied().collect();
     old.extend_from_slice(inner);
     old.extend(water.chunks(size).flat_map(|c| c[..size - 8].iter().chain(&c[size - 4..])));
     old.extend_from_slice(same);
-    old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| &c[..GENES_4]));
+    old.extend(genes.chunks(GENES_7).flat_map(|c| &c[..GENES_4]));
     old.extend_from_slice(end);
     let a = s.count(&mut w);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
@@ -823,6 +861,27 @@ fn changed_guests_keep_the_rules() {
 }
 
 #[test]
+fn partners_trade_without_losing_an_atom() {
+    let s = Soak::new().unwrap();
+    let trades = |pact: [f32; 4]| {
+        let mut w = world(&s, 3000, false, Start::Full, 7);
+        let line = |k: u32| w.tree.lines.iter().find(|l| l.genes.kind == k).unwrap().genes;
+        let pair = [Genes { pact, hue: 0.1, ..line(0) }, Genes { pact, hue: 0.3, ..line(1) }];
+        for genes in pair {
+            w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at: [w.size[0] * 0.5, w.size[1] * 0.1], radius: 14.0, count: 120 });
+        }
+        s.steps(&mut w, 2, 1);
+        let start = s.count(&mut w);
+        s.steps(&mut w, 1200, 1);
+        let end = s.count(&mut w);
+        assert_eq!(start.matter(), end.matter());
+        w.tale.trades
+    };
+    let (some, many) = (trades([0.0; 4]), trades([1.0, 1.0, 1.0, 0.0]));
+    assert!(many > 200 && many > 2 * some, "{some} trades without, {many} with the new pair");
+}
+
+#[test]
 fn a_changing_sea_keeps_its_matter() {
     let s = Soak::new().unwrap();
     let plan = MapPlan { wild: crate::nature::Wild::Wild, ..Default::default() };
@@ -868,4 +927,34 @@ fn a_changing_sea_keeps_its_matter() {
     assert!(w.land[here] & ROCK == 0);
     w.redraw(&s.device, &s.queue, &s.pipes, before);
     assert!(w.land[here] & ROCK != 0);
+}
+
+/// Cells that dissolve things outside their body dig homes in chalk, and at night a storm makes those flash that can glow.
+#[test]
+fn cells_dig_in_chalk_and_waves_glow() {
+    let s = Soak::new().unwrap();
+    let recipe = Recipe { scale: 5000, one_cell: false, start: Start::Full, map: MapPlan::default(), seed: 9, balance: BALANCE, mutation: MUTATION };
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
+    assert!(w.sites.chalk.len() > 200, "only {} patches of chalk", w.sites.chalk.len());
+    let mut genes = s.genes(&mut w);
+    genes.iter_mut().for_each(|g| (g.outside, g.glow) = (1.0, 1.0));
+    let size = size_of::<crate::species::Genes>();
+    s.queue.write_buffer(&w.species, (crate::species::TABLE * size) as u64, bytemuck::cast_slice(&genes));
+    let soft = |w: &World| w.sketch().iter().filter(|g| **g & (ROCK | KIND_A) == ROCK | KIND_A).count();
+    let before = soft(&w);
+    let night = (0..40_000).map(f64::from).find(|t| {
+        let a = w.nature.weather(&w.sites, *t);
+        a.storm > 0.7 && crate::nature::sky(*t, &a).day < 0.4
+    });
+    // First a calm day, then a night with a storm.
+    let flashing = |w: &mut World| s.cells(w).iter().filter(|c| c.alive == 1 && c.flash > 0.9).count();
+    s.steps(&mut w, 240, 8);
+    let calm = flashing(&mut w);
+    s.steps(&mut w, 2400, 8);
+    s.count(&mut w);
+    assert!(soft(&w) > before, "nobody dug");
+    w.wait_until(&s.device, &s.queue, &s.pipes, night.expect("a storm at night"));
+    s.steps(&mut w, 80, 8);
+    let wild = flashing(&mut w);
+    assert!(wild > 20 + 2 * calm, "{calm} flash on a calm day, {wild} in the storm");
 }

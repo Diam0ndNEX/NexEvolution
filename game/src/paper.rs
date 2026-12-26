@@ -158,13 +158,20 @@ impl Desk<'_> {
     /// The sea itself did something.
     fn upheaval(&mut self, what: u32) {
         let (weight, head, text) = match what {
-            tree::ERUPTION => (58.0, tr("Volcano clears its throat"), tr("After a long silence, the volcano has spoken, at length and with its mouth full. The neighbourhood is warmer, richer in minerals and partly buried. House prices are unchanged at zero.")),
+            tree::CALL_STORM => (52.0, tr("Storm arrives on request"), tr("Somebody up there ordered a storm, and it was delivered at once. The sea has been stirred, not shaken. Several cells have asked to be put back where they were.")),
+            tree::CALL_QUAKE => (60.0, tr("Ground moved by unknown hand"), tr("A mountain between two basins has been rearranged from above. One way is closed, another one may be open. Maps printed before today are now good for wrapping lunch.")),
+            // It makes the news when it arrives.
+            tree::CALL_METEOR => return,
+            tree::ERUPTION | tree::CALL_ERUPTION => (58.0, tr("Volcano clears its throat"), tr("After a long silence, the volcano has spoken, at length and with its mouth full. The neighbourhood is warmer, richer in minerals and partly buried. House prices are unchanged at zero.")),
             tree::PASS_SHUT => (60.0, tr("Road closed until further notice"), tr("An earthquake has shut the way between two basins. Travellers are asked to wait or to evolve. Families on the other side can no longer be reached and will be a different species when they can.")),
             tree::PASS_OPEN => (60.0, tr("Shortcut opens after earthquake"), tr("The ground shook, and now there is a way where there was a wall. Both sides say they had always wanted to meet the others. Hunters said it a little too quickly.")),
             tree::VENT => (24.0, tr("Hot spring moves without notice"), tr("A hot vent has gone cold and another has opened elsewhere. Regular guests found the kitchen closed and are now looking for the new address.")),
-            tree::ICE_AGE => (84.0, tr("Winter to last a little longer"), tr("The editors have asked the ice when it plans to leave. It did not answer and grew by another patch. Readers are advised to move towards the middle or to enjoy the dark.")),
-            tree::WARM_AGE => (70.0, tr("Summer refuses to end"), tr("The ice has gone on holiday and the sea is pleasantly warm. Plants call it progress. Everyone who had just got used to the cold calls it unfair.")),
+            tree::ICE_AGE | tree::CALL_ICE => (84.0, tr("Winter to last a little longer"), tr("The editors have asked the ice when it plans to leave. It did not answer and grew by another patch. Readers are advised to move towards the middle or to enjoy the dark.")),
+            tree::WARM_AGE | tree::CALL_WARM => (70.0, tr("Summer refuses to end"), tr("The ice has gone on holiday and the sea is pleasantly warm. Plants call it progress. Everyone who had just got used to the cold calls it unfair.")),
             tree::AGE_OVER => (40.0, tr("Weather back to normal"), tr("The climate has returned to what older readers remember as normal. There are no older readers.")),
+            tree::SLIDE | tree::CALL_SLIDE => (56.0, tr("Hillside moves to the deep"), tr("Without asking the neighbors, a whole slope has moved downhill. The new address lies under mud. Residents who were asleep at the time are said to be sleeping still.")),
+            tree::GIANT => (66.0, tr("Free buffet at the bottom"), tr("A guest of remarkable size has come down to stay. Nobody knew them, but everyone wants a piece. The buffet is open until only bones are left.")),
+            tree::FLIP => (88.0, tr("North and south swap places"), tr("The magnetic poles are changing seats. The sky is beautiful, the sunlight is rude, and more children than usual look nothing like their mothers. Compass owners are asked to be patient.")),
             _ => (98.0, tr("Stone falls from sky"), tr("A large stone has entered the sea without paying. Those who stood below had no comment. The sun is hidden behind dust, and plants are asked to use what they have stored.")),
         };
         self.plain(weight, head, text);

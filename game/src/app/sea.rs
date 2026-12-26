@@ -7,6 +7,7 @@ use crate::drops::{paint, place, place_under, Look};
 use crate::god::{Act, Cells, Who};
 use crate::groups::{self, Group};
 use crate::lang::{cells, german, thousands};
+use crate::planet::Planet;
 use crate::shape::Shape;
 use crate::species::Genes;
 use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, pale, text, way, BLUE, BONE, GOLD, GOOD, KINDS, LEFT, MID, RIGHT, TROUBLE};
@@ -92,6 +93,8 @@ impl App {
             self.brush(k);
             return;
         }
+        self.fossils(k);
+        self.buoys(k);
         self.around_cell(k);
         self.top(k);
         self.places(k);
@@ -145,8 +148,8 @@ impl App {
         let numbers = a.clicked();
 
         // The sky.
-        let sky = Sky::at(age);
-        let (day, weather) = (date(age), fill("Water {}°, world is {} old", &[&(20.0 * sky.season).round(), &clock(age)]));
+        let sky = crate::nature::sky(age, &live.world.weather);
+        let (day, weather) = (date(age, live.world.weather.planet), fill("Water {}°, world is {} old", &[&(20.0 * sky.season).round(), &clock(age)]));
         let span = k.wide(&day, text(18.0)).max(k.wide(&weather, text(16.0))) + 78.0;
         let r = Rect::from_center_size(pos2(wide / 2.0, EDGE - 2.0 + TOP / 2.0), vec2(span, TOP));
         k.panel(r, TOP / 2.0);
@@ -240,7 +243,7 @@ impl App {
         // The panel is as high as what stands in it, up to the bar at the bottom.
         let most = k.size.y - DOCK - EDGE - 16.0 - top;
         let high = match d {
-            Drawer::Powers => 620.0,
+            Drawer::Powers => 800.0,
             Drawer::Life | Drawer::Story => most,
             Drawer::View => 690.0,
             Drawer::Camera => 660.0,
@@ -276,6 +279,7 @@ impl App {
     fn power_drawer(&mut self, k: &mut Kit, area: Rect) {
         let mut pick = None;
         let mut bank = false;
+        let mut call = None;
         let hand = self.menus.brush.as_ref().map(|b| b.hand.clone());
         k.scroll("powers", area, |k, r| {
             let mut y = r.top() + 8.0;
@@ -292,6 +296,16 @@ impl App {
             let placing = matches!(hand, Some(Hand::Place(_) | Hand::Copy(_)));
             bank = k.tile("power bank", spot(3, y), icons::GENES, tr("Gene bank"), placing, None).on_hover_text(tr("Choose genes, then click in the water to put new cells there.")).clicked();
             y += 74.0;
+            y += 22.0;
+            k.head(pos2(r.left() + 2.0, y), tr("Events"));
+            y += 18.0;
+            for (n, c) in nature::CALLS.into_iter().enumerate() {
+                let (name, about) = nature::call_words(c);
+                if k.tile(("call", n), spot(n, y), nature::call_icon(c), name, hand == Some(Hand::Call(c)), Some(nature::deed_color(c))).on_hover_text(about).clicked() {
+                    call = Some(c);
+                }
+            }
+            y += 81.0 * nature::CALLS.len().div_ceil(5) as f32 - 7.0;
             for (name, shapes) in SHAPES {
                 y += 22.0;
                 k.head(pos2(r.left() + 2.0, y), tr(name));
@@ -306,6 +320,9 @@ impl App {
             }
             y
         });
+        if let Some(c) = call {
+            self.pick_call(c);
+        }
         if bank {
             self.go(Page::Bank);
         }
@@ -616,7 +633,7 @@ impl App {
                 let (a, _) = k.row(("event", n), r, false);
                 if e.what == tree::SPECIES_GONE { k.ring(pos2(r.left() + 14.0, y + 17.0), 5.0, 2.0, color) } else { k.dot(pos2(r.left() + 14.0, y + 17.0), 5.5, color) }
                 k.ui.painter().galley(pos2(r.left() + 30.0, y + 7.0), g, BONE);
-                if a.clicked() && super::nature::has_place(e.what) {
+                if a.clicked() && e.local() {
                     spot = e.at();
                 }
                 if a.clicked() && line.is_some() && e.what != tree::JOINED && e.what != tree::LIFE_GONE {
@@ -1200,6 +1217,7 @@ impl App {
         let (wide, high) = (430.0, 232.0);
         let r = Rect::from_min_size(pos2((x - wide / 2.0).clamp(EDGE, k.size.x - EDGE - wide), low - 14.0 - high), vec2(wide, high));
         k.panel(r, 25.0);
+        let planet = self.live.as_ref().map_or(Planet::Blue, |l| l.world.weather.planet);
         let sea = self.sea_of(&m.path.clone(), &mut false);
         let at = pos2(r.left() + 112.0, r.center().y);
         if let Some(s) = sea {
@@ -1207,7 +1225,7 @@ impl App {
         }
         let left = r.left() + 222.0;
         let room = r.right() - left - 16.0;
-        k.fitted(pos2(left, r.top() + 38.0), LEFT, &date(m.age), 20.0, room, BONE);
+        k.fitted(pos2(left, r.top() + 38.0), LEFT, &date(m.age, planet), 20.0, room, BONE);
         k.plain(pos2(left, r.top() + 64.0), LEFT, cells(m.alive), text(18.0), BONE);
         k.fitted(pos2(left, r.top() + 88.0), LEFT, &fill("Saved {}", &[&ago(m.when)]), 16.0, room, SOFT);
         let ahead = self.live.as_ref().is_some_and(|l| m.age > l.world.age());
@@ -1243,7 +1261,7 @@ impl App {
             Until::Age(a) if live.world.age() >= *a => Some(None),
             Until::Event(w, n) => tree.events.iter().skip(*n).find(|e| e.what == *w).map(|e| Some(e.species as usize)),
             Until::Nucleus(n) => nucleus(*n).map(|e| Some(e.species as usize)),
-            Until::Stir(n) => tree.events.iter().skip(*n).find(|e| e.nature() && e.what != tree::VENT).map(|_| None),
+            Until::Stir(n) => tree.events.iter().skip(*n).find(|e| e.nature() && !e.called() && e.what != tree::VENT).map(|_| None),
             Until::Cells(n) => live.now.as_ref().filter(|s| s.alive >= *n).map(|_| None),
             _ => None,
         };
@@ -1413,10 +1431,11 @@ impl App {
     fn sky_window(&mut self, k: &mut Kit, top: f32) {
         let live = self.live.as_ref().unwrap();
         let age = live.world.age();
-        let sky = Sky::at(age);
-        let r = Rect::from_min_size(pos2(k.size.x / 2.0 - 220.0, top), vec2(440.0, 400.0));
+        let sky = crate::nature::sky(age, &live.world.weather);
+        let r = Rect::from_min_size(pos2(k.size.x / 2.0 - 220.0, top), vec2(440.0, 632.0));
         k.panel(r, 25.0);
-        k.plain(r.min + vec2(24.0, 38.0), LEFT, date(age), jost(25.0), BONE);
+        nature::moon(k, pos2(r.right() - 42.0, r.top() + 38.0), 15.0, live.world.weather.moon);
+        k.plain(r.min + vec2(24.0, 38.0), LEFT, date(age, live.world.weather.planet), jost(25.0), BONE);
         // The way of the sun from midnight to midnight.
         let line = r.top() + 172.0;
         let (left, wide) = (r.left() + 30.0, r.width() - 60.0);
@@ -1441,6 +1460,13 @@ impl App {
         if let Some(s) = &live.now {
             let oxygen = s.air[1] as f32 / (s.air[0] + s.air[1]).max(1) as f32;
             k.plain(pos2(r.left() + 24.0, r.top() + 340.0), LEFT, fill("The air: {} oxygen, {} carbon dioxide", &[&super::cell::percent(oxygen), &super::cell::percent(1.0 - oxygen)]), text(17.0), SOFT);
+        }
+        let y = r.top() + 404.0;
+        k.head(pos2(r.left() + 24.0, y), tr("Almanac"));
+        for (n, (what, when)) in self.almanac().into_iter().enumerate() {
+            let y = y + 30.0 + 28.0 * n as f32;
+            let end = k.plain(pos2(r.right() - 24.0, y), RIGHT, &when, text(17.0), BONE).left();
+            k.fitted(pos2(r.left() + 24.0, y), LEFT, what, 17.0, end - r.left() - 40.0, SOFT);
         }
     }
 
@@ -1530,9 +1556,12 @@ fn ring_button(k: &mut Kit, id: impl std::hash::Hash + std::fmt::Debug, at: Pos2
 }
 
 /// The day of the world with its season and time of day.
-pub(super) fn date(age: f64) -> String {
+pub(super) fn date(age: f64, planet: Planet) -> String {
     let sky = Sky::at(age);
     let season = [tr("spring"), tr("summer"), tr("autumn"), tr("winter")][sky.quarter];
+    if planet.still() {
+        return fill("Day {}, {}", &[&sky.date, &season]);
+    }
     let hour = match (sky.hour * 24.0) as u32 {
         5..=9 => tr("morning"),
         10..=13 => tr("noon"),

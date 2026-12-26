@@ -18,6 +18,7 @@ pub enum Tab {
     Species,
     Library,
     Web,
+    Atlas,
     Stories,
     Compare,
     Traits,
@@ -179,7 +180,7 @@ impl App {
         k.solid.push(whole);
         k.ui.painter().rect_filled(whole, 0.0, faint(INK, 0.95));
         let mut x = 100.0 + k.wide(tr("Field book"), jost(36.0)) + 40.0;
-        let tabs = [(Tab::Species, tr("Species")), (Tab::Library, tr("Library")), (Tab::Web, tr("Food web")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Statistics")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions")), (Tab::Pet, tr("Pet"))];
+        let tabs = [(Tab::Species, tr("Species")), (Tab::Library, tr("Library")), (Tab::Web, tr("Food web")), (Tab::Atlas, tr("Atlas")), (Tab::Stories, tr("Life stories")), (Tab::Compare, tr("Compare")), (Tab::Traits, tr("Statistics")), (Tab::Records, tr("Records")), (Tab::Finds, tr("Discoveries")), (Tab::Bets, tr("Predictions")), (Tab::Pet, tr("Pet"))];
         // Long words of some languages need smaller letters.
         let mut size = 19.0;
         while size > 12.0 && x + tabs.iter().map(|t| k.wide(t.1, bold(size)) + size + 7.0).sum::<f32>() > k.size.x - 30.0 {
@@ -197,6 +198,7 @@ impl App {
             Tab::Species => self.species_page(k),
             Tab::Library => self.library(k),
             Tab::Web => self.food_web(k),
+            Tab::Atlas => self.atlas(k),
             Tab::Stories => self.stories(k),
             Tab::Compare => self.compare(k),
             Tab::Traits => self.statistics(k),

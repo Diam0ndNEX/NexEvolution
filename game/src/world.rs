@@ -399,6 +399,14 @@ pub fn storage(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::
 pub fn uniform(vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry { binding: 0, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }
 }
+/// Makes a shader of the game's own code. For strange code wgpu adds a counter to every loop, so that none can run for ever.
+/// With it no card can unroll a loop, and all that loops go through has to lie in slow memory. Every loop here has an end,
+/// and nothing is divided by zero.
+pub fn shader(device: &wgpu::Device, label: &str, text: String) -> wgpu::ShaderModule {
+    let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, int_div_checks: false, ..wgpu::ShaderRuntimeChecks::checked() };
+    // Safe because the text is part of the game: see above. Places outside of arrays and buffers are still checked.
+    unsafe { device.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) }, checks) }
+}
 pub fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu::Buffer]) -> wgpu::BindGroup {
     let entries: Vec<_> = bufs.iter().enumerate().map(|(i, b)| wgpu::BindGroupEntry { binding: i as u32, resource: b.as_entire_binding() }).collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
@@ -475,8 +483,7 @@ impl LifePipelines {
         per_step.ty = wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: None };
         let entries: Vec<_> = std::iter::once(per_step).chain((1..=14).map(|i| storage(i, false, cs))).collect();
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("life"), entries: &entries });
-        let module =
-            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("life"), source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{life}").into()) });
+        let module = shader(device, "life", format!("{COMMON}\n{life}"));
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let make = |entry: &'static str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -492,7 +499,7 @@ impl LifePipelines {
         // How far the cells reach, see extent.wgsl. It writes the numbers that other passes are started with,
         // so it has a group of its own.
         let extent_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("extent"), entries: &[storage(0, true, cs), storage(1, false, cs)] });
-        let extent_module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("extent"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/extent.wgsl").into()) });
+        let extent_module = shader(device, "extent", include_str!("shaders/extent.wgsl").into());
         let extent_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&extent_layout)], immediate_size: 0 });
         let extent = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("extent"), layout: Some(&extent_pl), module: &extent_module, entry_point: Some("extent_of"), compilation_options: Default::default(), cache: None });
         Self {

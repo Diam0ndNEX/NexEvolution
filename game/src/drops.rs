@@ -65,7 +65,7 @@ impl Drops {
                 wgpu::BindGroupLayoutEntry { binding: 3, visibility: frag, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("drop"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/drop.wgsl").into()) });
+        let module = crate::world::shader(device, "drop", include_str!("shaders/drop.wgsl").into());
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let make = |entry, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

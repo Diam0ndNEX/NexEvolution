@@ -178,7 +178,7 @@ impl ViewPipelines {
             wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             tex(2),
         ]);
-        let module = |label, src: String| device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let module = |label, src: String| crate::world::shader(device, label, src);
         let pl = |l: &wgpu::BindGroupLayout| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(l)], immediate_size: 0 });
         let cull_m = module("cull", format!("{COMMON}\n{PARTS}\n{COLORS}\n{}", include_str!("shaders/cull.wgsl")));
         let cull_pl = pl(&cull_layout);

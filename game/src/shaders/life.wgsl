@@ -14,13 +14,15 @@
 @group(0) @binding(13) var<storage, read_write> founder_links: array<vec2u>;
 @group(0) @binding(14) var<storage, read_write> ground: array<u32>;
 
-// Signals 0 to 15 are senses, 16 to 31 are worked out by the network, 32 to 55 are more senses (45 to 47 are still
-// free), and 56 to 63 are worked out by the network too.
+// Signals 0 to 15 are senses, 16 to 31 are worked out by the network, 32 to 55 are more senses, and 56 to 63 are
+// worked out by the network too. 45 to 47 are no senses: the first two keep what learning compares with, and the last
+// is a mark that children inherit, with which `brain_test` in tests.rs follows two families.
 const SIGNALS = 64u;
 // What the network can do besides swim (28), turn (29) and eat (30). At 0 the body follows its reflexes.
 const FIRE = 20u; const STRETCH = 21u; const SMELL = 22u; const FLASH = 23u; const DIVE = 24u;
 const GRIP = 25u; const GROW = 26u; const REST = 27u; const SPLIT_NOW = 31u;
 const LINKS = 128u;
+const HAD_ENERGY = 45u; const HAD_DANGER = 46u;
 // Counts: 0 to 10 matter, 11 to 14 kinds, then every species, then what lasts for the whole life of a world.
 const S_KINDS = 11u; const S_SPECIES = 16u;
 const S_BORN = 528u; const S_STARVED = 529u; const S_EATEN = 530u; const S_OLD = 531u; const S_JOINED = 532u; const S_MATED = 533u;
@@ -856,8 +858,15 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   // Links learn on every eighth step, and eight times as much at once.
   // Cells that the card works on side by side take their turn together, or nothing would be saved.
   if ((((id.x >> 6u) + P.tick) & 7u) == 0u) {
-    // What hurts teaches those who can be afraid.
-    let mood = 0.016 * clamp(c.atp / b - 0.4, -1.0, 1.0) - 0.04 * mind.y * min(c.spark + 2.0 * c.venom, 1.0);
+    // What it did is kept up when things got better since it last learned: more energy than before, or less harm
+    // around it. When they got worse, it is weakened. Being well fed counts a little by itself, and what hurts teaches
+    // those who can be afraid.
+    let energy = c.atp / b;
+    let harm = min(dh, 2.0);
+    let better = clamp((energy - signals[base + HAD_ENERGY]) * 12.0, -1.0, 1.0) + clamp((signals[base + HAD_DANGER] - harm) * 6.0, -1.0, 1.0);
+    signals[base + HAD_ENERGY] = energy;
+    signals[base + HAD_DANGER] = harm;
+    let mood = 0.04 * clamp(better, -1.0, 1.0) + 0.004 * clamp(energy - 0.4, -1.0, 1.0) - 0.04 * mind.y * min(c.spark + 2.0 * c.venom, 1.0);
     for (var n = first; n < first + used; n++) {
       let q = links[n];
       let learned = unpack2x16snorm(q.y);
@@ -880,7 +889,8 @@ fn decide(@builtin(global_invocation_id) id: vec3u) {
   // in every eighth step, 64 neighbours in the list at once, because writing takes long.
   if (P.stride < 2.0 || (((id.x >> 6u) + P.tick) & 7u) == 0u) {
     for (var n = 0u; n < 16u; n++) { signals[base + n] = s[n]; }
-    for (var n = 32u; n < 56u; n++) { signals[base + n] = s[n]; }
+    for (var n = 32u; n < 45u; n++) { signals[base + n] = s[n]; }
+    for (var n = 48u; n < 56u; n++) { signals[base + n] = s[n]; }
   }
   let settles = min(0.5 * P.stride, 1.0);
   for (var n = 16u; n < 32u; n++) { signals[base + n] = mix(s[n], tanh(acc[n]), settles); }
@@ -1030,7 +1040,15 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   // Hunters spare what smells like their own children. Prey that copies their smell slips by.
   let alike = 1.0 - clamp(abs(species[TABLE + id.x].odor - species[TABLE + eater - 1u].odor) * 12.0, 0.0, 1.0);
   let fooled = 1.0 - 0.7 * alike * f32(animal && cells[eater - 1u].species != c.species && species[TABLE + eater - 1u].cannibal < 0.5);
-  if (roll() > P.grip[u32(animal)] * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
+  // Where both are heading counts: prey that swims away often gets free, and a hunter that goes for it gets it sooner.
+  let hunter = cells[eater - 1u];
+  var away = c.pos - hunter.pos;
+  away.x -= P.world.x * round(away.x / P.world.x);
+  let apart = away / max(length(away), 0.01);
+  let flees = c.thrust * max(dot(vec2f(cos(c.angle), sin(c.angle)), apart), 0.0);
+  let chases = hunter.thrust * dot(vec2f(cos(hunter.angle), sin(hunter.angle)), apart);
+  let chase = (1.0 - 0.6 * flees) * (1.0 + 0.5 * chases);
+  if (roll() > P.grip[u32(animal)] * chase * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
   if (is_torn(id.x)) { lose_a_piece(id.x, &c, eater - 1u, select(select(0u, sort, animal), 3u, cells[eater - 1u].species == c.species)); return; }
   atomicAdd(&stats[S_EATEN], 1u);
   let winner = cells[eater - 1u].species;
@@ -2189,12 +2207,21 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   for (var n = 0u; n < LINKS; n++) { links[slot * LINKS + n] = vec2u(links[id.x * LINKS + n].x, 0u); }
   if (roll() < P.mutation) {
     // The control network changes too: a link gets stronger or weaker, or connects something else.
-    let at = slot * LINKS + u32(roll() * f32(LINKS)) % LINKS;
+    // Most links are weak and change nothing that shows, so it is mostly the strongest of a few that changes. Another
+    // one, any of them, may connect something new.
+    var at = slot * LINKS + u32(roll() * f32(LINKS)) % LINKS;
+    for (var t = 0u; t < 3u; t++) {
+      let other = slot * LINKS + u32(roll() * f32(LINKS)) % LINKS;
+      if (abs(unpack2x16snorm(links[other].x).y) > abs(unpack2x16snorm(links[at].x).y)) { at = other; }
+    }
     let old = links[at].x;
-    var ends = old & 0xffffu;
-    if (roll() < 0.25) { ends = any_signal() | (any_thought() << 8u); }
     let strength = unpack2x16snorm(old).y + (roll() + roll() - 1.0) * 0.2;
-    links[at].x = ends | (pack2x16snorm(vec2f(0.0, strength)) & 0xffff0000u);
+    links[at].x = (old & 0xffffu) | (pack2x16snorm(vec2f(0.0, strength)) & 0xffff0000u);
+    if (roll() < 0.35) {
+      let new_at = slot * LINKS + u32(roll() * f32(LINKS)) % LINKS;
+      let w = (roll() + roll() - 1.0) * 0.4;
+      links[new_at].x = any_signal() | (any_thought() << 8u) | (pack2x16snorm(vec2f(0.0, w)) & 0xffff0000u);
+    }
   }
   shorten(slot);
   atomicAdd(&stats[S_BORN], 1u);

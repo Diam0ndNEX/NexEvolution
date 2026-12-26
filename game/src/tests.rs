@@ -894,3 +894,51 @@ fn worlds_saved_before_the_new_senses_open() {
     s.steps(&mut back, 60, 1);
     assert_eq!(a.matter(), s.count(&mut back).matter());
 }
+
+/// Whether brains really get better. A world runs for a while, then every second cell gets the brain that its kind
+/// started with and the mark in signal 47, which its children inherit. If the others crowd them out, evolution has
+/// found something. Run it on a real graphics card:
+/// `cargo test --release -p nexevolution brain_test -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn brain_test() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 100_000, false, Start::Full, 9);
+    let n = w.capacity() as usize;
+    let (signals_at, links_at) = (n * size_of::<Cell>(), n * (size_of::<Cell>() + SIGNALS * 4));
+    let marked = |raw: &[u8]| {
+        let (mut old, mut all) = (0, 0);
+        for i in 0..n {
+            let c: Cell = bytemuck::pod_read_unaligned(&raw[i * size_of::<Cell>()..][..size_of::<Cell>()]);
+            if c.alive == 1 {
+                all += 1;
+                let mark: f32 = bytemuck::pod_read_unaligned(&raw[signals_at + (i * SIGNALS + 47) * 4..][..4]);
+                old += (mark > 0.5) as u32;
+            }
+        }
+        old as f32 / all.max(1) as f32
+    };
+    // About an hour and a half of world time.
+    for _ in 0..90 {
+        s.steps(&mut w, 1800, 8);
+    }
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let mut raw = copy.read().unwrap();
+    for i in (0..n).step_by(2) {
+        let c: Cell = bytemuck::pod_read_unaligned(&raw[i * size_of::<Cell>()..][..size_of::<Cell>()]);
+        let kind = w.tree.lines.get(c.species as usize).map_or(0, |l| l.genes.kind as u32);
+        raw[signals_at + (i * SIGNALS + 47) * 4..][..4].copy_from_slice(&1f32.to_le_bytes());
+        let brain = crate::species::instincts(kind);
+        raw[links_at + i * LINKS * 8..][..LINKS * 8].copy_from_slice(bytemuck::cast_slice(&brain));
+    }
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &raw).unwrap();
+    for minute in 0..=30 {
+        if minute % 5 == 0 {
+            let copy = back.export(&s.device, &s.queue, &s.pipes);
+            s.wait();
+            println!("after {minute} minutes, starting brains are in {:.1} % of the cells", 100.0 * marked(&copy.read().unwrap()));
+        }
+        s.steps(&mut back, 1800, 4);
+    }
+}

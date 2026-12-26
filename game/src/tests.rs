@@ -6,9 +6,9 @@ use crate::{
     map::{generate, MapPlan, Wish, KIND_A, KIND_B, ROCK},
     shape::Shape,
     soak::Soak,
-    species::{Genes, Start, ESSENTIAL, GENES_3, GENES_4, GENES_7, LINKS, OLDER_GENES, TABLE},
+    species::{Genes, Start, ESSENTIAL, GENES_3, GENES_4, GENES_7, GENES_9, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{older_slots, CHANNELS, CHANNELS_6, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, SIGNALS_7, YEAR},
+    world::{older_slots, CELL_9, CHANNELS, CHANNELS_6, CHANNELS_9, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, SIGNALS_7, SIGNALS_9, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -59,31 +59,46 @@ fn a_saved_world_goes_on_as_before() {
 }
 
 /// How long a cell was in version 3.
-const CELL_3: usize = size_of::<Cell>() - NEW_IN_5;
+const CELL_3: usize = CELL_9 - NEW_IN_5;
 
+/// A saved world as version 9 kept it, without glass, alarm and parasites.
+fn before_the_glass(w: &World, raw: &[u8]) -> Vec<u8> {
+    let n = w.capacity() as usize;
+    let patches = w.water_cells();
+    let cut = |raw: &[u8], size: usize, to: usize| raw.chunks(size).flat_map(|c| &c[..to]).copied().collect::<Vec<u8>>();
+    let (cells, rest) = raw.split_at(n * size_of::<Cell>());
+    let (signals, rest) = rest.split_at(n * SIGNALS * 4);
+    let (links, rest) = rest.split_at(n * LINKS * 8);
+    let size = CHANNELS as usize * 4;
+    let (water, rest) = rest.split_at(patches * size);
+    let (rest, end) = rest.split_at(rest.len() - 16 - patches * 4);
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
+    let water: Vec<u8> = water.chunks(size).flat_map(|c| [&c[..size - 16], &c[size - 8..]].concat()).collect();
+    [&cut(cells, size_of::<Cell>(), CELL_9), &cut(signals, SIGNALS * 4, SIGNALS_9 * 4), links, &water, same, &cut(genes, size_of::<Genes>(), GENES_9), end].concat()
+}
 /// A saved world with the fewer signals that each cell had before version 9.
 fn before_the_thoughts(w: &World, raw: &[u8]) -> Vec<u8> {
     let n = w.capacity() as usize;
-    let (cells, rest) = raw.split_at(n * size_of::<Cell>());
-    let (signals, rest) = rest.split_at(n * SIGNALS * 4);
-    let signals: Vec<u8> = signals.chunks(SIGNALS * 4).flat_map(|c| &c[..SIGNALS_7 * 4]).copied().collect();
+    let (cells, rest) = raw.split_at(n * CELL_9);
+    let (signals, rest) = rest.split_at(n * SIGNALS_9 * 4);
+    let signals: Vec<u8> = signals.chunks(SIGNALS_9 * 4).flat_map(|c| &c[..SIGNALS_7 * 4]).copied().collect();
     [cells, &signals, rest].concat()
 }
 
 /// A saved world as version 7 kept it, without genes for living together.
 fn before_the_pacts(w: &World, raw: &[u8]) -> Vec<u8> {
     let end = raw.len() - 16 - w.water_cells() * 4;
-    let genes = end - (TABLE + w.capacity() as usize) * size_of::<Genes>();
-    let fewer = raw[genes..end].chunks(size_of::<Genes>()).flat_map(|g| &g[..GENES_7]).copied();
+    let genes = end - (TABLE + w.capacity() as usize) * GENES_9;
+    let fewer = raw[genes..end].chunks(GENES_9).flat_map(|g| &g[..GENES_7]).copied();
     raw[..genes].iter().copied().chain(fewer).chain(raw[end..].iter().copied()).collect()
 }
 /// A saved world as version 6 kept it, without nitrate, methane, rust and chalk.
 fn before_the_salts(w: &World, raw: &[u8]) -> Vec<u8> {
-    let raw = &before_the_thoughts(w, &before_the_pacts(w, raw))[..];
+    let raw = &before_the_thoughts(w, &before_the_pacts(w, &before_the_glass(w, raw)))[..];
     let (n, patches) = (w.capacity() as usize, w.water_cells());
-    let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS_7 * 4 + LINKS * 8));
-    let (water, rest) = rest.split_at(patches * CHANNELS as usize * 4);
-    let water: Vec<u8> = water.chunks(CHANNELS as usize * 4).flat_map(|c| {
+    let (cells, rest) = raw.split_at(n * (CELL_9 + SIGNALS_7 * 4 + LINKS * 8));
+    let (water, rest) = rest.split_at(patches * CHANNELS_9 * 4);
+    let water: Vec<u8> = water.chunks(CHANNELS_9 * 4).flat_map(|c| {
         let mut v: Vec<i32> = bytemuck::pod_collect_to_vec(c);
         // What they are made of goes back into ammonium, oxygen, sugar, iron and carbon dioxide.
         (v[2], v[1], v[3], v[13], v[0]) = (v[2] + v[18], v[1] + v[18], v[3] + v[19], v[13] + v[20], v[0] + v[21]);
@@ -96,13 +111,13 @@ fn before_the_salts(w: &World, raw: &[u8]) -> Vec<u8> {
 fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
     let raw = &before_the_salts(w, raw)[..];
     let (n, patches) = (w.capacity() as usize, w.water_cells());
-    let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS_7 * 4 + LINKS * 8));
+    let (cells, rest) = raw.split_at(n * (CELL_9 + SIGNALS_7 * 4 + LINKS * 8));
     let (water, rest) = rest.split_at(patches * CHANNELS_6 * 4);
     let rest = &rest[..rest.len() - 16 - patches * 4];
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_7);
     // Nobody could be ill.
-    let (cells, inner) = cells.split_at(n * size_of::<Cell>());
-    let mut old: Vec<u8> = cells.chunks(size_of::<Cell>()).flat_map(|c| &c[..CELL_3]).copied().collect();
+    let (cells, inner) = cells.split_at(n * CELL_9);
+    let mut old: Vec<u8> = cells.chunks(CELL_9).flat_map(|c| &c[..CELL_3]).copied().collect();
     old.extend_from_slice(inner);
     // What fermenting left and the fibers of walls are newer, too. They count as scraps here.
     old.extend(water.chunks(CHANNELS_6 * 4).flat_map(|c| {
@@ -127,7 +142,7 @@ fn shrunk(w: &World, raw: &[u8], less: usize) -> Vec<u8> {
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_3);
     // Shells of chalk came later, so their carbon dioxide goes back into the cell.
     let before = |c: &[u8]| {
-        let mut c: Cell = bytemuck::pod_read_unaligned(&[c, &[0; NEW_IN_5]].concat());
+        let mut c: Cell = bytemuck::pod_read_unaligned(&[c, &[0; size_of::<Cell>() - CELL_3]].concat());
         c.co2 += std::mem::take(&mut c.shell);
         bytemuck::bytes_of(&c)[..size - less].to_vec()
     };
@@ -777,7 +792,7 @@ fn worlds_saved_before_partners_open() {
     let copy = w.export(&s.device, &s.queue, &s.pipes);
     s.wait();
     // As version 7 kept it.
-    let old = before_the_thoughts(&w, &before_the_pacts(&w, &copy.read().unwrap()));
+    let old = before_the_thoughts(&w, &before_the_pacts(&w, &before_the_glass(&w, &copy.read().unwrap())));
     let a = s.count(&mut w);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
     let b = s.count(&mut back);
@@ -799,12 +814,12 @@ fn worlds_saved_before_viruses_open() {
     // As version 4 kept it: nobody ill, no viruses in the water, and fewer genes.
     let raw = before_the_salts(&w, &raw);
     let (n, patches, size) = (w.capacity() as usize, w.water_cells(), CHANNELS_6 * 4);
-    let (cells, rest) = raw.split_at(n * size_of::<Cell>());
+    let (cells, rest) = raw.split_at(n * CELL_9);
     let (inner, rest) = rest.split_at(n * (SIGNALS_7 * 4 + LINKS * 8));
     let (water, rest) = rest.split_at(patches * size);
     let (rest, end) = rest.split_at(rest.len() - 16 - patches * 4);
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_7);
-    let mut old: Vec<u8> = cells.chunks(size_of::<Cell>()).flat_map(|c| &c[..CELL_3]).copied().collect();
+    let mut old: Vec<u8> = cells.chunks(CELL_9).flat_map(|c| &c[..CELL_3]).copied().collect();
     old.extend_from_slice(inner);
     old.extend(water.chunks(size).flat_map(|c| c[..size - 8].iter().chain(&c[size - 4..])));
     old.extend_from_slice(same);
@@ -946,7 +961,11 @@ fn worlds_saved_before_the_new_senses_open() {
     let a = s.count(&mut w);
     let copy = w.export(&s.device, &s.queue, &s.pipes);
     s.wait();
-    let old = before_the_thoughts(&w, &copy.read().unwrap());
+    // As version 9 kept it, and version 8.
+    let nine = before_the_glass(&w, &copy.read().unwrap());
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &nine).unwrap();
+    assert_eq!(a.matter(), s.count(&mut back).matter());
+    let old = before_the_thoughts(&w, &nine);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
     assert_eq!(a.matter(), s.count(&mut back).matter());
     s.steps(&mut back, 60, 1);
@@ -1035,4 +1054,15 @@ fn cells_dig_in_chalk_and_waves_glow() {
     s.steps(&mut w, 80, 8);
     let wild = flashing(&mut w);
     assert!(wild > 20 + 2 * calm, "{calm} flash on a calm day, {wild} in the storm");
+}
+#[test]
+fn zz_debug() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 4000, false, Start::Full, 3);
+    for k in 0..60 {
+        let t = std::time::Instant::now();
+        s.steps(&mut w, 30, 1);
+        let b = s.count(&mut w);
+        eprintln!("{k} {:?} alive {} born {} starved {} eaten {} old {} kinds {:?} lodgers {} sil {} matter {:?}", t.elapsed(), b.alive, b.born, b.starved, b.eaten, b.old, b.kinds, b.lodgers, b.silica, b.matter());
+    }
 }

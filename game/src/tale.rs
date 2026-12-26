@@ -27,7 +27,19 @@ pub const S_DUG: usize = S_SEA + 16;
 pub const DUG: usize = 63;
 /// How often partners gave each other something.
 pub const S_TRADED: usize = S_DUG + 1 + DUG;
-pub const S_END: usize = S_TRADED + 1;
+/// What genes did for those who had them, see `tally` in life.wgsl: how often each kind of life ended in which way, the sums of
+/// all genes for each, and the sums of their squares.
+pub const S_PICK: usize = 17490;
+pub const ENDS: usize = 8;
+pub const GENE_COUNT: usize = 136;
+pub const S_PICK_SUM: usize = S_PICK + 4 * ENDS;
+pub const S_PICK_SQUARE: usize = S_PICK_SUM + 4 * ENDS * GENE_COUNT;
+/// For each kind: how many divided, the sum of their ages, and of the energy they had spent.
+pub const S_GREW: usize = S_PICK_SQUARE + 4 * GENE_COUNT;
+/// All silica in the world, and how many parasites live in other cells.
+pub const S_SILICA: usize = S_GREW + 12;
+pub const S_LODGERS: usize = S_SILICA + 1;
+pub const S_END: usize = S_LODGERS + 1;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 /// Behind them sits the pet, and then its children, which the card enters by itself.

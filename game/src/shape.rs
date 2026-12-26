@@ -76,7 +76,7 @@ impl World {
         let radius = radius.max(1.5);
         let doses = if what.leads().is_empty() { what.adds() } else { what.leads() };
         if !doses.is_empty() {
-            let mut tray = vec![[0u32; 2]; 13];
+            let mut tray = vec![[0u32; 2]; 4 + CHANNELS as usize / 2];
             let toward = !what.leads().is_empty();
             tray[0] = [7, toward as u32];
             tray[2] = at.map(f32::to_bits);

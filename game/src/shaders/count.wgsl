@@ -1,5 +1,5 @@
 // Only for `--hunt` with `--count`: every cell counts its carbon while it lives. See `counting` in world.rs.
-var<private> drunk_: array<i32, 24>;   // what it took from the water, less what it gave, of each substance
+var<private> drunk_: array<i32, CHANNELS>;   // what it took from the water, less what it gave, of each substance
 var<private> had_: i32;                // how much carbon it had at first, with its last meal
 var<private> slip_: vec2i;             // the first line of life.wgsl before which some was missing, and how much
 fn all_carbon(c: ptr<function, Cell>) -> i32 { return carbon(c) + (*c).co2 + (*c).shell; }

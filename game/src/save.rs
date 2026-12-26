@@ -2,7 +2,7 @@
 use crate::{
     map::{MapPlan, Wish},
     pack,
-    species::{Genes, Start, GENES_3, GENES_4, GENES_7, OLDER_GENES, PLAIN},
+    species::{Genes, Start, GENES_3, GENES_4, GENES_7, GENES_9, OLDER_GENES, PLAIN},
     tale::Tale,
     tree::{Event, Line, Tree},
     world::{rows, Balance, Export, Recipe, MUTATION},
@@ -21,7 +21,7 @@ const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Version 1, without genes and family tree, and version 2, with fewer senses and no gene switches, can still be read.
 /// Seas that change by themselves and have landmarks came with version 6, nitrate, methane, rust and chalk with version 7,
 /// genes for living together with version 8, and brains with more senses and thoughts with version 9.
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 /// Marks a sea without landmarks since version 7, where only the kind of file no longer tells.
 const CLASSIC: u32 = 1 << 31;
 /// This bit of the version number tells that everything behind the header is packed as in pack.rs.
@@ -276,7 +276,8 @@ fn line_size(version: u32) -> usize {
 /// Species had fewer genes, and before version 3 no gene switches.
 fn genes_size(version: u32) -> usize {
     match version {
-        8.. => size_of::<Genes>(),
+        10.. => size_of::<Genes>(),
+        8.. => GENES_9,
         5.. => GENES_7,
         4 => GENES_4,
         3 => GENES_3,
@@ -504,7 +505,7 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
     let mut f = &lists[..];
     let history: Vec<Count> = list(&mut f, h.history)?;
     let events: Vec<Event> = list(&mut f, h.events)?;
-    let lines: Vec<Line> = if h.version > 4 {
+    let lines: Vec<Line> = if h.version > 9 {
         list(&mut f, more.lines)?
     } else {
         let had = genes_size(h.version);
@@ -516,7 +517,9 @@ pub fn read(path: &Path) -> io::Result<(Story, Vec<u8>)> {
         let plain = bytemuck::bytes_of(&PLAIN);
         let new: Vec<u8> = old.chunks_exact(size).flat_map(|l| [&l[..upto], &plain[plain.len() - missing..], &l[upto..]].concat()).collect();
         let mut lines: Vec<Line> = bytemuck::pod_collect_to_vec(&new);
-        lines.iter_mut().for_each(|l| l.genes = l.genes.with_enzymes());
+        if h.version < 5 {
+            lines.iter_mut().for_each(|l| l.genes = l.genes.with_enzymes());
+        }
         lines
     };
     Ok((Story { recipe, age: h.age, tick: h.tick, kinds: h.kinds, history, history_every: h.history_every, tree: Tree::new(lines, events), tale: read_tale(&tale_of(path)) }, raw))

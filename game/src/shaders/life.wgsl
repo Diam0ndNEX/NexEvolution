@@ -2208,32 +2208,30 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
 fn any_signal() -> u32 { let n = u32(roll() * 73.0) % 73u; return select(n, n + 3u, n >= 45u); }
 // One of the 24 signals that the network works out.
 fn a_thought() -> u32 { let n = u32(roll() * 12.0) % 12u; return select(16u + n, 52u + n, n >= 4u); }
-// A whole thought is copied with everything that it listens to and drives, in place of another one. Both share the old
-// work until the copy changes. Real brains won new skills like this.
+// A whole thought is copied with what it listens to and drives, in place of another one. Both share the old work until the
+// copy changes. Real brains won new skills like this. Each copied link takes the place of a weak one in the other half of
+// the list. (A list of found links in a private array crashes the software driver of the cloud.)
 fn copy_thought(slot: u32) {
   let a = a_thought(); let b = a_thought();
   if (a == b) { return; }
   let first = slot * LINKS;
-  var found: array<u32, 16>;
-  var many = 0u;
   for (var n = 0u; n < LINKS; n++) {
     let q = links[first + n].x;
-    if (((q & 127u) == a || ((q >> 8u) & 63u) == a) && many < 16u) { found[many] = first + n; many++; }
+    let of_b = (q & 127u) == b || ((q >> 8u) & 63u) == b;
+    links[first + n].x = select(q, q & 0xffffu, of_b);
   }
-  var next = 0u;
   for (var n = 0u; n < LINKS; n++) {
     let q = links[first + n].x;
-    if ((q & 127u) != b && ((q >> 8u) & 63u) != b) { continue; }
-    if (next >= many) { links[first + n].x = q & 0xffffu; continue; }
-    let from_ = found[next]; next++;
-    var old = links[from_].x;
-    let src = old & 127u; let dst = (old >> 8u) & 63u;
-    if (src == a && dst != a) {
-      // What it drives is shared between the two.
-      old = (old & 0xffffu) | (pack2x16snorm(vec2f(0.0, unpack2x16snorm(old).y * 0.5)) & 0xffff0000u);
-      links[from_].x = old;
-    }
-    links[first + n].x = select(src, b, src == a) | (select(dst, b, dst == a) << 8u) | (old & 0xffff0000u);
+    let to = first + (n ^ (LINKS / 2u));
+    let there = links[to].x;
+    let src = q & 127u; let dst = (q >> 8u) & 63u;
+    let strength = unpack2x16snorm(q).y;
+    let copied = (src == a || dst == a) && (there & 127u) != a && ((there >> 8u) & 63u) != a && abs(unpack2x16snorm(there).y) < max(abs(strength), 0.1);
+    // What it drives is shared between the two.
+    let half = select(strength, strength * 0.5, src == a && dst != a);
+    let force = pack2x16snorm(vec2f(0.0, half)) & 0xffff0000u;
+    links[first + n].x = select(q, (q & 0xffffu) | force, copied);
+    links[to].x = select(there, select(src, b, src == a) | (select(dst, b, dst == a) << 8u) | force, copied);
   }
 }
 fn any_thought() -> u32 { let n = u32(roll() * 24.0) % 24u; return select(16u + n, 40u + n, n >= 16u); }

@@ -114,8 +114,8 @@ const ROWS: &[Row] = &[
         ["Bleibt an einem guten Ort und filtert mit Wimpern bis zu dreimal so viele Reste", "Wer festsitzt, kann nicht fliehen. Wirkt nur auf Fels oder am Meeresboden"]),
     // Eating.
     ("Food vacuoles",
-        ["Without them, no cell can swallow another", "Whoever lives from light or chemicals as well is worse at both, and large cells also grow more slowly"],
-        ["Ohne sie kann keine Zelle eine andere verschlucken", "Wer zugleich von Licht oder Chemie lebt, kann beides schlechter, und große Zellen wachsen auch langsamer"]),
+        ["Without them, no cell can swallow another", "Whoever lives from light or chemicals as well is worse at both, and large cells and those that live from chemicals also grow more slowly"],
+        ["Ohne sie kann keine Zelle eine andere verschlucken", "Wer zugleich von Licht oder Chemie lebt, kann beides schlechter, und große Zellen und solche, die von Chemie leben, wachsen auch langsamer"]),
     ("Hunts",
         ["Eating plants: many around, and most can't run. Eating animals: each meal holds more", "Whoever eats both is only about half as good at each"],
         ["Pflanzen fressen: Es gibt viele, und die meisten fliehen nicht. Tiere fressen: Jede Mahlzeit bringt mehr", "Wer beides frisst, kann beides nur etwa halb so gut"]),

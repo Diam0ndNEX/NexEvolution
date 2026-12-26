@@ -1203,8 +1203,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       + 0.01 * dot(k0 + k1 + sp.kinds[2] + odd + sp.kinds[4] + k5 + k6, vec4f(1.0));
     slow *= fitting / (1.0 + load * (1.0 + 2.0 * load));
     // Building a kitchen and a mouth at once holds up the rest. Energy alone would be no price for who has both. In a small
-    // cell both are close together, so the first eaters and the first plants can get through this.
-    slow *= 1.0 - 0.5 * torn * min(bf / 600.0, 1.0);
+    // cell that lives from light both are close together, so the first eaters and the first plants can get through this.
+    let stony = clamp(2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0)), 0.0, 1.0);
+    slow *= 1.0 - 0.5 * torn * max(min(bf / 600.0, 1.0), 0.8 * stony);
     // Who is made to live fast builds fast, and who is made to last builds with care.
     slow *= pow(400.0 / max(sp.life, 60.0), 0.3);
     // The DNA fills a small cell and leaves less room for ribosomes. In a large one everything has further to go. Eaters make

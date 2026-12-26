@@ -42,7 +42,7 @@ fn torn(g: &Genes) -> f32 {
     let w = &g.want;
     let outside = film(g) * w[SKIN].min(0.4) * (130.0 / g.size.max(40.0)).sqrt().min(1.0);
     let maker = ((w[CHLOROPLASTS] + g.skin_light * outside) / 0.03).max(2.0 * (g.skin_vent + g.bond[1] + g.bond[2] + g.bond[3])).clamp(0.0, 1.0);
-    maker * (25.0 * w[LYSOSOMES].min(1.5 * w[FOOD_VACUOLES])).clamp(0.0, 1.0)
+    maker * (35.0 * w[LYSOSOMES].min(1.5 * w[FOOD_VACUOLES])).clamp(0.0, 1.0)
 }
 
 /// Units of the world in a second, at full strength in water of 20 degrees. See `swim`.
@@ -118,7 +118,7 @@ pub fn load(g: &Genes) -> f32 {
         + 0.01 * g.form[0] + 0.025 * g.form[1] + dot(g.coat, [0.18, 0.025, 0.01, 0.02]) + dot(g.eat, [0.16, 0.05, 0.15, 0.03])
         + 0.015 * g.cut.iter().sum::<f32>() + dot(g.skin, [0.015, 0.008, 0.03, 0.075]) + 0.04 * g.ether + 0.045 * g.outside + 0.02 * g.leftover
         + 0.38 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.07, 0.06]) + 0.02 * g.guest[3] + dot([g.pact[0], g.pact[1], g.pact[2], 0.0], [0.09, 0.01, 0.01, 0.0])
-        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.04 * g.lodge[0] + 0.02 * g.lodge[1] + 0.125 * k[5] + 0.16 * k[26] + 0.06 * (k[8] + k[16])
+        + dot(g.sea, [0.02, 0.02, 0.015, 0.02]) + 0.04 * g.lodge[0] + 0.02 * g.lodge[1] + 0.125 * k[5] + 0.26 * k[26] + 0.06 * (k[8] + k[16])
         + 0.01 * k.iter().sum::<f32>()
 }
 /// How many times longer everything takes to build because of that.
@@ -133,7 +133,7 @@ pub fn growing(g: &Genes) -> f32 {
     let genome = g.genome() as f32;
     let far = if eats(g) { 1.0 } else { (320.0 / g.size.max(40.0)).powf(1.4).min(1.15) };
     let packed = if g.want[2] > 0.0 { 1.0 } else { 1.5 };
-    let quick = (400.0 / g.life.max(60.0)).powf(0.3) * (1.0 - genome * packed / g.size.max(40.0)).max(0.3).powi(2) * far / slowed(g);
+    let quick = (400.0 / g.life.max(60.0)).powf(0.3) * (1.0 - genome * packed / g.size.max(40.0)).max(0.3).powi(2) * far * (1.0 - 0.4 * torn(g)) / slowed(g);
     let build = 0.5 / (1.2 * w[RIBOSOMES].max(0.01) * 0.35 * quick);
     let copy = genome / (3.5 * (1.0 + 0.6 * k[22] - 0.15 * k[21]));
     let split = 5.0 / (1.0 + 0.9 * k[22] - 0.4 * k[21]);

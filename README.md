@@ -78,7 +78,7 @@ Options: `--cells 100000`, `--planet 3` (0 to 6), `--sea large` (small, large, h
 - Fast speeds use longer steps, each standing for up to 8 normal ones.
 - Energy comes from light and from hot vents, and is lost as cells live. Large bodies need less of it for each part (Kleiber's law).
 - Sulfide, ammonium and dissolved iron hold little energy, so cells that live from them use up much of it (`FUEL` in life.wgsl) and crowd where it comes from.
-- Whoever makes its own food and has a mouth as well is worse at both (`torn` in life.wgsl). Whether a cell counts as plant, eater or simple follows from its parts: an eater has twice as much mouth as food makers. `settle` in life.wgsl and `Genes::tidy` have the same rule.
+- Whoever makes its own food and has a mouth as well is worse at both and grows more slowly (`torn` in life.wgsl). Whether a cell counts as plant, eater or simple follows from its parts: an eater has twice as much mouth as food makers. `settle` in life.wgsl and `Genes::tidy` have the same rule.
 - Bites work by degrees: a mouth just strong enough often slips, so each bit of bite or defence counts and none makes a cell safe.
 - Genes are lost more easily than won, also those for living from light or sulfide, so an eater can stop being green.
 - A starving cell shuts itself into a cyst before the water bursts it.

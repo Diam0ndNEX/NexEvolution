@@ -231,6 +231,12 @@ pub fn check_saves(out: Option<&std::path::Path>) -> Result<(), String> {
     out.map_or(Ok(()), |p| std::fs::write(p, &text).map_err(|e| e.to_string()))
 }
 
+/// What cells of this kind died of so far.
+fn ends_of(w: &World, kind: u32) -> [u32; crate::tale::FATES] {
+    let mut ends = [0u32; crate::tale::FATES];
+    w.tale.folks.iter().zip(&w.tree.lines).filter(|(_, l)| l.genes.kind == kind).for_each(|(f, _)| ends.iter_mut().zip(f.fates).for_each(|(a, b)| *a += b));
+    ends
+}
 /// Returns false if life died out or matter changed.
 /// Goes on from a saved moment if there is one, which stays as it is.
 pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
@@ -258,6 +264,7 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     let clock = Instant::now();
     let every = if minutes > 12.0 { 60.0 } else { 15.0 };
     let mut last = start.clone();
+    let at_first: Vec<_> = (0..4).map(|k| ends_of(&w, k)).collect();
 
     while w.age() < end - 1.0 {
         s.steps(&mut w, (every * 30.0) as u32, stride);
@@ -349,6 +356,13 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
         phosphate as f64 / last.phosphorus as f64 * 100.0, phosphate as f64 / patches, genetic as f64 / last.phosphorus as f64 * 100.0, hold(|c| c.phosphate + c.gut_p) as f64 / last.phosphorus as f64 * 100.0,
         (bodies + genetic + hold(|c| c.ammonium + c.gut_n + c.amino + c.raw + c.folded + c.packed + c.waste)) as f64 / last.nitrogen as f64 * 100.0, bodies as f64 / last.alive.max(1) as f64,
         mean(crate::body::slowed), cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && matches!(g.kind, 1 | 2)).map(|(_, g)| crate::body::slowed(g)).sum::<f32>() / (last.kinds[1] + last.kinds[2]).max(1) as f32));
+    let swell = |k: u32| { let own: Vec<f32> = cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.kind == k).map(|(c, _)| c.volume / c.body().max(1) as f32).collect(); own.iter().sum::<f32>() / own.len().max(1) as f32 };
+    say(format!("In a patch: salt {:.0}, potassium {:.1}, ammonium {:.1}. In cells: {:.1} % of the salt and {:.1} % of the potassium. Swollen, by kind: {:.2?}. Voltage: {:.0}",
+        (last.sodium as i64 - hold(|c| c.na)) as f64 / patches, (last.potassium as i64 - hold(|c| c.k)) as f64 / patches, last.free_nitrogen as f64 / patches,
+        hold(|c| c.na) as f64 / last.sodium as f64 * 100.0, hold(|c| c.k) as f64 / last.potassium as f64 * 100.0, [0, 1, 2, 3].map(swell), cells.iter().filter(|c| c.alive == 1).map(|c| c.voltage).sum::<f32>() / last.alive.max(1) as f32));
+    // What it dies of, only in this run.
+    let died: Vec<[u32; crate::tale::FATES]> = (0..4).map(|k| ends_of(&w, k)).collect();
+    say(format!("Deaths in this run (eaten, starved, old, poisoned, burst, removed, crowded, sunburn, weather, broken, venom, acid, then born, fed, joined, viruses): {:?}", died.iter().zip(&at_first).map(|(a, b)| std::array::from_fn::<u32, { crate::tale::FATES }, _>(|n| a[n].saturating_sub(b[n]))).collect::<Vec<_>>()));
     // For each kind: what it lives from, what it dies of, and which genes pay off.
     for k in 0..4 {
         let mut eaten = [0.0f32; 8];

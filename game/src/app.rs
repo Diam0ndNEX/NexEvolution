@@ -1089,6 +1089,7 @@ impl App {
             _ if self.page.hides() => self.refresh,
             _ if self.paused || self.page.menu() || self.options.tour.is_some() || self.film_due() => self.refresh,
             TURBO => 0.2,
+            100 => 1.0 / 60.0,
             16.. => 1.0 / 75.0,
             _ => self.refresh,
         };

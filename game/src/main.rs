@@ -7,6 +7,7 @@ mod census;
 mod challenge;
 mod drops;
 mod film;
+mod fossils;
 mod god;
 mod groups;
 mod hall;

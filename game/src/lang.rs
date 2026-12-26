@@ -74,6 +74,7 @@ pub fn tenths(v: f32) -> String {
 
 #[rustfmt::skip]
 const WORDS: &[(&str, &str)] = &[
+    ("A fossil. It lived from day {} to day {}", "Ein Fossil. Es lebte von Tag {} bis Tag {}"),
     ("A dead giant sinks down from the open ocean", "Ein toter Riese sinkt aus dem offenen Ozean herab"),
     ("Something huge has died far away, and now it sinks past us into the dark. Down there, its body is a feast that lasts for days.", "Etwas Riesiges ist weit weg gestorben und sinkt nun an uns vorbei ins Dunkel. Dort unten ist sein Körper ein Festmahl für viele Tage."),
     ("Free buffet at the bottom", "Freies Buffet am Grund"),

@@ -70,6 +70,68 @@ impl App {
             k.words(top, MID, (n + 1).to_string(), bold(14.0), BONE);
         }
     }
+    /// The imprints of species that died out, in the rock. A click opens the page of the species.
+    pub(super) fn fossils(&mut self, k: &mut Kit) {
+        let (Some(g), Some(live)) = (&self.gfx, &self.live) else { return };
+        let zoom = self.zoom / g.point();
+        // From afar they are too small to see.
+        if zoom < 1.6 {
+            return;
+        }
+        let w = &live.world;
+        let (wide, mid) = (w.size[0], k.mid());
+        let mut open = None;
+        for f in crate::fossils::fossils(&w.tree, &w.land, w.water_size()[0] as usize, w.age()) {
+            let mut d = f.at[0] - self.center[0];
+            d -= wide * (d / wide).round();
+            let at = mid + vec2(d, f.at[1] - self.center[1]) * zoom;
+            let r = f.size * zoom;
+            if !k.whole().expand(r).contains(at) {
+                continue;
+            }
+            let l = &w.tree.lines[f.line];
+            let a = k.press(("fossil", f.line), Rect::from_center_size(at, vec2(r, r) * 1.7));
+            let form = l.genes.form;
+            // The outline of its body, as it was at rest.
+            let edge = |t: f32, share: f32| {
+                let arms = [2.0, 3.0, 4.0][((form[2] * 3.0) as usize).min(2)];
+                let r = r * 0.72 * share * (1.0 + 0.34 * form[0] * (2.0 * t).cos() + 0.24 * form[1] * (arms * t).cos() + 0.1 * form[3] * (3.0 * t).sin());
+                let p = crate::ui::way(t + f.angle) * r;
+                at + p
+            };
+            let ring = |share: f32, shift: f32| -> Vec<Pos2> { (0..=40).map(|n| edge(n as f32 / 40.0 * std::f32::consts::TAU, share) + vec2(shift, shift)).collect() };
+            let warm = if a.hovered() { 1.0 } else { 0.0 };
+            let (dark, pale) = (Color32::from_rgba_unmultiplied(8, 7, 8, 150), Color32::from_rgba_unmultiplied(206, 188, 156, 150 + (90.0 * warm) as u8));
+            let thin = (r * 0.05).clamp(0.8, 4.0);
+            // Pressed into the stone: dark above, lit below.
+            for share in [1.0, 0.8] {
+                k.line(ring(share, -thin * 0.6), thin * 1.3, dark);
+                k.line(ring(share, thin * 0.3), thin, if share == 1.0 { pale } else { faint(pale, 0.45) });
+            }
+            for n in 0..14 {
+                let t = n as f32 / 14.0 * std::f32::consts::TAU;
+                k.line(vec![edge(t, 0.34), edge(t + 0.12, 0.74)], thin * 0.8, faint(pale, 0.5));
+            }
+            k.line(ring(0.3, 0.0), thin, faint(pale, 0.8));
+            // Its tail, if it had flagella.
+            if l.genes.want[20] > 0.01 {
+                let tail = (0..=16).map(|n| { let s = n as f32 / 16.0; let p = edge(std::f32::consts::PI, 1.0 + 0.9 * s); p + crate::ui::way(f.angle + std::f32::consts::FRAC_PI_2) * (s * 9.0).sin() * r * 0.1 }).collect();
+                k.line(tail, thin, faint(pale, 0.8));
+            }
+            if a.hovered() {
+                let day = |t: f64| (t / crate::world::DAY) as u32 + 1;
+                let low = at + vec2(0.0, r * 0.9 + 16.0);
+                k.words(low, MID, l.name(), italic(20.0), BONE);
+                k.words(low + vec2(0.0, 22.0), MID, fill("A fossil. It lived from day {} to day {}", &[&day(l.born), &day(l.ended)]), text(15.0), SOFT);
+            }
+            if a.clicked() {
+                open = Some(f.line);
+            }
+        }
+        if let Some(line) = open {
+            self.open_species(line);
+        }
+    }
     /// Marks the chosen cell, or this place if none is chosen.
     pub(super) fn mark_here(&mut self) {
         let Some(live) = &mut self.live else { return };

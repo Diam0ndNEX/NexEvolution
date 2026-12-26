@@ -92,6 +92,7 @@ impl App {
             self.brush(k);
             return;
         }
+        self.fossils(k);
         self.buoys(k);
         self.around_cell(k);
         self.top(k);

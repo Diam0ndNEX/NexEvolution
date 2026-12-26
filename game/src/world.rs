@@ -154,6 +154,8 @@ pub const BALANCE: Balance = [1.05, 0.75, 0.03, 0.12, 100.0, 60.0, 50.0, 150.0];
 /// Seconds from one midnight to the next, and days in a year.
 pub const DAY: f64 = 180.0;
 pub const YEAR: f64 = 12.0;
+/// After how many seconds spores may hatch, see `hatch`.
+const HATCH_EVERY: f64 = 600.0;
 /// How much more dead matter spreads down than up in a normal step.
 const SINK: f32 = 0.28;
 /// What share of a patch moves on in a normal step where the water streams one patch a second.
@@ -301,7 +303,8 @@ pub struct Cell {
     pub burnt: f32,
     /// How many parasites live inside it.
     pub lodgers: f32,
-    pub spare: f32,
+    /// The species that it caught last, as its number + 1.
+    pub habit: f32,
 }
 /// The network of a cell: its senses and the signals of its own, see life.wgsl.
 pub const SIGNALS: usize = 80;
@@ -1265,6 +1268,49 @@ impl World {
         }
     }
 
+    /// In real seas, spores of species that seem to have died out sleep in the mud for a very long time, and some hatch. So when
+    /// hardly anyone is left who truly lives from light, from plants or from animals, someone who once did comes back. Nothing
+    /// hatches that this world has never had.
+    fn hatch(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines) {
+        let pure = |g: &crate::species::Genes| match g.kind {
+            0 => true,
+            1 | 2 => g.want[9] == 0.0 && g.skin_light.max(g.skin_vent).max(g.bond[1]).max(g.bond[2]).max(g.bond[3]) < 0.05,
+            _ => false,
+        };
+        let mut now = [0; 4];
+        for l in self.tree.lines.iter().filter(|l| l.alive() && pure(&l.genes)) {
+            now[l.genes.kind as usize] += l.now;
+        }
+        let all: u32 = self.tree.lines.iter().map(|l| l.now).sum();
+        // Who eats needs someone to eat.
+        let food = [all, all, now[1] * 20];
+        for kind in (0..3).filter(|k| food[*k] > 1000 && now[*k] < all / 200) {
+            let mut dice = crate::species::Dice((self.recipe.seed ^ (self.age / HATCH_EVERY) as u32).wrapping_mul(2654435761).wrapping_add(kind as u32));
+            let had: Vec<usize> = (0..self.tree.lines.len()).filter(|n| self.tree.lines[*n].genes.kind as usize == kind && self.tree.lines[*n].notable()).collect();
+            let Some(any) = had.get((dice.roll() * had.len() as f32) as usize) else { continue };
+            // Those who carry little besides what they need get going soonest. Every second time, and if this world has had only
+            // others of that kind, currents bring spores from another sea. In very old worlds the own ones often can't live any more.
+            let light: Vec<usize> = had.iter().copied().filter(|n| pure(&self.tree.lines[*n].genes) && crate::body::slowed(&self.tree.lines[*n].genes) < 1.5).collect();
+            // Only a sea that has lost what it once had gets them: a young one has to find its own way there.
+            let lost = had.iter().any(|n| self.tree.lines[*n].peak > all / 200);
+            let (genes, line) = match light.get((dice.roll() * light.len() as f32) as usize).filter(|_| !lost || (self.age / HATCH_EVERY) as u64 % 2 == 1) {
+                Some(n) => (self.tree.lines[*n].genes, *n),
+                None if !lost => continue,
+                None => {
+                    let others: Vec<_> = crate::species::founders(dice.0, crate::species::Start::Full).into_iter().filter(|f| f.genes.kind as usize == kind).collect();
+                    // Of all that drift in, those get going that find something they can eat.
+                    let prey: Vec<_> = self.tree.lines.iter().filter(|l| l.alive() && if kind == 1 { matches!(l.genes.kind, 0 | 3) } else { l.genes.kind == 1 }).collect();
+                    let best = others.iter().map(|f| fitted(f.genes, &prey)).map(|(g, luck)| (g, luck * (0.7 + 0.6 * dice.roll()))).max_by(|a, b| a.1.total_cmp(&b.1));
+                    (best.map_or(others[0].genes, |b| b.0), *any)
+                }
+            };
+            // A current carries them up to where the light and most of the others are.
+            let at = [dice.roll(), (0.06 + 0.16 * dice.roll()) / f32::from_bits(self.params.deep[1]).max(1.0)];
+            self.tree.events.push(crate::tree::Event { age: self.age, what: crate::tree::HATCH, species: crate::tree::place(at[0], at[1]) });
+            self.act(device, queue, p, crate::god::Act::Hatch { genes, line, at: [at[0] * self.size[0], at[1] * self.size[1]], radius: 20.0, count: (all / 400).clamp(40, 200) });
+        }
+    }
+
     /// Lets the sea change by itself, as far as it has not yet at this age. With `wait`, all of it is done at once.
     pub fn change(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, wait: bool) {
         let [w, h] = self.water_size().map(|n| n as usize);
@@ -1275,6 +1321,9 @@ impl World {
                 let radius = (self.size[1] * 0.17).min(120.0);
                 self.act(device, queue, p, crate::god::Act::Remove(crate::god::Cells::Around { at: [at[0] * self.size[0], 0.0], radius }));
             }
+        }
+        if self.recipe.map.wild != Wild::Off && (from / HATCH_EVERY).floor() < (self.age / HATCH_EVERY).floor() {
+            self.hatch(device, queue, p);
         }
         if self.base.is_empty() || self.recipe.map.wild == Wild::Off {
             return;
@@ -1579,6 +1628,13 @@ impl World {
     pub fn genes_in_export(&self) -> std::ops::Range<usize> {
         let end = self.parts()[..8].iter().map(|p| p.2).sum::<u64>() as usize;
         end - self.params.capacity as usize * size_of::<Genes>()..end
+    }
+
+    /// Where the water lies in an export, patch after patch from the top.
+    pub fn water_in_export(&self) -> std::ops::Range<usize> {
+        let parts = self.parts();
+        let from = parts[..3].iter().map(|p| p.2).sum::<u64>();
+        from as usize..(from + parts[3].2 + parts[4].2) as usize
     }
 
     /// Copies the world as it is now, to be saved.
@@ -2032,4 +2088,29 @@ impl World {
             water: bytemuck::pod_read_unaligned(water),
         })
     }
+}
+
+/// An eater with the enzymes and the size for the most common prey here, and the share of all prey that it can get through to.
+/// Plants stay as they are.
+fn fitted(mut g: Genes, prey: &[&crate::tree::Line]) -> (Genes, f32) {
+    let all = prey.iter().map(|l| l.now).sum::<u32>().max(1) as f32;
+    if !matches!(g.kind, 1 | 2) {
+        return (g, 1.0);
+    }
+    let mean = |f: &dyn Fn(&Genes) -> f32| prey.iter().map(|l| f(&l.genes) * l.now as f32).sum::<f32>() / all;
+    let walled = mean(&|p| p.want[1]);
+    for k in 0..4 {
+        if walled > 0.02 && mean(&|p| p.want[1] * p.wall_kinds()[k]) > 0.2 * walled {
+            g.cut[k] = g.cut[k].max(0.9);
+        }
+    }
+    g.size = (1.6 * mean(&|p| p.size)).clamp(0.6 * g.size, 1.6 * g.size);
+    let bite = crate::body::bite(&g);
+    let gets = |p: &Genes| {
+        let open: f32 = p.wall_kinds().iter().zip(g.cut).map(|(w, c)| w * c).sum();
+        let size = 0.25 * (g.size / p.size.max(40.0)).log2().clamp(-2.0, 1.0);
+        ((bite + size) / (crate::body::defence(p) * (1.0 - 0.4 * open)).max(0.05) - 0.5).clamp(0.0, 1.0)
+    };
+    let luck = mean(&gets);
+    (g, luck)
 }

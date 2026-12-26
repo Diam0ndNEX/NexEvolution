@@ -48,7 +48,7 @@ struct Cell {
   host: u32, host_seed: u32,       // the cell that this one lives inside, as its slot + 1 and its seed, or 0
   burnt: f32,                      // energy spent in this life
   lodgers: f32,                    // how many parasites live inside it, eased
-  spare: f32,
+  habit: f32,                      // the species that it caught last, as its number + 1. It has practice with that one
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
@@ -189,8 +189,11 @@ fn genome_of(want: array<vec4f, 6>, kinds: array<vec4f, 7>, jumpers: f32) -> i32
   return 4 + 2 * i32(n) + i32(more) + i32(8.0 * kinds[1].z + 16.0 * kinds[1].w) + i32(16.0 * jumpers);
 }
 
+// A cell doesn't notice its own smell and shade, up to those of a body of this size. If that grew with the body for ever,
+// large cells would hide in their own smell.
+const OWN = 200.0;
 // What each kind of wall holds out against someone without its enzyme.
-const TOUGH = vec4f(6.0, 4.0, 5.0, 6.0);
+const TOUGH = vec4f(6.8, 4.5, 5.6, 6.8);
 // The shares of each kind in a wall. Without a gene for it, a wall is of cellulose.
 fn wall_kinds(genes: vec4f) -> vec4f { let all = dot(genes, vec4f(1.0)); return select(genes / max(all, 0.01), vec4f(1.0, 0.0, 0.0, 0.0), all < 0.01); }
 

@@ -28,6 +28,7 @@ pub(super) fn deed(what: u32) -> &'static str {
         tree::CALL_WARM => tr("You begin a warm age"),
         tree::CALL_METEOR => tr("You send a meteor"),
         tree::GIANT => tr("A dead giant sinks down from the open ocean"),
+        tree::HATCH => tr("Spores that slept in the mud for ages hatch"),
         _ => tr("A meteor hits the sea"),
     }
 }
@@ -48,6 +49,7 @@ pub(super) fn deed_weight(what: u32) -> u32 {
         tree::ICE_AGE | tree::WARM_AGE | tree::CALL_ICE | tree::CALL_WARM => 50_000,
         tree::PASS_SHUT | tree::PASS_OPEN | tree::CALL_QUAKE => 900,
         tree::FLIP => 20_000,
+        tree::HATCH => 5_000,
         tree::ERUPTION | tree::SLIDE | tree::CALL_ERUPTION | tree::CALL_SLIDE | tree::CALL_STORM => 500,
         _ => 100,
     }

@@ -358,9 +358,10 @@ fn one_cell_fills_the_water() {
     let s = Soak::new().unwrap();
     let mut w = world(&s, 2000, true, Start::Full, 1);
     assert_eq!(s.count(&mut w).alive, 1);
-    s.steps(&mut w, 30 * 360, 1);
+    // Plants start larger than they did before the second balance update, so they take a bit longer.
+    s.steps(&mut w, 30 * 450, 1);
     let b = s.count(&mut w);
-    assert!(b.alive > 20, "only {} cells after six minutes, with two nights", b.alive);
+    assert!(b.alive > 20, "only {} cells after seven and a half minutes, with two nights", b.alive);
 }
 
 #[test]
@@ -1037,7 +1038,8 @@ fn cells_dig_in_chalk_and_waves_glow() {
     let soft = |w: &World| w.sketch().iter().filter(|g| **g & (ROCK | KIND_A) == ROCK | KIND_A).count();
     let before = soft(&w);
     // First a calm day, then a night with a storm.
-    let flashing = |w: &mut World| s.cells(w).iter().filter(|c| c.alive == 1 && c.flash > 0.9).count();
+    // Whoever is attacked flashes, too, which has nothing to do with the waves.
+    let flashing = |w: &mut World| s.cells(w).iter().filter(|c| c.alive == 1 && c.flash > 0.9 && c.spark < 0.4).count();
     s.steps(&mut w, 240, 8);
     let calm = flashing(&mut w);
     // It is up to chance when the first of them meets chalk.
@@ -1358,4 +1360,44 @@ fn a_million_places_fit() {
     drop(w);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, recipe, age, tick, tree, &raw).unwrap();
     assert_eq!((back.capacity(), s.count(&mut back).matter()), (crate::world::MAX_CELLS, a.matter()));
+}
+
+/// Spores that hatch are made of what was in the water.
+#[test]
+fn spores_hatch_out_of_the_water() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 3);
+    s.steps(&mut w, 240, 8);
+    let before = s.count(&mut w);
+    let line = w.tree.lines.iter().position(|l| l.genes.kind == 1).unwrap();
+    let at = [w.size[0] * 0.5, w.size[1] * 0.15];
+    w.act(&s.device, &s.queue, &s.pipes, crate::god::Act::Hatch { genes: w.tree.lines[line].genes, line, at, radius: 20.0, count: 30 });
+    let after = s.count(&mut w);
+    assert!(after.alive >= before.alive + 20, "{} cells before and {} after", before.alive, after.alive);
+    assert_eq!(before.matter(), after.matter());
+}
+
+/// A sea that has lost its grazers gets some back by itself, and they take hold.
+#[test]
+fn grazers_come_back() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 5000, false, Start::Full, 9);
+    s.steps(&mut w, 3600, 8);
+    s.count(&mut w);
+    for (slot, c) in s.cells(&mut w).iter().enumerate().filter(|(_, c)| c.alive == 1) {
+        if w.tree.lines.iter().any(|l| l.slot == c.species && matches!(l.genes.kind, 1 | 2)) {
+            w.act(&s.device, &s.queue, &s.pipes, crate::god::Act::Remove(crate::god::Cells::One(crate::god::Who { slot: slot as u32, seed: c.seed, species: c.species })));
+        }
+    }
+    s.steps(&mut w, 240, 8);
+    let gone = s.count(&mut w);
+    assert!(gone.kinds[1] < 10, "{:?}", gone.kinds);
+    // Spores hatch every ten minutes.
+    for _ in 0..13 {
+        s.steps(&mut w, 1800, 8);
+        println!("{:.0}: {:?}", w.age() / 60.0, s.count(&mut w).kinds);
+    }
+    let back = s.count(&mut w);
+    assert!(back.kinds[1] > 30, "{:?}", back.kinds);
+    assert_eq!(gone.matter(), back.matter());
 }

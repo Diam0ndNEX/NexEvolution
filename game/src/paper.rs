@@ -171,6 +171,7 @@ impl Desk<'_> {
             tree::AGE_OVER => (40.0, tr("Weather back to normal"), tr("The climate has returned to what older readers remember as normal. There are no older readers.")),
             tree::SLIDE | tree::CALL_SLIDE => (56.0, tr("Hillside moves to the deep"), tr("Without asking the neighbors, a whole slope has moved downhill. The new address lies under mud. Residents who were asleep at the time are said to be sleeping still.")),
             tree::GIANT => (66.0, tr("Free buffet at the bottom"), tr("A guest of remarkable size has come down to stay. Nobody knew them, but everyone wants a piece. The buffet is open until only bones are left.")),
+            tree::HATCH => (80.0, tr("Long lost neighbours wake up"), tr("After sleeping in the mud for ages, old acquaintances have hatched. They asked what they had missed, and whether there was still something to eat.")),
             tree::FLIP => (88.0, tr("North and south swap places"), tr("The magnetic poles are changing seats. The sky is beautiful, the sunlight is rude, and more children than usual look nothing like their mothers. Compass owners are asked to be patient.")),
             _ => (98.0, tr("Stone falls from sky"), tr("A large stone has entered the sea without paying. Those who stood below had no comment. The sun is hidden behind dust, and plants are asked to use what they have stored.")),
         };

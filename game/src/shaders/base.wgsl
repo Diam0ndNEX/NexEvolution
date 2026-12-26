@@ -8,7 +8,7 @@
 @group(0) @binding(5) var<storage, read_write> sorted: array<vec4u>;    // what neighbours need to know of a cell, see `scatter`
 @group(0) @binding(6) var<storage, read_write> signals: array<f32>;     // 80 per cell
 @group(0) @binding(7) var<storage, read_write> links: array<vec2u>;     // 128 per cell: from|to|strength, learned
-@group(0) @binding(9) var<storage, read_write> meals: array<atomic<i32>>; // eight per slot: carbon, nitrogen, phosphorus and sorts of what it swallowed | parasites that ask for food, the slot + 1 of one of them, 0, scratch
+@group(0) @binding(9) var<storage, read_write> meals: array<atomic<i32>>; // eight per slot: carbon, nitrogen, phosphorus and sorts of what it swallowed | parasites that ask for food, the slot + 1 of one of them, the species it caught + 1, scratch
 @group(0) @binding(10) var<storage, read_write> free: array<atomic<i32>>; // [0] how many, then empty slots
 @group(0) @binding(11) var<storage, read_write> stats: array<atomic<u32>>;
 @group(0) @binding(12) var<storage, read_write> species: array<Species>;
@@ -95,7 +95,21 @@ fn patch_of(p: vec2f) -> u32 {
 // sleeps, so it has a side of its own: bit 0 is that of the upper water, and bit 1 that of the deep.
 fn side_at(y: u32) -> u32 { return (P.water_side >> u32(y >= P.deep.x)) & 1u; }
 fn start_of(patch_id: u32) -> u32 { return (side_at(patch_id / P.water_w) * patches() + patch_id) * CHANNELS; }
-fn spot(p: vec2f) -> u32 { return start_of(patch_of(p)); }
+// Where a cell at this place takes from the water and gives to it. Rock has round corners, so someone at its edge may stand
+// in a patch that counts as rock: then it is the nearest one with water.
+fn spot(p: vec2f) -> u32 {
+  let q = patch_of(p);
+  if (!closed(ground[q])) { return start_of(q); }
+  let f = fract(p * 0.5) - 0.5;
+  let side = vec2f(select(-2.0, 2.0, f.x > 0.0), select(-2.0, 2.0, f.y > 0.0));
+  let first = select(vec2f(0.0, side.y), vec2f(side.x, 0.0), abs(f.x) > abs(f.y));
+  let a = patch_of(p + first);
+  if (!closed(ground[a])) { return start_of(a); }
+  let b = patch_of(p + side - first);
+  if (!closed(ground[b])) { return start_of(b); }
+  let c = patch_of(p + side);
+  return start_of(select(c, q, closed(ground[c])));
+}
 // Rock with rounded corners: the same shape that is drawn.
 const PORE = 0.5;                  // the radius of the biggest cells that fit into the pores of crumbly rock
 var<private> slim: bool = false;   // whether this cell does
@@ -121,8 +135,8 @@ fn air() -> u32 { return air_start(patches()); }
 const AIR_METHANE = 3u;
 fn sun(p: vec2f) -> f32 { return light_at(p, P.world, P.time) * shade_of(ground[patch_of(p)]) + 0.0001; }
 fn look(at: u32, what: u32) -> f32 { return f32(max(wet(at + what), 0)); }
-// How well a mouth with this taste takes plants (x) and animals (y). Who eats both is a little worse at each.
-fn diet(taste: f32) -> vec2f { let meat = smoothstep(0.25, 0.75, taste); return vec2f(1.0 - pow(meat, 1.2), 1.0 - pow(1.0 - meat, 1.2)); }
+// How well a mouth with this taste takes plants (x) and animals (y). Who eats both is only about half as good at each.
+fn diet(taste: f32) -> vec2f { let meat = smoothstep(0.35, 0.65, taste); return vec2f(1.0 - meat, meat); }
 fn prey_at(at: u32, likes: vec2f) -> f32 { return look(at, SCENT_PLANT) * likes.x + look(at, SCENT_GRAZER) * likes.y; }
 // How much the water there smells like a cell with this odor: 1 for its own kind only, below 0 for strangers only.
 fn familiar(at: u32, odor: f32) -> f32 {

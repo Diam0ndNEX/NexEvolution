@@ -78,10 +78,14 @@ Options: `--cells 100000`, `--planet 3` (0 to 6), `--sea large` (small, large, h
 - Fast speeds use longer steps, each standing for up to 8 normal ones.
 - Energy comes from light and from hot vents, and is lost as cells live. Large bodies need less of it for each part (Kleiber's law).
 - Sulfide, ammonium and dissolved iron hold little energy, so cells that live from them use up much of it (`FUEL` in life.wgsl) and crowd where it comes from.
-- Whoever makes its own food and has a mouth as well is worse at both (`torn` in life.wgsl). Whether a cell counts as plant, eater or simple follows from its parts: an eater has twice as much mouth as food makers. `settle` in life.wgsl and `Genes::tidy` have the same rule.
+- Whoever makes its own food and has a mouth as well is worse at both, and a large one also grows more slowly (`torn` in life.wgsl). Whether a cell counts as plant, eater or simple follows from its parts: an eater has twice as much mouth as food makers. `settle` in life.wgsl and `Genes::tidy` have the same rule.
 - Bites work by degrees: a mouth just strong enough often slips, so each bit of bite or defence counts and none makes a cell safe.
 - Genes are lost more easily than won, also those for living from light or sulfide, so an eater can stop being green.
 - A starving cell shuts itself into a cyst before the water bursts it.
+- Every ability takes up ribosomes that could build the body, and many together slow a cell more than each by itself (`load` in life.wgsl and `body.rs`). So nobody can have everything.
+- Whoever eats plants and animals is half as good at each (`diet` in base.wgsl). If that cost less, all hunters would turn into eaters of everything within an hour.
+- Every ten minutes spores can hatch if a kind has nearly died out (`hatch` in world.rs). They take their atoms out of the water. Spores of other seas only come to a sea that once had that kind, so a young one has to find its own way, and eaters that find nothing to eat don't get going.
+- Nothing stays in rock: what gets into a patch that counts as rock seeps out again, or old worlds would slowly lose their food. Plumes carry iron up from the seabed, and sunlight turns rust back into iron.
 - A day lasts 3 minutes and a year 12 days. Nights are dark and summers are warmer, so chemistry runs faster. On average the sea gets as much light and warmth as without them. `Sky` in `world.rs` works both out.
 - Red light fades within the shallows and blue light reaches deep, so purple and red plants do better further down and green ones near the surface.
 - Harsh light just under the surface burns cells by day and breaks their DNA. A cell wall or a cyst protects.
@@ -143,6 +147,10 @@ cargo run --release -p nexevolution -- --soak 60 --cells 100000 --stride 8 --out
 
 `--weigh 10,8,6` finds out what each gene is worth: it lets a world grow for 10 minutes, gives every cell one change by lot, and counts after 8 more minutes how many descendants each change has, against cells without one. It does so in 6 worlds. The "nothing" rows show how large luck is. Use it after every change of costs or benefits: a gene far above 2 in all ways of life is too good.
 
+`--weigh 10,8,8 --only brain` does the same with each sense and wish of the brain, and `--only "size x1.4,+spikes"` with a few genes. `--worlds 30` lets a world of each planet, shape, size and kind of weather grow for 30 minutes, and `--powers 20` tries every brush, power and event on the same world.
+
+`--soak` ends with what lives, what it died of, what holds each kind back, and what the water holds at each depth. With `--from FILE` it goes on from a copy of a saved world, without changing the file. Add `--only sow` to let fresh cells hatch in it, or `--only swap` to put them in the place of all others: that tells whether the water or the genes keep an old world from recovering.
+
 To search for a steadier food chain for 15 minutes, use `--tune 15 --cells 20000 --stride 6 --out tune.txt`.
 
 To measure the frame rate for 30 seconds:
@@ -182,7 +190,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - Lists that are read at a changing place are slow as variables of a shader. `decide.wgsl` keeps the senses and sums of 64 cells in shared memory (`var<workgroup>`) instead.
 - Nitrogen goes around: rot leaves ammonium, microbes too small to show turn it into nitrate where there is oxygen and little light, and others breathe the nitrate where oxygen is gone, which sends its nitrogen into the air. Lightning brings some back as nitrate.
 - Methane comes from acids in foul water and from white vents. It rises, burns where it meets oxygen, and warms the sea from the air, as carbon dioxide does.
-- Iron stays dissolved only where oxygen is rare. Elsewhere it rusts and sinks. Foul water and black vents dissolve the rust again.
+- Iron stays dissolved only where oxygen is rare. Elsewhere it rusts and sinks. Foul water, black vents and sunlight dissolve the rust again.
 - Empty shells become chalk on the seabed, which sour water dissolves. Much carbon dioxide makes water sour, and shells grow less there.
 - Oxygen in the air holds back harsh light. Cold water takes up more gas. Salt is heavy and stays in its pools, and no oxygen gets into them.
 - Four genes live from this: eating methane, living from ammonium, living from iron, and making methane. Plants and simple cells take up nitrate as well as ammonium. Too much ammonium poisons, and rust clogs the filters of cells that filter their food.

@@ -231,9 +231,15 @@ pub fn check_saves(out: Option<&std::path::Path>) -> Result<(), String> {
     out.map_or(Ok(()), |p| std::fs::write(p, &text).map_err(|e| e.to_string()))
 }
 
+/// What cells of this kind died of so far.
+fn ends_of(w: &World, kind: u32) -> [u32; crate::tale::FATES] {
+    let mut ends = [0u32; crate::tale::FATES];
+    w.tale.folks.iter().zip(&w.tree.lines).filter(|(_, l)| l.genes.kind == kind).for_each(|(f, _)| ends.iter_mut().zip(f.fates).for_each(|(a, b)| *a += b));
+    ends
+}
 /// Returns false if life died out or matter changed.
 /// Goes on from a saved moment if there is one, which stays as it is.
-pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride: u32, out: Option<&std::path::Path>) -> Result<bool, String> {
+pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride: u32, only: &str, out: Option<&std::path::Path>) -> Result<bool, String> {
     let mut file = out.map(std::fs::File::create).transpose().map_err(|e| e.to_string())?;
     let mut say = |line: String| {
         println!("{line}");
@@ -250,6 +256,30 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
         None => World::new(&s.device, &s.queue, &s.pipes, recipe),
     };
     let recipe = w.recipe;
+    // Is it the water or the genes that keep an old world from recovering? "sow" lets fresh cells of every kind hatch
+    // in it, and "swap" takes away all that lived there before.
+    if only == "swap" {
+        w.act(&s.device, &s.queue, &s.pipes, crate::god::Act::Remove(crate::god::Cells::Around { at: [0.0; 2], radius: 1e6 }));
+        s.steps(&mut w, 8, 8);
+    }
+    if matches!(only, "swap" | "sow") {
+        let fresh = crate::species::founders(5, crate::species::Start::Full);
+        let mut dice = crate::species::Dice(77);
+        let mut short = 0;
+        for n in 0..240 {
+            let genes = fresh[n % fresh.len()].genes;
+            let at = [dice.roll() * w.size[0], (0.03 + 0.3 * dice.roll()) * w.size[1]];
+            let had = s.count(&mut w);
+            if w.crowded(had.alive) { w.grow(&s.device, &s.queue, &s.pipes); }
+            w.act(&s.device, &s.queue, &s.pipes, crate::god::Act::Hatch { genes, line: 0, at, radius: 30.0, count: 50 });
+            let now = s.count(&mut w);
+            if now.alive - had.alive < 45 && short < 40 {
+                short += 1;
+                say(format!("Batch {n}: only {} of 50 hatched. Kind {}, size {:.0}, at {at:.0?}, {} species, {} cells, room {}", now.alive - had.alive, genes.kind, genes.size, now.species, now.alive, w.capacity()));
+            }
+            s.steps(&mut w, 8, 8);
+        }
+    }
     let end = w.age() + minutes * 60.0;
     s.wait();
     let start = s.count(&mut w);
@@ -258,6 +288,7 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     let clock = Instant::now();
     let every = if minutes > 12.0 { 60.0 } else { 15.0 };
     let mut last = start.clone();
+    let at_first: Vec<_> = (0..4).map(|k| ends_of(&w, k)).collect();
 
     while w.age() < end - 1.0 {
         s.steps(&mut w, (every * 30.0) as u32, stride);
@@ -311,6 +342,10 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     say(format!("{} new species, {} of them alive. {} found in all.", new.len(), new.iter().filter(|l| l.alive()).count(), w.tree.lines.len()));
     let cells = s.cells(&mut w);
     let genes = s.genes(&mut w);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().ok_or("The water can't be read.")?;
+    let water: Vec<i32> = bytemuck::pod_collect_to_vec(&raw[w.water_in_export()]);
     let mut top: Vec<_> = w.tree.lines.iter().filter(|l| l.alive()).collect();
     top.sort_by_key(|l| std::cmp::Reverse(l.now));
     // What each species lives from, and how many cells each group has.
@@ -339,6 +374,49 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     let docked: Vec<usize> = (0..4).map(|k| cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.kind == k && g.pact[0] > 0.05).count()).collect();
     say(format!("Partners gave each other food {} times. Cells that dock: {} plants, {} grazers, {} hunters, {} simple. Of all cells give: {:.3}, remember cheaters: {:.3}", w.tale.trades, docked[0], docked[1], docked[2], docked[3], mean(|g| f32::from(g.pact[1] > 0.05)), mean(|g| f32::from(g.pact[2] > 0.05))));
     say(format!("Burst by viruses: {burst}. Mixed their genes: {}. On average: cutting enzymes {:.2}, jumping genes {:.2}, mixing {:.2}. Remember a virus: {}", last.mated, mean(|g| g.ill[1]), mean(|g| g.ill[3]), mean(|g| g.bond[0]), genes.iter().zip(&cells).filter(|(g, c)| c.alive == 1 && g.ill[2] > 0.0).count()));
+    // Where the scarce atoms are: what is left in the water, and what cells hold in reserve or in their DNA.
+    let hold = |what: fn(&crate::world::Cell) -> i32| cells.iter().filter(|c| c.alive == 1).map(|c| what(c) as i64).sum::<i64>();
+    let genetic = hold(|c| c.nucleo + c.mrna + c.dna);
+    let phosphate = last.phosphorus as i64 - genetic - hold(|c| c.phosphate + c.gut_p);
+    let patches = w.water_size().map(|n| n as f64).iter().product::<f64>();
+    let bodies = hold(|c| c.body());
+    say(format!("Phosphorus: {:.1} % in the water, which is {:.1} for each patch, {:.1} % in genes, {:.1} % in reserve. Nitrogen in cells: {:.1} %. Bodies: {bodies} parts, {:.0} for each cell. Abilities slow cells {:.2} times, and those that hunt {:.2} times",
+        phosphate as f64 / last.phosphorus as f64 * 100.0, phosphate as f64 / patches, genetic as f64 / last.phosphorus as f64 * 100.0, hold(|c| c.phosphate + c.gut_p) as f64 / last.phosphorus as f64 * 100.0,
+        (bodies + genetic + hold(|c| c.ammonium + c.gut_n + c.amino + c.raw + c.folded + c.packed + c.waste)) as f64 / last.nitrogen as f64 * 100.0, bodies as f64 / last.alive.max(1) as f64,
+        mean(crate::body::slowed), cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && matches!(g.kind, 1 | 2)).map(|(_, g)| crate::body::slowed(g)).sum::<f32>() / (last.kinds[1] + last.kinds[2]).max(1) as f32));
+    let swell = |k: u32| { let own: Vec<f32> = cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.kind == k).map(|(c, _)| c.volume / c.body().max(1) as f32).collect(); own.iter().sum::<f32>() / own.len().max(1) as f32 };
+    say(format!("In a patch: salt {:.0}, potassium {:.1}, ammonium {:.1}. In cells: {:.1} % of the salt and {:.1} % of the potassium. Swollen, by kind: {:.2?}. Voltage: {:.0}",
+        (last.sodium as i64 - hold(|c| c.na)) as f64 / patches, (last.potassium as i64 - hold(|c| c.k)) as f64 / patches, last.free_nitrogen as f64 / patches,
+        hold(|c| c.na) as f64 / last.sodium as f64 * 100.0, hold(|c| c.k) as f64 / last.potassium as f64 * 100.0, [0, 1, 2, 3].map(swell), cells.iter().filter(|c| c.alive == 1).map(|c| c.voltage).sum::<f32>() / last.alive.max(1) as f32));
+    // What holds them back: reserves for each part of the body, and how crowded the places are where they live.
+    let mut full: std::collections::HashMap<(i32, i32), [f32; 2]> = Default::default();
+    let square = |c: &crate::world::Cell| ((c.pos[0] / 16.0) as i32, (c.pos[1] / 16.0) as i32);
+    for (c, g) in cells.iter().zip(&genes).filter(|(c, _)| c.alive == 1) {
+        full.entry(square(c)).or_default()[(g.kind == 0 || g.kind == 3) as usize] += c.body() as f32;
+    }
+    for kind in 0..4 {
+        let own: Vec<_> = cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && c.rest <= 0.0 && g.kind == kind).collect();
+        let each = |f: &dyn Fn(&crate::world::Cell, &crate::species::Genes) -> f32| own.iter().map(|(c, g)| f(c, g)).sum::<f32>() / own.len().max(1) as f32;
+        let part = |f: &dyn Fn(&crate::world::Cell) -> f32| each(&|c, _| f(c) / c.body().max(1) as f32);
+        say(format!("Awake, kind {kind}: {} cells, grown to {:.2} of their size, energy {:.2}, sugar {:.2}, starch {:.2}, fat {:.2}, amino {:.3}, ammonium {:.3}, phosphate {:.3}, letters {:.3}, iron {:.3}, oxygen {:.2}, light {:.2}, health {:.2}, venom {:.2}, stress {:.2}, harm {:.2}, virus {:.2}, kin {:.2}, voltage {:.0}, age {:.2} of their life, depth {:.2}, neighbours {:.0} parts of eaters and {:.0} of others",
+            own.len(), each(&|c, g| c.body() as f32 / g.size), part(&|c| c.atp), part(&|c| c.sugar as f32), part(&|c| c.starch as f32), part(&|c| c.lipid as f32), part(&|c| c.amino as f32), part(&|c| c.ammonium as f32),
+            part(&|c| c.phosphate as f32), part(&|c| (c.nucleo + c.mrna) as f32), part(&|c| c.iron as f32), part(&|c| c.o2 as f32), each(&|c, _| c.light), each(&|c, _| c.health), each(&|c, _| c.venom), each(&|c, _| c.stress), each(&|c, _| c.harm),
+            each(&|c, _| c.virus), each(&|c, _| c.kin), each(&|c, _| c.voltage), each(&|c, g| c.age / g.life), each(&|c, _| c.pos[1] / w.size[1]), each(&|c, _| full[&square(c)][0]), each(&|c, _| full[&square(c)][1])));
+    }
+    // Is there anything left to grow from in the light, or did it all end up in the deep?
+    let [wide, high] = w.water_size().map(|n| n as usize);
+    let part = high.div_ceil(12);
+    for band in 0..high.div_ceil(part) {
+        let rows = band * part..((band + 1) * part).min(high);
+        let n = (rows.len() * wide) as f32;
+        let of = |what: usize| (rows.start * wide..rows.end * wide).map(|p| water[p * 26 + what].max(0) as f32).sum::<f32>() / n;
+        let living = cells.iter().filter(|c| c.alive == 1 && rows.contains(&((c.pos[1] / w.size[1] * high as f32) as usize))).map(|c| c.body() as f32).sum::<f32>() / n;
+        say(format!("From {:.2} deep: bodies {living:.0}, carbon dioxide {:.0}, oxygen {:.0}, ammonium {:.1}, nitrate {:.1}, phosphate {:.1}, potassium {:.1}, iron {:.2}, rust {:.2}, dead matter {:.0}, sugar {:.0}, plant smell {:.0}",
+            band as f32 * part as f32 / high as f32, of(0), of(1), of(2), of(18), of(6), of(8), of(13), of(20), of(4), of(3), of(9)));
+    }
+    // What it dies of, only in this run.
+    let died: Vec<[u32; crate::tale::FATES]> = (0..4).map(|k| ends_of(&w, k)).collect();
+    say(format!("Deaths in this run (eaten, starved, old, poisoned, burst, removed, crowded, sunburn, weather, broken, venom, acid, then born, fed, joined, viruses): {:?}", died.iter().zip(&at_first).map(|(a, b)| std::array::from_fn::<u32, { crate::tale::FATES }, _>(|n| a[n].saturating_sub(b[n]))).collect::<Vec<_>>()));
     // For each kind: what it lives from, what it dies of, and which genes pay off.
     for k in 0..4 {
         let mut eaten = [0.0f32; 8];

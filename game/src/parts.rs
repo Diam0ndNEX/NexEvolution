@@ -68,7 +68,7 @@ pub const VERSIONS: [Version; 52] = [
     Version { part: WHOLE, name: "Lives from ammonium", about: "Turns ammonium into nitrate and makes sugar with the energy, even in the dark. It needs oxygen for that", of: |g| g.bond[2] },
     Version { part: WHOLE, name: "Lives from iron", about: "Turns dissolved iron into rust and makes sugar with the energy, even in the dark. It needs oxygen for that", of: |g| g.bond[3] },
     Version { part: WHOLE, name: "Makes methane", about: "Turns acids into methane where there is no oxygen, which poisons it. The gas keeps the world warm", of: |g| g.guest[3] },
-    Version { part: WHOLE, name: "Docks to partners", about: "Holds on to cells of other species that dock, too, and hardly ever eats them. What it gives goes straight to them", of: |g| g.pact[0] },
+    Version { part: WHOLE, name: "Docks to partners", about: "Holds on to cells of other species that dock, too, and spares those that give something. What it gives goes straight to them", of: |g| g.pact[0] },
     Version { part: WHOLE, name: "Shares", about: "Gives its partner what it has plenty of, such as sugar from light or ammonium from food", of: |g| g.pact[1] },
     Version { part: WHOLE, name: "Remembers cheaters", about: "Gives less to partners that take without giving", of: |g| g.pact[2] },
 ];

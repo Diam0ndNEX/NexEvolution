@@ -66,6 +66,8 @@ pub const CALL_WARM: u32 = 19;
 pub const CALL_METEOR: u32 = 20;
 /// Something huge died far away and sinks into this sea.
 pub const GIANT: u32 = 21;
+/// Spores that slept in the mud hatch, of a way of life that had nearly died out. See `World::hatch`.
+pub const HATCH: u32 = 22;
 /// Packs a place, from 0 to 1 across and down, into the room of a species.
 pub fn place(x: f32, y: f32) -> u32 {
     let part = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u32;

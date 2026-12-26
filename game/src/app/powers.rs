@@ -94,7 +94,7 @@ impl App {
             Act::Breed(_) => Tap::Breed,
             Act::Remove(_) => Tap::Remove,
             Act::Copy { .. } => Tap::Copy,
-            Act::Place { .. } => Tap::Place,
+            Act::Place { .. } | Act::Hatch { .. } => Tap::Place,
             Act::Edit(..) | Act::Reform(..) | Act::Rewire(..) => Tap::Edit,
         });
         // The story of the cell knows who meddled with it.

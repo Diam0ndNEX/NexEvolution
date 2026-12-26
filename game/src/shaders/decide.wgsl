@@ -40,6 +40,8 @@ fn seat(to: u32) -> u32 { return select(select(0u, to - 48u, to >= 56u), to, to 
 // by side, so that all can reach theirs at once.
 var<workgroup> signs: array<f32, 64u * SIGNALS>;
 var<workgroup> sums: array<f32, 2048>;
+// How many times darker it is there because of the plants around, for a cell of this size. As in `live`.
+fn shaded(at: u32, own: f32) -> f32 { return 1.0 + max(look(at, SCENT_PLANT) - 0.25 * own, 0.0) / P.shade; }
 @compute @workgroup_size(64)
 fn decide(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) me: u32) {
   if (id.x >= P.capacity) { return; }
@@ -74,12 +76,13 @@ fn decide(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_in
   let seen = species[TABLE + id.x].kinds[1]; let mind = species[TABLE + id.x].kinds[6]; let small_brain = species[TABLE + id.x].kinds[5].w;
   // An eye that lies in a cup tells directions better than a flat spot.
   let eye = clamp(f32(c.org[EYESPOT]) / b * 100.0, 0.0, 1.0) * (1.0 + 1.5 * seen.x);
-  let light = sun(c.pos);
-  let ll = sun(pl) / light - 1.0;
-  let lr = sun(pr) / light - 1.0;
+  // Others who live from light cast shade, and an eye sees that, too.
+  let light = sun(c.pos) / shaded(here, b);
+  let ll = sun(pl) / shaded(l, b) / light - 1.0;
+  let lr = sun(pr) / shaded(r, b) / light - 1.0;
   // Those who live from light look for it only in the dark, and turn away where it is so bright that it burns and shades
   // them with others of their kind. Real algae do the same.
-  let fed = select(1.0, clamp((0.55 - light) * 4.0, -1.0, 1.0), c.org[CHLOROPLASTS] > 0 || species[TABLE + id.x].skin_light > 0.02);
+  let fed = select(1.0, clamp((0.45 - light) * 4.0, -1.0, 1.0), c.org[CHLOROPLASTS] > 0 || species[TABLE + id.x].skin_light > 0.02);
   let steep = P.world.y * 0.1 * fed;
   let food = look(here, SUGAR) + look(here, DEBRIS_C);
   let fl = look(l, SUGAR) + look(l, DEBRIS_C); let fr = look(r, SUGAR) + look(r, DEBRIS_C);

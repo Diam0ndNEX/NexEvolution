@@ -543,7 +543,7 @@ fn hand_over(c: ptr<function, Cell>, eater: u32, sorts: u32) {
 // Whether this cell can take pieces of others at all.
 fn tears(who: u32) -> bool { let way = species[TABLE + who].eat; return max(max(way.x, way.z), way.w) > 0.05; }
 // How much sulfide, ammonium and iron one atom of sugar costs.
-const FUEL = vec3f(3.0, 5.0, 2.0);
+const FUEL = vec3f(4.0, 5.0, 2.0);
 // How often a bacterium slips into a cell that it touches, per 1/30 s, and how often it then stays.
 const SLIPS = 0.00003; const STAYS = 0.05;
 // A living guest becomes a part of its host, as mitochondria and chloroplasts once did. There is no other way to

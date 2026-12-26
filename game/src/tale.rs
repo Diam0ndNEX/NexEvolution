@@ -19,13 +19,15 @@ pub const S_STRAY_GENES: usize = 15400;
 const _: () = assert!(S_WATCHED + SEATS <= S_STRAY_GENES);
 /// Cysts of each species.
 pub const S_CYSTS: usize = 16896;
-const _: () = assert!(S_STRAY_GENES + 7 * size_of::<crate::species::Genes>() / 4 <= S_CYSTS);
+const _: () = assert!(S_STRAY_GENES + 6 * (4 + size_of::<crate::species::Genes>() / 4) <= S_CYSTS);
 /// What the sea and the air hold, see `Sea` in world.rs.
 pub const S_SEA: usize = S_CYSTS + crate::species::TABLE;
 /// The latest patches of chalk that cells have dug into: how many there ever were, then a ring of them.
 pub const S_DUG: usize = S_SEA + 16;
 pub const DUG: usize = 63;
-pub const S_END: usize = S_DUG + 1 + DUG;
+/// How often partners gave each other something.
+pub const S_TRADED: usize = S_DUG + 1 + DUG;
+pub const S_END: usize = S_TRADED + 1;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 /// Behind them sits the pet, and then its children, which the card enters by itself.
@@ -359,6 +361,10 @@ pub struct Tale {
     pub bets: Vec<Bet>,
     /// The `FATES` of all species together, also of those that are forgotten.
     pub fates: [u64; FATES],
+    /// How often partners of different species gave each other something, and what the card had counted when it was last read.
+    pub trades: u64,
+    #[serde(skip)]
+    traded: u32,
     /// The numbers of the statistics page over time.
     pub ledger: crate::ledger::Ledger,
     heard: f64,
@@ -453,6 +459,8 @@ impl Tale {
                 }
             }
         }
+        self.trades += v[S_TRADED].wrapping_sub(self.traded) as u64;
+        self.traded = v[S_TRADED];
         let read = |from: usize, n: usize| -> Vec<Note> {
             v[from..from + n * 8]
                 .chunks_exact(8)

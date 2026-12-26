@@ -6,7 +6,7 @@ use crate::{
     map::{generate, MapPlan, Wish, KIND_A, KIND_B, ROCK},
     shape::Shape,
     soak::Soak,
-    species::{Genes, Start, ESSENTIAL, GENES_3, GENES_4, LINKS, OLDER_GENES, TABLE},
+    species::{Genes, Start, ESSENTIAL, GENES_3, GENES_4, GENES_7, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
     world::{older_slots, CHANNELS, CHANNELS_6, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, YEAR},
 };
@@ -61,8 +61,16 @@ fn a_saved_world_goes_on_as_before() {
 /// How long a cell was in version 3.
 const CELL_3: usize = size_of::<Cell>() - NEW_IN_5;
 
+/// A saved world as version 7 kept it, without genes for living together.
+fn before_the_pacts(w: &World, raw: &[u8]) -> Vec<u8> {
+    let end = raw.len() - 16 - w.water_cells() * 4;
+    let genes = end - (TABLE + w.capacity() as usize) * size_of::<Genes>();
+    let fewer = raw[genes..end].chunks(size_of::<Genes>()).flat_map(|g| &g[..GENES_7]).copied();
+    raw[..genes].iter().copied().chain(fewer).chain(raw[end..].iter().copied()).collect()
+}
 /// A saved world as version 6 kept it, without nitrate, methane, rust and chalk.
 fn before_the_salts(w: &World, raw: &[u8]) -> Vec<u8> {
+    let raw = &before_the_pacts(w, raw)[..];
     let (n, patches) = (w.capacity() as usize, w.water_cells());
     let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
     let (water, rest) = rest.split_at(patches * CHANNELS as usize * 4);
@@ -82,7 +90,7 @@ fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
     let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
     let (water, rest) = rest.split_at(patches * CHANNELS_6 * 4);
     let rest = &rest[..rest.len() - 16 - patches * 4];
-    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_7);
     // Nobody could be ill.
     let (cells, inner) = cells.split_at(n * size_of::<Cell>());
     let mut old: Vec<u8> = cells.chunks(size_of::<Cell>()).flat_map(|c| &c[..CELL_3]).copied().collect();
@@ -94,7 +102,7 @@ fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
         bytemuck::pod_collect_to_vec::<i32, u8>(&v[..12])
     }));
     old.extend_from_slice(same);
-    old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| &c[..GENES_3]));
+    old.extend(genes.chunks(GENES_7).flat_map(|c| &c[..GENES_3]));
     old
 }
 /// What must stay the same when an older world gets its air and its iron.
@@ -767,12 +775,12 @@ fn worlds_saved_before_viruses_open() {
     let (inner, rest) = rest.split_at(n * (SIGNALS * 4 + LINKS * 8));
     let (water, rest) = rest.split_at(patches * size);
     let (rest, end) = rest.split_at(rest.len() - 16 - patches * 4);
-    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
+    let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * GENES_7);
     let mut old: Vec<u8> = cells.chunks(size_of::<Cell>()).flat_map(|c| &c[..CELL_3]).copied().collect();
     old.extend_from_slice(inner);
     old.extend(water.chunks(size).flat_map(|c| c[..size - 8].iter().chain(&c[size - 4..])));
     old.extend_from_slice(same);
-    old.extend(genes.chunks(size_of::<Genes>()).flat_map(|c| &c[..GENES_4]));
+    old.extend(genes.chunks(GENES_7).flat_map(|c| &c[..GENES_4]));
     old.extend_from_slice(end);
     let a = s.count(&mut w);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
@@ -831,6 +839,27 @@ fn changed_guests_keep_the_rules() {
         assert!((l.genes.want[8] > 0.0 || hydro + tiny == 0.0) && (l.genes.want[9] > 0.0 || chroma == 0.0), "{:?}", l.genes.guest);
     }
     assert!(w.tree.lines.iter().any(|l| l.now > 0 && l.genes.guest[1] > 0.5), "green cells with chromatophores live on");
+}
+
+#[test]
+fn partners_trade_without_losing_an_atom() {
+    let s = Soak::new().unwrap();
+    let trades = |pact: [f32; 4]| {
+        let mut w = world(&s, 3000, false, Start::Full, 7);
+        let line = |k: u32| w.tree.lines.iter().find(|l| l.genes.kind == k).unwrap().genes;
+        let pair = [Genes { pact, hue: 0.1, ..line(0) }, Genes { pact, hue: 0.3, ..line(1) }];
+        for genes in pair {
+            w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at: [w.size[0] * 0.5, w.size[1] * 0.1], radius: 14.0, count: 120 });
+        }
+        s.steps(&mut w, 2, 1);
+        let start = s.count(&mut w);
+        s.steps(&mut w, 1200, 1);
+        let end = s.count(&mut w);
+        assert_eq!(start.matter(), end.matter());
+        w.tale.trades
+    };
+    let (some, many) = (trades([0.0; 4]), trades([1.0, 1.0, 1.0, 0.0]));
+    assert!(many > 200 && many > 2 * some, "{some} trades without, {many} with the new pair");
 }
 
 #[test]

@@ -6,7 +6,6 @@ use crate::sound::{
     smooth, Event, Place, Scene as Mix, Sound, Tap,
 };
 use crate::ui::{pressed, BONE};
-use crate::world::Sky;
 
 /// The most cells that are heard in a second. More would only be noise.
 const HEARD: f32 = 7.0;
@@ -156,7 +155,7 @@ impl App {
                 l.ears.ask(&g.device, &g.queue, &live.world, self.center, reach);
             }
             // A day passes in seconds when the world runs fast. Then the music keeps to the average.
-            let night = 1.0 - smooth(0.25, 1.0, Sky::at(live.world.age()).day);
+            let night = 1.0 - smooth(0.25, 1.0, crate::nature::sky(live.world.age(), &live.world.weather).day);
             let fast = if self.speed == TURBO { 1.0 } else { smooth(5.0, 12.0, self.speed as f32) };
             let [swim, swim_side, effort] = h.swim;
             // A picture of nearly the whole sea is no place in particular.

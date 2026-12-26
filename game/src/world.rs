@@ -2,7 +2,7 @@
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::nature::{FLOATS, Fresh, Nature, Sites, State, Weather, Wild};
-use crate::species::{Genes, Start, GENES_3, GENES_4, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
+use crate::species::{Genes, Start, GENES_3, GENES_4, GENES_7, LINKS, OLDER_GENES, PARTS, PLAIN, TABLE};
 use crate::tale::{Life, Tale, DUG, PET, SEATS, S_CYSTS, S_DUG, S_MEALS, S_SEA, S_WATCHED};
 use crate::tree::{Line, Stray, Tree, NONE};
 use bytemuck::{Pod, Zeroable};
@@ -29,7 +29,7 @@ const S_SPECIES: usize = 16;
 const S_BORN: usize = 528;
 use crate::tale::S_STRAY_GENES;
 const S_STRAYS: usize = 536;
-const STRAYS: usize = 7;
+const STRAYS: usize = 6;
 /// The most steps that go to the card at once.
 pub const BATCH: u32 = 64;
 /// Settings for each half of a step: its own, and those for the extra turn of the water.
@@ -633,6 +633,10 @@ fn high_of(stack: &[u8]) -> u32 {
     (capacity - untouched) as u32
 }
 
+/// Genes as version 7 kept them.
+fn narrow(genes: &[Genes]) -> Vec<u8> {
+    genes.iter().flat_map(|g| &bytemuck::bytes_of(g)[..GENES_7]).copied().collect()
+}
 /// Puts the same bytes behind every `size` bytes, for things that have grown since they were saved.
 pub fn widen(raw: &[u8], size: usize, more: &[u8]) -> Vec<u8> {
     raw.chunks_exact(size).flat_map(|c| [c, more].concat()).collect()
@@ -1367,13 +1371,16 @@ impl World {
             w.base = Arc::new(bytemuck::pod_collect_to_vec(base));
         }
         let parts = w.parts();
-        let whole7 = parts.iter().map(|p| p.2).sum::<u64>() as usize;
+        let whole = parts.iter().map(|p| p.2).sum::<u64>() as usize;
+        // Before version 8 there were no genes for living together.
+        let new_in_8 = size_of::<Genes>() - GENES_7;
+        let whole7 = whole - (TABLE + w.params.capacity as usize) * new_in_8;
         let before_water = parts[..3].iter().map(|p| p.2).sum::<u64>() as usize;
         // Before version 4 the water held fewer substances, and there was no air above it.
         let patches = (w.params.water_w * w.params.water_h) as usize;
         let now = w.params.capacity as usize;
         let whole5 = whole7 - patches * (CHANNELS as usize - CHANNELS_6) * 4;
-        let more_genes = size_of::<Genes>() - GENES_3;
+        let more_genes = GENES_7 - GENES_3;
         let all = whole5 - AIR as usize - patches * 4 - patches * (CHANNELS_6 - OLDER_CHANNELS) * 4 - (TABLE + now) * more_genes - now * NEW_IN_5;
         // Bytes that each slot took in version 3: its cell, signals and links, a place in the stack of empty slots, and genes.
         let slot = size_of::<Cell>() - NEW_IN_5 + SIGNALS * 4 + LINKS * 8 + 4 + GENES_3;
@@ -1384,11 +1391,12 @@ impl World {
             [whole, whole - less, first].contains(&raw.len())
         };
         // Version 4 had no viruses in the water nor in the cells, and fewer genes.
-        let new_genes = size_of::<Genes>() - GENES_4;
+        let new_genes = GENES_7 - GENES_4;
         let (cell4, water4) = (size_of::<Cell>() - NEW_IN_5, (CHANNELS_6 - 1) * 4);
         let from_4 = raw.len() + now * NEW_IN_5 + (TABLE + now) * new_genes + patches * 4 == whole5;
         // How many slots it had when it was saved.
-        let count = if [whole5, whole7].contains(&raw.len()) || from_4 { now } else { [now, older_slots(recipe.scale) as usize].into_iter().find(|n| fits(*n))? };
+        let count = if [whole5, whole7, whole].contains(&raw.len()) || from_4 { now } else { [now, older_slots(recipe.scale) as usize].into_iter().find(|n| fits(*n))? };
+        let newest = whole;
         let whole = all - now * slot + count * slot;
         let mut older = Vec::new();
         if from_4 {
@@ -1399,9 +1407,9 @@ impl World {
             let (same, genes) = rest.split_at(rest.len() - (TABLE + now) * GENES_4);
             // Where water may flow lies behind the viruses.
             let water: Vec<u8> = water.chunks_exact(water4).flat_map(|c| [&c[..water4 - 4], &[0; 4], &c[water4 - 4..]].concat()).collect();
-            let mut genes: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(genes, GENES_4, &vec![0; new_genes]));
+            let mut genes: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(genes, GENES_4, &vec![0; new_genes + new_in_8]));
             genes.iter_mut().for_each(|g| *g = g.with_mark());
-            older = [&widen(cells, cell4, &[0; NEW_IN_5]), inner, &water, same, bytemuck::cast_slice(&genes), end].concat();
+            older = [&widen(cells, cell4, &[0; NEW_IN_5]), inner, &water, same, &narrow(&genes), end].concat();
         }
         // What the parts were before version 3: cells, signals and genes grew, the rest is the same.
         let (cell2, inner2) = (size_of::<Cell>() - NEW_IN_5 - NEW_IN_3, OLDER_SIGNALS * 4);
@@ -1467,10 +1475,10 @@ impl World {
             // No sulfide yet, some iron, average warmth, and nothing fermented or fibrous. The rest settles within seconds.
             let more: [i32; 8] = [0, 8, 1000, 0, 0, 0, 0, 0xcc00_0000u32 as i32];
             let (same, all) = rest.split_at(rest.len() - genes);
-            let mut all: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(all, GENES_3, &vec![0; more_genes]));
+            let mut all: Vec<Genes> = bytemuck::pod_collect_to_vec(&widen(all, GENES_3, &vec![0; more_genes + new_in_8]));
             all.iter_mut().for_each(|g| *g = g.with_enzymes());
             let air = [112, 100, 100, 0].map(|n| n * patches as i32);
-            older = [&cells[..], &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, bytemuck::cast_slice(&all), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
+            older = [&cells[..], &widen(water, OLDER_CHANNELS * 4, bytemuck::bytes_of(&more)), same, &narrow(&all), bytemuck::bytes_of(&air), bytemuck::cast_slice(&w.land)].concat();
         }
         let raw = if older.is_empty() { raw } else { &older };
         let grown;
@@ -1484,7 +1492,16 @@ impl World {
         } else {
             raw
         };
-        if raw.len() != whole7 {
+        let wider;
+        let raw = if raw.len() == whole7 {
+            let (rest, end) = raw.split_at(raw.len() - AIR as usize - patches * 4);
+            let (same, genes) = rest.split_at(rest.len() - (TABLE + now) * GENES_7);
+            wider = [same, &widen(genes, GENES_7, &vec![0; new_in_8]), end].concat();
+            &wider
+        } else {
+            raw
+        };
+        if raw.len() != newest {
             return None;
         }
         let parts = w.parts();

@@ -135,6 +135,7 @@ pub fn cards() -> Vec<Card> {
         Card::new(TURNOVER, "Sickness and poison", "Rises when viruses or venom spread", PerMinute, &[("died.viruses", "Viruses", Own(0)), ("died.venom", "Venom", Own(1)), ("died.poisoned", "Poisoned", Own(2))]),
         Card::new(TURNOVER, "Guests that moved in", "Swallowed cells that stayed alive and became a part of their eater", Count, &[("joined", "Guests that moved in", Own(0))]),
         Card::new(TURNOVER, "Mixed genes", "Divisions that took over genes of another cell", PerMinute, &[("mated", "Mixed genes", Own(0))]),
+        Card::new(TURNOVER, "Trade between partners", "How often docked cells of different species gave each other food", PerMinute, &[("traded", "Trade", Own(1))]),
     ];
     all.extend(Group::ALL.iter().zip(WAY).map(|(g, key)| Card::new(WAYS, g.name(), "", Count, &[(key, g.name(), Own(0))])));
     all.extend(TRAITS.iter().enumerate().map(|(n, (name, about))| {
@@ -188,6 +189,7 @@ fn measured(world: &World, s: &Stats) -> Vec<(&'static str, f64)> {
         ("died", died as f64),
         ("joined", s.joined as f64),
         ("mated", s.mated as f64),
+        ("traded", tale.trades as f64),
         ("air.oxygen", part(s.air[1], s.air[0] + s.air[1])),
         ("air.carbon", part(s.air[0], s.air[0] + s.air[1])),
         ("water.warmth", 0.2 * part(s.sea.heat, s.sea.patches)),

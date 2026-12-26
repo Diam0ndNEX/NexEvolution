@@ -7,6 +7,7 @@ use crate::drops::{paint, place, place_under, Look};
 use crate::god::{Act, Cells, Who};
 use crate::groups::{self, Group};
 use crate::lang::{cells, german, thousands};
+use crate::planet::Planet;
 use crate::shape::Shape;
 use crate::species::Genes;
 use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, pale, text, way, BLUE, BONE, GOLD, GOOD, KINDS, LEFT, MID, RIGHT, TROUBLE};
@@ -147,8 +148,8 @@ impl App {
         let numbers = a.clicked();
 
         // The sky.
-        let sky = Sky::at(age);
-        let (day, weather) = (date(age), fill("Water {}°, world is {} old", &[&(20.0 * sky.season).round(), &clock(age)]));
+        let sky = crate::nature::sky(age, &live.world.weather);
+        let (day, weather) = (date(age, live.world.weather.planet), fill("Water {}°, world is {} old", &[&(20.0 * sky.season).round(), &clock(age)]));
         let span = k.wide(&day, text(18.0)).max(k.wide(&weather, text(16.0))) + 78.0;
         let r = Rect::from_center_size(pos2(wide / 2.0, EDGE - 2.0 + TOP / 2.0), vec2(span, TOP));
         k.panel(r, TOP / 2.0);
@@ -1216,6 +1217,7 @@ impl App {
         let (wide, high) = (430.0, 232.0);
         let r = Rect::from_min_size(pos2((x - wide / 2.0).clamp(EDGE, k.size.x - EDGE - wide), low - 14.0 - high), vec2(wide, high));
         k.panel(r, 25.0);
+        let planet = self.live.as_ref().map_or(Planet::Blue, |l| l.world.weather.planet);
         let sea = self.sea_of(&m.path.clone(), &mut false);
         let at = pos2(r.left() + 112.0, r.center().y);
         if let Some(s) = sea {
@@ -1223,7 +1225,7 @@ impl App {
         }
         let left = r.left() + 222.0;
         let room = r.right() - left - 16.0;
-        k.fitted(pos2(left, r.top() + 38.0), LEFT, &date(m.age), 20.0, room, BONE);
+        k.fitted(pos2(left, r.top() + 38.0), LEFT, &date(m.age, planet), 20.0, room, BONE);
         k.plain(pos2(left, r.top() + 64.0), LEFT, cells(m.alive), text(18.0), BONE);
         k.fitted(pos2(left, r.top() + 88.0), LEFT, &fill("Saved {}", &[&ago(m.when)]), 16.0, room, SOFT);
         let ahead = self.live.as_ref().is_some_and(|l| m.age > l.world.age());
@@ -1429,11 +1431,11 @@ impl App {
     fn sky_window(&mut self, k: &mut Kit, top: f32) {
         let live = self.live.as_ref().unwrap();
         let age = live.world.age();
-        let sky = Sky::at(age);
+        let sky = crate::nature::sky(age, &live.world.weather);
         let r = Rect::from_min_size(pos2(k.size.x / 2.0 - 220.0, top), vec2(440.0, 632.0));
         k.panel(r, 25.0);
         nature::moon(k, pos2(r.right() - 42.0, r.top() + 38.0), 15.0, live.world.weather.moon);
-        k.plain(r.min + vec2(24.0, 38.0), LEFT, date(age), jost(25.0), BONE);
+        k.plain(r.min + vec2(24.0, 38.0), LEFT, date(age, live.world.weather.planet), jost(25.0), BONE);
         // The way of the sun from midnight to midnight.
         let line = r.top() + 172.0;
         let (left, wide) = (r.left() + 30.0, r.width() - 60.0);
@@ -1554,9 +1556,12 @@ fn ring_button(k: &mut Kit, id: impl std::hash::Hash + std::fmt::Debug, at: Pos2
 }
 
 /// The day of the world with its season and time of day.
-pub(super) fn date(age: f64) -> String {
+pub(super) fn date(age: f64, planet: Planet) -> String {
     let sky = Sky::at(age);
     let season = [tr("spring"), tr("summer"), tr("autumn"), tr("winter")][sky.quarter];
+    if planet.still() {
+        return fill("Day {}, {}", &[&sky.date, &season]);
+    }
     let hour = match (sky.hour * 24.0) as u32 {
         5..=9 => tr("morning"),
         10..=13 => tr("noon"),

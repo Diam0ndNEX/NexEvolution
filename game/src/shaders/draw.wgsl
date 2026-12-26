@@ -248,7 +248,7 @@ fn rock_near(p: vec2f) -> f32 {
   // Bubbles of methane from a cold seep, larger near the surface.
   // They thin out towards the sides and the top.
   let spread = notes_of(i, t, GAS);
-  let gas = spread * (note_at(i.x, i.y - 6, GAS) + note_at(i.x, i.y - 12, GAS) + note_at(i.x, i.y - 18, GAS) + note_at(i.x - 1, i.y, GAS) + note_at(i.x + 2, i.y, GAS)) / 5.0;
+  let gas = spread * (notes_of(i - vec2i(0, 6), t, GAS) + notes_of(i - vec2i(0, 12), t, GAS) + notes_of(i - vec2i(0, 18), t, GAS) + notes_of(i - vec2i(2, 0), t, GAS) + notes_of(i + vec2i(2, 0), t, GAS)) / 5.0;
   if (gas > 0.01) {
     let size = 0.55;
     let q = vec2f(in.p.x + 0.8 * sin(in.p.y * 0.35 + C.time), in.p.y + C.time * 5.0) * size;

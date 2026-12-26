@@ -87,6 +87,9 @@ struct Species {
   // (chromatophores), and mitochondria that shrank to mitosomes. The last number is no guest: how well it lives from
   // turning acids into methane, as some archaea do.
   guest: vec4f,
+  // Living together: how well it docks to partners of other species that dock, too, how much it gives them, and how much less
+  // it gives to those who give nothing. The last one is free.
+  pact: vec4f,
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;

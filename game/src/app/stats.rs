@@ -257,7 +257,7 @@ impl App {
         k.line(vec![pos2(p, y - 12.0), pos2(p, y + 12.0)], 2.0, BONE);
         // What happened there, if the mouse is near a dot.
         let close = marks.iter().filter(|m| (x(m.age) - p).abs() < 9.0).min_by(|a, b| (x(a.age) - p).abs().total_cmp(&(x(b.age) - p).abs()));
-        let mut t = format!("{} ({})", sea::date(age), clock(age));
+        let mut t = format!("{} ({})", sea::date(age, self.live.as_ref().map_or(crate::planet::Planet::Blue, |l| l.world.weather.planet)), clock(age));
         if let Some(m) = close {
             t = format!("{t}: {}", m.text);
             k.ring(pos2(x(m.age), y), 8.0, 2.0, BONE);

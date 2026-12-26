@@ -2,7 +2,7 @@
 use crate::{
     map::{MapPlan, Wish},
     pack,
-    species::{Genes, Start, GENES_3, GENES_4, OLDER_GENES, PLAIN},
+    species::{Genes, Start, GENES_3, GENES_4, GENES_7, OLDER_GENES, PLAIN},
     tale::Tale,
     tree::{Event, Line, Tree},
     world::{rows, Balance, Export, Recipe, MUTATION},
@@ -20,7 +20,7 @@ const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Goes up whenever a change to the game would make older saves behave wrongly.
 /// Version 1, without genes and family tree, and version 2, with fewer senses and no gene switches, can still be read.
 /// Seas that change by themselves and have landmarks came with version 6, and nitrate, methane, rust and chalk with version 7.
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 /// Marks a sea without landmarks since version 7, where only the kind of file no longer tells.
 const CLASSIC: u32 = 1 << 31;
 /// This bit of the version number tells that everything behind the header is packed as in pack.rs.
@@ -275,7 +275,8 @@ fn line_size(version: u32) -> usize {
 /// Species had fewer genes, and before version 3 no gene switches.
 fn genes_size(version: u32) -> usize {
     match version {
-        5.. => size_of::<Genes>(),
+        8.. => size_of::<Genes>(),
+        5.. => GENES_7,
         4 => GENES_4,
         3 => GENES_3,
         _ => OLDER_GENES,

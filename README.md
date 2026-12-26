@@ -50,7 +50,7 @@ The powers are on the left, around the mouse and around each cell: heal, divide,
 
 Food is easy to see: sugar as soft green clouds, dead matter as golden crumbs that sink, oxygen as bubbles rising from plants, dead cells falling to pieces, and prey inside its eater until it is digested. E keeps the sea clear.
 
-The 25 heat maps come in four groups: life (plants, grazers, hunters, viruses, food, scraps), sea and air (currents, wind, warmth, light, harsh light, salt, sourness), gases (oxygen, carbon dioxide, methane, sulfide), and salts and metals (ammonium, nitrate, phosphate, potassium, iron, rust, chalk, acids and alcohol). A line under each says what it means for cells. Currents and wind also show arrows, and gases show in the sky too.
+The 28 heat maps come in four groups: life (plants, grazers, hunters, viruses, food, scraps, alarm smell), sea and air (currents, wind, warmth, light, harsh light, salt, sourness, pressure), gases (oxygen, carbon dioxide, methane, sulfide), and salts and metals (ammonium, nitrate, phosphate, potassium, iron, rust, chalk, silica, acids and alcohol). A line under each says what it means for cells. Currents and wind also show arrows, and gases show in the sky too.
 
 A narrator tells what happens in short lines, such as a new way of life appearing for the first time, written or also spoken with the voice of Windows; the settings turn it off. The first time you play, eight hints show how to move, look inside a cell and use your powers.
 
@@ -104,6 +104,10 @@ Options: `--cells 100000`, `--planet 3` (0 to 6), `--sea large` (small, large, h
 - Each species has its own smell (`odor`). Relatives can find each other by it, and prey that smells like its hunter often gets away.
 - Viruses drift in the water (channel 18) and only fit cells whose skin mark (`ill.x`) is like their own. They multiply inside a cell until it bursts, or sleep in its DNA. Cutting enzymes destroy them, and a cell can remember the last one. New viruses begin as jumping genes that break free, so crowded species get ill most often.
 - Under stress, cells with the gene for it mix their genes with those of a relative before they divide (`cross_over`).
+
+- Brains have senses, 12 thoughts and deeds, with up to 128 links that learn from what does the cell good. A link from a thought to itself makes it last, up to about a minute, and how fast links learn is a gene (`lodge.y`). Children get links of both parents, and a mutation can copy a whole thought (`copy_thought`). Eyes tell whether prey or an enemy is near and on which side.
+- Salt, the weight of the deep and thick cold water wear on cells that are not made for them. Glass walls need silica from the water. Small cells with the gene for it live as parasites inside larger ones, relatives stick together in slime mats, and the attacked can warn with a smell.
+- `pick.rs` compares the genes of those that divide with those that die, and `race.rs` lets the cells of today live beside their first ancestor. The page "Evolution" in the field book shows both.
 
 ## How the sea is made and how it changes
 

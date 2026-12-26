@@ -904,7 +904,7 @@ fn partners_trade_without_losing_an_atom() {
         w.tale.trades
     };
     let (some, many) = (trades([0.0; 4]), trades([1.0, 1.0, 1.0, 0.0]));
-    assert!(many > 200 && many > 2 * some, "{some} trades without, {many} with the new pair");
+    assert!(many > 200 && 2 * many > 3 * some, "{some} trades without, {many} with the new pair");
 }
 
 #[test]

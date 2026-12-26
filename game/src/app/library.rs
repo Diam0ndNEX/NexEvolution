@@ -754,7 +754,11 @@ impl App {
         let t = &traits()[what];
         let (left, right) = (500.0, k.size.x - 420.0);
         k.words(pos2(left, 186.0), LEFT, tr(t.name), jost(42.0), BONE);
-        let mut y = k.lines(pos2(left, 216.0), right - left - 20.0, tr(t.about), text(19.0), SOFT, Align::Min).bottom() + 30.0;
+        let mut y = k.lines(pos2(left, 216.0), right - left - 20.0, tr(t.about), text(19.0), SOFT, Align::Min).bottom() + 8.0;
+        for (line, color) in crate::why::lines(t.name) {
+            y = k.lines(pos2(left, y), right - left - 20.0, line, text(18.0), color, Align::Min).bottom() + 6.0;
+        }
+        y += 22.0;
         let has: Vec<&&Card> = living.iter().filter(|c| c.bits.has(what)).collect();
         let (mine, whole): (u32, u32) = (has.iter().map(|c| c.now).sum(), living.iter().map(|c| c.now).sum());
         if let Some(f) = s.first {

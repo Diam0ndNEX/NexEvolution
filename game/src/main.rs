@@ -44,6 +44,7 @@ mod view;
 mod voice;
 mod wallpaper;
 mod weigh;
+mod why;
 mod world;
 
 pub struct Options {

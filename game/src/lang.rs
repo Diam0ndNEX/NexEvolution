@@ -229,6 +229,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Trade between partners", "Handel zwischen Partnern"),
     ("How often docked cells of different species gave each other food", "Wie oft angedockte Zellen verschiedener Arten einander Nahrung gaben"),
     ("Trade", "Handel"),
+    ("Costs this cell now: growth {} %, energy need {} %", "Kostet diese Zelle jetzt: Wachstum {} %, Energiebedarf {} %"),
     ("Docks to partners", "Dockt an Partner an"),
     ("Holds on to cells of other species that dock, too, and hardly ever eats them. What it gives goes straight to them", "Hält sich an Zellen anderer Arten fest, die auch andocken, und frisst sie fast nie. Was sie gibt, geht direkt an sie"),
     ("Shares", "Teilt"),

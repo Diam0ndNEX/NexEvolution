@@ -346,15 +346,22 @@ impl App {
         }
         let wide = 380.0;
         let words = |t: &'static str, size: f32| egui::text::LayoutJob::simple(t.into(), text(size), BONE, wide);
+        let why: Vec<_> = crate::why::lines(ORGANELLES[o]).map(|(t, color)| (k.ui.painter().layout(t, text(17.0), color, wide), color)).collect();
         let (job, more) = (k.ui.painter().layout_job(words(tr(JOBS[o]), 19.0)), k.ui.painter().layout_job(words(tr(LESSONS[o]), 17.0)));
-        let high = 52.0 + job.size().y + 10.0 + more.size().y + 18.0;
+        let high = 52.0 + job.size().y + 10.0 + why.iter().map(|w| w.0.size().y + 6.0).sum::<f32>() + more.size().y + 22.0;
         let x = if m.x + 30.0 + wide + 40.0 > k.size.x { m.x - 30.0 - wide - 40.0 } else { m.x + 30.0 };
         let r = Rect::from_min_size(pos2(x, (m.y - 40.0).clamp(20.0, k.size.y - high - 20.0)), vec2(wide + 40.0, high));
         k.ui.painter().rect_filled(r, 22.0, faint(INK, 0.95));
         k.plain(r.min + vec2(20.0, 28.0), LEFT, tr(ORGANELLES[o]), jost(26.0), BONE);
         let y = r.top() + 52.0;
         k.ui.painter().galley(pos2(r.left() + 20.0, y), job.clone(), BONE);
-        k.ui.painter().galley_with_override_text_color(pos2(r.left() + 20.0, y + job.size().y + 10.0), more, SOFT);
+        let mut y = y + job.size().y + 10.0;
+        for (line, color) in why {
+            let high = line.size().y;
+            k.ui.painter().galley(pos2(r.left() + 20.0, y), line, color);
+            y += high + 6.0;
+        }
+        k.ui.painter().galley_with_override_text_color(pos2(r.left() + 20.0, y + 4.0), more, SOFT);
     }
 
     /// How it is right now, and what has happened to it since the player looked at it.
@@ -736,8 +743,13 @@ impl App {
 fn part_card(k: &mut Kit, c: &Cell, g: &Genes, o: usize, at: Pos2, wide: f32, change: &mut Option<usize>) -> f32 {
     let there = c.org[o] > 0;
     let own: Vec<_> = VERSIONS.iter().filter(|v| v.part == o && (v.of)(g) > 0.05).collect();
-    let mut lines: Vec<(String, f32, Color32)> = vec![(tr(JOBS[o]).into(), 18.0, BONE), (tr(LESSONS[o]).into(), 16.5, SOFT)];
-    lines.extend(own.iter().map(|v| (format!("{}: {}", tr(v.name), tr(v.about)), 16.5, GOLD)));
+    let mut lines: Vec<(String, f32, Color32)> = vec![(tr(JOBS[o]).into(), 18.0, BONE)];
+    lines.extend(crate::why::lines(ORGANELLES[o]).map(|(t, color)| (t, 16.5, color)));
+    lines.push((tr(LESSONS[o]).into(), 16.5, SOFT));
+    for v in own {
+        lines.push((format!("{}: {}", tr(v.name), tr(v.about)), 16.5, GOLD));
+        lines.extend(crate::why::lines(v.name).map(|(t, color)| (t, 16.5, color)));
+    }
     let laid: Vec<_> = lines.into_iter().map(|(t, size, color)| (k.ui.painter().layout(t, text(size), color, wide - 36.0), color)).collect();
     let high = 48.0 + laid.iter().map(|l| l.0.size().y + 8.0).sum::<f32>() + 52.0;
     let r = Rect::from_min_size(at, vec2(wide, high));

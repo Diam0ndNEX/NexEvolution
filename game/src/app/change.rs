@@ -575,6 +575,22 @@ fn v_on(e: &Gene, g: &Genes) -> bool {
     (e.get)(g) > 0.0
 }
 
+/// What a gene costs this cell right now, worked out with the numbers of the simulation. Parts of the body have no such price:
+/// they take room from each other.
+fn price(e: &Gene, g: &Genes) -> Option<String> {
+    if ORGANELLES.contains(&e.name) || ["Size", "Color", "Hunts", "Likes warmth"].contains(&e.name) || !v_on(e, g) {
+        return None;
+    }
+    let mut without = *g;
+    (e.set)(&mut without, if e.name == "Lifespan" { 0.45 } else { 0.0 });
+    let part = |a: f32, b: f32| ((a / b - 1.0) * 100.0).round() as i32;
+    let (slower, hungrier) = (part(crate::body::slowed(&without), crate::body::slowed(g)), part(crate::body::upkeep(g), crate::body::upkeep(&without)));
+    (slower != 0 || hungrier != 0).then(|| fill("Costs this cell now: growth {} %, energy need {} %", &[&signed(slower), &signed(hungrier)]))
+}
+fn signed(v: i32) -> String {
+    if v < 0 { format!("\u{2212}{}", -v) } else { format!("+{v}") }
+}
+
 /// One gene with its slider. Returns where it ends.
 fn gene_row(k: &mut Kit, e: &Gene, g: &Genes, own: &Genes, r: Rect, new: &mut Option<(Genes, bool)>) -> f32 {
     let about = if v_on(e, g) && [GUESTS, GUESTS + 2].iter().any(|n| VERSIONS[*n].name == e.name) && g.want[8] <= 0.0 {
@@ -585,13 +601,22 @@ fn gene_row(k: &mut Kit, e: &Gene, g: &Genes, own: &Genes, r: Rect, new: &mut Op
         tr(e.about)
     };
     let about = k.ui.painter().layout(about.to_string(), text(15.5), SOFT, r.width() - 28.0);
-    let high = 38.0 + about.size().y + if locked(e, g) { 50.0 } else { 34.0 };
+    let mut more: Vec<_> = crate::why::lines(e.name).collect();
+    more.extend(price(e, g).map(|t| (t, faint(BONE, 0.6))));
+    let more: Vec<_> = more.into_iter().map(|(t, color)| (k.ui.painter().layout(t, text(15.5), color, r.width() - 28.0), color)).collect();
+    let high = 38.0 + about.size().y + more.iter().map(|m| m.0.size().y + 4.0).sum::<f32>() + if locked(e, g) { 50.0 } else { 34.0 };
     let r = Rect::from_min_size(r.min, vec2(r.width(), high));
     k.plate(r, 17.0);
     let (v, old) = ((e.get)(g).clamp(0.0, 1.0), (e.get)(own).clamp(0.0, 1.0));
     let there = v > 0.001;
     k.plain(r.min + vec2(14.0, 21.0), LEFT, tr(e.name), text(18.0), if there { BONE } else { faint(BONE, 0.75) });
+    let mut low = r.top() + 36.0 + about.size().y + 4.0;
     k.ui.painter().galley(r.min + vec2(14.0, 36.0), about, SOFT);
+    for (line, color) in more {
+        let high = line.size().y;
+        k.ui.painter().galley(pos2(r.left() + 14.0, low), line, color);
+        low += high + 4.0;
+    }
     let y = r.bottom() - 18.0;
     if locked(e, g) {
         let y = r.bottom() - 28.0;
@@ -667,6 +692,7 @@ mod tests {
         PULLS.iter().for_each(|p| assert!(names.contains(&p.0)));
         ORGANELLES.iter().for_each(|o| assert!(names.contains(o), "no way to change {o}"));
         VERSIONS.iter().for_each(|v| assert!(names.contains(&v.name), "no way to change {}", v.name));
+        names.iter().for_each(|n| assert!(crate::why::why(n).is_some(), "no word on what speaks for {n} and against it"));
     }
 
     #[test]

@@ -115,14 +115,18 @@ pub fn load(g: &Genes) -> f32 {
         + dot(g.sea, [0.02, 0.02, 0.015, 0.04]) + 0.03 * g.lodge[0] + 0.02 * g.lodge[1] + 0.04 * (k[5] + k[26])
         + 0.01 * k.iter().sum::<f32>()
 }
+/// How many times longer everything takes to build because of that.
+pub fn slowed(g: &Genes) -> f32 {
+    let load = load(g);
+    1.0 + load * (1.0 + 2.0 * load)
+}
 /// Seconds from birth to division with enough food, and how many children there are for each. See `live`.
 pub fn growing(g: &Genes) -> f32 {
     let w = &g.want;
     let k = &g.kinds;
     let genome = g.genome() as f32;
-    let load = load(g);
     let far = if eats(g) { 1.0 } else { (200.0 / g.size.max(40.0)).sqrt().min(1.1) };
-    let quick = (1.0 - genome / g.size.max(40.0)).max(0.2) * far / (1.0 + load * (1.0 + 2.0 * load));
+    let quick = (1.0 - genome / g.size.max(40.0)).max(0.2) * far / slowed(g);
     let build = 0.5 / (0.95 * w[RIBOSOMES].max(0.01) * 0.35 * quick);
     let copy = genome / (3.5 * (1.0 + 0.6 * k[22] - 0.3 * k[21]));
     let split = 5.0 / (1.0 + 0.9 * k[22] - 0.4 * k[21]);

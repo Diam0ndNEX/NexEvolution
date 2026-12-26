@@ -138,7 +138,7 @@ const GENES: [Gene; 92] = [
     gene!(4, "Bursts others", "Its poison makes holes in others nearby, and it drinks what leaks out", |g| g.eat[1], [0, 9, 16, 6, 0, -3]),
     gene!(4, "Bites off pieces", "Takes bites out of others that are too large to swallow", |g| g.eat[2], [0, 3, 14, 0, 4, 0]),
     gene!(4, "Hunts in groups", "Together, several of them bring down much larger prey", |g| g.eat[3], [0, 3, 22, 6, 8, -3]),
-    gene!(4, "Digests outside", "Sends its enzymes out to dissolve scraps, as fungi do", |g| g.outside, [-6, 5, 4, 0, 16, 0]),
+    gene!(4, "Digests outside", "Sends its enzymes out to dissolve scraps, as fungi do, and slowly digs into chalk", |g| g.outside, [-6, 5, 4, 0, 16, 0]),
     version!(4, COPIES + 28, |g| g.leftover, [0, -5, 0, 0, 14, 3]),
     version!(4, COPIES + 16, |g| g.kinds[16], [0, 0, 0, 0, 10, -2]),
     gene!(4, "Eats its own", "From half on, an eater also swallows smaller cells of its own species", |g| g.cannibal, [0, 2, 12, 0, 10, -10]),

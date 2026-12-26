@@ -1032,7 +1032,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Hunts in groups", "Jagt in Gruppen"),
     ("Together, several of them bring down much larger prey", "Mehrere zusammen überwältigen viel größere Beute"),
     ("Digests outside", "Verdaut außen"),
-    ("Sends its enzymes out to dissolve scraps, as fungi do", "Schickt ihre Enzyme hinaus und löst Reste auf, wie Pilze es tun"),
+    ("Sends its enzymes out to dissolve scraps, as fungi do, and slowly digs into chalk", "Schickt ihre Enzyme hinaus und löst Reste auf, wie Pilze es tun, und gräbt sich langsam in Kalk"),
     ("Enzymes that open such walls. Without them, a wall keeps most eaters out", "Enzyme, die solche Wände öffnen. Ohne sie hält eine Wand die meisten Fresser ab"),
     ("Soft skin", "Weiche Haut"),
     ("Stays supple in the cold, but melts sooner in the heat and lets more salt through", "Bleibt in der Kälte geschmeidig, schmilzt aber früher in der Hitze und lässt mehr Salz durch"),

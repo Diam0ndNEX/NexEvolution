@@ -105,12 +105,25 @@ pub fn income(g: &Genes) -> f32 {
     };
     (green + stone) * (1.0 - 0.85 * torn(g)) + scraps + hunts
 }
+/// How much of its ribosomes' work goes into abilities instead of its body. The same sum as `load` in `live`.
+pub fn load(g: &Genes) -> f32 {
+    let k = &g.kinds;
+    dot(g.arms, [0.05, 0.05, 0.03, 0.09]) + 0.02 * g.glow + 0.05 * g.spikes + 0.02 * (g.helper + g.repair)
+        + 0.01 * (g.form[0] + g.form[1]) + dot(g.coat, [0.03, 0.025, 0.02, 0.02]) + dot(g.eat, [0.04, 0.05, 0.04, 0.03])
+        + 0.015 * g.cut.iter().sum::<f32>() + dot(g.skin, [0.008, 0.015, 0.03, 0.05]) + 0.04 * g.ether + 0.03 * g.outside + 0.02 * g.leftover
+        + 0.02 * g.nitro + 0.03 * g.ill[1] + dot(g.bond, [0.01, 0.02, 0.02, 0.02]) + 0.02 * g.guest[3] + 0.01 * (g.pact[0] + g.pact[1] + g.pact[2])
+        + dot(g.sea, [0.02, 0.02, 0.015, 0.04]) + 0.03 * g.lodge[0] + 0.02 * g.lodge[1] + 0.04 * (k[5] + k[26])
+        + 0.01 * k.iter().sum::<f32>()
+}
 /// Seconds from birth to division with enough food, and how many children there are for each. See `live`.
 pub fn growing(g: &Genes) -> f32 {
     let w = &g.want;
     let k = &g.kinds;
     let genome = g.genome() as f32;
-    let build = 0.5 / (0.95 * w[RIBOSOMES].max(0.01) * 0.35);
+    let load = load(g);
+    let far = if eats(g) { 1.0 } else { (200.0 / g.size.max(40.0)).sqrt().min(1.1) };
+    let quick = (1.0 - genome / g.size.max(40.0)).max(0.2) * far / (1.0 + load * (1.0 + 2.0 * load));
+    let build = 0.5 / (0.95 * w[RIBOSOMES].max(0.01) * 0.35 * quick);
     let copy = genome / (3.5 * (1.0 + 0.6 * k[22] - 0.3 * k[21]));
     let split = 5.0 / (1.0 + 0.9 * k[22] - 0.4 * k[21]);
     // Without power stations there is less energy to build with.

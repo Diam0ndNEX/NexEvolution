@@ -301,7 +301,8 @@ pub struct Cell {
     pub burnt: f32,
     /// How many parasites live inside it.
     pub lodgers: f32,
-    pub spare: f32,
+    /// The species that it caught last, as its number + 1.
+    pub habit: f32,
 }
 /// The network of a cell: its senses and the signals of its own, see life.wgsl.
 pub const SIGNALS: usize = 80;

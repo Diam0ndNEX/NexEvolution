@@ -8,7 +8,7 @@
 @group(0) @binding(5) var<storage, read_write> sorted: array<vec4u>;    // what neighbours need to know of a cell, see `scatter`
 @group(0) @binding(6) var<storage, read_write> signals: array<f32>;     // 80 per cell
 @group(0) @binding(7) var<storage, read_write> links: array<vec2u>;     // 128 per cell: from|to|strength, learned
-@group(0) @binding(9) var<storage, read_write> meals: array<atomic<i32>>; // eight per slot: carbon, nitrogen, phosphorus and sorts of what it swallowed | parasites that ask for food, the slot + 1 of one of them, 0, scratch
+@group(0) @binding(9) var<storage, read_write> meals: array<atomic<i32>>; // eight per slot: carbon, nitrogen, phosphorus and sorts of what it swallowed | parasites that ask for food, the slot + 1 of one of them, the species it caught + 1, scratch
 @group(0) @binding(10) var<storage, read_write> free: array<atomic<i32>>; // [0] how many, then empty slots
 @group(0) @binding(11) var<storage, read_write> stats: array<atomic<u32>>;
 @group(0) @binding(12) var<storage, read_write> species: array<Species>;

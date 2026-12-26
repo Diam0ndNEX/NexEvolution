@@ -48,7 +48,7 @@ struct Cell {
   host: u32, host_seed: u32,       // the cell that this one lives inside, as its slot + 1 and its seed, or 0
   burnt: f32,                      // energy spent in this life
   lodgers: f32,                    // how many parasites live inside it, eased
-  spare: f32,
+  habit: f32,                      // the species that it caught last, as its number + 1. It has practice with that one
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle

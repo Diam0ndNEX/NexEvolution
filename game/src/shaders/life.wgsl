@@ -676,7 +676,11 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   let flees = c.thrust * max(dot(vec2f(cos(c.angle), sin(c.angle)), apart), 0.0);
   let chases = hunter.thrust * dot(vec2f(cos(hunter.angle), sin(hunter.angle)), apart);
   let chase = (1.0 - 0.6 * flees) * (1.0 + 0.5 * chases);
-  if (roll() > P.grip[u32(animal)] * chase * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
+  // Eaters get practice with what they caught last, and are clumsy with anything else. So whoever is common is eaten more
+  // often, and rare species get a chance.
+  let practice = select(select(0.65, 1.5, hunter.habit == f32(c.species + 1u)), 1.0, hunter.habit == 0.0);
+  if (roll() > P.grip[u32(animal)] * chase * practice * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
+  if (roll() < 0.5) { atomicStore(&meals[(eater - 1u) * 8u + 6u], i32(c.species + 1u)); }
   if (is_torn(id.x)) { lose_a_piece(id.x, &c, eater - 1u, select(select(0u, sort, animal), 3u, cells[eater - 1u].species == c.species)); return; }
   atomicAdd(&stats[S_EATEN], 1u);
   let winner = cells[eater - 1u].species;
@@ -736,6 +740,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let prey_sorts = u32(atomicExchange(&meals[id.x * 8u + 3u], 0));
   let lodgers = f32(atomicExchange(&meals[id.x * 8u + 4u], 0));
   let lodger = u32(atomicExchange(&meals[id.x * 8u + 5u], 0));
+  let caught_kind = atomicExchange(&meals[id.x * 8u + 6u], 0);
   var c = cells[id.x];
   let at = spot(c.pos);
   if (c.alive == 0u) {
@@ -749,6 +754,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // What partners and hosts give is ready to use. Prey has to be digested first.
   if (prey_sorts == 0u) { c.sugar += got_c; c.ammonium += got_n; c.phosphate += got_p; }
   else { c.gut_c += got_c; c.gut_n += got_n; c.gut_p += got_p; }
+  if (caught_kind != 0) { c.habit = f32(caught_kind); }
   c.lodgers = mix(c.lodgers, lodgers, min(0.1 * P.stride, 1.0));
   if (got_c > 0 && prey_sorts != 0u) { c.meals += 1.0; }     // meals in its life
   // Spikes of its prey hurt, but alone they don't kill.
@@ -774,7 +780,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let off = warmth - sp.warm;
   // Soft membranes stay supple in the cold, stiff ones and those of archaea hold together in the heat.
   let range = select(0.3 * sp.skin.x - 0.12 * sp.skin.y - 0.2 * sp.ether, 0.25 * sp.skin.y + 0.6 * sp.ether - 0.15 * sp.skin.x, off > 0.0);
-  c.stress = sign(off) * max(abs(off) - max(0.3 + 0.35 * sp.helper + range, 0.1), 0.0);
+  let width = max(0.3 + 0.35 * sp.helper + range, 0.1);
+  c.stress = sign(off) * max(abs(off) - width, 0.0);
+  // Even within that range enzymes work best at the warmth they are made for.
+  let fitting = 1.0 - 0.35 * min(off * off / (width * width), 1.0);
   let heat = max(c.stress, 0.0);
   let cold = max(-c.stress, 0.0);
   let animal = sp.kind == 1u || sp.kind == 2u;
@@ -1161,6 +1170,18 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
     // DNA to RNA: genes in the nucleus are copied to messengers, which wear out again.
     var slow = clamp(1.4 - bf / sp.size, 0.0, 1.0) * clamp(1.0 + 0.6 * act_b.y, 0.4, 1.6);
+    // Whatever a cell can do besides living takes up ribosomes that could build its body, and the more of it there is, the
+    // more they get in each other's way. So nobody can have everything. The same sum as `load` in body.rs.
+    let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.02 * sp.glow + 0.05 * sp.spikes + 0.02 * (sp.helper + sp.repair)
+      + 0.01 * (sp.form.x + sp.form.y) + dot(sp.coat, vec4f(0.03, 0.025, 0.02, 0.02)) + dot(sp.eat, vec4f(0.04, 0.05, 0.04, 0.03))
+      + 0.015 * dot(sp.cut, vec4f(1.0)) + dot(sp.skin, vec4f(0.008, 0.015, 0.03, 0.05)) + 0.04 * sp.ether + 0.03 * sp.outside + 0.02 * sp.leftover
+      + 0.02 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.02, 0.02)) + 0.02 * sp.guest.w + 0.01 * dot(sp.pact.xyz, vec3f(1.0))
+      + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.04)) + 0.03 * sp.lodge.x + 0.02 * sp.lodge.y + 0.04 * (k1.y + k6.z)
+      + 0.01 * dot(k0 + k1 + sp.kinds[2] + odd + sp.kinds[4] + k5 + k6, vec4f(1.0));
+    slow *= fitting / (1.0 + load * (1.0 + 2.0 * load));
+    // The DNA fills a small cell and leaves less room for ribosomes. In a large one everything has further to go. Eaters make
+    // up for that with what they swallow.
+    slow *= max(1.0 - f32(genome) / bf, 0.2) * select(min(sqrt(200.0 / bf), 1.1), 1.0, animal);
     // Animals grow slower where their own kind is crowded.
     if (animal) { slow /= 1.0 + max(mix(look(at, SCENT_GRAZER), look(at, SCENT_HUNTER), meat) - bf * 0.2, 0.0) / mix(P.crowd.x, P.crowd.y, meat); }
     let tr = some(c.nucleo, whole(dt * 0.02 * bf * able(c.org[NUCLEUS], 0.08, bf) * (1.0 + 0.3 * k1.z * min(bf / 400.0, 1.5) + 0.35 * k1.w * min(bf / 700.0, 1.5)) * slow * f32(c.dna) / f32(genome)));

@@ -770,6 +770,25 @@ fn small_cells_live_in_crumbly_rock() {
 }
 
 #[test]
+fn worlds_saved_before_partners_open() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 300, 1);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    // As version 7 kept it.
+    let old = before_the_pacts(&w, &copy.read().unwrap());
+    let a = s.count(&mut w);
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((a.matter(), a.alive, a.kinds, a.species), (b.matter(), b.alive, b.kinds, b.species));
+    s.steps(&mut back, 600, 1);
+    let c = s.count(&mut back);
+    assert_eq!(a.matter(), c.matter());
+    assert!(c.born > b.born);
+}
+
+#[test]
 fn worlds_saved_before_viruses_open() {
     let s = Soak::new().unwrap();
     let mut w = world(&s, 2000, false, Start::Full, 5);

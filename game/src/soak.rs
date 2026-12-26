@@ -339,6 +339,16 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     let docked: Vec<usize> = (0..4).map(|k| cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.kind == k && g.pact[0] > 0.05).count()).collect();
     say(format!("Partners gave each other food {} times. Cells that dock: {} plants, {} grazers, {} hunters, {} simple. Of all cells give: {:.3}, remember cheaters: {:.3}", w.tale.trades, docked[0], docked[1], docked[2], docked[3], mean(|g| f32::from(g.pact[1] > 0.05)), mean(|g| f32::from(g.pact[2] > 0.05))));
     say(format!("Burst by viruses: {burst}. Mixed their genes: {}. On average: cutting enzymes {:.2}, jumping genes {:.2}, mixing {:.2}. Remember a virus: {}", last.mated, mean(|g| g.ill[1]), mean(|g| g.ill[3]), mean(|g| g.bond[0]), genes.iter().zip(&cells).filter(|(g, c)| c.alive == 1 && g.ill[2] > 0.0).count()));
+    // Where the scarce atoms are: what is left in the water, and what cells hold in reserve or in their DNA.
+    let hold = |what: fn(&crate::world::Cell) -> i32| cells.iter().filter(|c| c.alive == 1).map(|c| what(c) as i64).sum::<i64>();
+    let genetic = hold(|c| c.nucleo + c.mrna + c.dna);
+    let phosphate = last.phosphorus as i64 - genetic - hold(|c| c.phosphate + c.gut_p);
+    let patches = w.water_size().map(|n| n as f64).iter().product::<f64>();
+    let bodies = hold(|c| c.body());
+    say(format!("Phosphorus: {:.1} % in the water, which is {:.1} for each patch, {:.1} % in genes, {:.1} % in reserve. Nitrogen in cells: {:.1} %. Bodies: {bodies} parts, {:.0} for each cell. Abilities slow cells {:.2} times, and those that hunt {:.2} times",
+        phosphate as f64 / last.phosphorus as f64 * 100.0, phosphate as f64 / patches, genetic as f64 / last.phosphorus as f64 * 100.0, hold(|c| c.phosphate + c.gut_p) as f64 / last.phosphorus as f64 * 100.0,
+        (bodies + genetic + hold(|c| c.ammonium + c.gut_n + c.amino + c.raw + c.folded + c.packed + c.waste)) as f64 / last.nitrogen as f64 * 100.0, bodies as f64 / last.alive.max(1) as f64,
+        mean(crate::body::slowed), cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && matches!(g.kind, 1 | 2)).map(|(_, g)| crate::body::slowed(g)).sum::<f32>() / (last.kinds[1] + last.kinds[2]).max(1) as f32));
     // For each kind: what it lives from, what it dies of, and which genes pay off.
     for k in 0..4 {
         let mut eaten = [0.0f32; 8];

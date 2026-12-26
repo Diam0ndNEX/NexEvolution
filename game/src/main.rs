@@ -5,15 +5,17 @@ mod census;
 mod challenge;
 mod drops;
 mod film;
-mod hall;
 mod god;
 mod groups;
+mod hall;
+mod land;
 mod lang;
 mod ledger;
 mod library;
 mod map;
 mod motion;
 mod narrator;
+mod nature;
 mod night;
 mod pack;
 mod paper;
@@ -48,7 +50,7 @@ pub struct Options {
     windowed: bool,
     /// Speed to start at, 1 to 100, or 0 for turbo.
     speed: u32,
-    /// Filters for the six areas of the map, such as ++?-??
+    /// Filters for the six areas of the map and for its landmarks, its shape, and how much it changes by itself.
     areas: map::MapPlan,
     /// Skip the menu.
     start: bool,
@@ -65,6 +67,8 @@ pub struct Options {
     tune: Option<f64>,
     timing: Option<u32>,
     trace: Option<u32>,
+    hunt: Option<u32>,
+    count: u32,
     check_saves: bool,
     /// Save pictures of cells and a world into this folder, without a window.
     pictures: Option<std::path::PathBuf>,
@@ -89,8 +93,18 @@ impl Options {
     }
 }
 
+/// Reads filters such as ++?-??
+fn wishes(all: &mut [map::Wish], text: &str) {
+    for (a, c) in all.iter_mut().zip(text.chars()) {
+        *a = match c {
+            '+' => map::Wish::Always,
+            '-' => map::Wish::Never,
+            _ => map::Wish::Any,
+        };
+    }
+}
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, from: None, trace: None, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, challenge: None, from: None, trace: None, hunt: None, count: 0, out: None, bench: None, tune: None, timing: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -107,23 +121,24 @@ fn options() -> Options {
             "--early" => o.plan = species::Start::Early,
             "--windowed" => o.windowed = true,
             "--areas" => {
-                for (a, c) in o.areas.areas.iter_mut().zip(it.next().unwrap_or_default().chars()) {
-                    *a = match c {
-                        '+' => map::Wish::Always,
-                        '-' => map::Wish::Never,
-                        _ => map::Wish::Any,
-                    };
-                }
+                wishes(&mut o.areas.areas, &it.next().unwrap_or_default());
             }
+            "--lands" => wishes(&mut o.areas.lands, &it.next().unwrap_or_default()),
+            "--form" => o.areas.form = it.next().and_then(|v| map::Form::ALL.into_iter().find(|f| f.words().0.eq_ignore_ascii_case(&v))).unwrap_or(o.areas.form),
+            "--wild" => o.areas.wild = it.next().and_then(|v| v.parse().ok()).and_then(|n: usize| nature::Wild::ALL.get(n).copied()).unwrap_or(o.areas.wild),
+            // A sea as the first versions of the game made it.
+            "--classic" => o.areas = map::MapPlan::classic([map::Wish::Any; 6]),
             "--speed" => o.speed = it.next().and_then(|v| v.parse().ok()).map_or(1, |v| if v == 0 { u32::MAX } else { v }),
             "--start" => o.start = true,
-            "--cells" => o.cells = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.cells).clamp(1000, 200_000),
+            "--cells" => o.cells = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.cells).clamp(1000, 400_000),
             "--seed" => o.seed = it.next().and_then(|v| v.parse().ok()).unwrap_or(o.seed),
             "--soak" => o.soak = it.next().and_then(|v| v.parse().ok()),
             "--challenge" => {
                 let id = it.next().unwrap_or_default();
                 o.challenge = challenge::ALL.iter().position(|c| c.id == id);
             }
+            "--count" => o.count = it.next().and_then(|v| v.parse().ok()).unwrap_or(1),
+            "--hunt" => o.hunt = it.next().and_then(|v| v.parse().ok()),
             "--trace" => o.trace = it.next().and_then(|v| v.parse().ok()),
             "--from" => o.from = it.next().map(Into::into),
             "--timing" => o.timing = it.next().and_then(|v| v.parse().ok()),
@@ -175,6 +190,7 @@ fn main() {
         return;
     }
     let checked = match (o.timing, o.check_saves) {
+        _ if o.hunt.is_some() => Some(soak::hunt(o.recipe(), o.hunt.unwrap(), o.count, o.out.as_deref().unwrap_or("hunt.txt".as_ref()))),
         _ if o.trace.is_some() => Some(soak::trace(o.recipe(), o.trace.unwrap(), o.out.as_deref().unwrap_or("trace.txt".as_ref()))),
         (Some(minutes), _) => Some(soak::timing(o.recipe(), minutes, o.out.as_deref())),
         (_, true) => Some(soak::check_saves(o.out.as_deref())),

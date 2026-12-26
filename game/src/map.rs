@@ -1,4 +1,5 @@
 //! Makes the sea: its floor, rocks and caves, and the areas with their own light and warmth.
+use crate::nature::{Sites, Wild};
 use crate::species::Dice;
 
 pub const AREAS: [&str; 6] = ["Sunny shallows", "Dark deep", "Hot vents", "Icy water", "Salty pools", "Rocks and caves"];
@@ -19,23 +20,96 @@ pub enum Wish {
     Never,
 }
 
+impl Wish {
+    pub const ALL: [Self; 3] = [Self::Any, Self::Always, Self::Never];
+    /// Many wishes as one number.
+    pub fn pack(all: &[Self]) -> u32 {
+        all.iter().fold(0, |n, w| n * 3 + *w as u32)
+    }
+    pub fn unpack<const N: usize>(mut n: u32) -> [Self; N] {
+        let mut all = [Self::Any; N];
+        for a in all.iter_mut().rev() {
+            *a = Self::ALL[n as usize % 3];
+            n /= 3;
+        }
+        all
+    }
+}
+
+/// How wide a sea is, compared with its depth.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Form {
+    Grand,
+    Broad,
+    Endless,
+    Abyss,
+}
+impl Form {
+    pub const ALL: [Self; 4] = [Self::Grand, Self::Broad, Self::Endless, Self::Abyss];
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Grand => ("Grand", "Wide and deep, with room for everything. It gets dark far below"),
+            Self::Broad => ("Broad", "Wider and not as deep, so more of it is bright"),
+            Self::Endless => ("Endless", "Very wide and shallow. A long way around for everyone"),
+            Self::Abyss => ("Abyss", "Deeper than wide. Only hot vents, crystals and what sinks down feed life at its black bottom"),
+        }
+    }
+    pub fn wide(self) -> f32 {
+        match self {
+            Self::Grand => 1.9,
+            Self::Broad => 2.6,
+            Self::Endless => 5.2,
+            Self::Abyss => 0.8,
+        }
+    }
+    /// How much light the water itself lets through from the surface to the seabed, beyond what every sea does.
+    pub fn clear(self) -> f32 {
+        match self {
+            Self::Broad | Self::Endless => 1.0,
+            Self::Grand => 0.55,
+            Self::Abyss => 0.1,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct MapPlan {
     pub areas: [Wish; 6],
+    /// The landmarks, see land.rs.
+    pub lands: [Wish; 8],
+    pub form: Form,
+    /// How much changes by itself, see nature.rs.
+    pub wild: Wild,
+    /// Made as in the first versions of the game, without landmarks.
+    pub classic: bool,
 }
+/// One world with everything in it.
 impl Default for MapPlan {
     fn default() -> Self {
-        Self { areas: [Wish::Any; 6] }
+        Self { areas: [Wish::Always; 6], lands: [Wish::Always; 8], form: Form::Grand, wild: Wild::Normal, classic: false }
+    }
+}
+impl MapPlan {
+    /// The seas of older worlds, codes and challenges.
+    pub const fn classic(areas: [Wish; 6]) -> Self {
+        Self { areas, lands: [Wish::Never; 8], form: Form::Broad, wild: Wild::Calm, classic: true }
+    }
+    /// All but the areas in 17 bits, for saved worlds and codes. Older seas have none of it.
+    pub fn pack(&self) -> u32 {
+        Wish::pack(&self.lands) | (self.form as u32) << 13 | (self.wild as u32) << 15
+    }
+    pub fn unpack(areas: [Wish; 6], n: u32) -> Self {
+        Self { areas, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[(n >> 13 & 3) as usize], wild: Wild::ALL[(n >> 15 & 3) as usize], classic: false }
     }
 }
 
 // Numbers of the areas on the map. 0 is open sea.
-const SHALLOWS: usize = 1;
-const DEEP: usize = 2;
-const VENTS: usize = 3;
+pub const SHALLOWS: usize = 1;
+pub const DEEP: usize = 2;
+pub const VENTS: usize = 3;
 pub const ICE: usize = 4;
-const BRINE: usize = 5;
-const CAVES: usize = 6;
+pub const BRINE: usize = 5;
+pub const CAVES: usize = 6;
 
 pub const ROCK: u32 = 1 << 28;
 /// With `ROCK`: crumbly rock. Without: a white vent. `KIND_B` with `ROCK`: rock full of minerals. Neither: hard rock, black vents.
@@ -51,13 +125,18 @@ pub struct Map {
     pub ground: Vec<u32>,
     /// Which of the six areas this map has.
     pub has: [bool; 6],
+    /// Landmarks and where they lie, from 0 to 1 across and down.
+    pub places: Vec<(usize, [f32; 2])>,
+    /// The ground without anything that changes, see nature.rs, and where those things are. Older seas have none of it.
+    pub base: Vec<u32>,
+    pub sites: Sites,
 }
 impl Map {
     /// The middle of each area, from 0 to 1 across and down, for pointing at it. Across, the sea is a ring.
-    pub fn spots(&self, w: u32) -> [Option<[f32; 2]>; 6] {
-        let h = self.ground.len() / w as usize;
+    pub fn spots(ground: &[u32], w: u32) -> [Option<[f32; 2]>; 6] {
+        let h = ground.len() / w as usize;
         let mut sums = [[0.0f64; 4]; 7];
-        for (i, g) in self.ground.iter().enumerate().filter(|(_, g)| *g >> 28 & 1 == 0) {
+        for (i, g) in ground.iter().enumerate().filter(|(_, g)| *g >> 28 & 1 == 0) {
             let a = (i % w as usize) as f64 / w as f64 * std::f64::consts::TAU;
             let s = &mut sums[(g >> 24 & 7) as usize % 7];
             for (s, v) in s.iter_mut().zip([a.sin(), a.cos(), (i / w as usize) as f64 / h as f64, 1.0]) {
@@ -84,7 +163,7 @@ pub fn fields(ground: &[u32], w: u32) -> [u8; 96] {
 }
 
 /// Smooth noise from 0 to 1 that repeats after `wrap` in x.
-fn noise(seed: u32, x: f32, y: f32, wrap: i32) -> f32 {
+pub(crate) fn noise(seed: u32, x: f32, y: f32, wrap: i32) -> f32 {
     let at = |x: i32, y: i32| {
         let key = (x.rem_euclid(wrap) as u32).wrapping_mul(374761393) ^ (y as u32).wrapping_mul(668265263) ^ seed.wrapping_mul(2246822519);
         let mut d = Dice(key);
@@ -104,7 +183,8 @@ pub fn calm(ground: &[u32], w: usize) -> Vec<u32> {
     let h = ground.len() / w;
     // Patches from the corner to the nearest rock, counted in two sweeps.
     const FAR: f32 = 24.0;
-    let rock = |x: usize, y: usize| ground[y * w + x % w] >> 28 & 1 == 1;
+    // Heavy brine lies still, too.
+    let rock = |x: usize, y: usize| ground[y * w + x % w] >> 28 & 1 == 1 || ground[y * w + x % w] >> 24 & 7 == BRINE as u32;
     let mut d: Vec<f32> = (0..h * w).map(|i| {
         let (x, y) = (i % w, i / w);
         let above = y.saturating_sub(1);
@@ -128,7 +208,9 @@ pub fn calm(ground: &[u32], w: usize) -> Vec<u32> {
 }
 
 /// Light falls from above and spreads a little sideways, so caves and overhangs are dark.
-pub fn light_up(ground: &mut [u32], w: usize) {
+/// In the seas of today it spreads further, and deep seas swallow it on the way down.
+pub fn light_up(ground: &mut [u32], w: usize, plan: &MapPlan) {
+    let clear = if plan.form.clear() < 1.0 { plan.form.clear().powf(w as f32 / ground.len() as f32) } else { 1.0 };
     let mut row = vec![1.0f32; w];
     for line in ground.chunks_mut(w) {
         let old = row.clone();
@@ -136,19 +218,69 @@ pub fn light_up(ground: &mut [u32], w: usize) {
             let g = line[x];
             let (l, r) = (old[(x + w - 1) % w], old[(x + 1) % w]);
             let through = if g & ROCK == 0 {
-                1.0
+                clear
             } else if g >> 24 & 7 == ICE as u32 {
                 0.93
             } else {
                 0.0
             };
-            row[x] = if g & LAMP != 0 { through } else { (old[x] * 0.76 + (l + r) * 0.12) * through * if g & SHADE != 0 { 0.7 } else { 1.0 } };
+            let falls = if plan.classic {
+                old[x] * 0.76 + (l + r) * 0.12
+            } else {
+                // From further away, unless there is rock in between.
+                let open = |x: usize| line[x % w] & ROCK == 0;
+                let far_l = if open(x + w - 1) && open(x + w - 2) { old[(x + w - 4) % w] } else { l };
+                let far_r = if open(x + 1) && open(x + 2) { old[(x + 4) % w] } else { r };
+                old[x] * 0.6 + (l + r) * 0.1 + (far_l + far_r) * 0.1
+            };
+            row[x] = if g & LAMP != 0 { through } else { falls * through * if g & SHADE != 0 { 0.7 } else { 1.0 } };
             line[x] = g & !255 | (row[x].clamp(0.0, 1.0) * 255.0) as u32;
         }
     }
 }
 
 pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
+    if plan.classic { classic(w, h, seed, plan) } else { crate::land::generate(w, h, seed, plan) }
+}
+
+/// Rounds off corners: a patch follows the majority of its neighbours.
+pub(crate) fn soften(ground: &mut [u32], w: usize) {
+    let h = ground.len() / w;
+    let mut rock: Vec<bool> = ground.iter().map(|g| g & ROCK != 0).collect();
+    for _ in 0..2 {
+        let old = rock.clone();
+        for y in 1..h - 1 {
+            for x in 0..w {
+                let i = y * w + x;
+                if ground[i] >> 24 & 7 == ICE as u32 {
+                    continue;
+                }
+                let mut near = 0;
+                for dy in [y - 1, y, y + 1] {
+                    for dx in [w - 1, 0, 1] {
+                        near += old[dy * w + (x + dx) % w] as u32;
+                    }
+                }
+                rock[i] = near >= 5;
+                ground[i] = ground[i] & !ROCK | (rock[i] as u32) << 28;
+            }
+        }
+    }
+}
+/// The rock has layers and lumps of different kinds.
+pub(crate) fn paint_rock(ground: &mut [u32], w: usize, seed: u32) {
+    let (wf, hf) = (w as f32, (ground.len() / w) as f32);
+    for (i, g) in ground.iter_mut().enumerate().filter(|(_, g)| **g & ROCK != 0) {
+        let (x, y) = (i % w, i / w);
+        // Bent, so that the lumps are round and not boxes.
+        let bend = |k: u32| (noise(seed + k, x as f32 / wf * 64.0, y as f32 / hf * 20.0, 64) - 0.5) * 1.3;
+        let lump = noise(seed + 31, x as f32 / wf * 32.0 + bend(32), y as f32 / hf * 10.0 + bend(33), 32);
+        let kind = if *g >> 24 & 7 == ICE as u32 { 0 } else if lump > 0.64 { KIND_A } else if lump < 0.32 { KIND_B } else { 0 };
+        *g = *g & !(KIND_A | KIND_B) | kind;
+    }
+}
+
+fn classic(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     let mut d = Dice(seed.wrapping_mul(747796405).wrapping_add(3));
     d.roll();
     let mut has = plan.areas.map(|a| match a {
@@ -226,7 +358,6 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     }
     let cells_x = (wf / 9.0) as i32;
     let mut ground = vec![0u32; (w * h) as usize];
-    let mut rock = vec![false; (w * h) as usize];
     let mut iced = false;
     for y in 0..h as usize {
         for x in 0..w as usize {
@@ -261,7 +392,6 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
                     solid = true;
                 }
             }
-            rock[y * w as usize + x] = solid;
             let mut vent = 0.0f32;
             let mut mild = 0.0f32;
             for (cx, s) in &chimneys {
@@ -286,36 +416,9 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
             ground[y * w as usize + x] = byte(warm / 2.0) << 8 | byte(vent) << 16 | (zone as u32) << 24 | (solid as u32) << 28 | if white { KIND_A } else { 0 };
         }
     }
-    // Round off corners: a patch follows the majority of its neighbours.
-    for _ in 0..2 {
-        let old = rock.clone();
-        for y in 1..h as usize - 1 {
-            for x in 0..w as usize {
-                let i = y * w as usize + x;
-                if ground[i] >> 24 & 7 == ICE as u32 {
-                    continue;
-                }
-                let mut near = 0;
-                for dy in [y - 1, y, y + 1] {
-                    for dx in [w as usize - 1, 0, 1] {
-                        near += old[dy * w as usize + (x + dx) % w as usize] as u32;
-                    }
-                }
-                rock[i] = near >= 5;
-                ground[i] = ground[i] & !(1 << 28) | (rock[i] as u32) << 28;
-            }
-        }
-    }
-    // The rock has layers and lumps of different kinds.
-    for (i, g) in ground.iter_mut().enumerate().filter(|(_, g)| **g & ROCK != 0) {
-        let (x, y) = (i % w as usize, i / w as usize);
-        // Bent, so that the lumps are round and not boxes.
-        let bend = |k: u32| (noise(seed + k, x as f32 / wf * 64.0, y as f32 / hf * 20.0, 64) - 0.5) * 1.3;
-        let lump = noise(seed + 31, x as f32 / wf * 32.0 + bend(32), y as f32 / hf * 10.0 + bend(33), 32);
-        let kind = if *g >> 24 & 7 == ICE as u32 { 0 } else if lump > 0.64 { KIND_A } else if lump < 0.32 { KIND_B } else { 0 };
-        *g = *g & !(KIND_A | KIND_B) | kind;
-    }
-    light_up(&mut ground, w as usize);
+    soften(&mut ground, w as usize);
+    paint_rock(&mut ground, w as usize, seed);
+    light_up(&mut ground, w as usize, plan);
     has[ICE - 1] = iced;
-    Map { ground, has }
+    Map { ground, has, places: Vec::new(), base: Vec::new(), sites: Sites::default() }
 }

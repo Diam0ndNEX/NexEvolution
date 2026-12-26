@@ -17,11 +17,38 @@ pub struct Event {
     /// Its place in `Tree::lines`.
     pub species: u32,
 }
+impl Event {
+    pub fn nature(&self) -> bool {
+        self.what >= ERUPTION
+    }
+    /// Its place in `Tree::lines`, if it is about a species.
+    pub fn line(&self) -> Option<usize> {
+        (!self.nature() && self.species != NONE).then_some(self.species as usize)
+    }
+    /// Where it happened, from 0 to 1 across and down.
+    pub fn at(&self) -> Option<[f32; 2]> {
+        self.nature().then(|| [self.species & 0xffff, self.species >> 16].map(|v| v as f32 / 65535.0))
+    }
+}
 pub const SPECIES_GONE: u32 = 0;
 pub const LIFE_GONE: u32 = 1;
 pub const SPECIES_NEW: u32 = 2;
 /// A swallowed cell stayed alive inside its eater, for the first time.
 pub const JOINED: u32 = 3;
+// What the sea does by itself, see nature.rs. These say where instead of which species.
+pub const ERUPTION: u32 = 4;
+pub const PASS_SHUT: u32 = 5;
+pub const PASS_OPEN: u32 = 6;
+pub const VENT: u32 = 7;
+pub const ICE_AGE: u32 = 8;
+pub const WARM_AGE: u32 = 9;
+pub const AGE_OVER: u32 = 10;
+pub const METEOR: u32 = 11;
+/// Packs a place, from 0 to 1 across and down, into the room of a species.
+pub fn place(x: f32, y: f32) -> u32 {
+    let part = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u32;
+    part(x.rem_euclid(1.0)) | part(y) << 16
+}
 
 /// One species, living or extinct.
 #[repr(C)]
@@ -204,7 +231,7 @@ impl Tree {
             keep[n - 1]
         });
         self.lines.iter_mut().for_each(|l| l.parent = new(l.parent));
-        self.events.iter_mut().for_each(|e| e.species = new(e.species));
+        self.events.iter_mut().filter(|e| !e.nature()).for_each(|e| e.species = new(e.species));
         self.moved = Some(place);
     }
 

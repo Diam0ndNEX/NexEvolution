@@ -36,7 +36,7 @@ pub struct Challenge {
 }
 impl Challenge {
     pub fn recipe(&self) -> Recipe {
-        Recipe { scale: 20_000, one_cell: self.one_cell, start: self.start, map: MapPlan { areas: self.areas }, seed: self.seed, balance: BALANCE, mutation: self.mutation }
+        Recipe { scale: 20_000, one_cell: self.one_cell, start: self.start, map: MapPlan::classic(self.areas), seed: self.seed, balance: BALANCE, mutation: self.mutation }
     }
 }
 

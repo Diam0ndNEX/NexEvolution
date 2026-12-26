@@ -123,6 +123,8 @@ impl App {
                 let mut lost = l.mood.count(Census { alive: s.alive, room, kinds: s.kinds, species: s.species }, dt);
                 for e in tree.events.iter().skip(l.told) {
                     match e.what {
+                        tree::METEOR => lost = lost.max(0.8),
+                        _ if e.nature() => {}
                         tree::SPECIES_NEW => h.sound.event(Event::NewSpecies),
                         tree::JOINED => h.sound.event(Event::Joined),
                         tree::SPECIES_GONE => {
@@ -177,7 +179,8 @@ impl App {
                 // A few vents in a wide picture are heard as well.
                 vent: if close > 0.0 { (h.vent[0] * 6.0).min(1.0).sqrt() } else { 0.0 },
                 vent_pan: h.vent[1] * 0.8,
-                storm: 0.0,
+                // Eruptions, earthquakes and meteors roll like thunder far below.
+                storm: (live.world.weather.storm.max(live.world.weather.quake * 0.8).max(live.world.weather.rain * 0.3)) * (1.0 - fast),
                 volume,
             };
         }

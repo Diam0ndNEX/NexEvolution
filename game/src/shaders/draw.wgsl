@@ -42,6 +42,8 @@ fn kind_at(x: i32, y: i32) -> vec2f {
   let g = ground[patch_id(x, y)];
   return vec2f(f32(crumbly(g)), f32(mineral(g)));
 }
+// Crystals in caves far below, and lights that the player set.
+fn lamp_at(x: i32, y: i32) -> f32 { return f32((ground[patch_id(x, y)] >> 30u) & 1u); }
 // How much sugar and dead matter show in a patch, from 0 to 1.
 fn patch_at(x: i32, y: i32) -> vec2f {
   return 1.0 - sea[patch_id(x, y)].shown;
@@ -55,6 +57,68 @@ fn heat_color(v: f32) -> vec3f {
   return mix(c, vec3f(0.62, 0.52, 0.14), clamp(k - 3.0, 0.0, 1.0));
 }
 fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
+// What the chosen map shows in the air, where that says anything: how much, and whether it blows.
+fn air_map(p: vec2f) -> vec2f {
+  let gases = sea[C.water_w * C.water_h + C.water_w];
+  let high = -p.y / (0.3 * C.world.y);
+  let thin = exp(-1.4 * high);
+  switch (C.map) {
+    case 2u: { return vec2f(0.75 * min(gases.shown.x, 1.3) * thin, 0.0); }
+    // It gets colder the higher one goes.
+    case 4u: {
+      // The air takes its warmth from a wide stretch of water. Over ice and rock it is cold.
+      let f = p.x * 0.5 / 6.0;
+      var sum = vec2f(0.0001, 0.0);
+      for (var k = -5; k <= 5; k++) {
+        let at = floor(f) + f32(k);
+        let warm = max(heat_at(i32(at) * 6, 0), 0.14);
+        let near = max(1.0 - abs(at - f) / 5.0, 0.0);
+        sum += vec2f(near, near * warm);
+      }
+      return vec2f(clamp(sum.y / sum.x - 0.75 * high, 0.0, 1.0), 0.0);
+    }
+    case 9u: { return vec2f(0.6 * min(gases.shown.y, 1.6) * thin, 0.0); }
+    case 14u: { return vec2f(0.0, 1.0); }
+    case 19u: { return vec2f(gases.heat / (gases.heat + 0.5) * thin, 0.0); }
+    case 23u: { return vec2f(clamp((C.day - 0.6) * clamp(2.4 - 1.4 * sqrt(gases.shown.x), 0.8, 2.2) + 0.5 * high * C.day, 0.0, 1.0), 0.0); }
+    default: { return vec2f(-1.0, 0.0); }
+  }
+}
+// Which way the water or the wind runs, for the maps that show it.
+fn stream(p: vec2f) -> vec2f {
+  if (p.y < 0.0) {
+    let high = -p.y / (0.3 * C.world.y);
+    let x = p.x + 60.0 * high;
+    return vec2f(wind_over(x, C.world, C.wind, C.wind_at) * (1.0 + 0.7 * high), 0.18 * sin(p.x / C.world.x * 6.2831853 * 5.0 + high * 7.0 + C.time * 0.2) * C.wind) * 0.75;
+  }
+  let f = p * 0.5 - 0.5;
+  let i = vec2i(floor(f)); let t = fract(f);
+  let a = sea[patch_id(i.x, i.y)]; let b = sea[patch_id(i.x + 1, i.y)]; let c = sea[patch_id(i.x, i.y + 1)]; let d = sea[patch_id(i.x + 1, i.y + 1)];
+  return mix(mix(vec2f(a.heat, a.pad), vec2f(b.heat, b.pad), t.x), mix(vec2f(c.heat, c.pad), vec2f(d.heat, d.pad), t.x), t.y) * 1.6;
+}
+// Small arrows that glide along with it: how bright this pixel is.
+fn arrows(p: vec2f) -> f32 {
+  // They stay about as large on the screen, whatever the zoom.
+  let size = 30.0 * exp2(ceil(log2(max(1.3 / C.zoom, 0.0001))));
+  let n = max(round(C.world.x / size), 4.0);
+  let step_ = vec2f(C.world.x / n, size);
+  let row = floor(p.y / size);
+  let q = vec2f(p.x / step_.x + 0.5 * (row - 2.0 * floor(row * 0.5)), p.y / size);
+  let mid = (floor(q) + 0.5 - vec2f(0.5 * (row - 2.0 * floor(row * 0.5)), 0.0)) * step_;
+  if (p.y >= 0.0 && C.map == 14u) { return 0.0; }
+  let way = stream(mid);
+  let fast = length(way);
+  if (fast < 0.02) { return 0.0; }
+  let u = way / fast;
+  let go = fract(C.time * (0.15 + 0.35 * min(fast, 1.5)) + rnd(pcg(u32(i32(floor(q.x)) + 9000) * 31u + u32(i32(row) + 9000))));
+  var v = (p - mid) / size;
+  v = vec2f(dot(v, u), dot(v, vec2f(-u.y, u.x))) - vec2f((go - 0.5) * 0.5, 0.0);
+  let long = 0.12 + 0.2 * min(fast, 1.0);
+  let wide = 1.2 / (size * C.zoom);
+  let shaft = smoothstep(0.022 + wide, 0.022, abs(v.y)) * smoothstep(-long - wide, -long, v.x) * smoothstep(long, long - wide, v.x) * smoothstep(-long, long, v.x);
+  let head = smoothstep(wide, 0.0, abs(v.y) - 0.45 * (long + 0.1 - v.x)) * smoothstep(long - 0.07 - wide, long - 0.07, v.x) * smoothstep(long + 0.1, long + 0.1 - wide, v.x);
+  return max(shaft, head) * sin(3.1415927 * go) * (0.35 + 0.65 * min(fast, 1.0));
+}
 @fragment fn water_fs(in: Bg) -> @location(0) vec4f {
   var uv = in.p / C.world;
   // Above the surface: sky, and in front of it waves and whatever floats on the water.
@@ -63,7 +127,14 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
     land = column(in.p.x);
     under = shore(in.p.x, land) + in.p.y;
     open = 1.0 - smoothstep(-0.7, 0.7, under * C.zoom);
-    if (open > 0.0) { air = sky(in.p) * select(1.0, 0.3, C.map > 0u); }
+    if (open > 0.0) {
+      air = sky(in.p) * select(1.0, 0.3, C.map > 0u);
+      if (C.map > 0u) {
+        let v = air_map(in.p);
+        if (v.y > 0.0) { air = air * 0.6 + heat_color(0.85 * length(stream(in.p))) * 0.42 + vec3f(0.5, 0.75, 0.8) * arrows(in.p); }
+        else if (v.x >= 0.0) { air = air * 0.6 + heat_color(v.x) * 0.42; }
+      }
+    }
     if (open >= 1.0) { return vec4f(air, 1.0); }
     uv.y = 0.0;
   }
@@ -91,11 +162,31 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
   let shimmer = 0.35 + 0.9 * cloud(rising + cloud(rising * 2.1)) * (0.6 + 0.6 * cloud(rising * 3.0));
   let here = ground[patch_id(i32(round(f.x)), i32(round(f.y)))];
   c += select(vec3f(0.16, 0.045, 0.012), vec3f(0.075, 0.09, 0.1), white(here)) * e.z * shimmer;
+  // Close to a hot opening the rock itself glows, and sparks fly up.
+  if (e.z > 0.5 && !white(here)) {
+    let hot = smoothstep(0.5, 1.0, e.z);
+    let q = vec2f(in.p.x * 0.9, in.p.y * 0.5 + C.time * 5.0);
+    let ember = smoothstep(0.35, 0.0, length(fract(q) - vec2f(0.5) - 0.3 * vec2f(sin(C.time * 2.0 + floor(q.y)), 0.0))) * f32(rnd(pcg(u32(i32(floor(q.x)) + 9000) * 31u + u32(i32(floor(q.y)) + 90000))) > 0.86);
+    c += vec3f(0.42, 0.1, 0.015) * hot * hot * (0.7 + 0.3 * shimmer) + vec3f(1.0, 0.45, 0.1) * ember * hot;
+  }
+  let lamp = mix(mix(lamp_at(i.x, i.y), lamp_at(i.x + 1, i.y), t.x), mix(lamp_at(i.x, i.y + 1), lamp_at(i.x + 1, i.y + 1), t.x), t.y);
+  if (lamp > 0.01) {
+    // Crystals: shards that point down from the roof, each with its own glow that swells slowly.
+    let q = vec2f(in.p.x * 0.7 + 0.12 * in.p.y, in.p.y * 0.16);
+    let shard = rnd(pcg(u32(i32(floor(q.x)) + 9000)));
+    let facet = smoothstep(0.5, 0.05, abs(fract(q.x) - 0.5)) * (0.4 + 0.6 * step(fract(q.x), 0.5));
+    let tint = mix(vec3f(0.03, 0.2, 0.24), vec3f(0.14, 0.07, 0.26), smoothstep(0.35, 0.65, cloud(in.p * 0.02 + 11.0)));
+    c += tint * smoothstep(0.1, 0.9, lamp) * (0.55 + 1.5 * facet * smoothstep(0.2, 0.9, lamp + 0.4 * shard)) * (0.8 + 0.2 * sin(C.time * 0.5 + shard * 6.28));
+  }
   c = mix(c, vec3f(0.012, 0.045, 0.04) + 0.012 * sin(in.p.y * 2.0 + sin(in.p.x * 0.6 + C.time * 0.4)) * smoothstep(2.0, 6.0, C.zoom), smoothstep(0.45, 0.55, e.w) * 0.75);
   if (C.map > 0u) {
     var v = mix(mix(heat_at(i.x, i.y), heat_at(i.x + 1, i.y), t.x), mix(heat_at(i.x, i.y + 1), heat_at(i.x + 1, i.y + 1), t.x), t.y);
     if (C.map == 3u) { v = C.day * e.y * caught(uv.y, 0.0) / 1.5; }
+    if (C.map == 13u) { v = 0.7 * length(stream(in.p)); }
+    // Where the wind reaches down, it stirs the water.
+    if (C.map == 14u) { v = 0.8 * abs(wind_over(in.p.x, C.world, C.wind, C.wind_at)) * exp(-in.p.y / wind_deep(C.world)); }
     c = c * 0.25 + heat_color(v) * 0.42;
+    if (C.map == 13u) { c += vec3f(0.5, 0.75, 0.8) * arrows(in.p); }
   }
   // Scraps of dead matter drift as faint specks when you look closely.
   let near = smoothstep(6.0, 16.0, C.zoom);
@@ -111,7 +202,7 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
   }
   if (e.x > 0.45) {
     // Rock: layered stone with a lit edge. Ice is rock that lets light through.
-    let icy = area_of(ground[patch_id(i32(round(f.x)), i32(round(f.y)))]) == AREA_ICE && uv.y < 0.1;
+    let icy = area_of(ground[patch_id(i32(round(f.x)), i32(round(f.y)))]) == AREA_ICE && uv.y < 0.3;
     // Layers bend with the noise, so no two places look the same.
     let grain = 0.5 + 0.5 * sin(in.p.y * 0.55 + 9.0 * cloud(in.p * 0.035) + 2.0 * cloud(in.p * 0.2));
     let lumps = cloud(in.p * 0.12) * 0.6 + cloud(in.p * 0.5) * 0.4;
@@ -133,10 +224,21 @@ fn heat_at(x: i32, y: i32) -> f32 { return sea[patch_id(x, y)].heat; }
     let edge = 1.0 - smoothstep(0.5, 0.78, e.x);
     stone += select(vec3f(0.006, 0.03, 0.03), vec3f(0.08, 0.16, 0.18), icy) * edge * (0.25 + sun);
     // Snow lies on the ice.
-    let snow = land.y * (1.0 - smoothstep(0.3, 0.55, under / (under - in.p.y + 0.01) + 0.15 * lumps));
+    let snow = max(land.y, 0.0) * (1.0 - smoothstep(0.3, 0.55, under / (under - in.p.y + 0.01) + 0.15 * lumps));
     stone = mix(stone, vec3f(0.3, 0.36, 0.42) * (0.1 + 0.62 * bright) * (0.85 + 0.3 * lumps), snow);
+    // An island: wet dark stone at the water line, dry and bright above, and snow on top in an ice age.
+    if (in.p.y < 0.0 && land.y < 0.0) {
+      let dry = smoothstep(1.0, 5.0, -in.p.y);
+      let layers = 0.75 + 0.25 * sin(in.p.y * 0.9 + 5.0 * lumps);
+      stone = mix(stone, vec3f(0.085, 0.066, 0.048) * layers * (0.5 + 0.7 * lumps + 0.2 * speck) * (0.08 + 0.9 * bright), dry);
+      stone += vec3f(0.1, 0.085, 0.06) * bright * exp(-under * 0.9);
+      stone = mix(stone, vec3f(0.3, 0.36, 0.42) * (0.1 + 0.62 * bright), max(C.climate, 0.0) * exp(-under * 0.35) * 0.9);
+    }
     c = mix(c, stone, smoothstep(0.485, 0.515, e.x));
   } else {
+    // Lightning lights up the upper water, and rain rings its surface.
+    c += vec3f(0.05, 0.08, 0.11) * flash().x * exp(-uv.y * 9.0);
+    c += vec3f(0.02, 0.05, 0.06) * C.rain * exp(-under * 0.8) * rnd(pcg(u32(i32(floor(in.p.x * 1.5)) + 9000) + u32(C.time * 9.0) * 7919u));
     // The rim of the water catches the light.
     c += vec3f(0.03, 0.11, 0.13) * (0.15 + bright) * exp(-under * 1.6);
   }

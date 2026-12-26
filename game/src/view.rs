@@ -1,6 +1,6 @@
 //! Drawing the world, and the glow around everything bright.
 use crate::motion::Meter;
-use crate::world::{bind, storage, uniform, Readback, Sky, World, COMMON};
+use crate::world::{bind, storage, uniform, Readback, World, COMMON};
 use bytemuck::{Pod, Zeroable};
 use std::cell::Cell;
 use std::time::Instant;
@@ -71,7 +71,18 @@ pub struct Camera {
     pub clear: f32,
     /// How stormy the sky looks, from 0 to 1.
     pub storm: f32,
-    pub pad_end: u32,
+    // The rest of the weather, see nature.rs. All of it is filled in by `View::draw`.
+    pub moon: f32,
+    pub tide: f32,
+    pub dust: f32,
+    pub eclipse: f32,
+    pub rain: f32,
+    pub meteor: f32,
+    pub meteor_at: f32,
+    pub climate: f32,
+    pub wind: f32,
+    pub wind_at: f32,
+    pub pad_end: [u32; 3],
     /// One bit for each place in the table of species.
     pub spot: [u32; 16],
 }
@@ -406,11 +417,22 @@ impl View {
         let glide = 0.07 * pace.rate.clamp(1.0, 16.0).powf(0.45);
         (cam.time, cam.passed, cam.ease) = (pace.calm as f32, passed as f32, (1.0 - (-dt / glide).exp()) as f32);
         (pace.drawn, pace.age) = (now, age);
-        let sky = Sky::at(age);
+        let weather = w.nature.weather(&w.sites, age);
+        let sky = crate::nature::sky(age, &weather);
         cam.season = sky.season;
         // Days that fly past would flicker, so in fast-forward the light settles at its average.
         let seen = 1.0 / (1.0 + (pace.rate / 9.0).powi(3)) as f32;
         (cam.hour, cam.clear) = (sky.hour, seen);
+        // The same goes for the weather, but not for what lasts long.
+        (cam.storm, cam.rain, cam.tide, cam.eclipse) = (weather.storm * seen, weather.rain * seen, weather.tide * seen, weather.eclipse * seen);
+        (cam.moon, cam.dust, cam.meteor, cam.meteor_at, cam.climate) = (weather.moon, weather.dust, weather.meteor, weather.meteor_at, weather.climate);
+        (cam.wind, cam.wind_at) = (weather.wind, weather.wind_at);
+        if weather.quake > 0.0 && cam.day == 0.0 {
+            // The ground shakes by a few pixels.
+            let much = weather.quake * seen * cam.screen[1] * 0.006 / cam.zoom;
+            let t = pace.calm as f32;
+            cam.center = [cam.center[0] + much * ((t * 41.0).sin() + 0.6 * (t * 67.0).sin()), cam.center[1] + much * ((t * 47.0).sin() + 0.6 * (t * 59.0).cos())];
+        }
         if cam.day == 0.0 {
             cam.day = 1.0 + (sky.day - 1.0) * seen;
         }

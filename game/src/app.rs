@@ -14,6 +14,7 @@ mod library;
 mod marks;
 mod meals;
 mod menu;
+pub mod nature;
 mod night;
 mod past;
 mod pet;
@@ -289,6 +290,8 @@ struct Menus {
     seeds: Vec<u32>,
     /// The list of organelles to pick from is open.
     picking: bool,
+    /// Which choices stand beside the drop of a new world.
+    side: nature::Side,
     /// Pictures of saved moments.
     seas: HashMap<PathBuf, Arc<Sea>>,
     /// Which of the saved worlds is in the middle.
@@ -474,7 +477,10 @@ fn ago(when: u64) -> String {
 /// Says what happened, for lists.
 fn tell(tree: &Tree, e: &tree::Event) -> String {
     let at = clock(e.age);
-    let line = tree.lines.get(e.species as usize);
+    if e.nature() {
+        return fill("At {}: {}", &[&at, &nature::deed(e.what)]);
+    }
+    let line = e.line().and_then(|n| tree.lines.get(n));
     match (e.what, line) {
         (tree::SPECIES_GONE, Some(l)) => fill("At {}: {} died out ({})", &[&at, &l.name(), &tr(crate::groups::Group::likely(&l.genes).name())]),
         (tree::SPECIES_NEW, Some(l)) => {
@@ -820,7 +826,7 @@ impl App {
                     history,
                     counts: [now.born - s.born, now.eaten - s.eaten, now.starved - s.starved, now.old - s.old],
                     news: [tree::SPECIES_NEW, tree::SPECIES_GONE].map(|w| live.world.tree.events.iter().filter(|e| e.what == w && e.age > m.age).count()),
-                    events: live.world.tree.events.iter().rev().filter(|e| e.age > m.age).take(6).map(|e| (e.what == tree::SPECIES_GONE || e.what == tree::LIFE_GONE, tell(&live.world.tree, e))).collect(),
+                    events: live.world.tree.events.iter().rev().filter(|e| e.age > m.age).take(6).map(|e| (matches!(e.what, tree::SPECIES_GONE | tree::LIFE_GONE | tree::METEOR), tell(&live.world.tree, e))).collect(),
                 });
             }
         }

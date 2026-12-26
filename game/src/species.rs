@@ -170,10 +170,11 @@ pub struct Genes {
     /// The mark on its skin that viruses hold on to, enzymes that cut foreign DNA, the strain of the last virus that it cut
     /// up (or 0), and jumping genes.
     pub ill: [f32; 4],
-    /// How often it mixes its genes with another of its kind. The rest is for what is to come.
+    /// How often it mixes its genes with another of its kind, and how well it lives from methane, ammonium and iron.
     pub bond: [f32; 4],
     /// Guests that changed: the share of its mitochondria that are hydrogenosomes, whether its chloroplasts are of the second
-    /// kind (chromatophores), and whether its mitochondria shrank to mitosomes. The last number is free.
+    /// kind (chromatophores), and whether its mitochondria shrank to mitosomes. The last number is
+    /// no guest: how well it lives from turning acids into methane.
     pub guest: [f32; 4],
 }
 /// How many bytes of the genes came before the switches, as in saves of version 2.
@@ -238,10 +239,11 @@ pub struct Reactions {
     /// The mark on its skin that viruses hold on to, enzymes that cut foreign DNA, the strain of the last virus that it cut
     /// up (or 0), and jumping genes.
     pub ill: [f32; 4],
-    /// How often it mixes its genes with another of its kind. The rest is for what is to come.
+    /// How often it mixes its genes with another of its kind, and how well it lives from methane, ammonium and iron.
     pub bond: [f32; 4],
     /// Guests that changed: the share of its mitochondria that are hydrogenosomes, whether its chloroplasts are of the second
-    /// kind (chromatophores), and whether its mitochondria shrank to mitosomes. The last number is free.
+    /// kind (chromatophores), and whether its mitochondria shrank to mitosomes. The last number is
+    /// no guest: how well it lives from turning acids into methane.
     pub guest: [f32; 4],
 }
 /// Enzymes that common eaters have: most against cellulose, some against the mesh of bacteria.
@@ -407,7 +409,7 @@ pub fn distance(a: &Genes, b: &Genes) -> f32 {
     let react = a.switches.iter().zip(&b.switches).map(|(a, b)| 0.04 * (a.change - b.change).abs()).sum::<f32>() + 0.15 * (a.warm - b.warm).abs() + 0.06 * ((a.helper - b.helper).abs() + (a.repair - b.repair).abs())
         + 0.06 * (a.arms.iter().zip(&b.arms).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.glow - b.glow).abs())
         + 0.06 * (a.form.iter().chain(&a.coat).zip(b.form.iter().chain(&b.coat)).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.rear - b.rear).abs() + (a.spikes - b.spikes).abs())
-        + 0.05 * ([(a.eat, b.eat), (a.walls, b.walls), (a.cut, b.cut), (a.skin, b.skin)].iter().flat_map(|(a, b)| a.iter().zip(b)).map(|(a, b)| (a - b).abs()).sum::<f32>() + 2.0 * (a.ether - b.ether).abs() + (a.outside - b.outside).abs() + (a.leftover - b.leftover).abs() + (a.odor - b.odor).abs() + (a.ill[1] - b.ill[1]).abs() + (a.bond[0] - b.bond[0]).abs() + a.guest.iter().zip(&b.guest).map(|(a, b)| (a - b).abs()).sum::<f32>())
+        + 0.05 * ([(a.eat, b.eat), (a.walls, b.walls), (a.cut, b.cut), (a.skin, b.skin)].iter().flat_map(|(a, b)| a.iter().zip(b)).map(|(a, b)| (a - b).abs()).sum::<f32>() + 2.0 * (a.ether - b.ether).abs() + (a.outside - b.outside).abs() + (a.leftover - b.leftover).abs() + (a.odor - b.odor).abs() + (a.ill[1] - b.ill[1]).abs() + a.bond.iter().zip(&b.bond).map(|(a, b)| (a - b).abs()).sum::<f32>() + a.guest.iter().zip(&b.guest).map(|(a, b)| (a - b).abs()).sum::<f32>())
         + 0.04 * a.kinds.iter().zip(&b.kinds).map(|(a, b)| (a - b).abs()).sum::<f32>();
     let food = 0.3 * (a.taste - b.taste).abs() + 0.15 * (a.cannibal - b.cannibal).abs();
     parts + react + food + 0.5 * (a.size.max(1.0) / b.size.max(1.0)).ln().abs() + 0.5 * ((a.skin_light - b.skin_light).abs() + (a.skin_vent - b.skin_vent).abs()) + life
@@ -420,7 +422,7 @@ fn link(from: u32, to: u32, w: f32) -> [u32; 2] {
 
 /// Shares of the body for each organelle, in the order of `ORGANELLES`.
 #[rustfmt::skip]
-const PLANS: [(Kind, usize, f32, [f32; PARTS]); 6] = [
+const PLANS: [(Kind, usize, f32, [f32; PARTS]); 7] = [
     //                          skin  wall  nucl  nlus  ribo  rER   sER   golg  mito  chlo  lyso  pero  food  stor  pump  prot  cent  tubu  acti  fila  flag  cili  eye   ions
     (Kind::Plant,  6, 260.0, [ 0.10, 0.13, 0.08, 0.02, 0.12, 0.06, 0.05, 0.04, 0.06, 0.18, 0.01, 0.02, 0.00, 0.05, 0.01, 0.01, 0.00, 0.02, 0.01, 0.01, 0.03, 0.00, 0.01, 0.03]),
     (Kind::Grazer, 4, 520.0, [ 0.12, 0.00, 0.08, 0.02, 0.12, 0.07, 0.05, 0.05, 0.11, 0.00, 0.12, 0.02, 0.06, 0.02, 0.03, 0.01, 0.01, 0.03, 0.06, 0.02, 0.04, 0.02, 0.01, 0.04]),
@@ -430,6 +432,8 @@ const PLANS: [(Kind, usize, f32, [f32; PARTS]); 6] = [
     (Kind::Simple, 2, 130.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
     // Like yeasts and moulds: a nucleus, but no chloroplasts and no mouth.
     (Kind::Simple, 2, 240.0, [ 0.13, 0.11, 0.08, 0.02, 0.14, 0.08, 0.06, 0.06, 0.12, 0.00, 0.00, 0.03, 0.00, 0.05, 0.01, 0.01, 0.01, 0.03, 0.02, 0.02, 0.00, 0.00, 0.00, 0.04]),
+    // Live from methane, ammonium and iron.
+    (Kind::Simple, 3, 110.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
 ];
 
 // Signals 0 to 15 are senses, 28 swims, 29 turns, 30 opens the mouth.
@@ -594,9 +598,9 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
     let hues = [[0.48, 0.72], [0.80, 0.97], [0.12, 0.24], [0.36, 0.50]];
     let mut out = Vec::new();
     for (k, (kind, count, size, share)) in PLANS.into_iter().enumerate() {
-        let (vents, fungus) = (k == 4, k == 5);
+        let (vents, fungus, brewer) = (k == 4, k == 5, k == 6);
         let k = k.min(3);
-        if !vents && (kind == Kind::Simple && !fungus) != (start == Start::Early) {
+        if !vents && (kind == Kind::Simple && !fungus && !brewer) != (start == Start::Early) {
             continue;
         }
         for i in 0..count {
@@ -615,7 +619,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             let spread = i as f32 / (count - 1) as f32;
             // Vent cells glow in a deep blue of their own.
-            let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread - if vents { 0.06 } else if fungus { 0.34 } else { 0.0 };
+            let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread - if vents { 0.06 } else if fungus { 0.34 } else if brewer { 0.2 } else { 0.0 };
             // Every sort starts with a few weapons or defences, except in worlds of simple cells, where they must evolve.
             let (arms, glow) = if start == Start::Early { ([0.0; 4], 0.0) } else { arms(kind, i) };
             let nitro = if start != Start::Early && kind == Kind::Plant && i == 4 { 0.6 } else { 0.0 };
@@ -628,13 +632,14 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
                 _ => 0.15,
             };
             let (eat, walls, cut, skin) = if fungus { ([0.0; 4], [0.0, 0.0, 1.0, 0.0], [0.0; 4], [0.0; 4]) } else { outfit(kind, i) };
+            let eats = |n| if brewer && i == n { 0.9 } else { 0.0 };
             let mut n = name(&mut d);
             while out.iter().any(|f: &Founder| f.name == n) {
                 n = name(&mut d);
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.35 + 0.3 * i as f32 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) }, ill: [d.roll(), if kind == Kind::Simple { 0.3 } else { 0.05 }, 0.0, if kind == Kind::Simple { 0.0 } else { 0.1 + 0.2 * d.roll() }], bond: [if kind == Kind::Simple { 0.0 } else { 0.3 }, 0.0, 0.0, 0.0], guest: [0.0; 4] },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus && !brewer { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.35 + 0.3 * i as f32 } else { PLAIN.warm }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) }, ill: [d.roll(), if kind == Kind::Simple { 0.3 } else { 0.05 }, 0.0, if kind == Kind::Simple { 0.0 } else { 0.1 + 0.2 * d.roll() }], bond: [if kind == Kind::Simple { 0.0 } else { 0.3 }, eats(0), eats(1), eats(2)], guest: [0.0, 0.0, 0.0, if vents && i == 1 { 0.6 } else { 0.0 }] },
                 links,
             });
         }

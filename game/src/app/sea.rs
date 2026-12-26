@@ -1,7 +1,7 @@
 //! The sea and everything around it: the bar at the top, the places on the left, the chosen cell with its ring of
 //! buttons, the small map, and time with its history at the bottom.
 use super::powers::{Brush, Hand};
-use super::watch::{kind_name, HEAT, MAPS};
+use super::watch::{kind_name, HEAT, MAPS, MAP_GROUPS, MAP_NOTES};
 use super::*;
 use crate::drops::{paint, place, place_under, Look};
 use crate::god::{Act, Cells, Who};
@@ -41,6 +41,8 @@ pub enum Until {
     Event(u32, usize),
     /// Until the first cell with a nucleus.
     Nucleus(usize),
+    /// An event of the sea itself, after this many events.
+    Stir(usize),
     /// Until this many cells live.
     Cells(u32),
 }
@@ -598,12 +600,13 @@ impl App {
         }
         let tree = &self.live.as_ref().unwrap().world.tree;
         let list: Vec<&tree::Event> = tree.events.iter().rev().take(80).collect();
-        let mut chosen = None;
+        let (mut chosen, mut spot) = (None, None);
         k.scroll("events", Rect::from_min_max(pos2(area.left(), area.top() + 112.0), area.max), |k, r| {
             let mut y = r.top();
             for (n, e) in list.iter().enumerate() {
-                let line = tree.lines.get(e.species as usize);
+                let line = e.line().and_then(|n| tree.lines.get(n));
                 let color = match e.what {
+                    w if e.nature() => super::nature::deed_color(w),
                     tree::LIFE_GONE => TROUBLE,
                     tree::JOINED => GOLD,
                     _ => line.map_or(BONE, |l| KINDS[l.genes.kind as usize % 4]),
@@ -613,6 +616,9 @@ impl App {
                 let (a, _) = k.row(("event", n), r, false);
                 if e.what == tree::SPECIES_GONE { k.ring(pos2(r.left() + 14.0, y + 17.0), 5.0, 2.0, color) } else { k.dot(pos2(r.left() + 14.0, y + 17.0), 5.5, color) }
                 k.ui.painter().galley(pos2(r.left() + 30.0, y + 7.0), g, BONE);
+                if a.clicked() && super::nature::has_place(e.what) {
+                    spot = e.at();
+                }
                 if a.clicked() && line.is_some() && e.what != tree::JOINED && e.what != tree::LIFE_GONE {
                     chosen = Some(e.species as usize);
                 }
@@ -623,6 +629,9 @@ impl App {
             }
             y
         });
+        if let Some(p) = spot {
+            self.go_to(p);
+        }
         if let Some(n) = chosen {
             (self.menus.hud.drawer, self.menus.hud.life, self.menus.hud.line) = (Some(Drawer::Life), 0, Some(n));
         }
@@ -636,12 +645,18 @@ impl App {
         k.scroll("view", area, |k, r| {
             let mut y = r.top() + 8.0;
             k.head(pos2(r.left() + 2.0, y), tr("Heat maps"));
-            let names: Vec<&str> = MAPS.iter().map(|m| tr(m)).collect();
-            let (new, low) = k.choices("map", pos2(r.left(), y + 14.0), r.width(), &names, Some(map));
-            if let Some(n) = new {
-                act = Some((0, n));
+            let mut low = y + 14.0;
+            for (g, (name, maps)) in MAP_GROUPS.iter().enumerate() {
+                k.plain(pos2(r.left() + 2.0, low + 12.0), LEFT, tr(name), text(15.0), BONE);
+                let names: Vec<&str> = maps.iter().map(|m| tr(MAPS[*m])).collect();
+                let (new, end) = k.choices(["map a", "map b", "map c", "map d"][g], pos2(r.left(), low + 26.0), r.width(), &names, maps.iter().position(|m| *m == map));
+                if let Some(n) = new {
+                    // A second click takes it away again.
+                    act = Some((0, if maps[n] == map { 0 } else { maps[n] }));
+                }
+                low = end + 8.0;
             }
-            y = low + 24.0;
+            y = low + 22.0;
             k.head(pos2(r.left() + 2.0, y), tr("Microscope"));
             let names: Vec<&str> = camera::LENSES.iter().map(|l| camera::lens_name(*l)).collect();
             let (new, low) = k.choices("lens", pos2(r.left(), y + 14.0), r.width(), &names, camera::LENSES.iter().position(|l| *l == lens));
@@ -993,7 +1008,7 @@ impl App {
         let seen = (t / 0.4).min(1.0) * ((super::watch::NEWS - t) / 1.5).clamp(0.0, 1.0);
         let left = EDGE + if self.menus.hud.drawer.is_some() { RAIL + WIDE + 26.0 } else { 0.0 };
         let r = k.wide(&n.species, italic(18.0)) + k.wide(&n.text, text(18.0)) + if n.species.is_empty() { 0.0 } else { 6.0 };
-        let can = n.line.is_some();
+        let can = n.line.is_some() || n.place.is_some();
         let go = if can { k.wide(tr("Go there"), text(16.0)) + 26.0 } else { 0.0 };
         let r = Rect::from_min_size(pos2(left, k.size.y - EDGE - DOCK - 14.0 - 44.0), vec2(r + go + 60.0, 44.0));
         let before = k.opacity();
@@ -1010,7 +1025,11 @@ impl App {
             k.plain(pos2(x + 26.0, r.center().y), LEFT, tr("Go there"), text(16.0), if a.hovered() { BONE } else { SOFT });
         }
         k.ui.set_opacity(before);
-        if let (true, Some(line)) = (a.clicked(), n.line) {
+        let (line, place) = (n.line, n.place);
+        if let (true, Some(p)) = (a.clicked(), place) {
+            self.go_to(p);
+        }
+        if let (true, Some(line)) = (a.clicked(), line) {
             let alive = self.live.as_ref().is_some_and(|l| l.world.tree.lines.get(line).is_some_and(|l| l.now > 0));
             if alive {
                 self.menus.library.going = Some(line);
@@ -1115,6 +1134,9 @@ impl App {
         // What happened when. The most important things win where it gets crowded.
         let tree = &live.world.tree;
         let mut events: Vec<(u32, usize)> = tree.events.iter().enumerate().map(|(n, e)| {
+            if e.nature() {
+                return (super::nature::deed_weight(e.what), n);
+            }
             let peak = tree.lines.get(e.species as usize).map_or(0, |l| l.peak);
             let first = e.what == tree::SPECIES_NEW && crate::types::became_complex(tree, e.species as usize) == Some(e.species as usize);
             (if first || e.what == tree::LIFE_GONE { u32::MAX } else if e.what == tree::JOINED { peak + 5000 } else { peak }, n)
@@ -1131,6 +1153,7 @@ impl App {
         for (px, n) in pins {
             let e = &tree.events[n];
             let color = match e.what {
+                w if e.nature() => super::nature::deed_color(w),
                 tree::LIFE_GONE => TROUBLE,
                 tree::JOINED => GOLD,
                 _ => tree.lines.get(e.species as usize).map_or(BONE, |l| KINDS[l.genes.kind as usize % 4]),
@@ -1220,6 +1243,7 @@ impl App {
             Until::Age(a) if live.world.age() >= *a => Some(None),
             Until::Event(w, n) => tree.events.iter().skip(*n).find(|e| e.what == *w).map(|e| Some(e.species as usize)),
             Until::Nucleus(n) => nucleus(*n).map(|e| Some(e.species as usize)),
+            Until::Stir(n) => tree.events.iter().skip(*n).find(|e| e.nature() && e.what != tree::VENT).map(|_| None),
             Until::Cells(n) => live.now.as_ref().filter(|s| s.alive >= *n).map(|_| None),
             _ => None,
         };
@@ -1363,6 +1387,10 @@ impl App {
             (tr("A guest moves in").to_string(), Until::Event(tree::JOINED, events)),
             (cells(round), Until::Cells(round)),
         ];
+        // Seas that only have weather never come that far.
+        if !live.world.recipe.map.classic && matches!(live.world.recipe.map.wild, crate::nature::Wild::Normal | crate::nature::Wild::Wild) {
+            list.push((tr("Something big happens in the sea").to_string(), Until::Stir(events)));
+        }
         if live.world.tree.lines.iter().all(|l| !complex(&l.genes)) {
             list.insert(4, (tr("The first nucleus").to_string(), Until::Nucleus(events)));
         }
@@ -1386,7 +1414,7 @@ impl App {
         let live = self.live.as_ref().unwrap();
         let age = live.world.age();
         let sky = Sky::at(age);
-        let r = Rect::from_min_size(pos2(k.size.x / 2.0 - 220.0, top), vec2(440.0, 372.0));
+        let r = Rect::from_min_size(pos2(k.size.x / 2.0 - 220.0, top), vec2(440.0, 400.0));
         k.panel(r, 25.0);
         k.plain(r.min + vec2(24.0, 38.0), LEFT, date(age), jost(25.0), BONE);
         // The way of the sun from midnight to midnight.
@@ -1407,6 +1435,9 @@ impl App {
         }
         let next = YEAR / 4.0 - (age / DAY) % (YEAR / 4.0);
         k.plain(pos2(r.left() + 24.0, r.top() + 314.0), LEFT, if next <= 1.0 { tr("The next season begins within a day").to_string() } else { fill("The next season begins in {} days", &[&next.ceil()]) }, text(17.0), SOFT);
+        if let Some(t) = self.weather_words() {
+            k.fitted(pos2(r.left() + 24.0, r.top() + 366.0), LEFT, &t, 17.0, r.width() - 48.0, BONE);
+        }
         if let Some(s) = &live.now {
             let oxygen = s.air[1] as f32 / (s.air[0] + s.air[1]).max(1) as f32;
             k.plain(pos2(r.left() + 24.0, r.top() + 340.0), LEFT, fill("The air: {} oxygen, {} carbon dioxide", &[&super::cell::percent(oxygen), &super::cell::percent(1.0 - oxygen)]), text(17.0), SOFT);
@@ -1418,8 +1449,10 @@ impl App {
         if self.menus.map == 0 || self.menus.hud.moment_open(self.menus.moment) {
             return;
         }
-        let r = Rect::from_center_size(pos2(k.size.x / 2.0, k.size.y - EDGE - DOCK - 14.0 - 23.0), vec2(520.0, 46.0));
+        let r = Rect::from_center_size(pos2(k.size.x / 2.0, k.size.y - EDGE - DOCK - 14.0 - 23.0), vec2(560.0, 74.0)).translate(vec2(0.0, -14.0));
         k.panel(r, 23.0);
+        k.fitted(pos2(r.center().x, r.bottom() - 21.0), MID, tr(MAP_NOTES[self.menus.map]), 16.0, r.width() - 40.0, SOFT);
+        let r = Rect::from_min_max(r.min, pos2(r.right(), r.top() + 46.0));
         let e = k.fitted(pos2(r.left() + 22.0, r.center().y), LEFT, tr(MAPS[self.menus.map]), 18.0, 130.0, BONE).right().max(r.left() + 90.0);
         let e = k.plain(pos2(e + 18.0, r.center().y), LEFT, tr("Little"), text(16.0), SOFT).right();
         let much = k.plain(pos2(r.right() - 54.0, r.center().y), RIGHT, tr("Much"), text(16.0), SOFT).left();
@@ -1451,7 +1484,7 @@ impl App {
     /// Keeps the ground as it is now, before a brush changes it.
     pub(super) fn remember_land(&mut self) {
         if let Some(l) = &self.live {
-            self.menus.hud.undo = Some(Undo::Land(l.world.land.clone()));
+            self.menus.hud.undo = Some(Undo::Land(l.world.sketch()));
         }
     }
     pub(super) fn take_back(&mut self) {
@@ -1461,11 +1494,10 @@ impl App {
         match self.menus.hud.undo.take() {
             Some(Undo::Land(land)) => {
                 if let (Some(l), Some(g)) = (&mut self.live, &self.gfx) {
-                    if l.world.land == land {
+                    if l.world.sketch() == land {
                         return self.tell(tr("The water has mixed already, only the ground can be taken back"), SOFT);
                     }
-                    l.world.land = land;
-                    l.world.lay_ground(&g.queue, true);
+                    l.world.redraw(&g.device, &g.queue, &g.life, land);
                 }
                 self.tell(tr("The ground is as it was before"), BONE);
             }

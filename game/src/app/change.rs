@@ -95,7 +95,7 @@ macro_rules! gene {
 const OPENS: &str = "Enzymes that open such walls. Without them, a wall keeps most eaters out";
 
 #[rustfmt::skip]
-const GENES: [Gene; 88] = [
+const GENES: [Gene; 92] = [
     Gene { group: 1, name: "Size", about: "Bigger cells are harder to swallow, but slower and hungrier", get: |g| scale(g.size, 40.0, 1150.0), set: |g, v| g.size = back(v, 40.0, 1150.0), does: [-30, 38, 12, 34, 0, -26] },
     gene!(1, "Long", "Long cells glide faster but turn worse, and are harder to swallow", |g| g.form[0], [24, 2, 0, 12, 0, 0]),
     gene!(1, "Arms", "Arms catch more food and protect, but slow the cell down", |g| g.form[1], [-22, 8, 0, 18, 24, 0]),
@@ -169,6 +169,10 @@ const GENES: [Gene; 88] = [
     version!(7, GUESTS + 1, |g| g.guest[1], [0, -8, 0, 0, 0, 3]),
     version!(7, 9, |g| g.nitro, [-3, 9, 0, 0, 0, 14]),
     version!(7, COPIES + 17, |g| g.kinds[17], [0, -3, 0, 0, 0, -2]),
+    version!(7, GUESTS + 6, |g| g.bond[1], [0, 2, 0, 0, 0, 10]),
+    version!(7, GUESTS + 7, |g| g.bond[2], [0, 2, 0, 4, 0, 12]),
+    version!(7, GUESTS + 8, |g| g.bond[3], [0, 2, 0, 0, 0, 10]),
+    version!(7, GUESTS + 9, |g| g.guest[3], [0, 2, 0, -4, 0, 9]),
     part!(7, 2, [0, 6, 0, 8, 0, 6]),
     version!(7, COPIES + 6, |g| g.kinds[6], [0, 4, 0, 0, 0, 12]),
     version!(7, COPIES + 7, |g| g.kinds[7], [0, 7, 0, 8, 0, 10]),
@@ -207,7 +211,7 @@ const MORE: [Gene; 17] = [
     part!(7, 23, [0, 8, 0, 4, 4, 0]),
 ];
 fn all() -> impl Iterator<Item = &'static Gene> {
-    static GENES_: [Gene; 88] = GENES;
+    static GENES_: [Gene; 92] = GENES;
     static MORE_: [Gene; 17] = MORE;
     GENES_.iter().chain(MORE_.iter())
 }

@@ -8,11 +8,11 @@ use crate::{
     soak::Soak,
     species::{Genes, Start, ESSENTIAL, GENES_3, GENES_4, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{older_slots, CHANNELS, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, YEAR},
+    world::{older_slots, CHANNELS, CHANNELS_6, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
-    let w = World::new(&s.device, &s.queue, &s.pipes, Recipe { scale: cells, one_cell: one, start, map: MapPlan::default(), seed, balance: BALANCE, mutation: MUTATION });
+    let w = World::new(&s.device, &s.queue, &s.pipes, Recipe { scale: cells, one_cell: one, start, map: MapPlan::classic([Wish::Any; 6]), seed, balance: BALANCE, mutation: MUTATION });
     s.wait();
     w
 }
@@ -61,11 +61,26 @@ fn a_saved_world_goes_on_as_before() {
 /// How long a cell was in version 3.
 const CELL_3: usize = size_of::<Cell>() - NEW_IN_5;
 
-/// A saved world as version 3 kept it: less in the water, no air above it, fewer genes, and not the ground.
-fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
+/// A saved world as version 6 kept it, without nitrate, methane, rust and chalk.
+fn before_the_salts(w: &World, raw: &[u8]) -> Vec<u8> {
     let (n, patches) = (w.capacity() as usize, w.water_cells());
     let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
-    let (water, rest) = rest.split_at(patches * crate::world::CHANNELS as usize * 4);
+    let (water, rest) = rest.split_at(patches * CHANNELS as usize * 4);
+    let water: Vec<u8> = water.chunks(CHANNELS as usize * 4).flat_map(|c| {
+        let mut v: Vec<i32> = bytemuck::pod_collect_to_vec(c);
+        // What they are made of goes back into ammonium, oxygen, sugar, iron and carbon dioxide.
+        (v[2], v[1], v[3], v[13], v[0]) = (v[2] + v[18], v[1] + v[18], v[3] + v[19], v[13] + v[20], v[0] + v[21]);
+        v.drain(18..22);
+        bytemuck::pod_collect_to_vec::<i32, u8>(&v)
+    }).collect();
+    [cells, &water, rest].concat()
+}
+/// A saved world as version 3 kept it: less in the water, no air above it, fewer genes, and not the ground.
+fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
+    let raw = &before_the_salts(w, raw)[..];
+    let (n, patches) = (w.capacity() as usize, w.water_cells());
+    let (cells, rest) = raw.split_at(n * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8));
+    let (water, rest) = rest.split_at(patches * CHANNELS_6 * 4);
     let rest = &rest[..rest.len() - 16 - patches * 4];
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
     // Nobody could be ill.
@@ -73,7 +88,7 @@ fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
     let mut old: Vec<u8> = cells.chunks(size_of::<Cell>()).flat_map(|c| &c[..CELL_3]).copied().collect();
     old.extend_from_slice(inner);
     // What fermenting left and the fibers of walls are newer, too. They count as scraps here.
-    old.extend(water.chunks(crate::world::CHANNELS as usize * 4).flat_map(|c| {
+    old.extend(water.chunks(CHANNELS_6 * 4).flat_map(|c| {
         let mut v: Vec<i32> = bytemuck::pod_collect_to_vec(c);
         v[4] += v[15] + v[16];
         bytemuck::pod_collect_to_vec::<i32, u8>(&v[..12])
@@ -84,7 +99,7 @@ fn before_the_air(w: &World, raw: &[u8]) -> Vec<u8> {
 }
 /// What must stay the same when an older world gets its air and its iron.
 fn older_matter(s: &Stats) -> [u32; 4] {
-    [s.carbon - s.air[0], s.phosphorus, s.sodium, s.potassium]
+    [s.carbon - s.air[0] - s.sea.air_methane, s.phosphorus, s.sodium, s.potassium]
 }
 
 /// A saved world as version 2 kept it, with `less` bytes missing from every cell.
@@ -351,14 +366,14 @@ fn simple_cells_and_picked_cells_live() {
 fn maps_follow_the_wishes() {
     for seed in 0..40 {
         for area in 0..6 {
-            let mut plan = MapPlan::default();
+            let mut plan = MapPlan::classic([Wish::Any; 6]);
             plan.areas[area] = Wish::Always;
             assert!(generate(300, 116, seed, &plan).has[area], "area {area} missing with seed {seed}");
             plan.areas[area] = Wish::Never;
             assert!(!generate(300, 116, seed, &plan).has[area]);
         }
         // Most of the sea is water, and light reaches it.
-        let map = generate(300, 116, seed, &MapPlan::default());
+        let map = generate(300, 116, seed, &MapPlan::classic([Wish::Any; 6]));
         let open = map.ground.iter().filter(|g| *g >> 28 & 1 == 0 && *g & 255 > 60).count();
         assert!(open * 2 > map.ground.len(), "seed {seed}: only {open} open patches");
     }
@@ -662,7 +677,7 @@ fn steps_look_as_far_as_cells_reach() {
 #[test]
 fn nobody_stays_inside_ice() {
     let s = Soak::new().unwrap();
-    let mut plan = MapPlan::default();
+    let mut plan = MapPlan::classic([Wish::Any; 6]);
     plan.areas[3] = Wish::Always;
     let recipe = Recipe { scale: 8000, one_cell: false, start: Start::Full, map: plan, seed: 9, balance: BALANCE, mutation: MUTATION };
     let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
@@ -735,7 +750,8 @@ fn worlds_saved_before_viruses_open() {
     s.wait();
     let raw = copy.read().unwrap();
     // As version 4 kept it: nobody ill, no viruses in the water, and fewer genes.
-    let (n, patches, size) = (w.capacity() as usize, w.water_cells(), CHANNELS as usize * 4);
+    let raw = before_the_salts(&w, &raw);
+    let (n, patches, size) = (w.capacity() as usize, w.water_cells(), CHANNELS_6 * 4);
     let (cells, rest) = raw.split_at(n * size_of::<Cell>());
     let (inner, rest) = rest.split_at(n * (SIGNALS * 4 + LINKS * 8));
     let (water, rest) = rest.split_at(patches * size);
@@ -804,4 +820,52 @@ fn changed_guests_keep_the_rules() {
         assert!((l.genes.want[8] > 0.0 || hydro + tiny == 0.0) && (l.genes.want[9] > 0.0 || chroma == 0.0), "{:?}", l.genes.guest);
     }
     assert!(w.tree.lines.iter().any(|l| l.now > 0 && l.genes.guest[1] > 0.5), "green cells with chromatophores live on");
+}
+
+#[test]
+fn a_changing_sea_keeps_its_matter() {
+    let s = Soak::new().unwrap();
+    let plan = MapPlan { wild: crate::nature::Wild::Wild, ..Default::default() };
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, Recipe { scale: 5000, one_cell: false, start: Start::Full, map: plan, seed: 4, balance: BALANCE, mutation: MUTATION });
+    s.wait();
+    let first = w.land.clone();
+    let a = s.count(&mut w);
+    let mut back = None;
+    for n in 0..40 {
+        s.steps(&mut w, 1200, 8);
+        w.change(&s.device, &s.queue, &s.pipes, true);
+        if n == 20 {
+            let b = s.count(&mut w);
+            let copy = w.export(&s.device, &s.queue, &s.pipes);
+            s.wait();
+            let raw = copy.read().unwrap();
+            let again = World::restore(&s.device, &s.queue, &s.pipes, w.recipe, w.age(), w.tick(), w.tree.clone(), &raw).unwrap();
+            assert!(again.land == w.land && again.sketch() == w.sketch());
+            back = Some((again, b.matter(), w.tree.events.len()));
+        }
+    }
+    let b = s.count(&mut w);
+    assert_eq!(a.matter(), b.matter());
+    assert!(w.land != first && b.alive > 500, "{} alive", b.alive);
+    let told = |w: &World| w.tree.events.iter().filter(|e| e.nature()).copied().collect::<Vec<_>>();
+    assert!(told(&w).len() > 5);
+    // A world that was rewound meets the same events again, and none of them twice.
+    let (mut back, matter, _) = back.unwrap();
+    while back.age() < w.age() - 0.1 {
+        s.steps(&mut back, 1200, 8);
+    }
+    back.change(&s.device, &s.queue, &s.pipes, true);
+    assert_eq!(told(&back), told(&w));
+    assert_eq!(s.count(&mut back).matter(), matter);
+    // What the player builds stays, whatever the sea does.
+    let at = [w.size[0] * 0.5, w.size[1] * 0.2];
+    w.shape(&s.device, &s.queue, &s.pipes, Shape::Rock, at, 9.0);
+    let before = w.sketch();
+    w.change(&s.device, &s.queue, &s.pipes, true);
+    let here = (at[1] / 2.0) as usize * w.water_size()[0] as usize + (at[0] / 2.0) as usize;
+    assert!(w.land[here] & ROCK != 0);
+    w.shape(&s.device, &s.queue, &s.pipes, Shape::Open, at, 9.0);
+    assert!(w.land[here] & ROCK == 0);
+    w.redraw(&s.device, &s.queue, &s.pipes, before);
+    assert!(w.land[here] & ROCK != 0);
 }

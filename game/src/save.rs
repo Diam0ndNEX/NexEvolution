@@ -19,7 +19,10 @@ use std::{
 const MAGIC: [u8; 8] = *b"NEXWORLD";
 /// Goes up whenever a change to the game would make older saves behave wrongly.
 /// Version 1, without genes and family tree, and version 2, with fewer senses and no gene switches, can still be read.
-const VERSION: u32 = 5;
+/// Seas that change by themselves and have landmarks came with version 6, and nitrate, methane, rust and chalk with version 7.
+const VERSION: u32 = 7;
+/// Marks a sea without landmarks since version 7, where only the kind of file no longer tells.
+const CLASSIC: u32 = 1 << 31;
 /// This bit of the version number tells that everything behind the header is packed as in pack.rs.
 /// Older games then see a version that is too new for them.
 const PACKED: u32 = 1 << 31;
@@ -413,6 +416,8 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
         Start::Full => (1, 0),
         Start::Pick(bits) => (2, bits),
     };
+    let mut areas = r.map.areas.map(|w| w as u32);
+    areas[5] |= if r.map.classic { CLASSIC } else { r.map.pack() << 8 };
     let h = Head {
         magic: MAGIC,
         age: story.age,
@@ -424,7 +429,7 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
         one_cell: r.one_cell as u32,
         start,
         picked,
-        areas: r.map.areas.map(|w| w as u32),
+        areas,
         seed: r.seed,
         balance: r.balance,
         kinds: story.kinds,
@@ -470,10 +475,8 @@ fn list<T: Pod>(f: &mut impl Read, n: u32) -> io::Result<Vec<T>> {
 /// The beginning of a file: what kind of world it holds.
 fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe, bool)> {
     let (h, packed) = head(f)?;
-    let mut areas = [Wish::Any; 6];
-    for (a, n) in areas.iter_mut().zip(h.areas) {
-        *a = [Wish::Any, Wish::Always, Wish::Never][n as usize % 3];
-    }
+    let areas = h.areas.map(|n| Wish::ALL[(n & 255) as usize % 3]);
+    let map = if h.version > 5 && h.areas[5] & CLASSIC == 0 { MapPlan::unpack(areas, h.areas[5] >> 8) } else { MapPlan::classic(areas) };
     // Worlds from before evolution start to evolve now.
     let mut more = More { lines: 0, mutation: MUTATION };
     if h.version > 1 {
@@ -484,7 +487,7 @@ fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe, bool)> {
         1 => Start::Full,
         _ => Start::Pick(h.picked),
     };
-    let recipe = Recipe { scale: h.scale, one_cell: h.one_cell != 0, start, map: MapPlan { areas }, seed: h.seed, balance: h.balance, mutation: more.mutation };
+    let recipe = Recipe { scale: h.scale, one_cell: h.one_cell != 0, start, map, seed: h.seed, balance: h.balance, mutation: more.mutation };
     Ok((h, more, recipe, packed))
 }
 /// How the world of this moment was made.
@@ -537,7 +540,7 @@ mod tests {
     #[test]
     fn a_story_survives_the_disk() {
         let folder = std::env::temp_dir().join(format!("nex-test-{}", std::process::id()));
-        let mut recipe = Recipe { scale: 5000, one_cell: true, start: Start::Pick(77), map: MapPlan::default(), seed: 9, balance: crate::world::BALANCE, mutation: 0.1 };
+        let mut recipe = Recipe { scale: 5000, one_cell: true, start: Start::Pick(77), map: MapPlan::classic([Wish::Any; 6]), seed: 9, balance: crate::world::BALANCE, mutation: 0.1 };
         recipe.map.areas[2] = Wish::Never;
         let mut story = Story {
             recipe,

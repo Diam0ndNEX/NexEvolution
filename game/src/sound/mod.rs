@@ -74,7 +74,7 @@ pub struct Scene {
     /// How strong the hot vents in view are, and on which side.
     pub vent: f32,
     pub vent_pan: f32,
-    /// From 0, calm, to 1. The game has no storms yet, so nothing sets this so far.
+    /// From 0, calm, to 1.
     pub storm: f32,
     /// How loud the player wants the music and the water, from 0 to 1.
     pub volume: [f32; 2],

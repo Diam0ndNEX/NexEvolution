@@ -11,7 +11,7 @@ pub const S_MEALS: usize = 1024;
 const S_FATES: usize = 1040;
 const S_NOTES: usize = 9232;
 const NOTES: usize = 512;
-const S_OWN_NOTES: usize = 13328;
+pub const S_OWN_NOTES: usize = 13328;
 const OWN_NOTES: usize = 256;
 pub const S_WATCHED: usize = S_OWN_NOTES + OWN_NOTES * 8;
 /// Where the genes of new species are, in world.rs.
@@ -20,7 +20,9 @@ const _: () = assert!(S_WATCHED + SEATS <= S_STRAY_GENES);
 /// Cysts of each species.
 pub const S_CYSTS: usize = 16896;
 const _: () = assert!(S_STRAY_GENES + 7 * size_of::<crate::species::Genes>() / 4 <= S_CYSTS);
-pub const S_END: usize = S_CYSTS + crate::species::TABLE;
+/// What the sea and the air hold, see `Sea` in world.rs.
+pub const S_SEA: usize = S_CYSTS + crate::species::TABLE;
+pub const S_END: usize = S_SEA + 16;
 /// How many cells can be watched at once.
 pub const WATCHED: usize = 8;
 /// Behind them sits the pet, and then its children, which the card enters by itself.

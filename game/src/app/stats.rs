@@ -37,6 +37,8 @@ fn value(u: Unit, v: f64) -> String {
         Unit::PerMinute => thousands(v.max(0.0).round() as u32),
         Unit::Percent if v < 0.0995 => cell::fine_percent(v as f32),
         Unit::Percent => cell::percent(v as f32),
+        Unit::Amount if v < 99.5 => tenths(v as f32),
+        Unit::Amount => thousands(v.round() as u32),
         Unit::Degrees => format!("{}°", tenths(v as f32)),
         Unit::Trait(n) => annals::trait_value(n, v as f32),
     }
@@ -45,6 +47,7 @@ fn value(u: Unit, v: f64) -> String {
 fn short(u: Unit, v: f64) -> String {
     match u {
         Unit::Count | Unit::PerMinute if v >= 10000.0 => fill("{}k", &[&if v % 1000.0 < 1.0 { thousands((v / 1000.0) as u32) } else { tenths((v / 1000.0) as f32) }]),
+        Unit::Percent if v > 0.0 && v < 0.0095 => cell::fine_percent(v as f32),
         Unit::Percent => cell::percent(v as f32),
         Unit::Degrees if v.fract().abs() < 1e-6 => format!("{}°", v.round()),
         _ => value(u, v),
@@ -120,6 +123,8 @@ impl App {
         let Some(live) = &self.live else { return Vec::new() };
         let mut all: Vec<Mark> = live.world.tale.finds.iter().map(|f| Mark { age: f.age, text: format!("{} ({})", annals::discovery(f.what).0, f.name), color: KINDS[f.kind as usize % 4] }).collect();
         all.extend(live.world.tree.events.iter().filter(|e| e.what == tree::LIFE_GONE).map(|e| Mark { age: e.age, text: tr("All life died").into(), color: TROUBLE }));
+        // Of what the sea does by itself, only what is felt everywhere or can kill many.
+        all.extend(live.world.tree.events.iter().filter(|e| e.nature() && nature::deed_weight(e.what) >= 500).map(|e| Mark { age: e.age, text: nature::deed(e.what).into(), color: nature::deed_color(e.what) }));
         all.sort_by(|a, b| a.age.total_cmp(&b.age));
         all
     }

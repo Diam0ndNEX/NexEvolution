@@ -160,6 +160,38 @@ pub fn trace(recipe: Recipe, minutes: u32, out: &std::path::Path) -> Result<(), 
     Ok(())
 }
 
+/// Counts all matter after every part of every long step, and says which part made or lost some. Slow, and only for that.
+/// With `count`, the cells also look which of them it was: 1 looks at the end of the part where they live, 2 after each piece of it.
+pub fn hunt(recipe: Recipe, minutes: u32, count: u32, out: &std::path::Path) -> Result<(), String> {
+    let mut s = Soak::new()?;
+    if count > 0 {
+        s.pipes = LifePipelines::counting(&s.device, count > 1);
+    }
+    let mut w = World::new(&s.device, &s.queue, &s.pipes, recipe);
+    let mut before = s.count(&mut w).matter();
+    let mut lines = format!("{}\n", s.card);
+    for minute in 0..minutes {
+        for step in 0..225 {
+            let weather = w.weather;
+            w.hunted_step(&s.device, &s.queue, &s.pipes, 8.0, |name, now, slips| {
+                for slip in slips.chunks(crate::world::SLIP as usize).filter(|_| name == "live") {
+                    lines += &format!("minute {minute}, step {step}, a cell lost carbon: {:?}\n", slip.iter().map(|n| *n as i32).collect::<Vec<_>>());
+                }
+                if now != before {
+                    let off: Vec<i32> = now.iter().zip(before).map(|(a, b)| a.wrapping_sub(b) as i32).collect();
+                    lines += &format!("minute {minute}, step {step}, {name}: carbon, nitrogen, phosphorus, sodium, potassium, gases, iron changed by {off:?}, {weather:?}\n");
+                    before = now;
+                }
+            });
+        }
+        w.change(&s.device, &s.queue, &s.pipes, true);
+        lines += &format!("minute {minute}: {} cells, {}\n", s.count(&mut w).alive, s.wrongs(&w));
+        std::fs::write(out, &lines).map_err(|e| e.to_string())?;
+    }
+    println!("{lines}");
+    Ok(())
+}
+
 /// Opens the newest moment of every saved world, without changing any, and says whether it works.
 pub fn check_saves(out: Option<&std::path::Path>) -> Result<(), String> {
     let s = Soak::new()?;
@@ -260,6 +292,7 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, challenge: Option<usi
         return Ok(false);
     }
     let new: Vec<_> = w.tree.lines.iter().filter(|l| l.parent != crate::tree::NONE && l.notable()).collect();
+    say(last.sea.words(w.water_size().iter().product::<u32>() as f32, last.air));
     say(format!("{} new species, {} of them alive. {} found in all.", new.len(), new.iter().filter(|l| l.alive()).count(), w.tree.lines.len()));
     let cells = s.cells(&mut w);
     let genes = s.genes(&mut w);

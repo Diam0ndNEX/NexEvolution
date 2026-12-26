@@ -2,7 +2,7 @@
 //! and keeps the numbers over time. A new number needs one line in `cards` and one in `measured`.
 use crate::groups::Group;
 use crate::tale;
-use crate::world::{Sky, Stats, World};
+use crate::world::{Stats, World};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -13,9 +13,7 @@ pub const TURNOVER: usize = 2;
 pub const WAYS: usize = 3;
 pub const BODIES: usize = 4;
 pub const WATER: usize = 5;
-#[allow(dead_code)] // the changing world will fill these two
 pub const WEATHER: usize = 6;
-#[allow(dead_code)]
 pub const PLANET: usize = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -26,6 +24,8 @@ pub enum Unit {
     /// From 0 to 1.
     Percent,
     Degrees,
+    /// How much of something is in one patch of water, or another number with one digit behind the point.
+    Amount,
     /// One of the traits of `tale::Sample`.
     Trait(usize),
 }
@@ -132,8 +132,20 @@ pub fn cards() -> Vec<Card> {
     }));
     all.extend([
         Card::new(WATER, "Gases in the air", "Plants turn carbon dioxide into oxygen, and all who breathe turn it back", Percent, &[("air.oxygen", "Oxygen", Own(0)), ("air.carbon", "Carbon dioxide", Own(1))]).first(),
-        Card::new(WATER, "Warmth of the water", "Follows the seasons", Degrees, &[("water.warmth", "Warmth of the water", Own(0))]),
+        Card::new(WATER, "Warmth of the water", "Follows the seasons, hot vents, ice ages and the gases in the air", Degrees, &[("water.warmth", "Whole sea", Own(0)), ("water.top", "At the surface", Own(1))]),
+        Card::new(WATER, "Gases in the water", "Carbon dioxide feeds plants, and too much of it makes the water sour", Amount, &[("sea.carbon", "Carbon dioxide", Own(1)), ("sea.sulfide", "Sulfide", Own(3))]),
+        Card::new(WATER, "Methane", "It rises from vents and foul water, and some microbes eat it", Amount, &[("sea.methane", "Methane", Own(2))]),
+        Card::new(WATER, "Nitrate", "Microbes make it from ammonium, and it feeds plants", Amount, &[("sea.nitrate", "Nitrate", Own(4))]),
+        Card::new(WATER, "Iron and rust", "Oxygen turns iron into rust, which sinks to the seabed", Amount, &[("sea.iron", "Iron", Own(3)), ("sea.rust", "Rust", Own(1))]),
+        Card::new(WATER, "Chalk and acids", "Shells of the dead become chalk. Fermenting leaves acids", Amount, &[("sea.chalk", "Chalk", Own(0)), ("sea.broth", "Acids and alcohol", Own(3))]),
+        Card::new(WATER, "Dangerous water", "The share of the sea that is too sour, or has hardly any oxygen", Percent, &[("sea.sour", "Sour", Own(3)), ("sea.airless", "Without oxygen", Own(2))]),
         Card::new(WATER, "Free nitrogen", "The share of all nitrogen that no cell holds. It limits how much life there can be", Percent, &[("water.nitrogen", "Free nitrogen", Own(0))]),
+        Card::new(WEATHER, "Storms and wind", "Storms stir the sea. When the wind sleeps, less food comes up from the deep", Percent, &[("weather.wind", "Wind", Own(0)), ("weather.storm", "Storm", Own(1))]),
+        Card::new(WEATHER, "Daylight", "Days, seasons, clouds, dust and eclipses together", Percent, &[("weather.day", "Daylight", Own(3))]),
+        Card::new(WEATHER, "Harsh light", "Oxygen in the air holds it back. It burns cells and breaks their DNA", Percent, &[("weather.uv", "Harsh light", Own(2))]),
+        Card::new(WEATHER, "Warmth from the air", "Carbon dioxide and methane keep the sea warm. Zero is a common sky", Degrees, &[("weather.green", "Warmth from the air", Own(1))]),
+        Card::new(PLANET, "Ice on the sea", "How much of the surface is frozen. Below it, it is dark and cold", Percent, &[("world.ice", "Ice on the sea", Own(0))]).first(),
+        Card::new(PLANET, "Heat from below", "The share of the sea that hot vents and volcanoes warm", Percent, &[("world.vents", "Heat from below", Own(1))]),
     ]);
     all
 }
@@ -158,13 +170,25 @@ fn measured(world: &World, s: &Stats) -> Vec<(&'static str, f64)> {
         ("mated", s.mated as f64),
         ("air.oxygen", part(s.air[1], s.air[0] + s.air[1])),
         ("air.carbon", part(s.air[0], s.air[0] + s.air[1])),
-        ("water.warmth", 20.0 * Sky::at(world.age()).season as f64),
+        ("water.warmth", 0.2 * part(s.sea.heat, s.sea.patches)),
+        ("water.top", 0.2 * part(s.sea.top_heat, s.sea.top)),
+        ("sea.carbon", part(s.sea.co2, s.sea.patches)),
+        ("sea.sulfide", part(s.sea.sulfide, s.sea.patches)),
+        ("sea.methane", part(s.sea.methane, s.sea.patches)),
+        ("sea.nitrate", part(s.sea.nitrate, s.sea.patches)),
+        ("sea.iron", part(s.sea.iron, s.sea.patches)),
+        ("sea.rust", part(s.sea.rust, s.sea.patches)),
+        ("sea.chalk", part(s.sea.chalk, s.sea.patches)),
+        ("sea.broth", part(s.sea.broth, s.sea.patches)),
+        ("sea.sour", part(s.sea.sour, s.sea.patches)),
+        ("sea.airless", part(s.sea.airless, s.sea.patches)),
         ("water.nitrogen", part(s.free_nitrogen, s.nitrogen)),
     ];
     v.extend(DEATHS.map(|(f, key, _)| (key, tale.fates[f] as f64)));
     if let Some(mean) = tale.mean {
         v.extend(TRAIT.iter().zip(mean).map(|(k, m)| (*k, m as f64)));
     }
+    v.extend(world.outside());
     let mut ways = [0u32; 14];
     for (n, l) in world.tree.lines.iter().enumerate().filter(|l| l.1.now > 0) {
         ways[tale.group(&world.tree, n) as usize] += l.now;

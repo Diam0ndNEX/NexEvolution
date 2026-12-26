@@ -149,7 +149,7 @@ struct Params {
 pub type Balance = [f32; 8];
 /// The chance that a newborn cell carries a changed gene.
 pub const MUTATION: f32 = 0.3;
-pub const BALANCE: Balance = [1.3, 1.1, 0.03, 0.07, 80.0, 40.0, 60.0, 150.0];
+pub const BALANCE: Balance = [1.0, 0.7, 0.03, 0.1, 100.0, 60.0, 50.0, 150.0];
 
 /// Seconds from one midnight to the next, and days in a year.
 pub const DAY: f64 = 180.0;

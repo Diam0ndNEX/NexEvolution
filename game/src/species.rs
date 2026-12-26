@@ -358,7 +358,9 @@ impl Genes {
         self.skin_light = number(self.skin_light).clamp(0.0, 0.5);
         self.skin_vent = number(self.skin_vent).clamp(0.0, 1.0);
         self.taste = number(self.taste).clamp(0.0, 1.0);
-        self.kind = if self.want[12] > 0.03 && self.want[10] > 0.03 {
+        let skin = self.want[0].min(0.4);
+        let makes = (self.want[9] + self.skin_light * skin).max(0.5 * skin * (self.skin_vent + self.bond[1..].iter().map(|v| number(*v).clamp(0.0, 1.0)).sum::<f32>()));
+        self.kind = if self.want[12] > 0.03 && self.want[10] > 0.03 && self.want[12] + self.want[10] > makes {
             if self.taste > 0.5 { 2 } else { 1 }
         } else if self.want[9] > 0.01 {
             0

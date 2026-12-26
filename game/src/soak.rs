@@ -360,7 +360,7 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
         let sum = diets[l.slot as usize].iter().sum::<f32>().max(1.0);
         say(format!("{} is a {:?} and lives from {:.2?}", l.name(), group(l), diets[l.slot as usize].map(|d| d / sum)));
         let from = if l.parent == crate::tree::NONE { "founder" } else { w.tree.lines[l.parent as usize].name() };
-        say(format!("{} x {}, {} of them cysts, from {from}, since minute {:.0}: kind {}, size {:.0}, want {:.2?}", l.now, l.name(), last.cysts_of(l), l.born / 60.0, l.genes.kind, l.genes.size, l.genes.want));
+        say(format!("{} x {}, {} of them cysts, from {from}, since minute {:.0}: kind {}, size {:.0}, sun {:.2}, vent {:.2}, bond {:.1?}, want {:.2?}", l.now, l.name(), last.cysts_of(l), l.born / 60.0, l.genes.kind, l.genes.size, l.genes.skin_light, l.genes.skin_vent, l.genes.bond, l.genes.want));
     }
     say(format!("Life survived {minutes} minutes with {} cells, and no matter was made or lost.", last.alive));
     Ok(true)

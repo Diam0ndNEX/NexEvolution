@@ -923,7 +923,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // neither way alone is enough.
   // Light, sulfide, methane, ammonium and iron all need machines in the same membrane. Who wants all of them has little of each.
   let film = outside / max(2.0 * sp.skin_light + sp.skin_vent + dot(sp.bond.yzw, vec3f(1.0)), 1.0);
-  let mouthy = clamp(35.0 * min(f32(c.org[LYSOSOMES]), 1.5 * f32(c.org[FOOD_VACUOLES])) / bf, 0.0, 1.0);
+  let mouthy = clamp(25.0 * min(f32(c.org[LYSOSOMES]), 1.5 * f32(c.org[FOOD_VACUOLES])) / bf, 0.0, 1.0);
   let maker = clamp(max((f32(c.org[CHLOROPLASTS]) + sp.skin_light * film) / (0.03 * bf), 2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0))), 0.0, 1.0);
   let torn = maker * mouthy;
   var gassy = 0.0;
@@ -1202,8 +1202,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       + dot(sp.sea, vec4f(0.02, 0.02, 0.015, 0.02)) + 0.04 * sp.lodge.x + 0.02 * sp.lodge.y + 0.125 * k1.y + 0.26 * k6.z + 0.06 * (sp.kinds[2].x + sp.kinds[4].x)
       + 0.01 * dot(k0 + k1 + sp.kinds[2] + odd + sp.kinds[4] + k5 + k6, vec4f(1.0));
     slow *= fitting / (1.0 + load * (1.0 + 2.0 * load));
-    // Building a kitchen and a mouth at once holds up the rest. Energy alone would be no price for who has both.
-    slow *= 1.0 - 0.4 * torn;
+    // Building a kitchen and a mouth at once holds up the rest. Energy alone would be no price for who has both. In a small
+    // cell both are close together, so the first eaters and the first plants can get through this.
+    slow *= 1.0 - 0.5 * torn * min(bf / 600.0, 1.0);
     // Who is made to live fast builds fast, and who is made to last builds with care.
     slow *= pow(400.0 / max(sp.life, 60.0), 0.3);
     // The DNA fills a small cell and leaves less room for ribosomes. In a large one everything has further to go. Eaters make

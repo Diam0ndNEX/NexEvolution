@@ -1284,14 +1284,14 @@ impl World {
         let all: u32 = self.tree.lines.iter().map(|l| l.now).sum();
         // Who eats needs someone to eat.
         let food = [all, all, now[1] * 20];
-        for kind in (0..3).filter(|k| food[*k] > 1000 && now[*k] < all / 400) {
+        for kind in (0..3).filter(|k| food[*k] > 1000 && now[*k] < all / 200) {
             let mut dice = crate::species::Dice((self.recipe.seed ^ (self.age / HATCH_EVERY) as u32).wrapping_mul(2654435761).wrapping_add(kind as u32));
             let had: Vec<usize> = (0..self.tree.lines.len()).filter(|n| self.tree.lines[*n].genes.kind as usize == kind && self.tree.lines[*n].notable()).collect();
             let Some(any) = had.get((dice.roll() * had.len() as f32) as usize) else { continue };
-            // Those who carry little besides what they need get going soonest. If this world has had only others of that kind,
-            // currents bring spores from another sea.
+            // Those who carry little besides what they need get going soonest. Every second time, and if this world has had only
+            // others of that kind, currents bring spores from another sea. In very old worlds the own ones often can't live any more.
             let light: Vec<usize> = had.iter().copied().filter(|n| pure(&self.tree.lines[*n].genes) && crate::body::slowed(&self.tree.lines[*n].genes) < 1.5).collect();
-            let (genes, line) = match light.get((dice.roll() * light.len() as f32) as usize) {
+            let (genes, line) = match light.get((dice.roll() * light.len() as f32) as usize).filter(|_| (self.age / HATCH_EVERY) as u64 % 2 == 1) {
                 Some(n) => (self.tree.lines[*n].genes, *n),
                 None => {
                     let others: Vec<_> = crate::species::founders(dice.0, crate::species::Start::Full).into_iter().filter(|f| f.genes.kind as usize == kind).collect();

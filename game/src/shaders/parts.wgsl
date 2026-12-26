@@ -40,8 +40,13 @@ struct Camera {
   meteor_at: f32,                  // where it comes down, from 0 to 1
   climate: f32,                    // 1 in an ice age, -1 in a warm one
   wind: f32, wind_at: f32,         // see `wind_over` in common.wgsl
-  pad_e: u32, pad_f: u32, pad_g: u32,
+  reactor: f32, magnet: f32,
+  layer: f32,                      // how deep the dark film of the last meteor lies under the seabed by now, or below 0
+  slide: vec4f,                    // a landslide: where it is, how strong, and how far it reaches
   spot: array<vec4u, 4>,           // one bit for each place in the table of species
+  more: vec4f,                     // how many times deeper than a small sea it is, then room for more
+  giant: vec4f,                    // a dead giant: where it is, how much of it is left, and a number of its own
+  river: vec4f,                    // the mouth of a river: where, how strongly it pushes to the right, and how far
 }
 // A dead cell that is falling to pieces, see food.wgsl.
 struct Scrap { pos: vec2f, radius: f32, angle: f32, color: vec3f, born: f32, seed: u32, green: f32, pad: vec2f }

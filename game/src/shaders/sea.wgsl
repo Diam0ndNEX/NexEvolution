@@ -87,11 +87,15 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     case 23u: {
       // The same as `burns` in life.wgsl.
       let ozone = clamp(2.4 - 1.4 * sqrt(air_now().x), 0.8, 2.2);
-      heat = clamp(ultraviolet(f32(id.y) / f32(C.water_h), C.day) * ozone * shade_of(ground[i]) / (1.0 + f32(max(water[a + RUST], 0)) / 12.0), 0.0, 1.0);
+      heat = clamp(ultraviolet(f32(id.y) / f32(C.water_h) * C.more.x, C.day) * ozone * shade_of(ground[i]) / (1.0 + f32(max(water[a + RUST], 0)) / 12.0), 0.0, 1.0);
     }
     case 24u: { heat = part(water[a + DEBRIS_C] + water[a + FIBER], 60.0); }
     case 25u: { heat = part(water[a + POTASSIUM], 30.0); }
-    default: {}
+    default: {
+      // Without a map: what colors the water. Green plants, and in the other number milky chalk (above 0) or red rust (below 0).
+      heat = part(water[a + SCENT_PLANT], 90.0);
+      s.pad = mix(s.pad, part(water[a + CHALK], 90.0) - part(water[a + RUST], 25.0), glide);
+    }
   }
   s.heat = mix(s.heat, heat, glide);
   sea[i] = s;

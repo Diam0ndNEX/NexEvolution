@@ -2,13 +2,16 @@
 // are worth a visit. It only reads the world and runs between steps, about once a second.
 struct Ask {
   capacity: u32, phase: u32, wish: u32, rare: u32,       // wish: the species whose places are drawn in detail
-  world: vec2f, luck: u32, pad: u32,
+  world: vec2f, luck: u32, offset: u32,                  // offset: where the water of this step begins
+  water: vec2u,
 }
 @group(0) @binding(0) var<uniform> A: Ask;
 @group(0) @binding(1) var<storage, read> cells: array<Cell>;
 @group(0) @binding(2) var<storage, read> species: array<Species>;
 @group(0) @binding(3) var<storage, read> signals: array<f32>;
 @group(0) @binding(4) var<storage, read_write> out: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read> water: array<i32>;
+@group(0) @binding(6) var<storage, read> ground: array<u32>;
 
 // Every fourth cell is looked at in one go, so that no picture has to wait for all of them.
 const PHASES = 4u;
@@ -19,6 +22,14 @@ const NPICKS = 12u;
 const FOUND = 10252u;                  // 8 numbers for each pick
 const MAP = 10348u;
 const MAP_W = 96u; const MAP_H = 36u;
+// What lives in each part of the sea and how its water is, for the atlas: plants, grazers, hunters, simple cells,
+// the sums of their energy and of their size, then patches of open water and the sums of their warmth and oxygen.
+const HERE = 13804u;                   // MAP + MAP_W * MAP_H
+const HERE_W = 64u; const HERE_H = 16u; const HERE_N = 12u;
+fn here(at: vec2f) -> u32 {
+  let f = vec2u(clamp(at, vec2f(0.0), vec2f(0.9999)) * vec2f(f32(HERE_W), f32(HERE_H)));
+  return HERE + (f.y * HERE_W + f.x) * HERE_N;
+}
 
 @compute @workgroup_size(256)
 fn clear(@builtin(global_invocation_id) id: vec3u) {
@@ -57,6 +68,10 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
     atomicAdd(&out[at + FOOD + k], (c.food_a >> (8u * k)) & 255u);
     atomicAdd(&out[at + FOOD + 4u + k], (c.food_b >> (8u * k)) & 255u);
   }
+  let part = here(c.pos / A.world);
+  atomicAdd(&out[part + min(g.kind, 3u)], 1u);
+  atomicAdd(&out[part + 4u], u32(clamp(c.atp / b, 0.0, 1.0) * 1000.0));
+  atomicAdd(&out[part + 5u], u32(b));
   if (c.species == A.wish) {
     let f = vec2u(clamp(c.pos / A.world, vec2f(0.0), vec2f(0.9999)) * vec2f(f32(MAP_W), f32(MAP_H)));
     atomicAdd(&out[MAP + f.y * MAP_W + f.x], 1u);
@@ -79,6 +94,22 @@ fn look(@builtin(global_invocation_id) id: vec3u) {
   vote(9u, select(0.0, lot, c.species == A.wish), i);
   vote(10u, select(0.0, lot, c.rest > 0.0), i);
   vote(11u, armour * 5000.0, i);
+}
+// Tastes every fourth patch of water in both directions.
+@compute @workgroup_size(16, 16)
+fn taste(@builtin(global_invocation_id) id: vec3u) {
+  let p = id.xy * 4u + 1u;
+  if (any(p >= A.water)) { return; }
+  let i = p.y * A.water.x + p.x;
+  if (rock_of(ground[i]) > 0.0) { return; }
+  let a = (A.offset + i) * CHANNELS;
+  let part = here((vec2f(p) + 0.5) / vec2f(A.water));
+  atomicAdd(&out[part + 6u], 1u);
+  atomicAdd(&out[part + 7u], u32(clamp(water[a + HEAT], 0, 4000)));
+  atomicAdd(&out[part + 8u], u32(clamp(water[a + OXYGEN], 0, 4000)));
+  atomicAdd(&out[part + 9u], u32(clamp(water[a + CO2], 0, 4000)));
+  atomicAdd(&out[part + 10u], u32(clamp(water[a + NITROGEN], 0, 4000)));
+  atomicAdd(&out[part + 11u], u32(clamp(water[a + SULFIDE], 0, 4000)));
 }
 // Writes down who was picked, as long as they are still there.
 @compute @workgroup_size(NPICKS)

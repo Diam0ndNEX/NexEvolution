@@ -1,4 +1,5 @@
 //! Things to give to others: worlds as short codes, and cells as small files. The gene bank keeps its cells in the same form.
+use crate::planet::Planet;
 use crate::{
     map::{MapPlan, Wish},
     species::{Genes, Reactions, Start, LINKS, PARTS, PLAIN},
@@ -19,7 +20,7 @@ pub const RATES: [f32; 4] = [0.0, 0.1, MUTATION, 0.9];
 const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Goes up when a world needs more than fits into the codes of today. Seas without landmarks still have the codes of
 /// version 0, which are shorter.
-const VERSION: u128 = 1;
+const VERSION: u128 = 2;
 
 /// Fills a number from its lowest bits up.
 struct Bits(u128, u32);
@@ -59,7 +60,7 @@ pub fn code(r: &Recipe) -> Option<String> {
     if r.map.classic && size > 3 {
         return None;
     }
-    let mut b = Bits(if r.map.classic { 0 } else { VERSION }, 3);
+    let mut b = Bits(if r.map.classic { 0 } else if r.map.planet == Planet::Blue { 1 } else { VERSION }, 3);
     b.put(start, 2);
     b.put(r.seed, 32);
     b.put(Wish::pack(&r.map.areas), 10);
@@ -67,9 +68,14 @@ pub fn code(r: &Recipe) -> Option<String> {
     b.put(size & 3, 2);
     b.put(rate, 2);
     if !r.map.classic {
-        b.put(r.map.pack(), 17);
-        // One bit for the largest worlds, and two for what is to come.
-        b.put(size >> 2, 3);
+        let map = r.map.pack();
+        b.put(map & 0x1ffff, 17);
+        // One bit for the largest worlds, and two for how large the sea is.
+        b.put(size >> 2 | (map >> 17 & 3) << 1, 3);
+        // Only other planets need a longer code.
+        if r.map.planet != Planet::Blue {
+            b.put(r.map.planet as u32, 20);
+        }
     }
     if let Some(p) = picked {
         b.put(p, 25);
@@ -88,7 +94,7 @@ pub fn decode(text: &str) -> Option<Recipe> {
             'I' | 'L' => '1',
             c => c,
         };
-        if b.1 >= 105 {
+        if b.1 >= 125 {
             return None;
         }
         b.put(LETTERS.iter().position(|l| *l as char == c)? as u32, 5);
@@ -104,7 +110,12 @@ pub fn decode(text: &str) -> Option<Recipe> {
     let areas = Wish::unpack(b.take(10));
     let one_cell = b.take(1) == 1;
     let (size, mutation) = (b.take(2), RATES[b.take(2) as usize]);
-    let (map, size) = if version == 0 { (MapPlan::classic(areas), size) } else { (MapPlan::unpack(areas, b.take(17)), size | b.take(3) << 2) };
+    let (map, size) = if version == 0 { (MapPlan::classic(areas), size)
+    } else {
+        let (map, more) = (b.take(17), b.take(3));
+        let planet = if version > 1 { b.take(20) } else { 0 };
+        (MapPlan::unpack(areas, map | (more >> 1) << 17 | (planet & 7) << 19), size | (more & 1) << 2)
+    };
     let scale = *SIZES.get(size as usize)?;
     let start = match start {
         0 => Start::Early,
@@ -135,7 +146,7 @@ impl Kept {
     /// One line: the name, all numbers of the genes, and the brain.
     fn line(&self) -> String {
         let g = &self.genes;
-        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.glow]).chain(g.arms).chain(g.form).chain(g.coat).chain([g.rear]).chain([g.spikes, g.nitro, g.cannibal]).chain(g.eat).chain(g.walls).chain(g.cut).chain(g.skin).chain([g.ether, g.outside, g.leftover, g.odor]).chain(g.kinds).chain(g.ill).chain(g.bond).chain(g.guest);
+        let numbers = g.want.iter().chain([&g.size, &g.hue, &g.life, &g.skin_light, &g.skin_vent, &g.taste]).copied().chain(bytemuck::cast::<_, [f32; 12]>(g.switches)).chain([g.warm, g.helper, g.repair, g.glow]).chain(g.arms).chain(g.form).chain(g.coat).chain([g.rear]).chain([g.spikes, g.nitro, g.cannibal]).chain(g.eat).chain(g.walls).chain(g.cut).chain(g.skin).chain([g.ether, g.outside, g.leftover, g.odor]).chain(g.kinds).chain(g.ill).chain(g.bond).chain(g.guest).chain(g.pact);
         let numbers = numbers.map(|v| v.to_string());
         let brain = (!self.brain.is_empty()).then(|| self.brain.iter().fold("b".to_string(), |t, l| t + &format!("{l:08x}")));
         std::iter::once(self.name.clone()).chain(numbers).chain(brain).collect::<Vec<_>>().join("\t")
@@ -154,8 +165,8 @@ impl Kept {
         let all = bytemuck::bytes_of_mut(&mut more);
         let n = given.len().min(all.len());
         all[..n].copy_from_slice(&given[..n]);
-        let Reactions { switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond, guest } = more;
-        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond, guest };
+        let Reactions { switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond, guest, pact } = more;
+        let genes = Genes { want: *v.first_chunk()?, size, hue, life, kind: 0, skin_light, skin_vent, taste, home: -1.0, switches, warm, helper, repair, glow, arms, form, coat, rear, spikes, nitro, cannibal, eat, walls, cut, skin, ether, outside, leftover, odor, kinds, ill, bond, guest, pact };
         let brain = parts.find_map(|b| b.trim().strip_prefix('b')).filter(|b| b.len() == LINKS * 8 && b.is_ascii());
         let link = |n: usize| u32::from_str_radix(&brain?[n * 8..][..8], 16).ok();
         // Each link starts at one of the signals and ends at one of those that a cell decides.
@@ -233,7 +244,7 @@ pub fn open_folder(folder: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{map::Form, nature::Wild};
+    use crate::{map::{Form, Size}, nature::Wild};
 
     #[test]
     fn a_code_makes_the_same_world() {
@@ -241,7 +252,7 @@ mod tests {
         let mut any = |n: u32| (d.roll() * n as f32) as u32 % n;
         for _ in 0..500 {
             let areas = std::array::from_fn(|_| Wish::ALL[any(3) as usize]);
-            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(4) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
+            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(4) as usize], size: Size::ALL[any(3) as usize], planet: Planet::ALL[any(7) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
             let map = if any(2) == 1 { new } else { MapPlan::classic(areas) };
             let r = Recipe {
                 scale: SIZES[any(if map.classic { 4 } else { 5 }) as usize],

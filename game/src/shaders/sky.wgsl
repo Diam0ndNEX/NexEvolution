@@ -58,22 +58,40 @@ fn flash() -> vec2f {
 // Seconds from the moment a meteor comes into sight until it hits.
 const FALL = 7.0;
 
+// The other planets, see planet.rs.
+const ICE_MOON = 1u; const HAZE = 2u; const RED_SUN = 3u; const TWINS = 4u; const FIRE = 5u; const MOONS = 6u;
+// A moon that is `size` large, `at` this place, seen at `q`: its brightness, with craters and a shaded side.
+fn small_moon(q: vec2f, at: vec2f, size: f32) -> f32 {
+  let d = (q - at) / size;
+  return (1.0 - smoothstep(0.95, 1.05, length(d))) * (0.25 + 0.75 * smoothstep(-0.7, 0.5, d.x + d.y)) * (0.6 + 0.6 * cloud(d * 2.6 + at * 40.0 + 30.0));
+}
 fn sky(p: vec2f) -> vec3f {
+  let planet = u32(C.more.y);
   let up = -p.y;
   let t = up / air_high();
   let x = p.x / C.world.x;
   let view = C.screen / C.zoom;
   // The sun stands highest at noon. In fast-forward the days fly past, so the light settles and sun and stars fade.
   let high = -cos(C.hour * 6.2831853);
-  let lit = smoothstep(0.1, 1.5, C.day);
-  let night = (1.0 - smoothstep(-0.25, 0.15, high)) * C.clear;
-  let dusk = exp(-high * high * 14.0) * C.clear;
+  // Where the sun never moves, each place has its own light for ever.
+  let local = select(high, cos((p.x - C.more.z) / C.world.x * 6.2831853), planet == RED_SUN);
+  let lit = select(smoothstep(0.1, 1.5, C.day), 0.75 * smoothstep(-0.45, 0.7, local), planet == RED_SUN);
+  let night = (1.0 - smoothstep(-0.25, 0.15, local)) * C.clear;
+  let dusk = exp(-local * local * 14.0) * C.clear;
   let thin = 1.0 - smoothstep(0.55, 1.35, t);
 
   // Without oxygen a haze of methane hangs in the air. Green life turns it blue.
-  let blue = smoothstep(0.12, 0.75, sea[C.water_w * C.water_h + C.water_w].shown.x);
-  let low = mix(vec3f(0.27, 0.115, 0.04), vec3f(0.055, 0.17, 0.27), blue);
-  let top = mix(vec3f(0.06, 0.02, 0.012), vec3f(0.006, 0.035, 0.11), blue);
+  // Much methane paints even a sky with oxygen orange.
+  let gases = sea[C.water_w * C.water_h + C.water_w];
+  let blue = smoothstep(0.12, 0.75, gases.shown.x) * (1.0 - 0.75 * gases.heat / (gases.heat + 1.0));
+  var low = mix(vec3f(0.27, 0.115, 0.04), vec3f(0.055, 0.17, 0.27), blue);
+  var top = mix(vec3f(0.06, 0.02, 0.012), vec3f(0.006, 0.035, 0.11), blue);
+  if (planet == ICE_MOON) { low = mix(low, vec3f(0.05, 0.1, 0.16), 0.7) * 0.7; top *= 0.25; }
+  if (planet == HAZE) { low = vec3f(0.34, 0.17, 0.04); top = vec3f(0.13, 0.055, 0.012); }
+  if (planet == RED_SUN) { low = mix(low, vec3f(0.3, 0.07, 0.045), 0.75); top = mix(top, vec3f(0.07, 0.012, 0.03), 0.75); }
+  if (planet == TWINS) { low = mix(low, vec3f(0.2, 0.17, 0.13), 0.55); }
+  if (planet == FIRE) { low = mix(low, vec3f(0.3, 0.085, 0.03), 0.8); top = mix(top, vec3f(0.05, 0.018, 0.016), 0.8); }
+  if (planet == MOONS) { low = mix(low, vec3f(0.05, 0.16, 0.15), 0.7); top = mix(top, vec3f(0.008, 0.045, 0.06), 0.7); }
   var c = mix(top, low, exp(-3.2 * t)) * (0.03 + 0.72 * lit) * thin;
   c += vec3f(0.0008, 0.0014, 0.0045) + vec3f(0.001, 0.004, 0.009) * exp(-4.0 * t);
 
@@ -82,14 +100,45 @@ fn sky(p: vec2f) -> vec3f {
   let from_middle = p.x - C.center.x;
   let sun_at = vec2f((C.hour - 0.5) * 1.5 * view.x, high * reach);
   let away = length(vec2f(from_middle, up) - sun_at) / reach;
-  let warm = mix(vec3f(1.0, 0.36, 0.1), vec3f(1.0, 0.86, 0.62), smoothstep(0.0, 0.5, high));
+  var warm = mix(vec3f(1.0, 0.36, 0.1), vec3f(1.0, 0.86, 0.62), smoothstep(0.0, 0.5, high));
+  if (planet == RED_SUN) { warm = vec3f(0.95, 0.2, 0.06); }
+  // How large its disc is.
+  let wide_ = array(1.0, 0.45, 0.9, 2.6, 0.85, 1.0, 1.0)[planet];
   c += vec3f(0.42, 0.12, 0.035) * dusk * exp(-5.0 * t) * (0.35 + 0.65 * exp(-pow((from_middle - sun_at.x) / view.x * 3.0, 2.0)));
+  if (planet == ICE_MOON) {
+    // The giant planet always hangs in the same place. Storms run around it, and it has a ring.
+    let q = (vec2f(from_middle, up) - vec2f(-0.27 * view.x, reach * 0.62)) / reach;
+    let tilt = vec2f(q.x * 0.95 + q.y * 0.3, q.y * 0.95 - q.x * 0.3);
+    let r = length(q) / 0.3;
+    let disc = 1.0 - smoothstep(0.985, 1.01, r);
+    let line = tilt.y * 18.0 + 0.7 * cloud(vec2f(tilt.x * 9.0 + C.time * 0.01, tilt.y * 30.0) + 50.0);
+    let bands = 0.5 + 0.5 * sin(line * 2.2) * (0.6 + 0.4 * sin(line * 5.3));
+    let ball = mix(vec3f(0.24, 0.12, 0.06), vec3f(0.42, 0.31, 0.2), bands) * (0.12 + 0.95 * smoothstep(-0.5, 0.9, dot(q / 0.3, vec2f(0.75, 0.5)) + 0.4)) * sqrt(max(1.0 - r * r, 0.0) + 0.05);
+    let e = length(vec2f(tilt.x, tilt.y * 5.5)) / 0.3;
+    let ring_ = smoothstep(1.3, 1.36, e) * (1.0 - smoothstep(2.0, 2.06, e)) * (0.45 + 0.4 * sin(e * 34.0) * sin(e * 13.0) + 0.15);
+    let front = f32(tilt.y < 0.0 || r > 1.0);
+    c = mix(c, ball * (0.5 + 0.5 * C.clear), disc * 0.96 * thin);
+    c = mix(c, vec3f(0.32, 0.27, 0.2) * 0.8, ring_ * front * 0.6 * thin);
+  }
+  if (planet == MOONS) {
+    let q = vec2f(from_middle, up) / reach;
+    let slow = 6.2831853 * vec2f(fract(C.moon + 0.15), fract(C.moon * 2.0 + 0.4));
+    let seen = (0.12 + 0.88 * night) * thin * (1.0 - 0.95 * C.storm);
+    c += vec3f(0.62, 0.42, 0.3) * seen * small_moon(q, vec2f(0.75 * cos(slow.x) * view.x / reach * 0.4, 0.52 + 0.2 * sin(slow.x)), 0.115);
+    c += vec3f(0.34, 0.55, 0.52) * seen * small_moon(q, vec2f(0.8 * cos(slow.y) * view.x / reach * 0.4, 0.72 + 0.12 * sin(slow.y)), 0.04);
+  }
   let shine = smoothstep(-0.12, 0.05, high) * C.clear * (1.0 - 0.95 * C.storm) * (1.0 - 0.85 * C.dust);
   // In an eclipse the moon slides over the sun, and its crown of fire comes out.
   let shadow = length((vec2f(from_middle, up) - sun_at) / reach - vec2f(0.15 * (1.0 - C.eclipse), 0.03 * (1.0 - C.eclipse)));
   let covered = select(0.0, 1.0 - smoothstep(0.062, 0.067, shadow), C.eclipse > 0.0);
   let ray = 0.6 + 0.4 * sin(atan2(up - sun_at.y, from_middle - sun_at.x) * 9.0 + 3.0 * sin(C.time * 0.1));
-  c += warm * shine * (0.22 * exp(-away * 5.0) * (1.0 - 0.8 * C.eclipse) + 2.6 * (1.0 - smoothstep(0.062, 0.07, away)) * (1.0 - covered));
+  c += warm * shine * (0.22 * exp(-away * 5.0) * (1.0 - 0.8 * C.eclipse) + 2.6 * (1.0 - smoothstep(0.062 * wide_, 0.07 * wide_, away)) * select(1.0, 0.25, planet == HAZE) * (1.0 - covered));
+  if (planet == TWINS) {
+    // The smaller one goes around the larger one.
+    let turn = C.time * 0.004 + C.moon * 6.2831853;
+    let other = length(vec2f(from_middle, up) - sun_at - vec2f(0.3 * cos(turn), 0.09 * sin(turn)) * reach) / reach;
+    c += vec3f(1.0, 0.46, 0.16) * shine * (0.13 * exp(-other * 7.0) + 2.0 * (1.0 - smoothstep(0.034, 0.04, other)));
+  }
   c += vec3f(0.75, 0.8, 0.95) * shine * smoothstep(0.75, 1.0, C.eclipse) * ray * exp(-max(away - 0.06, 0.0) * 13.0) * (1.0 - covered) * 0.8;
   let moon_hour = fract(C.hour + 0.5);
   let moon_at = vec2f((moon_hour - 0.5) * 1.5 * view.x, -high * reach);
@@ -125,14 +174,16 @@ fn sky(p: vec2f) -> vec3f {
   // How icy it is around here, softly. In an ice age it snows everywhere.
   var cold = 0.35 * max(C.climate, 0.0);
   for (var i = -5; i <= 5; i++) { let l = column(p.x + f32(i) * C.world.x * 0.008); cold += f32(6 - abs(i)) / 36.0 * max(l.y, 0.0) * smoothstep(0.0, 3.0, l.x); }
-  // Northern lights: curtains that hang over the ice at night.
+  // Northern lights: curtains that hang over the ice at night. While the magnetic poles change places, they burn everywhere.
+  let bare = 1.0 - C.magnet;
+  cold = max(cold, 1.7 * bare);
   let glow = night * cold * smoothstep(0.12, 0.4, t) * (1.0 - smoothstep(0.7, 1.4, t)) * (1.0 - C.storm);
   if (glow > 0.005) {
     let bend = 1.6 * ring(vec2f(x * 24.0, C.time * 0.05), 24) + 0.5 * ring(vec2f(x * 70.0, C.time * 0.09 + 50.0), 70);
     let foot = 0.22 + 0.13 * bend;
     let rays = 0.45 + 0.55 * ring(vec2f(x * 420.0 + bend * 6.0, C.time * 0.25), 420);
     let curtain = smoothstep(foot - 0.03, foot + 0.05, t) * exp(-max(t - foot, 0.0) * 4.2);
-    c += mix(vec3f(0.03, 0.5, 0.24), vec3f(0.32, 0.08, 0.5), smoothstep(foot + 0.08, foot + 0.5, t)) * curtain * rays * glow * 0.75;
+    c += mix(vec3f(0.03, 0.5, 0.24), mix(vec3f(0.32, 0.08, 0.5), vec3f(0.62, 0.05, 0.12), bare), smoothstep(foot + 0.08, foot + 0.5, t)) * curtain * rays * glow * 0.75;
   }
 
   // Clouds drift around the world once an hour, the upper ones twice as fast.

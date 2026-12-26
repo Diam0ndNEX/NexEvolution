@@ -191,12 +191,15 @@ const GENES: [Gene; 92] = [
 ];
 /// The rest, which would not fit into the same table without making it hard to read.
 #[rustfmt::skip]
-const MORE: [Gene; 17] = [
+const MORE: [Gene; 20] = [
     version!(8, COPIES + 15, |g| g.kinds[15], [0, -5, 0, 0, 0, 2]),
     Gene { group: 9, name: "Lifespan", about: "How long it lives if nobody eats it", get: |g| scale(g.life, 30.0, 5000.0), set: |g, v| g.life = back(v, 30.0, 5000.0), does: [0, 6, 0, 6, 0, -8] },
     version!(9, COPIES + 21, |g| g.kinds[21], [0, 3, 0, 0, 0, -10]),
     version!(9, COPIES + 22, |g| g.kinds[22], [0, 3, 0, 0, 0, 14]),
     version!(9, GUESTS + 5, |g| g.bond[0], [0, 2, 0, 4, 0, -3]),
+    version!(9, GUESTS + 10, |g| g.pact[0], [0, 3, 0, 6, 0, 3]),
+    version!(9, GUESTS + 11, |g| g.pact[1], [0, -6, 0, 0, 0, 4]),
+    version!(9, GUESTS + 12, |g| g.pact[2], [0, 1, 0, 2, 0, 2]),
     version!(9, GUESTS + 4, |g| g.ill[3], [0, 3, 0, -3, 0, 0]),
     part!(9, 16, [0, 2, 0, 0, 0, 8]),
     part!(7, 0, [0, 0, 0, 4, 4, 0]),
@@ -212,7 +215,7 @@ const MORE: [Gene; 17] = [
 ];
 fn all() -> impl Iterator<Item = &'static Gene> {
     static GENES_: [Gene; 92] = GENES;
-    static MORE_: [Gene; 17] = MORE;
+    static MORE_: [Gene; 20] = MORE;
     GENES_.iter().chain(MORE_.iter())
 }
 fn named(name: &str) -> &'static Gene {

@@ -128,9 +128,11 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
     use crate::nature::{sky, Weather, FALL};
     s.soak.steps(&mut w, 60, 1);
     let day = |age: f64, a: &Weather| sky(age, a).day;
+    let (nature, sites, wide) = (w.nature.clone(), w.sites.clone(), w.water_size()[0] as usize);
     // Lowest when the ice is thickest.
     let winter = |age: f64| ((age / crate::world::DAY / crate::world::YEAR - 0.1) * std::f64::consts::TAU).sin() as f32;
-    let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 11] = [
+    let list: [(&str, &dyn Fn(f64, &Weather) -> f32); 23] = [
+        ("planet", &|t, a| day(t, a) * 0.3 - (sky(t, a).hour - 0.36).abs() * 9.0 - a.storm * 9.0 - a.rain * 9.0 - a.dust * 9.0 - a.climate.abs()),
         ("calm", &|t, a| day(t, a) - a.storm * 9.0 - a.rain * 9.0 - a.dust * 9.0 - a.climate.abs() * 9.0),
         ("storm", &|_, a| a.storm),
         ("rainbow", &|t, a| if a.storm < 0.12 && (0.3..0.36).contains(&sky(t, a).hour) { a.rain } else { 0.0 }),
@@ -142,6 +144,17 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
         ("impact", &|_, a| -(a.meteor - FALL as f32 - 2.2).abs()),
         ("dust", &|t, a| a.dust * 3.0 + day(t, a)),
         ("eruption", &|_, a| a.eruption),
+        ("landslide", &|t, a| a.slide + 0.3 * day(t, a)),
+        ("reactor", &|_, a| a.reactor),
+        ("poles", &|t, a| 4.0 * (1.0 - a.magnet) - day(t, a) - 3.0 * a.storm),
+        ("icicles", &|t, _| nature.state(&sites, wide, t).icicle_sum()),
+        ("chalk", &|t, a| day(t, a) - a.storm * 9.0 - a.dust * 9.0 - a.climate.abs() * 9.0),
+        ("giant", &|_, a| 0.0001 * a.giant[1] - (a.giant[2] - 0.75).abs()),
+        ("bones", &|_, a| 0.0001 * a.giant[1] - (a.giant[2] - 0.16).abs()),
+        ("lagoon", &|t, a| day(t, a) + a.river - a.storm * 9.0 - a.dust * 9.0),
+        ("seep", &|t, a| day(t, a) - a.dust * 9.0),
+        ("reef", &|t, a| day(t, a) - a.storm * 9.0 - a.dust * 9.0),
+        ("raft", &|t, a| nature.drifting(&sites, wide, t).iter().filter(|d| d.0 >> 24 == 1).map(|d| d.1[1]).sum::<f32>() + 3.0 * day(t, a)),
     ];
     for (name, how) in list.into_iter().filter(|l| only.is_empty() || only.contains(l.0)) {
         let ages = (0..60_000).map(|n| n as f64 * 0.7).map(|t| (t, how(t, &w.nature.weather(&w.sites, t))));
@@ -157,6 +170,22 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
             let v = w.sites.volcanoes.first().map_or([0.0; 2], |v| v.at);
             shots.push(("near", [v[0] * 2.0, v[1] * 2.0], zoom * 1.5));
         }
+        let close = match name {
+            "landslide" => Some([a.slide_at[0] * 2.0, a.slide_at[1] * 2.0]),
+            "reactor" => w.sites.ore_at.map(|p| p.map(|v| v * 2.0)),
+            // Where it meets the water.
+            "chalk" => w.sites.chalk.iter().map(|i| *i as usize).filter(|i| *i > wide * 20 && w.land[*i - wide] & crate::map::ROCK == 0).min_by_key(|i| (*i % wide).abs_diff(wide / 2)).map(|i| [(i % wide) as f32 * 2.0, (i / wide) as f32 * 2.0]),
+            "giant" | "bones" => Some([a.giant[0] * 2.0, a.giant[1] * 2.0]),
+            "lagoon" => w.sites.river.map(|([x, _], side)| [(x + side * w.size[1] * 0.04) * 2.0, w.size[1] * 0.03]),
+            "seep" => w.sites.seeps.first().map(|p| [p[0] * 2.0, p[1] * 2.0 - 30.0]),
+            "reef" => w.sites.reefs.get(w.sites.reefs.len() / 2).map(|i| i.0 as usize).map(|i| [(i % wide) as f32 * 2.0, (i / wide) as f32 * 2.0]),
+            "icicles" => w.sites.ice.map(|i| [i.0 * 2.0, w.size[1] * 0.12]),
+            "raft" => w.nature.drifting(&w.sites, w.water_size()[0] as usize, age).iter().find(|d| d.0 >> 24 == 1).map(|d| [d.1[0] * 2.0, 10.0]),
+            _ => None,
+        };
+        if let Some(at) = close {
+            shots.push(("near", at, zoom * 1.4));
+        }
         for (place, center, zoom) in shots {
             // Lightning comes and goes, so a storm needs a moment with some.
             let time = if name == "storm" { (0..4000).map(|n| 100.0 + n as f32 * 0.05).max_by(|a, b| crate::nature::flash(*a, w.weather.storm).total_cmp(&crate::nature::flash(*b, w.weather.storm))).unwrap() } else { 40.0 };
@@ -169,13 +198,13 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
 
 /// Pictures of single cells, of a division, and of a living world from far to near.
 /// `only` limits it to pictures whose name contains that text.
-pub fn run(dir: &Path, cells: u32, seed: u32, warm: u32, only: &str, size: [u32; 2]) -> Result<(), String> {
+pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &str, size: [u32; 2]) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let soak = Soak::new()?;
     let pipes = ViewPipelines::new(&soak.device, FORMAT);
     let s = Studio { soak, pipes, map: Default::default() };
     let new = |cells, start| {
-        let recipe = Recipe { scale: cells, one_cell: false, start, map: MapPlan::default(), seed, balance: BALANCE, mutation: MUTATION };
+        let recipe = Recipe { scale: cells, one_cell: false, start, map: map, seed, balance: BALANCE, mutation: MUTATION };
         World::new(&s.soak.device, &s.soak.queue, &s.soak.pipes, recipe)
     };
     let shoot = |name: &str, w: &World, v: &View, center, zoom, time| {

@@ -86,6 +86,7 @@ struct Maker {
     /// Foot and crater of each volcano, for the lava that will flow there.
     cones: Vec<Cone>,
     passes: Vec<Pass>,
+    river: Option<([f32; 2], f32)>,
 }
 struct Cone {
     x: f32,
@@ -171,10 +172,12 @@ impl Maker {
     // ---- landmarks ----
 
     /// A mountain from the seabed to above the surface, with one way through it.
-    fn wall(&mut self, x: f32) {
+    fn wall(&mut self, x: f32, side: f32) {
         let h = self.h as f32;
-        let top = h * (0.035 + 0.02 * self.d.roll()) + 5.0;
-        let foot = (h * (0.13 + 0.07 * self.d.roll())).min(self.w as f32 * 0.052);
+        // In a deep sea they stay slim, so that there is more water between them.
+        let thick = h / side.sqrt();
+        let top = thick * (0.035 + 0.02 * self.d.roll()) + 5.0;
+        let foot = (thick * (0.13 + 0.07 * self.d.roll())).min(self.w as f32 * 0.052);
         self.around(x, h / 2.0, foot * 1.7, h, |m, i, px, py| {
             let v = py / h;
             let lean = (m.grain(40, 0.0, py, 60.0) - 0.5) * h * 0.09;
@@ -201,6 +204,32 @@ impl Maker {
             pass.ways[1 - k] = (0..self.rock.len()).filter(|i| whole[*i] && !self.rock[*i] && (k == 0 || near(*i))).map(|i| i as u32).collect();
         }
         self.passes.push(pass);
+    }
+    /// A shelf beside a mountain, just below the surface: a river, then tide pools, then a lagoon behind a low rim.
+    fn lagoon(&mut self, x: f32) {
+        let (h, wide) = (self.h as f32, self.h as f32 * 0.17);
+        let shore = |m: &Self, side: f32| (0..m.w / 6).map(|k| x + side * k as f32).find(|x| !m.is_rock(*x, 2.0));
+        // On the side with more open water.
+        let room = |m: &Self, side: f32| (0..(wide * 1.6) as usize).filter(|k| !m.is_rock(shore(m, side).unwrap_or(x) + side * *k as f32, 6.0)).count();
+        let side = if room(self, 1.0) >= room(self, -1.0) { 1.0 } else { -1.0 };
+        let Some(from) = shore(self, side) else { return };
+        for k in -6..=wide as i32 {
+            let t = (k.max(0) as f32 / wide).min(1.0);
+            let deep = if t < 0.42 {
+                1.6 + 5.0 * (0.5 - 0.5 * (t / 0.42 * 3.0 * std::f32::consts::TAU).cos())
+            } else if t < 0.92 {
+                2.0 + h * 0.022 * ((t - 0.42) / 0.5 * std::f32::consts::PI).sin().max(0.0).powf(0.7)
+            } else {
+                2.0 + 40.0 * (t - 0.94).max(0.0)
+            };
+            let px = from + side * k as f32;
+            let thick = 5.0 + h * 0.045 * (1.0 - t).powf(0.7) * (0.6 + 0.8 * self.grain(60, px, 0.0, 14.0));
+            for y in deep.round() as usize..(deep + thick) as usize {
+                let i = self.at(px.floor() as i32, y as i32);
+                self.rock[i] = true;
+            }
+        }
+        self.river = Some(([from + side, 1.5], side));
     }
     /// Rocks that hang in open water: broad above, ragged below.
     fn isle(&mut self, x: f32, y: f32, wide: f32) {
@@ -554,11 +583,13 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     });
     let (wf, hf) = (w as f32, h as f32);
     let n = (w * h) as usize;
-    let mut m = Maker { w: w as usize, h: h as usize, seed, d, rock: vec![false; n], soft: vec![false; n], lamp: vec![false; n], zone: vec![255; n], vents: Vec::new(), cones: Vec::new(), passes: Vec::new() };
+    let mut m = Maker { w: w as usize, h: h as usize, seed, d, rock: vec![false; n], soft: vec![false; n], lamp: vec![false; n], zone: vec![255; n], vents: Vec::new(), cones: Vec::new(), passes: Vec::new(), river: None };
 
     // ---- which regions there are ----
+    // What needs light lies as far below the surface in a deep sea as in a small one, or nearly so.
+    let lift = plan.size.side().powf(0.75);
     let floor_of = |a: usize| match a {
-        SHALLOWS => 0.44,
+        SHALLOWS => 0.44 / lift,
         DEEP => 0.95,
         VENTS => 0.88,
         BRINE => 0.8,
@@ -613,7 +644,7 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     for r in &mut all {
         (r.floor, r.hills) = match r.land {
             GLOW => (0.42, 0.08),
-            MAZE => (0.48, 0.05),
+            MAZE => (0.48 / lift, 0.05),
             TRENCH => (0.62, 0.05),
             VOLCANO => (0.86, 0.08),
             PILLARS => (r.floor.max(0.84), 0.06),
@@ -636,7 +667,9 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     }
     let mut all = best.1;
     for r in &mut all {
-        r.wide = (0.75 + 0.6 * m.d.roll()) * if r.land == VOLCANO { 1.5 } else if r.under || matches!(r.land, GLOW | MAZE | PILLARS) { 1.25 } else { 1.0 };
+        // In a large sea, most of the room is open water over the deep.
+        let open = if r.land == 8 && !r.under && matches!(r.area, 0 | DEEP) { plan.size.side().powf(1.3) } else { 1.0 };
+        r.wide = open * (0.75 + 0.6 * m.d.roll()) * if r.land == VOLCANO { 1.5 } else if r.under || matches!(r.land, GLOW | MAZE | PILLARS) { 1.25 } else { 1.0 };
     }
     let sum: f32 = all.iter().map(|r| r.wide).sum();
     let mut from = 0.0;
@@ -794,7 +827,11 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
         let turn = (m.d.roll() * count as f32) as usize;
         for k in 0..n {
             let r = all[(turn + k * count / n) % count];
-            m.wall(r.from);
+            m.wall(r.from, plan.size.side());
+            // Small seas have no room for a lagoon.
+            if k == 0 && plan.size != crate::map::Size::Small {
+                m.lagoon(r.from);
+            }
             if k == 0 {
                 places.push((BASINS, [r.from / wf, 0.4]));
             }
@@ -876,7 +913,8 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
         }
     }
     let volcanoes = m.cones.iter().map(|c| Volcano { at: [c.x, c.top], lava: m.lava(c, &base) }).collect();
-    let sites = Sites { vents: m.vents, volcanoes, passes, ice };
+    let mut sites = Sites { river: m.river, vents: m.vents, volcanoes, passes, ice, ..Default::default() };
+    crate::nature::find_sites(&base, w as usize, seed, &mut sites);
     let state = Nature::new(seed, plan).state(&sites, w as usize, 0.0);
     let ground = lay(&base, &sites, &state, w as usize, seed, plan);
     has[ICE - 1] = false;

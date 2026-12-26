@@ -38,7 +38,9 @@ const HALO = 2.2;
   let cover = mix(min(pow(r * C.zoom / 0.8, 2.0), 1.0), 1.0, glow);
   let sp = TABLE + id;
   let heat = shown[id].energy * (0.3 + 0.7 * cover);
-  return Far(clip(place_at(shown[id].pos) + q * size), q, sickly(body_color(sp), shown[id].health) * heat * (1.0 + 0.9 * glow), (0.05 + 0.12 * glow) * heat, there(id));
+  // The light of living things is blue.
+  let shine = clamp(2.0 * (shown[id].energy - 1.3), 0.0, 1.0);
+  return Far(clip(place_at(shown[id].pos) + q * size), q, mix(sickly(body_color(sp), shown[id].health), vec3f(0.12, 0.5, 1.0), 0.7 * shine) * heat * (1.0 + 0.9 * glow), (0.05 + 0.12 * glow) * heat, there(id));
 }
 @fragment fn far_fs(in: Far) -> @location(0) vec4f {
   let d = dot(in.uv, in.uv);

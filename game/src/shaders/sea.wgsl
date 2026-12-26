@@ -41,11 +41,13 @@ fn above(x: u32) {
 fn part(have: i32, half: f32) -> f32 { let h = f32(max(have, 0)); return h / (h + half); }
 
 @compute @workgroup_size(64)
-fn flow(@builtin(global_invocation_id) id: vec3u) {
-  // A row at a time, because one direction alone can't count all patches of a big world.
-  if (id.y == C.water_h) { above(id.x); return; }
-  if (id.x >= C.water_w || id.y > C.water_h) { return; }
-  let i = id.y * C.water_w + id.x;
+fn flow(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
+  // A row at a time, because one direction alone can't count all patches of a big world. Only the rows in view are done, and
+  // after them the one for the sky.
+  if (id.y == groups.y - 1u) { above(id.x); return; }
+  let y = id.y + u32(C.more.w);
+  if (id.x >= C.water_w || y >= C.water_h) { return; }
+  let i = y * C.water_w + id.x;
   let a = water_start(i, C.water_w, C.water_h, C.water_code);
   // How clear it looks is what glides, not the amount: a heap of matter would light up at once.
   let now = 60.0 / (60.0 + max(vec2f(f32(water[a + SUGAR]), f32(water[a + DEBRIS_C])), vec2f(0.0)));

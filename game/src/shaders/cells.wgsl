@@ -192,6 +192,11 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
   let dome = sqrt(max(1.0 - (1.0 - deep) * (1.0 - deep), 0.0));
   var o = in.base * (0.05 + 0.07 * dome + 0.95 * pow(1.0 - dome, 2.2)) * g;
   o *= 1.0 - 0.45 * in.c.w * (1.0 - smoothstep(0.07, 0.07 + 2.0 * pix, deep));
+  // It is a drop, not a disc: light falls on it from above, shines through and gathers at the other side.
+  let above = rot(-shown[in.id.x].angle) * vec2f(-0.4, -0.92);
+  let round_ = p / max(length(p), 0.05) * (1.0 - dome);
+  let facing = dot(round_, above);
+  let ball = 1.0 + 0.55 * facing;
   let u = (p - vec2f(select(-1.0, 1.0, p.x > 0.0) * 0.95 * t, 0.0)) / mix(1.0, 0.8, t);
   let small = cells[in.id.x].seed;
   let n = min(u32(round(in.b.x + in.b.y + in.b.z)), 9u);
@@ -214,8 +219,9 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
   }
   let chalk = clamp(5.0 * f32(cells[in.id.x].shell) / in.a.w, 0.0, 1.0);
   o = mix(o, vec3f(0.62, 0.6, 0.52) * g, chalk * (1.0 - smoothstep(0.08, 0.16, deep)) * 0.8);
+  o = o * ball + in.base * g * 0.22 * pow(max(-facing, 0.0), 2.0) + vec3f(0.5, 0.62, 0.62) * g * pow(clamp(1.0 - 2.6 * length(p / mix(1.0, 1.7, t) - above * 0.58), 0.0, 1.0), 2.0) * 0.5;
   let far = 1.0 - smoothstep(MID_AT, MID_AT * 2.2, in.c.x);
-  o = mix(o, in.base * 0.66 * g + 0.05 * g, far);
+  o = mix(o, (in.base * 0.66 * g + 0.05 * g) * (1.0 + 1.1 * facing), far);
   let needles = spines(p, d, in.id.x, pix) * (1.0 - far) * (1.0 - inside);
   let film = species[TABLE + in.id.x].sea.w * (1.0 - smoothstep(0.1, 0.42, d)) * (1.0 - inside);
   return vec4f(o * inside + in.base * (halo * 0.085 + needles * 0.8 + film * 0.14) * g, inside * mix(0.8, 0.7, far));

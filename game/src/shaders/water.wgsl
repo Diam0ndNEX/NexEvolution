@@ -346,7 +346,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let bubble = min(whole(f32(v[METHANE]) * 0.04 * (1.0 + P.storm) * stride), v[METHANE]);
       v[METHANE] -= bubble; puff(AIR_METHANE, bubble);
       // Ash and dust bring nitrogen with them, and their acid dissolves the rust below, see `thawed`.
-      v[NITRATE] += breathe(NITROGEN, whole(0.012 * P.fall.w * stride));
+      v[NITROGEN] += breathe(NITROGEN, whole(0.012 * P.fall.w * stride));
       // Lightning burns the nitrogen of the air to nitrate, and rain washes it into the sea.
       if (P.storm > 0.3) {
         let struck = min(whole(0.015 * P.storm * stride), v[OXYGEN]);

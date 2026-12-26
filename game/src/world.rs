@@ -417,7 +417,13 @@ pub fn storage(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::
 pub fn uniform(vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry { binding: 0, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }
 }
-pub fn shader(device: &wgpu::Device, label: &str, text: String) -> wgpu::ShaderModule {
+/// Pieces of the shaders that a test replaces, with what stands there instead. See `rules` in trials.rs.
+pub static SWAPS: std::sync::RwLock<Vec<(&str, &str)>> = std::sync::RwLock::new(Vec::new());
+
+pub fn shader(device: &wgpu::Device, label: &str, mut text: String) -> wgpu::ShaderModule {
+    for (old, new) in SWAPS.read().expect("the swaps").iter() {
+        text = text.replace(old, new);
+    }
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) })
 }
 pub fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu::Buffer]) -> wgpu::BindGroup {

@@ -492,8 +492,8 @@ impl Nature {
                             // The ozone is gone for long, but the rays are weaker than those of a solar storm.
                             NOVA => w.flare = w.flare.max(0.35 * much),
                             WINTER => {
-                                w.dust = w.dust.max(0.75 * much);
-                                w.desert = w.desert.max(0.5 * much);
+                                w.dust = w.dust.max(0.55 * much);
+                                w.desert = w.desert.max(0.4 * much);
                             }
                             FLOOD => {
                                 w.rain = w.rain.max(much);

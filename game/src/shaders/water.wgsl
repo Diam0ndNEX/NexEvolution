@@ -14,8 +14,7 @@ fn breathe(what: u32, n: i32) -> i32 {
   if (got < n) { atomicAdd(&sky[what], n - got); }
   return got;
 }
-// What gases that come from elsewhere are made of: the carbon dioxide of the water around, and only then that of the air,
-// which holds very little of it.
+// What gases that come from elsewhere are made of: the carbon dioxide of the water around, since the air holds very little.
 fn spare(have: i32, want: i32) -> i32 { return clamp(have - 60, 0, max(want, 0)); }
 const PAIRS = CHANNELS / 2u;
 
@@ -268,7 +267,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let off = (f32(x) * 2.0 - P.fall.x - P.world.x * round((f32(x) * 2.0 - P.fall.x) / P.world.x)) / P.fall.z;
       let near = P.fall.y * exp(-off * off);
       if (y < 4u && near > 0.02) {
-        let own1 = spare(v[CO2], whole(4.0 * near * stride)); v[CO2] -= own1; let made = own1 + breathe(CO2, whole(4.0 * near * stride) - own1); v[SUGAR] += made; v[OXYGEN] += made;
+        let made = spare(v[CO2], whole(4.0 * near * stride)); v[CO2] -= made; v[SUGAR] += made; v[OXYGEN] += made;
         v[NITROGEN] += breathe(NITROGEN, whole(1.2 * near * stride));
       }
       let bare = min(whole(f32(v[RUST]) * 0.02 * near * stride), v[RUST]); v[RUST] -= bare; v[IRON] += bare;
@@ -279,7 +278,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
         let off = zone_off(vec2f(f32(x), f32(y)) * 2.0, i);
         let near = exp(-dot(off, off));
         if (near > 0.02) {
-          let own2 = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride)); v[CO2] -= own2; let gas = own2 + breathe(CO2, whole(1.6 * P.brews[i].y * near * stride) - own2); v[METHANE] += gas; puff(OXYGEN, gas);
+          let gas = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride * clamp(1.5 - f32(v[METHANE]) / 200.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas; puff(OXYGEN, gas);
           v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride * clamp(1.5 - f32(v[SULFIDE]) / 400.0, 0.0, 1.0));
           // Food that wells up or melts out of ice: ammonium, and rust that dissolves again.
           v[NITROGEN] += breathe(NITROGEN, whole(0.03 * P.brews[i].w * near * stride));
@@ -289,14 +288,14 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     }
     // Pieces of a comet melt near the surface: food from far away, which is the air as far as this sea is concerned.
     if (P.sky.x > 0.0 && depth_of(2.0 * f32(y)) < 0.3) {
-      let own3 = spare(v[CO2], whole(0.35 * P.sky.x * stride)); v[CO2] -= own3; let made = own3 + breathe(CO2, whole(0.35 * P.sky.x * stride) - own3); v[SUGAR] += made; puff(OXYGEN, made);
+      let made = spare(v[CO2], whole(0.35 * P.sky.x * stride)); v[CO2] -= made; v[SUGAR] += made; puff(OXYGEN, made);
       v[NITROGEN] += breathe(NITROGEN, whole(0.07 * P.sky.x * stride));
     }
     // A dead giant falls apart: its flesh comes from far away, which is the air as far as this sea is concerned.
     if (P.giant.z > 0.0) {
       let off = vec2f(f32(x) * 2.0 - P.giant.x - P.world.x * round((f32(x) * 2.0 - P.giant.x) / P.world.x), f32(y) * 2.0 - P.giant.y + 6.0) / vec2f(34.0, 11.0);
       if (dot(off, off) < 1.0) {
-        let own4 = spare(v[CO2], whole(0.5 * P.giant.z * stride)); v[CO2] -= own4; let meat = own4 + breathe(CO2, whole(0.5 * P.giant.z * stride) - own4); v[DEBRIS_C] += meat; puff(OXYGEN, meat);
+        let meat = spare(v[CO2], whole(0.5 * P.giant.z * stride)); v[CO2] -= meat; v[DEBRIS_C] += meat; puff(OXYGEN, meat);
         v[DEBRIS_N] += breathe(NITROGEN, whole(0.12 * P.giant.z * stride));
       }
     }
@@ -305,14 +304,14 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let off = f32(x) * 2.0 - P.river.x - P.world.x * round((f32(x) * 2.0 - P.river.x) / P.world.x);
       if (abs(off) < 0.4 * P.river.w) {
         let much = 0.2 * abs(P.river.z) * stride;
-        let own5 = spare(v[CO2], whole(0.3 * much)); v[CO2] -= own5; let leaves = own5 + breathe(CO2, whole(0.3 * much) - own5); v[DEBRIS_C] += leaves; puff(OXYGEN, leaves);
+        let leaves = spare(v[CO2], whole(0.3 * much)); v[CO2] -= leaves; v[DEBRIS_C] += leaves; puff(OXYGEN, leaves);
         v[NITROGEN] += breathe(NITROGEN, whole(0.12 * much));
       }
     }
     // Cold seeps: old methane bubbles out of the seabed, with some sulfide.
     let note = ground[n + id.x];
     if ((note & SEEP) != 0u) {
-      let own6 = spare(v[CO2], whole(0.5 * stride)); v[CO2] -= own6; let gas = own6 + breathe(CO2, whole(0.5 * stride) - own6); v[METHANE] += gas; puff(OXYGEN, gas);
+      let gas = spare(v[CO2], whole(0.5 * stride * clamp(1.0 - f32(v[METHANE]) / 120.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas; puff(OXYGEN, gas);
       v[NITROGEN] += breathe(NITROGEN, whole(0.02 * stride));
       v[SULFIDE] += whole(0.5 * stride);
     }
@@ -345,7 +344,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     let salted = min(min(whole(f32(v[NITROGEN]) * (0.00012 + 0.0008 * clamp(f32(v[NITROGEN]) / 100.0 - 0.15, 0.0, 1.0)) * fresh * dim * stride), v[NITROGEN]), v[OXYGEN]);
     v[NITROGEN] -= salted; v[OXYGEN] -= salted; v[NITRATE] += salted;
     // Others live from ammonium and nitrate together. That sends about a third of what is lost in real seas into the air.
-    let paired = min(min(whole(0.0006 * f32(min(v[NITROGEN], v[NITRATE] * 4)) * foul * stride), v[NITROGEN]), v[NITRATE]);
+    let paired = min(min(whole(0.0015 * f32(min(v[NITROGEN], v[NITRATE] * 4)) * foul * stride), v[NITROGEN]), v[NITRATE]);
     if (paired > 0) { v[NITROGEN] -= paired; v[NITRATE] -= paired; puff(NITROGEN, 2 * paired); v[OXYGEN] += paired; }
     let lost = min(min(whole(f32(v[NITRATE]) * 0.003 * rot * stride), v[NITRATE]), v[DEBRIS_C]);
     if (lost > 0) { v[NITRATE] -= lost; v[DEBRIS_C] -= lost; v[CO2] += lost; puff(NITROGEN, lost); }
@@ -357,6 +356,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     v[BROTH] -= bubbles; v[METHANE] += bubbles;
     let flame = min(min(whole(f32(v[METHANE]) * 0.0012 * fresh * stride), v[METHANE]), v[OXYGEN]);
     v[METHANE] -= flame; v[OXYGEN] -= flame; v[CO2] += flame;
+    // Without oxygen, pairs of microbes eat methane together with sulfate. In real seabeds that stops most of it on its way up.
+    let paired_off = breathe(OXYGEN, min(whole(f32(v[METHANE]) * 0.0006 * foul * stride), v[METHANE]));
+    v[METHANE] -= paired_off; v[CO2] += paired_off;
     // Water with oxygen holds little iron: the rest rusts and sinks. Black vents, foul water and
     // sunlight dissolve the rust again, so the plants near the surface don't run out of it.
     let holds = 6.0 + 60.0 * foul;

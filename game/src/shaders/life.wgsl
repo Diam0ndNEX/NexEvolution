@@ -1471,10 +1471,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let shot = some(c.packed, whole(P.dt * 0.015 * bf * sp.arms.x));
     c.packed -= shot;
     give(at, DEBRIS_C, shot); give(at, DEBRIS_N, shot);
-    spent += P.dt * bf * 0.02 * (sp.arms.w + sp.glow);
+    spent += P.dt * bf * (0.008 * sp.arms.w + 0.02 * sp.glow);
   }
   // Weapons and defences are paid for every second, whether they are used or not. Staying alive costs 0.045 on this scale.
-  spent += dt * pace * bf * (dot(sp.arms, vec4f(0.004, 0.004, 0.002, 0.010)) + 0.0015 * sp.glow);
+  spent += dt * pace * bf * (dot(sp.arms, vec4f(0.004, 0.004, 0.002, 0.007)) + 0.0015 * sp.glow);
   // Whoever brews venom without an antidote poisons itself a little.
   c.health -= dt * pace * 0.004 * max(sp.arms.y - sp.arms.z - 0.2, 0.0);
 
@@ -1529,7 +1529,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     var slow = clamp(1.4 - bf / aim, 0.0, 1.0) * clamp(1.0 + 0.6 * act_b.y, 0.4, 1.6);
     // Whatever a cell can do besides living takes up ribosomes that could build its body, and the more of it there is, the
     // more they get in each other's way. So nobody can have everything. The same sum as `load` in body.rs.
-    let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.04 * sp.glow + 0.125 * sp.spikes + 0.02 * (sp.helper + sp.repair)
+    let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.07)) + 0.04 * sp.glow + 0.125 * sp.spikes + 0.02 * (sp.helper + sp.repair)
       + dot(sp.form.xy, vec2f(0.01, 0.025)) + dot(sp.coat, vec4f(0.18, 0.025, 0.01, 0.02)) + dot(sp.eat, vec4f(0.16, 0.05, 0.15, 0.03))
       + 0.015 * dot(sp.cut, vec4f(1.0)) + dot(sp.skin, vec4f(0.015, 0.008, 0.03, 0.075)) + 0.04 * sp.ether + 0.045 * sp.outside + 0.02 * sp.leftover
       + 0.38 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.07, 0.06)) + 0.02 * sp.guest.w + dot(sp.pact.xyz, vec3f(0.09, 0.01, 0.01))
@@ -1767,14 +1767,14 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.atp = min(c.atp, atp_max);
   // Viruses. They hold on to a mark on the skin, and only fit those whose mark is like their own.
   // Slime holds many of them back before they reach the skin.
-  // Eaters digest most viruses that they swallow, as the small grazers of real seas do.
+  // Eaters digest most viruses that they swallow, as the small grazers of real seas do. Hunters live too far apart for most of them.
   let catching = viruses_at(at);
   if (c.virus <= 0.0 && catching.x > 0.0) {
     let clan = family(catching.y);
     // Real algae that are a little too warm no longer let viruses in, and giant viruses need a large host.
     let fits = (1.0 - 9.0 * abs(catching.y - sp.ill.x)) * (1.0 - 0.7 * smoothstep(0.02, 0.15, c.stress)) * select(1.0, 1.5 * smoothstep(70.0, 200.0, bf), clan == GIANT);
     let held = c.virus < 0.0 && abs(c.strain - catching.y) < 0.15;       // a sleeping virus keeps out others like it
-    let reached = 1.0 - exp(-P.dt * SPREAD * P.more.z * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w) * (1.0 - 0.35 * sp.sea.w) * select(1.0, 0.15, fauna));
+    let reached = 1.0 - exp(-P.dt * SPREAD * P.more.z * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w) * (1.0 - 0.35 * sp.sea.w) * select(1.0, 0.15 * (1.0 - 0.5 * diet(sp.taste).y), fauna));
     if (fits > 0.0 && !held && roll() < reached * fits) {
       let known = sp.ill.y > 0.05 && sp.ill.z > 0.0 && abs(sp.ill.z - catching.y) < 0.07;
       if (known || roll() < 0.75 * sp.ill.y) {

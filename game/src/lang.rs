@@ -699,7 +699,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Gases", "Gase"),
     ("Salts and metals", "Salze und Metalle"),
     ("Sugar and scraps, which many cells live on", "Zucker und Reste, von denen viele Zellen leben"),
-    ("Needed for breathing. It poisons a few old kinds of cells", "Zum Atmen nötig. Einige alte Arten von Zellen vergiftet er"),
+    ("Needed for breathing, poison for a few. Cold water at the pole carries it down", "Zum Atmen nötig, für einige Gift. Kaltes Wasser am Pol trägt ihn hinab"),
     ("Feeds plants. Red is lost first, blue reaches deepest", "Nährt Pflanzen. Rot geht zuerst verloren, Blau reicht am tiefsten"),
     ("Every kind of cell is made for some warmth", "Jede Art von Zelle ist für eine bestimmte Wärme gemacht"),
     ("Makes plants grow and feeds a few microbes. Very much of it is poison", "Lässt Pflanzen wachsen und nährt einige Mikroben. Sehr viel davon ist Gift"),

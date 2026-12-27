@@ -42,7 +42,7 @@ pub(crate) const MAP_GROUPS: [(&str, &[usize]); 4] = [("Life", &[6, 7, 8, 12, 27
 pub(crate) const MAP_NOTES: [&str; 30] = [
     "",
     "Sugar and scraps, which many cells live on",
-    "Needed for breathing. It poisons a few old kinds of cells",
+    "Needed for breathing, poison for a few. Cold water at the pole carries it down",
     "Feeds plants. Red is lost first, blue reaches deepest",
     "Every kind of cell is made for some warmth",
     "Makes plants grow and feeds a few microbes. Very much of it is poison",

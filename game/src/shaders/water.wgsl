@@ -391,6 +391,15 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     // Chalk lies on the bottom for ages, unless the water is sour or a black vent melts it.
     let etched = min(whole(f32(v[CHALK]) * (0.00004 + 0.0006 * clamp(f32(v[CO2]) / 350.0 - 1.2, 0.0, 2.0) + 0.004 * vent_of(g) * f32(!white(g))) * stride), v[CHALK]);
     v[CHALK] -= etched; v[CO2] += etched;
+    // At the cold pole water gets so heavy that it sinks to the seabed and spreads out there. In nature nearly all the oxygen of the
+    // deep came down that way. The rest of the deep stays foul. A quarter of the patches take their turn, for four times as much.
+    if (y > 0u && roll() < 0.25) {
+      let deep = depth_of(2.0 * f32(y));
+      let pole = cos(6.2831853 * (f32(x) * 2.0 - P.climes.x) / P.world.x);
+      let sinks = min(5.0 * P.climes.y, 1.0) * smoothstep(0.0, 0.15, pole - mix(0.9, 0.55, deep));
+      let lacks = in_air(OXYGEN) / (0.6 * f32(n)) * 0.8 - f32(v[OXYGEN]);
+      if (sinks > 0.0 && lacks > 0.0) { v[OXYGEN] += breathe(OXYGEN, whole(lacks * 0.012 * sinks * stride)); }
+    }
     // The surface breathes: gases pass until the water holds as much as fits the air.
     if (y == 0u) {
       for (var k = CO2; k <= OXYGEN; k++) {

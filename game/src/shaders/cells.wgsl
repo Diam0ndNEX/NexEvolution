@@ -796,12 +796,12 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
 
   // Under heat, cold or poison, messages and proteins gather in drops, which melt again when it is over.
   let harsh = clamp(2.5 * abs(cells[id].stress) + cells[id].venom - 0.2, 0.0, 1.0);
-  if (harsh > 0.0 && deep > 0.12) {
+  if (harsh > 0.0 && deep > 0.06) {
     let at_ = in.p * 5.0 + 32.0;
     let hh = pcg(u32(i32(floor(at_.x))) * 311u + u32(i32(floor(at_.y))) * 1741u + seed);
     let vv = length(fract(at_) - 0.5 - (vec2f(rnd(hh), rnd(hh + 1u)) - 0.5) * 0.5);
     let wide = (0.10 + 0.14 * rnd(hh + 3u)) * harsh;
-    o += vec3f(0.25, 0.85, 0.75) * (0.35 * edge(vv - wide, px * 5.0) + 0.5 * line(abs(vv - wide), 0.02, px * 5.0)) * f32(rnd(hh + 2u) < 0.4);
+    o += vec3f(0.25, 0.85, 0.75) * (0.35 * edge(vv - wide, px * 5.0) + 0.5 * line(abs(vv - wide), 0.02, px * 5.0)) * f32(rnd(hh + 2u) < 0.4) * smoothstep(0.06, 0.2, deep);
   }
   // An alarm runs through the cell as a wave of calcium, from the front to the back.
   let alarm_ = cells[id].spark;

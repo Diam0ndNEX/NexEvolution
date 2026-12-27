@@ -19,6 +19,10 @@ wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "v
 winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
 openh264 = "0.9.10"
 
+# Puts the icon into the exe, so that Windows shows it in folders, on shortcuts and in the Task Manager.
+[build-dependencies]
+winresource = "0.1"
+
 # Linux builds are for testing only. They need no sound library this way.
 [target.'cfg(windows)'.dependencies]
 cpal = "0.18"

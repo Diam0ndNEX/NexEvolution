@@ -1493,6 +1493,23 @@ impl ApplicationHandler for App {
             return;
         }
         let mut attrs = Window::default_attributes().with_title("NexEvolution").with_visible(false).with_inner_size(if self.options.tour.is_some() { winit::dpi::Size::Physical(self.options.size.into()) } else { winit::dpi::LogicalSize::new(1280.0, 800.0).into() });
+        // The icon of the exe, number 1 in it, for the corner of the window and for the taskbar.
+        #[cfg(windows)]
+        {
+            use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+            let icon = |side: u32| winit::window::Icon::from_resource(1, Some(winit::dpi::PhysicalSize::new(side, side))).ok();
+            attrs = attrs.with_window_icon(icon(32)).with_taskbar_icon(icon(256));
+        }
+        #[cfg(not(windows))]
+        {
+            let icon = || {
+                let mut png = png::Decoder::new(std::io::Cursor::new(include_bytes!("../assets/icon-64.png"))).read_info().ok()?;
+                let mut raw = vec![0; png.output_buffer_size()?];
+                let size = png.next_frame(&mut raw).ok()?;
+                winit::window::Icon::from_rgba(raw, size.width, size.height).ok()
+            };
+            attrs = attrs.with_window_icon(icon());
+        }
         if self.options.wallpaper.is_some() {
             attrs = attrs.with_decorations(false);
             if let Some(m) = event_loop.primary_monitor() {

@@ -85,7 +85,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Sour world", "Saure Welt"),
     ("Air full of carbon dioxide turns the water sour. It feeds plants, but dissolves shells and chalk", "Luft voller Kohlendioxid macht das Wasser sauer. Pflanzen nährt es, aber Schalen und Kalk löst es auf"),
     ("Pulsar", "Pulsar"),
-    ("Rays from a dead star change genes five times as often. The first planets ever found outside our solar system circle such a star", "Strahlen eines toten Sterns verändern Gene fünfmal so oft. Die ersten Planeten, die außerhalb unseres Sonnensystems gefunden wurden, umkreisen so einen Stern"),
+    ("Rays from a dead star change genes six times as often. The first planets ever found outside our solar system circle such a star", "Strahlen eines toten Sterns verändern Gene sechsmal so oft. Die ersten Planeten, die außerhalb unseres Sonnensystems gefunden wurden, umkreisen so einen Stern"),
     ("Thick air", "Dicke Luft"),
     ("Twice as much oxygen. Everyone has breath to spare, but it wears cells out faster. With such air, dragonflies on Earth grew as large as crows", "Doppelt so viel Sauerstoff. Alle haben Atem im Überfluss, aber er nutzt Zellen schneller ab. In solcher Luft wurden Libellen auf der Erde so groß wie Krähen"),
     ("Slow world", "Langsame Welt"),

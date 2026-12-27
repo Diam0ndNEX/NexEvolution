@@ -78,7 +78,8 @@ impl Form {
             Self::Broad | Self::Endless | Self::Lagoon => 1.0,
             Self::Grand => 0.55,
             Self::Abyss => 0.1,
-            Self::Trench | Self::Murky => 0.04,
+            Self::Trench => 0.04,
+            Self::Murky => 0.006,
         }
     }
 }

@@ -1328,7 +1328,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Those that work hardest wear out first: chloroplasts in glaring light, and mitochondria when they burn the most.
   let old = u32(roll() * f32(PARTS)) % PARTS;
   // In heat a few degrees above what suits it, a cell throws its chloroplasts out and turns pale, as corals do.
-  let bleached = 14.0 * smoothstep(0.55, 1.2, off / width) + 25.0 * f32(sp.want[2].y <= 0.0);
+  let bleached = 14.0 * smoothstep(0.55, 1.2, off / width) + 25.0 * f32(sp.want[2].y <= 0.0)
+    // Without nitrogen it takes its own green apart to live on it, so blooms fade before they end.
+    + 5.0 * f32(sp.kind == 0u) * smoothstep(0.02, 0.0, f32(c.ammonium + c.amino) / bf);
   let strain = select(0.0, 12.0 * dazed + bleached, old == CHLOROPLASTS) + select(0.0, 2.5 * need * (1.0 - 0.5 * thrift), old == MITOCHONDRIA) + select(0.0, 1.5 * icy, old == MICROTUBULES);
   if (c.org[old] > 3) {
     let w = min(whole(dt * 0.0011 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison + 6.0 * heat + strain)), c.org[old] - 3);
@@ -1598,7 +1600,8 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Chalk shells weigh much, and glass walls half as much.
   let heavy = min(f32(c.shell + c.glass) / b, 0.3);
   // Cold water is thick, warm water thin.
-  let thick = clamp(0.45 + 0.55 * look(spot(c.pos), HEAT) / 1000.0, 0.5, 1.35);
+  // A flash nearby makes small swimmers freeze for a moment.
+  let thick = clamp(0.45 + 0.55 * look(spot(c.pos), HEAT) / 1000.0, 0.5, 1.35) * (1.0 - 0.5 * min(c.seen, 1.0) * min(sqrt(150.0 / b), 1.0));
   let agile = (1.0 + 0.5 * shape_of.w) * (1.0 + 0.4 * species[TABLE + id.x].kinds[0].y) * (1.0 - 0.35 * shape_of.x) * (1.0 + 0.7 * front);
   // Tails spin like a screw, which suits small cells, whip, which suits large ones, or bend the whole skin in waves,
   // which steers well and works between others. Hairs that beat in rows push harder. Fused into legs, they walk.

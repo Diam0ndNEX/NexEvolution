@@ -1283,7 +1283,11 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   // Enzymes made for protein or fat are quicker with flesh, and get more out of it.
   let flesh = clamp(3.0 * f32(c.gut_n) / f32(max(c.gut_c, 1)), 0.0, 1.0);
-  let melt = some(c.gut_c, whole(dt * 1.6 * (1.0 - 0.5 * torn) * (lyso + 0.1 * bf * sp.outside * f32(chewed > 0)) * (1.0 + 0.6 * sp.kinds[4].z * (2.0 * flesh - 0.6)) * (0.3 + 0.7 * power) * (0.92 + 0.16 * min(f32(c.iron) / (0.012 * bf), 1.0))));
+  // Food turns into sugar and amino acids, which draw in water. So whoever is swollen already digests more
+  // slowly, and a big meal feeds it for longer instead of bursting it. Our stomach waits for the gut in the same way.
+  // Flesh holds more fat and protein and less sugar, so it hardly needs that.
+  let sated = mix(clamp((1.5 - swell) / 0.15, 0.1, 1.0), 1.0, flesh);
+  let melt = some(c.gut_c, whole(dt * 1.6 * sated * (1.0 - 0.5 * torn) * (lyso + 0.1 * bf * sp.outside * f32(chewed > 0)) * (1.0 + 0.6 * sp.kinds[4].z * (2.0 * flesh - 0.6)) * (0.3 + 0.7 * power) * (0.92 + 0.16 * min(f32(c.iron) / (0.012 * bf), 1.0))));
   c.gut_c -= melt;
   let melt_n = min(some(c.gut_n, whole(f32(melt) * f32(c.gut_n) / f32(max(c.gut_c + melt, 1)) + 0.02)), melt);
   c.gut_n -= melt_n;

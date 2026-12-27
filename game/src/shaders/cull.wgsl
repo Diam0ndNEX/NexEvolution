@@ -209,7 +209,7 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
     let ill = clamp(12.0 * c.peroxide / b + 2.0 * abs(c.stress) + c.venom + max(c.virus, 0.0), 0.0, 1.0);
     let piece = mix(select(1.0, 1.5, energy < 0.25), 0.5, ill);
     let from_n = count;
-    n = several(K_MITO, c.org[MITOCHONDRIA] - hydro, unit * piece, 14u, one * sqrt(piece), clamp(energy, 0.15, 1.0), s, n);
+    n = several(K_MITO, c.org[MITOCHONDRIA] - hydro, unit * piece, 14u, one * sqrt(piece), clamp(energy + 0.7 * c.spark, 0.15, 1.5), s, n);
     // In a fast swimmer they gather where the tail needs them.
     let tail = select(-1.0, 1.0, g.rear > 0.5) * 0.45 * clamp(c.thrust, 0.0, 1.0) * f32(c.org[FLAGELLA] > 0) * (1.0 - t);
     // In old cells that don't clear them away, the worn-out ones flicker.
@@ -232,7 +232,7 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
     put(Part(way(3.25) * 0.72, 0.07 + clamp(sqrt(f32(c.org[CONTRACTILE]) / b) * 0.6, 0.0, 0.13), 0.0, K_PUMP, 1.0, fill, s));
   }
   n = several(K_STARCH, c.starch, b / 8.0, 5u, one * 0.36, 1.0, s, n);
-  n = several(K_FAT, c.lipid, b / 8.0, 5u, one * 0.32, 1.0, s, n);
+  n = several(K_FAT, c.lipid, b / 8.0, 7u, one * (0.32 + 0.16 * smoothstep(0.5, 1.1, f32(c.lipid) / b)), 1.0, s, n);
   // New viruses, more and more of them until the cell bursts.
   if (c.virus > 0.0) { n = several(K_VIRUS, i32(c.virus * 160.0), 10.0, 16u, 0.05, 1.0, s, n); }
 

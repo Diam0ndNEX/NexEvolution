@@ -80,7 +80,7 @@ fn mix_of(ways: u32) -> vec2u { return 2u * (vec2u(ways >> 24u, ways >> 28u) & v
 fn throw_of(patch_id: u32) -> u32 { return pcg(patch_id * 18u + P.tick * 7919u) >> 8u; }
 fn luck_of(thrown: u32, what: u32) -> u32 { return (thrown + what * 40503u) & 0xffffu; }
 // Salts and solid flakes only move in every second step, half of them in each. That spares many looks at the water around.
-const SLOW = (1u << PHOSPHATE) | (1u << DEBRIS_N) | (1u << SALT) | (1u << POTASSIUM) | (1u << IRON) | (1u << BROTH) | (1u << FIBER) | (1u << NITRATE) | (1u << METHANE) | (1u << RUST) | (1u << CHALK) | (1u << SILICA);
+const SLOW = (1u << PHOSPHATE) | (1u << DEBRIS_N) | (1u << SALT) | (1u << POTASSIUM) | (1u << IRON) | (1u << BROTH) | (1u << FIBER) | (1u << NITRATE) | (1u << METHANE) | (1u << RUST) | (1u << CHALK) | (1u << SILICA) | (3u << HYDROGEN);
 // What goes from one patch to a side whose share lies between these two ends. The sides round up at different
 // times, so a patch never sends more than it has, and matter only moves.
 fn share(have: i32, luck: u32, from_: u32, to: u32) -> i32 {
@@ -251,6 +251,11 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     let last = min(both.x - spoilt, 30000);
     v[VIRUS] = last | (clamp(i32(f32(both.y) * f32(last) / f32(both.x) + roll()), 0, last) << 16u);
   } else { v[VIRUS] = 0; }
+  // Hydrogen comes from hot rock that splits water, most of it at white vents, and from rot without oxygen. Microbes too small to
+  // show burn it, and at the surface it leaves for good: Earth is too light to hold it.
+  let airless = 1.0 - min(f32(v[OXYGEN]) / 60.0, 1.0);
+  v[HYDROGEN] += whole((select(0.35, 1.4, white(g)) * vent_of(g) + 0.1 * airless * min(f32(v[DEBRIS_C]) / 60.0, 1.0)) * clamp(1.5 - f32(v[HYDROGEN]) / 200.0, 0.0, 1.0) * stride);
+  v[HYDROGEN] -= min(whole(f32(v[HYDROGEN]) * (0.0008 + 0.006 * (1.0 - airless) + 0.06 * f32(y == 0u)) * stride), v[HYDROGEN]);
   // Scents fade. They are signals, not matter.
   v[ALARM] -= min(whole(f32(v[ALARM]) * 0.08 * stride), v[ALARM]);
   v[ODOR] -= min(whole(f32(v[ODOR]) * 0.05 * stride), v[ODOR]);

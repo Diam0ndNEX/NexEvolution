@@ -8,7 +8,7 @@ use crate::{
     soak::Soak,
     species::{Genes, Start, ESSENTIAL, GENES_3, GENES_4, GENES_7, GENES_9, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{older_slots, CELL_9, CELL_11, CHANNELS, CHANNELS_6, CHANNELS_9, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, SIGNALS_7, SIGNALS_9, YEAR},
+    world::{older_slots, CELL_9, CELL_11, CHANNELS, CHANNELS_12, CHANNELS_6, CHANNELS_9, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, SIGNALS_7, SIGNALS_9, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -77,7 +77,7 @@ fn before_the_glass(w: &World, raw: &[u8]) -> Vec<u8> {
     let (water, rest) = rest.split_at(patches * size);
     let (rest, end) = rest.split_at(rest.len() - 16 - patches * 4);
     let (same, genes) = rest.split_at(rest.len() - (TABLE + n) * size_of::<Genes>());
-    let water: Vec<u8> = water.chunks(size).flat_map(|c| [&c[..size - 16], &c[size - 8..]].concat()).collect();
+    let water: Vec<u8> = water.chunks(size).flat_map(|c| [&c[..size - 24], &c[size - 8..]].concat()).collect();
     [&cut(cells, size_of::<Cell>(), CELL_9), &cut(signals, SIGNALS * 4, SIGNALS_9 * 4), links, &water, same, &cut(genes, size_of::<Genes>(), GENES_9), end].concat()
 }
 /// A saved world with the fewer signals that each cell had before version 9.
@@ -804,6 +804,14 @@ fn worlds_saved_before_the_nitrate_tank_open() {
     let raw = copy.read().unwrap();
     let a = s.count(&mut w);
     let n = w.capacity() as usize * size_of::<Cell>();
+    // As version 12 kept it: no hydrogen in the water.
+    let (minds, size) = (w.capacity() as usize * (SIGNALS * 4 + LINKS * 8), CHANNELS as usize * 4);
+    let (water, end) = raw[n + minds..].split_at(w.water_cells() * size);
+    let water: Vec<u8> = water.chunks(size).flat_map(|c| [&c[..CHANNELS_12 * 4 - 8], &c[size - 8..]].concat()).collect();
+    let rest = [&raw[n..n + minds], &water, end].concat();
+    let recipe = Recipe { scale: 2000, one_cell: false, start: Start::Full, map: MapPlan::classic([Wish::Any; 6]), seed: 5, balance: BALANCE, mutation: MUTATION };
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, recipe.clone(), w.age(), w.tick(), w.tree.clone(), &[&raw[..n], &rest].concat()).unwrap();
+    assert_eq!(a.matter(), s.count(&mut back).matter());
     // As version 11 kept it: cells without what they remember since then, so the nitrate in their tanks is missing.
     let mut tanks = 0;
     let mut old: Vec<u8> = raw[..n].chunks(size_of::<Cell>()).flat_map(|c| {
@@ -812,8 +820,7 @@ fn worlds_saved_before_the_nitrate_tank_open() {
         c[..CELL_11].to_vec()
     }).collect();
     assert!(tanks > 0, "somebody has filled its tank");
-    old.extend_from_slice(&raw[n..]);
-    let recipe = Recipe { scale: 2000, one_cell: false, start: Start::Full, map: MapPlan::classic([Wish::Any; 6]), seed: 5, balance: BALANCE, mutation: MUTATION };
+    old.extend_from_slice(&rest);
     let mut back = World::restore(&s.device, &s.queue, &s.pipes, recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
     let b = s.count(&mut back);
     assert_eq!((a.alive, a.carbon, a.nitrogen - tanks as u32, a.phosphorus), (b.alive, b.carbon, b.nitrogen, b.phosphorus));

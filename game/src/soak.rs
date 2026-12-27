@@ -450,10 +450,10 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     for band in 0..high.div_ceil(part) {
         let rows = band * part..((band + 1) * part).min(high);
         let n = (rows.len() * wide) as f32;
-        let of = |what: usize| (rows.start * wide..rows.end * wide).map(|p| water[p * 26 + what].max(0) as f32).sum::<f32>() / n;
+        let of = |what: usize| (rows.start * wide..rows.end * wide).map(|p| water[p * crate::world::CHANNELS as usize + what].max(0) as f32).sum::<f32>() / n;
         let living = cells.iter().filter(|c| c.alive == 1 && rows.contains(&((c.pos[1] / w.size[1] * high as f32) as usize))).map(|c| c.body() as f32).sum::<f32>() / n;
-        say(format!("From {:.2} deep: bodies {living:.0}, carbon dioxide {:.0}, oxygen {:.0}, ammonium {:.1}, nitrate {:.1}, phosphate {:.1}, potassium {:.1}, iron {:.2}, rust {:.2}, dead matter {:.0}, sugar {:.0}, plant smell {:.0}",
-            band as f32 * part as f32 / high as f32, of(0), of(1), of(2), of(18), of(6), of(8), of(13), of(20), of(4), of(3), of(9)));
+        say(format!("From {:.2} deep: bodies {living:.0}, carbon dioxide {:.0}, oxygen {:.0}, ammonium {:.1}, nitrate {:.1}, phosphate {:.1}, potassium {:.1}, iron {:.2}, rust {:.2}, dead matter {:.0}, sugar {:.0}, plant smell {:.0}, hydrogen {:.1}, methane {:.1}",
+            band as f32 * part as f32 / high as f32, of(0), of(1), of(2), of(18), of(6), of(8), of(13), of(20), of(4), of(3), of(9), of(24), of(19)));
     }
     // What it dies of, only in this run.
     let died: Vec<[u32; crate::tale::FATES]> = (0..4).map(|k| ends_of(&w, k)).collect();

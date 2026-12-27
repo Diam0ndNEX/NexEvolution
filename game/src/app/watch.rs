@@ -32,14 +32,14 @@ pub fn kind_name(k: usize) -> &'static str {
 }
 
 /// Heat maps, in the order that sea.wgsl and draw.wgsl know them.
-pub const MAPS: [&str; 29] = [
+pub const MAPS: [&str; 30] = [
     "No map", "Food", "Oxygen", "Light", "Warmth", "Ammonium", "Plants", "Grazers", "Hunters", "Carbon dioxide", "Iron", "Sulfide", "Viruses", "Currents", "Wind", "Salt", "Sourness", "Phosphate", "Nitrate", "Methane", "Rust", "Chalk",
-    "Acids and alcohol", "Harsh light", "Scraps", "Potassium", "Silica", "Alarm smell", "Pressure",
+    "Acids and alcohol", "Harsh light", "Scraps", "Potassium", "Silica", "Alarm smell", "Pressure", "Hydrogen",
 ];
 /// The same maps in the groups of the menu.
-pub(crate) const MAP_GROUPS: [(&str, &[usize]); 4] = [("Life", &[6, 7, 8, 12, 27, 1, 24]), ("Sea and air", &[13, 14, 4, 3, 23, 28, 15, 16]), ("Gases", &[2, 9, 19, 11]), ("Salts and metals", &[5, 18, 17, 25, 10, 20, 21, 26, 22])];
+pub(crate) const MAP_GROUPS: [(&str, &[usize]); 4] = [("Life", &[6, 7, 8, 12, 27, 1, 24]), ("Sea and air", &[13, 14, 4, 3, 23, 28, 15, 16]), ("Gases", &[2, 9, 19, 29, 11]), ("Salts and metals", &[5, 18, 17, 25, 10, 20, 21, 26, 22])];
 /// What each of them means for cells.
-pub(crate) const MAP_NOTES: [&str; 29] = [
+pub(crate) const MAP_NOTES: [&str; 30] = [
     "",
     "Sugar and scraps, which many cells live on",
     "Needed for breathing. It poisons a few old kinds of cells",
@@ -69,6 +69,7 @@ pub(crate) const MAP_NOTES: [&str; 29] = [
     "What glass is made of. Only cells with glass walls take it in",
     "Whoever is attacked can warn its kin with it. It fades quickly",
     "The weight of the water above. In the deep it squeezes cells that aren't made for it",
+    "Comes from vents, foul mud and cells that live without oxygen. Methane makers and some bacteria live from it",
 ];
 /// From little to much, as they look on the screen. See `heat_color` in draw.wgsl.
 pub(super) const HEAT: [Color32; 5] = [Color32::from_rgb(12, 14, 38), Color32::from_rgb(58, 28, 92), Color32::from_rgb(142, 46, 88), Color32::from_rgb(206, 112, 38), Color32::from_rgb(222, 202, 106)];

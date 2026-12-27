@@ -1176,7 +1176,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let fauna = animal && leafy < 0.4;
   // Chloroplasts need a little iron. The other way to live is from the sulfide that comes out of vents.
   let sulfide = look(at, SULFIDE);
-  let by_vent = (1.0 - 0.85 * torn) * sp.skin_vent * film * sulfide / (sulfide + 60.0);
+  // Those who live from it burn hydrogen as well, wherever it comes together with oxygen.
+  let spark_gas = look(at, HYDROGEN) * min(f32(c.o2) / vol / 0.1, 1.0);
+  let by_vent = (1.0 - 0.85 * torn) * sp.skin_vent * film * (sulfide + spark_gas) / (sulfide + spark_gas + 60.0);
   // Two more ways to live from a chemical: with oxygen, ammonium becomes nitrate, or dissolved iron becomes rust.
   let airy = f32(c.o2) / vol / (0.1 + f32(c.o2) / vol);
   let by_salt = (1.0 - 0.85 * torn) * 0.75 * sp.bond.z * film * airy * nit / (nit + 50.0);
@@ -1209,7 +1211,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // is none. That is why such cells crowd around the places where their food comes from.
     let each = f32(could) / max(work, 1e-6);
     var by_dark = 0.0;
-    if (by_vent > 0.0) { by_dark += f32(take(at, SULFIDE, whole(each * by_vent * FUEL.x))) / FUEL.x; }
+    if (by_vent > 0.0) {
+      let burns_gas = spark_gas / max(sulfide + spark_gas, 1.0);
+      by_dark += (f32(take(at, SULFIDE, whole(each * by_vent * (1.0 - burns_gas) * FUEL.x))) + f32(take(at, HYDROGEN, whole(each * by_vent * burns_gas * FUEL.x)))) / FUEL.x;
+    }
     if (by_salt > 0.0) { let turned = take(at, NITROGEN, min(whole(each * by_salt * FUEL.y), c.o2)); c.o2 -= turned; give(at, NITRATE, turned); by_dark += f32(turned) / FUEL.y; }
     if (by_iron > 0.0) { let rusty = take(at, IRON, whole(each * by_iron * FUEL.z)); give(at, RUST, rusty); by_dark += f32(rusty) / FUEL.z; }
     made = sure(id.x, min(whole(each * shone + by_dark), c.co2));
@@ -1337,10 +1342,14 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // A hungry cell joins its mitochondria to long tubes that share what they have and waste less. It takes tubes to pull them together.
   let joined = smoothstep(0.6, 0.85, hungry) * min(20.0 * f32(c.org[MICROTUBULES]) / bf, 1.0) * f32(stoves > 0.0) * (1.0 - min(8.0 * c.peroxide / bf + c.venom, 1.0));
   c.atp += f32(burn) * (4.2 + 0.4 * thrift + 0.4 * joined);
-  // Hydrogenosomes get energy out of food without any oxygen, which even poisons them. What is left goes into the water.
+  // Hydrogenosomes get energy out of food without any oxygen, which even poisons them. They split it into acetate, carbon
+  // dioxide and hydrogen. Where hydrogen piles up they stall, unless someone nearby eats it: methane makers do.
   if (sp.guest.x > 0.02 && sp.guest.z < 0.5) {
-    let split_up = some(c.pyruvate, whole(dt * 0.9 * f32(c.org[MITOCHONDRIA]) * sp.guest.x * need / (1.0 + 12.0 * oxy)));
-    c.pyruvate -= split_up; give(at, BROTH, split_up);
+    let split_up = some(c.pyruvate, whole(dt * 0.9 * f32(c.org[MITOCHONDRIA]) * sp.guest.x * need / (1.0 + 12.0 * oxy) * 1.25 / (1.0 + look(at, HYDROGEN) / 60.0)));
+    // The oxygen in that carbon dioxide was bound in the food, which the matter count keeps in the air.
+    let fumes = take(air(), OXYGEN, whole(f32(split_up) / 3.0));
+    c.co2 += min(fumes, split_up); if (fumes > split_up) { give(air(), OXYGEN, fumes - split_up); }
+    c.pyruvate -= split_up; give(at, BROTH, split_up - min(fumes, split_up)); give(at, HYDROGEN, split_up);
     c.atp += f32(split_up) * 2.0;
   }
   // Where oxygen is missing, some breathe nitrate, which goes into the air as nitrogen, or sulfate, which leaves sulfide.
@@ -1363,11 +1372,12 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let gas = some(c.pyruvate, whole(dt * 0.4 * bf * sp.guest.w * need / (1.0 + 25.0 * oxy)));
     c.pyruvate -= gas; give(at, METHANE, gas);
     c.atp += f32(gas) * 2.4;
-    // At vents, hot rock splits water, and the hydrogen is food: with it, they turn carbon dioxide into methane, and need no
-    // light, no prey and no oxygen. This may be the oldest way to live on Earth.
-    let split_ = min(vent_of(here), 1.0);
-    if (split_ > 0.05) {
-      let made = take(at, CO2, whole(dt * 0.5 * bf * sp.guest.w * split_ / (1.0 + 12.0 * oxy)));
+    // Hydrogen is food for them: with it, they turn carbon dioxide into methane, and need no light, no prey and no oxygen.
+    // This may be the oldest way to live on Earth. It comes from vents, and from hydrogenosomes, which run better for it.
+    let gas_h = look(at, HYDROGEN);
+    if (gas_h > 0.0) {
+      let light_gas = take(at, HYDROGEN, whole(dt * 0.5 * bf * sp.guest.w * gas_h / (gas_h + 30.0) / (1.0 + 12.0 * oxy)));
+      let made = take(at, CO2, light_gas);
       // A part of it becomes part of the cell. The oxygen that is left over stays in the water.
       let own_ = min(some(made, whole(f32(made) * 0.3)), max(i32(0.5 * bf) - c.sugar, 0));
       c.sugar += own_; give(at, METHANE, made - own_); give(at, OXYGEN, made);
@@ -2429,7 +2439,7 @@ fn settle(g: ptr<function, Species>) {
   let mouth = (*g).want[3].x + (*g).want[2].z;
   let skin = min((*g).want[0].x, 0.4);
   // Whoever has the enzymes for the food of the vents lives mostly from that, even with a mouth, so it is no hunter yet.
-  let makes = max((*g).want[2].y + (*g).skin_light * skin, 0.2 * min((*g).skin_vent + dot((*g).bond.yzw, vec3f(1.0)), 1.0));
+  let makes = max((*g).want[2].y + (*g).skin_light * skin, 0.15 * min((*g).skin_vent + dot((*g).bond.yzw, vec3f(1.0)), 1.0));
   if ((*g).want[3].x > 0.015 && (*g).want[2].z > 0.015 && mouth > 2.0 * makes) { (*g).kind = select(1u, 2u, (*g).taste > 0.5); }
   else { (*g).kind = select(3u, 0u, (*g).want[2].y > 0.01); }
 }

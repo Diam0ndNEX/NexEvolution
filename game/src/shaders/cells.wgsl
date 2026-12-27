@@ -327,7 +327,8 @@ fn nucleus(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
   let face = walls(q * 5.5 + seed);
   c += vec3f(0.5, 0.45, 1.0) * (1.0 - smoothstep(0.0, 0.06, abs(face.x - 0.75))) * 0.10 * z * seen(20.0, p);
   if ((part.seed & 0x80000000u) != 0u) {
-    let m = (q - vec2f(0.26, -0.22)) / 0.33;
+    // The more it has to build, the larger it is.
+    let m = (q - vec2f(0.26, -0.22)) / mix(0.24, 0.42, f32((part.seed >> 24u) & 127u) / 127.0);
     let mr = length(m) + 0.07 * (cloud(m * 2.0 + seed) - 0.5);
     let grain = 0.75 + 0.5 * cloud(m * 5.0 + seed);
     c = mix(c, vec3f(0.95, 0.16, 0.78) * grain * grain * (0.16 + 0.52 * sqrt(max(1.0 - mr * mr, 0.0))), 1.0 - smoothstep(0.82, 1.0, mr));
@@ -487,6 +488,12 @@ fn chloroplast(q: vec2f, r0: f32, p: f32, part: Part) -> Ink {
   c += vec3f(0.10, 0.95, 0.13) * stack * plates * (0.28 + 0.62 * work);
   c += vec3f(0.12, 0.85, 0.22) * (line(abs(r - 0.965), 0.022, p) + 0.55 * line(abs(r - 0.88), 0.014, p)) * 0.7;
   c += vec3f(0.6, 1.0, 0.6) * shine_at(dot(e, lamp), z, 26.0) * 0.28;
+  // The drop in which the enzyme gathers, with a coat of starch.
+  if ((part.seed & 0x80000000u) != 0u) {
+    let d = length(e - vec2f(0.42, 0.05));
+    c = mix(c, vec3f(0.10, 0.42, 0.14) * (0.7 + 0.5 * work), edge(d - 0.24, p * 1.3));
+    c += vec3f(0.75, 0.95, 0.62) * line(abs(d - 0.26), 0.035, p) * 0.6;
+  }
   return Ink(c, edge(r - 1.0, p * 1.3) * 0.96, around(r, GREEN * 0.24 * (0.4 + work), 4.0) * (1.0 - smoothstep(1.2, 1.5, r0)));
 }
 // Clear water store.

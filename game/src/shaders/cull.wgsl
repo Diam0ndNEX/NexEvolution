@@ -186,9 +186,9 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   let has_prey = c.gut_c > 0 && bite.eater == s;
   if (c.org[FOOD_VACUOLES] > 0) { let bag_size = select(0.07 + meal * 0.58, bite_size(c.gut_c, b), has_prey); put(Part(way(0.95) * min(er_out + bag_size * 0.85, 0.84 - bag_size), bag_size, f32(s & 7u), K_FOOD, 1.0, select(clamp(meal * 5.0, 0.0, 1.0), clamp(f32(c.gut_c) / bite.full, 0.0, 1.0), has_prey), s)); }
   let gs = clamp(f32(c.org[GOLGI]) / b * 16.0, 0.0, 1.0);
-  put(Part(way(-1.95) * min(er_out + 0.15, 0.62), 0.23 * sqrt(gs), -1.95 - 1.5708, K_GOLGI, smoothstep(0.0, 0.1, gs), clamp(f32(c.packed + c.folded) / b * 20.0, 0.0, 1.0), s));
+  put(Part(way(-1.95) * min(er_out + 0.15, 0.62), 0.23 * sqrt(gs) * (1.0 - 0.5 * mitosis), -1.95 - 1.5708, K_GOLGI, smoothstep(0.0, 0.1, gs), clamp(f32(c.packed + c.folded) / b * 20.0, 0.0, 1.0), s));
   let whole = 1.0 - mitosis;
-  if (c.org[NUCLEUS] > 0) { put(Part(NUCLEUS_AT, nuc, 0.0, K_NUCLEUS, whole, f32(c.dna) / 24.0, s | select(0u, 0x80000000u, c.org[NUCLEOLUS] > 0))); }
+  if (c.org[NUCLEUS] > 0) { put(Part(NUCLEUS_AT, nuc, 0.0, K_NUCLEUS, whole, f32(c.dna) / 24.0, (s & 0xffffffu) | (u32(127.0 * clamp(f32(c.mrna) / (0.06 * b), 0.0, 1.0)) << 24u) | select(0u, 0x80000000u, c.org[NUCLEOLUS] > 0))); }
   else { put(Part(vec2f(0.0), 0.44, f32(s & 7u), K_LOOSE_DNA, whole, f32(c.dna) / 24.0, s)); }
   if (c.org[EYESPOT] > 0) { put(Part(way(0.18) * 0.79, 0.075, 0.18, K_EYE, 1.0, c.light, s)); }
   let big = count;
@@ -197,6 +197,7 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   let g = species[TABLE + list[2u * C.capacity + id.x]];
   var n = several(select(K_CHLORO, K_CHROMA, g.guest.y > 0.5), c.org[CHLOROPLASTS], unit, 12u, one, 0.35 + 0.65 * c.light, s, 0u);
   // In glaring light chloroplasts hide along the walls. In dim light they spread out.
+  if (pyrenoid(f32(c.org[CHLOROPLASTS]) / b, c.org[NUCLEUS]) > 0.4) { for (var i = big; i < count; i++) { bag[i].seed |= 0x80000000u; } }
   let glare = smoothstep(1.2, 2.0, c.light) * clamp(30.0 * f32(c.org[ACTIN]) / b, 0.0, 1.0);
   for (var i = big; i < count; i++) { bag[i].at *= mix(1.0, 0.86 / max(length(bag[i].at), 0.2), glare); }
   if (g.guest.z > 0.5) { n = several(K_MITOSOME, c.org[MITOCHONDRIA], unit * 0.25, 6u, one * 0.3, 0.3, s, n); }

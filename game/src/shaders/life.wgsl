@@ -2598,6 +2598,9 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   // Where there is no air to breathe, mitochondria turned into hydrogenosomes again and again, in ciliates alone several
   // times. With them, eaters reach the bacteria that hide in the dead zones.
   if (g.want[2].x > 0.0 && g.guest.x + g.guest.z < 0.05 && f32(d.o2) / max(d.volume, 1.0) < 0.05 && roll() < 0.03 * P.mutation) { g.guest.x = 0.3 + 0.4 * roll(); }
+  // The same the other way round: whose mother had her mouth full may never build the machines for light or sulfide in its skin.
+  // Both in one small body hinder each other, so the first eaters among bacteria hardly get anywhere while they keep them.
+  if (g.want[3].x > 0.0 && g.want[2].y == 0.0 && g.skin_light + g.skin_vent > 0.0 && f32(d.gut_c) > 0.03 * f32(max(body(&d), 1)) && roll() < 0.3 * P.mutation) { g.skin_light = 0.0; g.skin_vent = 0.0; settle(&g); }
   // In good light, a child with green guests that already feed it may never build its mouth. All algae and plants came from eaters
   // that stopped eating. Only few of them make it, since they also have to do without the prey.
   if (g.want[2].y > 0.02 && g.want[3].x > 0.0 && d.org[CHLOROPLASTS] > 1 && d.light > 0.25 && roll() < 0.3 * P.mutation) { lose_mouth(&g); settle(&g); }

@@ -1226,10 +1226,12 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.sugar += made; c.o2 += made;
   ate_a.y += f32(made) - ate_a.x;
   // Too much sugar draws water in until a cell bursts, so everyone packs it away as starch, or glycogen in animals.
-  let room = clamp(3.0 - 2.0 * f32(c.starch) / (0.5 * bf + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
-  let out_sugar = some(c.sugar, whole(dt * 0.4 * select(room, 1.0, green + by_stone > 0.0) * (f32(c.sugar) - 0.45 * bf)));
+  // A cell that swells after a big meal packs away much more, and takes little of it out again.
+  let tight = clamp(5.0 * (swell - 1.2), 0.0, 1.0);
+  let room = clamp(3.0 - 2.0 * f32(c.starch) / ((0.5 + 0.5 * tight) * bf + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
+  let out_sugar = some(c.sugar, whole(dt * 0.4 * select(room, 1.0, green + by_stone > 0.0) * (f32(c.sugar) - (0.45 - 0.3 * tight) * bf)));
   c.sugar -= out_sugar; c.starch += out_sugar;
-  if (f32(c.sugar) < 0.2 * bf) { 
+  if (f32(c.sugar) < (0.2 - 0.12 * tight) * bf) {
     // With an inner clock it shares out its starch so that it lasts until morning, as plants do almost to the minute.
     let share = 1.0 - 0.6 * sp.kinds[6].x * leafy * smoothstep(0.7, 0.4, P.day);
     let out_starch = some(c.starch, whole(dt * 0.25 * share * bf)); c.starch -= out_starch; c.sugar += out_starch; }

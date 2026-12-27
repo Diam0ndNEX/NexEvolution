@@ -133,6 +133,8 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
 const LOOSE = 56u;
 var<private> bag: array<Part, 56>;
 var<private> count: u32;
+// In a sleeping cell the fluid turns stiff like glass, and nothing in it drifts any more.
+var<private> awake_: f32 = 1.0;
 fn put(p: Part) { if (count < LOOSE && p.fade > 0.01 && p.size > 0.004) { bag[count] = p; count++; } }
 
 // Parts of one kind: as many as the cell has built, the newest still growing.
@@ -140,9 +142,9 @@ fn several(kind: u32, units: i32, unit: f32, most: u32, size: f32, lit: f32, see
   let n = min(f32(units) / unit, f32(most));
   for (var i = 0u; i < u32(ceil(n)); i++) {
     let h = pcg((seed & 0xffffu) * 131u + kind * 977u + i);
-    let at = spot(seed, first + i) + 0.02 * vec2f(sin(C.time * 0.31 + f32(h & 63u)), cos(C.time * 0.27 + f32(h >> 26u)));
+    let at = spot(seed, first + i) + 0.02 * awake_ * vec2f(sin(C.time * 0.31 + f32(h & 63u)), cos(C.time * 0.27 + f32(h >> 26u)));
     let grown = smoothstep(0.0, 1.0, n - f32(i));
-    put(Part(at, size * (0.86 + 0.28 * rnd(h + 1u)) * (0.4 + 0.6 * grown), atan2(at.y, at.x) + 1.5708 + (rnd(h + 2u) - 0.5) * 1.6 + 0.12 * sin(C.time * 0.4 + f32(h & 31u)), kind, grown, lit, h));
+    put(Part(at, size * (0.86 + 0.28 * rnd(h + 1u)) * (0.4 + 0.6 * grown), atan2(at.y, at.x) + 1.5708 + (rnd(h + 2u) - 0.5) * 1.6 + 0.12 * awake_ * sin(C.time * 0.4 + f32(h & 31u)), kind, grown, lit, h));
   }
   return first + u32(ceil(n));
 }
@@ -170,6 +172,7 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   let nuc = nucleus_of(c.org[NUCLEUS], b);
   let s = c.seed;
   count = 0u;
+  awake_ = 1.0 - c.rest;
 
   // Large parts have fixed places around the nucleus.
   let er = clamp(f32(c.org[ROUGH_ER]) / b * 12.0, 0.0, 1.0);
@@ -226,8 +229,11 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   n = several(K_PEROX, c.org[PEROXISOMES], unit * 0.6, 4u, one * 0.42, clamp(c.peroxide / b * 20.0, 0.2, 1.0), s, n);
   n = several(K_LYSO, c.org[LYSOSOMES], unit * 0.9, 8u, one * 0.5, clamp(meal * 5.0, 0.25, 1.0), s, n);
   if (c.org[CONTRACTILE] > 0) {
-    // It fills slowly, then squeezes its water out.
-    let turn = fract(C.time * 0.3 + rnd(s + 9u));
+    // It fills slowly, then squeezes its water out. The fresher the water outside, the more seeps in and the faster it beats.
+    // In salty water it stands still.
+    let swollen = c.volume / b;
+    let beats = select(select(0.3, 0.6, swollen > 1.12), 0.0, swollen < 0.93 || c.rest > 0.0);
+    let turn = fract(C.time * beats + rnd(s + 9u));
     let fill = select(smoothstep(0.0, 0.82, turn), 1.0 - smoothstep(0.82, 1.0, turn), turn > 0.82);
     put(Part(way(3.25) * 0.72, 0.07 + clamp(sqrt(f32(c.org[CONTRACTILE]) / b) * 0.6, 0.0, 0.13), 0.0, K_PUMP, 1.0, fill, s));
   }

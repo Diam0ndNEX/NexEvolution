@@ -1245,7 +1245,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Some poisons make holes. What leaks out feeds whoever is near. A second membrane and a wall keep them out.
   let holes = holes_of(id.x) * (1.0 - 0.7 * sp.skin.z) * (1.0 - 0.6 * clamp(f32(c.org[WALL]) * 8.0 / bf, 0.0, 1.0)) * (1.0 - 0.8 * c.rest)
     // Fat stores patch holes within seconds.
-    * (1.0 - 0.5 * clamp(4.0 * f32(c.lipid) / bf - 0.4, 0.0, 1.0));
+    * (1.0 - 0.5 * clamp(4.0 * f32(c.lipid) / bf - 0.4, 0.0, 1.0))
+    // Lysosomes rush to the hole, melt into the skin and close it.
+    * (1.0 - 0.4 * min(20.0 * f32(c.org[LYSOSOMES]) / bf, 1.0));
   if (holes > 0.02) {
     let part = P.dt * 0.35 * holes;
     let leak_s = some(c.sugar, whole(f32(c.sugar) * part)); let leak_a = some(c.amino, whole(f32(c.amino) * part)); let leak_l = some(c.lipid, whole(f32(c.lipid) * part));
@@ -1577,7 +1579,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   // Time wears on cysts too, so that they don't wait for ever.
   // Bacteria and archaea, without a nucleus, keep their few genes in order more easily and wear out half as fast.
-  c.age += dt * max(pace, 0.25) * select(0.5, 1.0, c.org[NUCLEUS] > 0);
+  // Whoever eats little clears away its old parts and lives longer, as yeast, worms and mice do.
+  c.age += dt * (1.0 - 0.35 * smoothstep(0.4, 0.8, hungry)) * max(pace, 0.25) * select(0.5, 1.0, c.org[NUCLEUS] > 0);
   if (c.age > sp.life) { c.health -= dt * 0.05; }
   // In a sea that is nearly full, waste and touch wear everyone down, and the hungriest first.
   let packed = 1.0 - clamp(f32(atomicLoad(&free[0])) / (0.12 * f32(P.capacity)), 0.0, 1.0);

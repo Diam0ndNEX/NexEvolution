@@ -426,13 +426,13 @@ impl App {
             }
             let x = at.x + 88.0;
             let wide = step.x - 100.0;
-            k.words(pos2(x, at.y + 34.0), LEFT, name, jost(22.0), faint(BONE, strong));
+            k.squeezed(pos2(x, at.y + 34.0), name, jost, 22.0, wide, faint(BONE, strong));
             let r = k.lines(pos2(x, at.y + 49.0), wide, about, text(17.0), faint(SOFT, strong), Align::Min);
             let y = r.bottom() + 16.0;
             match (&here, &else_where) {
                 (Some(f), _) => {
                     let e = k.words(pos2(x, y), LEFT, clock(f.age), bold(16.0), SOFT);
-                    k.words(pos2(e.right() + 8.0, y), LEFT, &f.name, italic(17.0), BONE);
+                    k.squeezed(pos2(e.right() + 8.0, y), &f.name, italic, 17.0, x + wide - e.right() - 8.0, BONE);
                 }
                 (None, Some(f)) => {
                     k.words(pos2(x, y), LEFT, fill("already in {}", &[&f.world]), text(16.0), faint(SOFT, 0.8));

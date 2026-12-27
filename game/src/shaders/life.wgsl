@@ -298,6 +298,10 @@ fn dent(waves: ptr<function, array<vec2f, 4>>, u: vec2f, deep: f32) {
 const TORN = 0x100000u;
 fn eater_of(i: u32) -> u32 { return bitcast<u32>(push[i * 3u].w) & ID; }
 fn is_torn(i: u32) -> bool { return (bitcast<u32>(push[i * 3u].w) & TORN) != 0u; }
+// How near prey is, right in front of the cell: 0 for none, up to 0.9.
+fn prey_ahead(i: u32) -> f32 {
+  return dot(unpack2x16snorm(bitcast<u32>(push[i * 3u + 2u].x)), vec2f(cos(cells[i].angle), sin(cells[i].angle)));
+}
 fn hurt_of(i: u32) -> f32 { return f32((bitcast<u32>(push[i * 3u].w) >> 21u) & 127u) / 63.0; }
 fn holes_of(i: u32) -> f32 { return f32(bitcast<u32>(push[i * 3u].w) >> 28u) / 15.0; }
 const LOOKS = 160u;                // the most neighbours that one cell looks at
@@ -816,7 +820,10 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   // Eaters get practice with what they caught last, and are clumsy with anything else. So whoever is common is eaten more
   // often, and rare species get a chance.
   // A large body is hit more easily than a small one, and more worth the trouble.
-  let bulk = 0.3 + min(c.radius / max(hunter.radius, 0.1), 1.2);
+  // Beating hairs sweep small prey into the mouth, as in the ciliates that live from bacteria, thousands of them each hour.
+  var mouth_of = hunter;
+  let sweeps = 0.8 * min(20.0 * f32(hunter.org[CILIA]) / f32(max(body(&mouth_of), 1)), 1.0) * f32(!animal);
+  let bulk = max(0.3 + min(c.radius / max(hunter.radius, 0.1), 1.2), sweeps);
   let practice = select(select(0.65, 1.5, hunter.habit == f32(c.species + 1u)), 1.0, hunter.habit <= 0.0);
   // Who got sick from a venomous meal avoids everything of that color, until it has caught something else. So harmless cells of the
   // same color are spared, too, as long as there are not too many of them.
@@ -1443,7 +1450,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   // An alarm lets calcium flood the cell: when someone tries to swallow it, when darts hit it, when a hunter
   // bumps into a stranger, or when its network wants to.
-  let alarm = awake > 0.0 && c.atp > 0.1 * atp_max && (eater_of(id.x) != 0u || hurt > 0.1 || (hunts && sp.arms.x > 0.05 && c.touched > 0.05 && c.kin <= 0.0) || fires(act_a.w));
+  let alarm = awake > 0.0 && c.atp > 0.1 * atp_max && (eater_of(id.x) != 0u || hurt > 0.1 || (hunts && sp.arms.x > 0.05 && c.touched > 0.05 && c.kin <= 0.0) || fires(act_a.w)
+    // With snap muscles it also leaps at prey right in front of it. After each leap the calcium has to be pumped back first.
+    || (sp.arms.w > 0.05 && c.spark < 0.15 && c.org[FOOD_VACUOLES] > 0 && c.mouth >= 0.0 && prey_ahead(id.x) > 0.6));
   c.spark = select(c.spark * exp(-2.5 * P.dt), 1.0, alarm);
   if (c.spark > 0.5) {
     // Darts are made of protein, which stays behind in the water.
@@ -1948,7 +1957,8 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Snap muscles: the body shortens in a blink and shoots forward.
   let g_at = TABLE + id.x;
   let form = species[g_at].form; let coat = species[g_at].coat; let rear = species[g_at].rear;
-  let snap = (1.0 - 0.8 * clamp(f32(c.org[WALL]) / b * 14.0, 0.0, 1.0)) * species[TABLE + id.x].arms.w * f32(eater_of(id.x) != 0u || hurt_of(id.x) > 0.1) * strong * awake;
+  let snap = (1.0 - 0.8 * clamp(f32(c.org[WALL]) / b * 14.0, 0.0, 1.0)) * species[TABLE + id.x].arms.w * strong * awake
+    * max(f32(eater_of(id.x) != 0u || hurt_of(id.x) > 0.1), 2.0 * f32(c.spark > 0.6 && c.org[FOOD_VACUOLES] > 0 && prey_ahead(id.x) > 0.6));
   let bend = clamp(agile * c.turn * (0.13 + clamp(f32(c.org[CILIA]) / b, 0.0, 0.1)) * strong * P.stride * (1.0 - 0.3 * long), -1.2, 1.2);
   var turn = bend + (roll() - 0.5) * 0.1 * sqrt(P.stride);
   // A long step follows the middle of the curve that the cell swims.
@@ -2563,6 +2573,9 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
     let mate = neighbour(id.x, mid);
     if (mate != id.x && cells[mate].species == c.species) { cross_over(&g, TABLE + mate); other_brain = mate; atomicAdd(&stats[S_MATED], 1u); }
   }
+  // Where there is no air to breathe, mitochondria turned into hydrogenosomes again and again, in ciliates alone several
+  // times. With them, eaters reach the bacteria that hide in the dead zones.
+  if (g.want[2].x > 0.0 && g.guest.x + g.guest.z < 0.05 && f32(d.o2) / max(d.volume, 1.0) < 0.05 && roll() < 0.03 * P.mutation) { g.guest.x = 0.3 + 0.4 * roll(); }
   // Jumping genes copy themselves, unless the cell keeps its DNA in good order. Each jump can break something.
   if (g.ill.w > 0.0) { g.ill.w = clamp(g.ill.w + 0.02 * roll() - 0.025 * g.repair * roll(), 0.0, 1.0); }
   // Broken DNA is copied wrongly, so cells that divide before they have mended it make more mistakes.

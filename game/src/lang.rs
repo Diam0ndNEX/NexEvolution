@@ -1046,7 +1046,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Shot at strangers that touch it, and at attackers", "Werden auf Fremde geschossen, die sie berühren, und auf Angreifer"),
     ("Leaks out and hurts strangers nearby. Darts carry more of it", "Tritt aus und schadet Fremden in der Nähe. Pfeile tragen mehr davon"),
     ("Takes the venom of others apart", "Zerlegt das Gift anderer"),
-    ("Shorten the body in a blink, to jerk away from an attacker", "Verkürzen den Körper blitzschnell, um einem Angreifer zu entkommen"),
+    ("Shorten the body in a blink, to get away from an attacker or to leap at prey", "Verkürzen den Körper blitzschnell, um einem Angreifer zu entkommen oder Beute anzuspringen"),
     ("Flashes when attacked, which startles the attacker", "Blitzt bei einem Angriff auf und erschreckt den Angreifer"),
     ("none yet", "noch keine"),
     ("{} high: more {}", "{} hoch: mehr {}"),

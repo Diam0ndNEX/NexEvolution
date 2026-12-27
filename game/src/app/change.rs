@@ -148,7 +148,7 @@ const GENES: [Gene; 92] = [
     gene!(5, "Darts", "Shot at strangers that touch it, and at attackers", |g| g.arms[0]),
     gene!(5, "Venom", "Leaks out and hurts strangers nearby. Darts carry more of it", |g| g.arms[1]),
     gene!(5, "Antidote", "Takes the venom of others apart", |g| g.arms[2]),
-    gene!(5, "Snap muscles", "Shorten the body in a blink, to jerk away from an attacker", |g| g.arms[3]),
+    gene!(5, "Snap muscles", "Shorten the body in a blink, to get away from an attacker or to leap at prey", |g| g.arms[3]),
     gene!(5, "Alarm light", "Flashes when attacked, which startles the attacker", |g| g.glow),
     part!(5, 19),
     version!(5, GUESTS + 3, |g| g.ill[1]),

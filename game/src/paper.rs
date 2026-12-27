@@ -159,7 +159,7 @@ impl Desk<'_> {
     fn upheaval(&mut self, what: u32) {
         if let Some((i, h)) = crate::happen::Happen::of(what) {
             // An outbreak makes the news when it arrives.
-            if what != tree::CALL_HAPPEN + crate::happen::PLAGUE as u32 {
+            if ![crate::happen::PLAGUE, crate::happen::INVADER].iter().any(|i| what == tree::calling(*i)) {
                 self.plain(62.0 + i as f32, crate::happen::say(h.head), crate::happen::say(h.news));
             }
             return;

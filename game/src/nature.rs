@@ -1,7 +1,7 @@
 //! What changes in a sea by itself: storms, the moon and its tides, ice, eruptions, hot vents that move, earthquakes,
 //! and very rarely a meteor. All of it follows from the seed and the age of the world, so a world that is rewound meets the
 //! same weather again, and nothing about it has to be saved.
-use crate::happen::{Zone, ALL, BLACK, CALM, COLD, COMET, DUST as SANDS, FLARE, FLOOD, GAS as BURST, EDDY, FIELD, FIRE, HEAT, HURRICANE, ICEBERG, NINO, NOVA, OIL, PLAGUE, RICH, SPOUT, WAVE, WHIRL, WINTER, ZONES};
+use crate::happen::{Zone, ALL, BLACK, CALM, CHOKE, COLD, COMET, DUST as SANDS, FLARE, FLOOD, GAS as BURST, EDDY, FIELD, FIRE, HEAT, HURRICANE, ICEBERG, INVADER, NINO, NOVA, OIL, PLAGUE, RICH, SPOUT, WAVE, WEEDS, WHIRL, WINTER, ZONES};
 use crate::map::{light_up, Map, MapPlan, DEEP, ICE, KIND_A, KIND_B, ROCK, VENTS};
 use crate::planet::Planet;
 use crate::species::Dice;
@@ -501,6 +501,8 @@ impl Nature {
                     SPOUT => Zone { at: [(x + (t / h.lasts) as f32 * 0.25).rem_euclid(1.0), 0.0], spin: 34.0 * much, ..zone(0.035, 0.0) },
                     EDDY => Zone { at: [(x + (t / h.lasts) as f32 * 0.6).rem_euclid(1.0), 0.2], spin: 5.0 * much, heat: -0.07 * much, food: 0.45 * much, ..zone(0.12, 0.2) },
                     FIELD => Zone { sulfide: 1.6 * much, methane: 0.5 * much, heat: 0.35 * much, food: 0.2 * much, ..zone(0.06, 0.9) },
+                    CHOKE => Zone { methane: -2.0 * much, spin: 3.0 * much, ..zone(0.13, 0.5) },
+                    WEEDS => Zone { at: [(x + (t / h.lasts) as f32 * 0.2).rem_euclid(1.0), 0.0], sulfide: -much, food: 0.25 * much, ..zone(0.16, 0.0) },
                     HURRICANE => {
                         w.storm = w.storm.max(0.9 * much);
                         w.rain = w.rain.max(much);
@@ -860,8 +862,11 @@ impl Nature {
             }
         }
         // An outbreak begins a moment after the player wished for it.
-        for c in self.calls.iter().filter(|c| c.what == tree::CALL_HAPPEN + PLAGUE as u32 && c.age + 1.0 > from && c.age + 1.0 <= to) {
-            out.push(Event { age: c.age + 1.0, what: tree::HAPPEN + PLAGUE as u32, species: tree::place(c.x, 0.0) });
+        // So do strangers.
+        for i in [PLAGUE, INVADER] {
+            for c in self.calls.iter().filter(|c| c.what == tree::calling(i) && c.age + 1.0 > from && c.age + 1.0 <= to) {
+                out.push(Event { age: c.age + 1.0, what: tree::happened(i), species: tree::place(c.x, 0.0) });
+            }
         }
         if self.wild == Wild::Off || to <= from {
             return out;

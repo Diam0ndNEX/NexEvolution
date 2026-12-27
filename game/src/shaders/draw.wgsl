@@ -301,12 +301,26 @@ fn hills(p: vec2f, far: f32) -> f32 {
     if (zone.z <= 0.0) { continue; }
     let off = vec2f(in.p.x - zone.x - C.world.x * round((in.p.x - zone.x) / C.world.x), in.p.y - zone.y) / zone.z;
     let near = exp(-dot(off, off));
-    if (near < 0.02) { continue; }
     let brew = C.brews[i];
+    // A floating meadow: dusk below it, and brown, tangled branches with little gas balls that hang from the surface.
+    if (brew.z < 0.0 && abs(off.x) < 2.0) {
+      let cover = min(-brew.z, 1.0) * exp(-off.x * off.x * off.x * off.x);
+      c *= 1.0 - 0.6 * cover;
+      let wave = in.p + vec2f(0.7 * sin(in.p.y * 0.5 + C.time * 0.8), 0.0);
+      let hang = (2.0 + 9.0 * cloud(vec2f(in.p.x * 0.12, 3.0))) * cover;
+      let twigs = cloud(wave * vec2f(0.9, 0.35)) + 0.5 * cloud(wave * vec2f(2.3, 1.1) + 7.0);
+      let there = smoothstep(0.62, 0.78, twigs + 0.35 * (1.0 - in.p.y / max(hang, 0.1))) * smoothstep(hang, hang * 0.7, in.p.y) * smoothstep(0.05, 0.3, cover);
+      c = mix(c, vec3f(0.12, 0.08, 0.018) * (0.25 + 0.8 * sun) * (0.5 + 0.8 * twigs), 0.95 * there);
+      let ball = fract(wave * 0.55) - 0.5;
+      c += vec3f(0.2, 0.13, 0.03) * (0.2 + sun) * there * smoothstep(0.24, 0.12, length(ball)) * f32(rnd(pcg(u32(i32(floor(wave.x * 0.55)) + 9000) * 7919u + u32(i32(floor(wave.y * 0.55)) + 900))) > 0.6);
+    }
+    if (near < 0.02) { continue; }
     let haze = cloud(in.p * 0.06 + vec2f(C.time * 0.05, C.time * 0.12)) * 0.6 + 0.6;
     c += (vec3f(0.13, 0.055, 0.012) * max(brew.x, 0.0) + vec3f(0.03, 0.1, 0.17) * max(-brew.x, 0.0)) * near * haze;
     c = mix(c, vec3f(0.03, 0.036, 0.022) * (0.4 + sun), 0.75 * clamp(brew.z * near * haze, 0.0, 1.0));
-    fizz = max(fizz, brew.y * near);
+    fizz = max(fizz, max(brew.y, -1.4 * brew.y) * near);
+    // Choking water is grey and dull.
+    c = mix(c, vec3f(0.035, 0.042, 0.046) * (0.35 + sun), 0.55 * clamp(-0.6 * brew.y * near * haze, 0.0, 1.0));
     if (zone.w != 0.0) {
       let r = length(off);
       let arm = sin(atan2(off.y, off.x) * 3.0 + sign(zone.w) * (r * 7.0 - C.time * 1.3) + 1.5 * cloud(in.p * 0.08));

@@ -14,8 +14,9 @@ pub struct Zone {
     pub spin: f32,
     /// How much warmer it is: 0.05 is a degree.
     pub heat: f32,
-    /// Gas from the ground and food, about 1 for much of it.
+    /// Gas from the ground and food, about 1 for much of it. Below 0, carbon dioxide bubbles up instead of methane.
     pub methane: f32,
+    /// Below 0, weeds float above and take the light.
     pub sulfide: f32,
     pub food: f32,
 }
@@ -45,6 +46,9 @@ pub const FIRE: usize = 19;
 pub const SPOUT: usize = 20;
 pub const EDDY: usize = 21;
 pub const FIELD: usize = 22;
+pub const CHOKE: usize = 23;
+pub const WEEDS: usize = 24;
+pub const INVADER: usize = 25;
 
 /// The places of a moment as the shaders want them, in world units: the middle, the reach and the spin, then heat, methane,
 /// sulfide and food. Food below 0 is oil.
@@ -90,7 +94,7 @@ pub fn about(h: &Happen) -> String {
 }
 
 #[rustfmt::skip]
-pub const ALL: [Happen; 23] = [
+pub const ALL: [Happen; 26] = [
     Happen { every: 3100.0, lasts: 420.0, whole: false, color: [240, 132, 74],
         name: ["Heat wave", "Hitzewelle"],
         about: ["Click where the upper water shall get up to 10 degrees warmer. A real one in the Pacific, called the Blob, lasted for years", "Klicke, wo das obere Wasser bis zu 10 Grad wärmer werden soll. Eine echte im Pazifik, der Blob, dauerte Jahre"],
@@ -298,6 +302,33 @@ pub const ALL: [Happen; 23] = [
         told: ["The ground opens, and the dark gets its own sun, one that smells of eggs.", "Der Boden öffnet sich, und das Dunkel bekommt eine eigene Sonne, eine, die nach Eiern riecht."],
         head: ["Building land with heating", "Bauland mit Heizung"],
         news: ["Plots at the new vent field went within minutes. Free heating, free sulfide, no windows. The contract ends without notice.", "Die Grundstücke am neuen Quellfeld waren in Minuten vergeben. Heizung und Sulfid gratis, keine Fenster. Der Vertrag endet ohne Vorwarnung."] },
+    Happen { every: 7600.0, lasts: 150.0, whole: false, color: [176, 190, 196],
+        name: ["Choking water", "Erstickendes Wasser"],
+        about: ["Click where the deep water shall turn over and let its gas out, like a shaken bottle. In 1986 Lake Nyos did this, and a cloud of carbon dioxide killed 1,700 people", "Klicke, wo das tiefe Wasser umkippen und sein Gas ausstoßen soll, wie eine geschüttelte Flasche. 1986 tat das der Nyos-See, und eine Wolke aus Kohlendioxid tötete 1.700 Menschen"],
+        good: ["Algae get carbon dioxide in plenty, and whoever lives without oxygen has the place to itself", "Algen bekommen reichlich Kohlendioxid, und wer ohne Sauerstoff lebt, hat den Ort für sich"],
+        bad: ["The rising bubbles carry the oxygen off, so grazers and hunters suffocate", "Die aufsteigenden Blasen reißen den Sauerstoff mit, also ersticken Weidegänger und Jäger"],
+        deed: ["The water turns over and chokes a part of the sea", "Das Wasser kippt um und erstickt einen Teil des Meeres"], called: ["You make the water choke", "Du lässt das Wasser ersticken"],
+        told: ["For ages the deep held its breath. Now it lets go, all at once.", "Eine Ewigkeit hielt die Tiefe den Atem an. Jetzt lässt sie los, alles auf einmal."],
+        head: ["Sea opens like lemonade", "Meer geht auf wie Limonade"],
+        news: ["Pretty bubbles, bad air. Residents who need oxygen are asked to be elsewhere. Those who don't are asking about the empty flats.", "Schöne Blasen, schlechte Luft. Wer Sauerstoff braucht, möge woanders sein. Wer keinen braucht, fragt schon nach den leeren Wohnungen."] },
+    Happen { every: 4400.0, lasts: 800.0, whole: false, color: [196, 160, 60],
+        name: ["Floating weeds", "Treibende Algenwiese"],
+        about: ["Click where a meadow of brown weeds shall float in. The real one, Sargassum, reaches from Africa to Mexico in some years", "Klicke, wo eine Wiese aus braunen Algen antreiben soll. Die echte aus Sargassum reicht in manchen Jahren von Afrika bis Mexiko"],
+        good: ["Shade and shelter from harsh rays, and food for whoever hides below", "Schatten und Schutz vor harten Strahlen, und Nahrung für alle, die sich darunter verstecken"],
+        bad: ["It takes the light from the algae below", "Sie nimmt den Algen darunter das Licht"],
+        deed: ["A meadow of weeds drifts in", "Eine Algenwiese treibt herein"], called: ["You let weeds drift in", "Du lässt Algen antreiben"],
+        told: ["A golden roof slides over the sea. Below it, dusk falls at noon.", "Ein goldenes Dach schiebt sich über das Meer. Darunter wird es mittags dämmrig."],
+        head: ["Free roof for a whole district", "Gratis-Dach für einen ganzen Bezirk"],
+        news: ["Hunters praise the cosy light. Algae have complained about the new neighbour upstairs, who doesn't answer the door.", "Jäger loben das gemütliche Licht. Algen beschweren sich über den neuen Nachbarn oben, der die Tür nicht öffnet."] },
+    Happen { every: 6400.0, lasts: 60.0, whole: false, color: [236, 96, 150],
+        name: ["Invaders", "Eindringlinge"],
+        about: ["Click where strangers from another sea shall arrive. In real life a comb jelly in the ballast water of ships emptied the Black Sea of plankton within ten years", "Klicke, wo Fremde aus einem anderen Meer ankommen sollen. In echt hat eine Rippenqualle aus dem Ballastwasser von Schiffen das Schwarze Meer in zehn Jahren fast leer gefressen"],
+        good: ["New genes and new ways to live", "Neue Gene und neue Arten zu leben"],
+        bad: ["Nobody here knows them, and the viruses here don't fit them, so they can push others out", "Niemand hier kennt sie, und die Viren hier passen nicht zu ihnen, also können sie andere verdrängen"],
+        deed: ["Strangers from another sea arrive", "Fremde aus einem anderen Meer kommen an"], called: ["You bring strangers in", "Du bringst Fremde herein"],
+        told: ["Someone from far away has arrived, hungry, and without a single enemy.", "Jemand von weit her ist angekommen, hungrig und ohne einen einzigen Feind."],
+        head: ["Tourists plan to stay", "Touristen wollen bleiben"],
+        news: ["They came with a ship nobody saw and asked for the menu. Asked how long they would stay, they divided.", "Sie kamen mit einem Schiff, das niemand sah, und fragten nach der Karte. Auf die Frage, wie lange sie bleiben, teilten sie sich."] },
 ];
 
 #[cfg(test)]

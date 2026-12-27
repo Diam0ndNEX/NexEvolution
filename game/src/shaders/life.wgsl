@@ -983,7 +983,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Chloroplasts: light + carbon dioxide make sugar and oxygen. A surplus is packed as starch.
   // Crowded plants shade each other.
   let depth = c.pos.y / P.world.y;
-  let shining = P.day * shade_of(here) * rays_at(c.pos / P.world, P.time);
+  let shining = P.day * shade_of(here) * rays_at(c.pos / P.world, P.time) * under_weeds(c.pos);
   let light = shining * caught(depth, rosy(sp.hue)) * (1.0 - 0.15 * sp.coat.z) / (1.0 + max(look(at, SCENT_PLANT) - select(0.0, 0.25 * min(bf, OWN), sp.kind == 0u), 0.0) / P.shade);
   c.light = light;
   // Too much light breaks the machines that catch it faster than they are mended. Pigment that screens them helps.
@@ -1324,7 +1324,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       c.org[best] += go; c.packed -= go; c.lipid -= go * 2; spent += f32(go) * 0.4;
     }
     // Before dividing, the whole DNA is copied.
-    if (bf > 0.8 * aim && c.dna < 2 * genome) {
+    // Bacteria begin with the next copy before the last one is done when there is plenty to eat, and so divide twice as fast as
+    // the copying takes. Those with a nucleus have to wait until they are nearly grown.
+    let early = select(0.8, 0.8 - 0.35 * min(f32(c.nucleo) / (0.08 * bf), 1.0), c.org[NUCLEUS] == 0);
+    if (bf > early * aim && c.dna < 2 * genome) {
       let copy = min(some(c.nucleo, whole(dt * 3.5 * (1.0 + 0.6 * k5.z - 0.15 * k5.y))), 2 * genome - c.dna);
       c.nucleo -= copy;
       c.dna += copy; spent += f32(copy);

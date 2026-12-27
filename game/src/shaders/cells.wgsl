@@ -734,7 +734,7 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
     rgb += (base * 0.35 + vec3f(0.22, 0.19, 0.16)) * (0.2 + 1.4 * pow(min(ball.x, 1.0), 4.0)) * edge(ball.x - 1.0, px / ball.y) * calm * g * (1.0 - inside);
   }
   // Moulds sweat out golden drops of penicillin.
-  let mould = species[TABLE + id].outside * f32(cells[id].org[NUCLEUS] > 0) * (1.0 - cells[id].rest);
+  let mould = species[TABLE + id].outside * f32(cells[id].org[NUCLEUS] > 0 && cells[id].org[CHLOROPLASTS] == 0) * (1.0 - cells[id].rest);
   if (mould > 0.1 && d > 0.0 && d < 0.42) {
     let at_ = vec2f(turn * 34.0 / 6.2831853 + 60.0, d * 9.0 - C.time * 0.35 + 40.0);
     let hh = pcg(u32(floor(at_.x)) % 34u * 331u + u32(i32(floor(at_.y)) + 100000) * 1777u + seed);

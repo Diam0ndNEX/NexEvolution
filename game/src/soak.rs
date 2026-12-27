@@ -437,6 +437,10 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
             say(format!("    gene {} {:+.0} % (sure {:.0}), end {}", y.gene, y.gain * 100.0, y.sure, y.end));
         }
     }
+    let live = || cells.iter().zip(&genes).filter(|(c, _)| c.alive == 1);
+    let moulds = live().filter(|(c, g)| g.outside > 0.1 && c.org[2] > 0 && c.org[9] == 0).count();
+    let (safe, germs) = live().filter(|(c, _)| c.org[2] == 0).fold((0, 0), |(s, n), (_, g)| (s + (g.arms[2] > 0.3) as u32, n + 1));
+    say(format!("{moulds} moulds, and {safe} of {germs} bacteria have an antidote"));
     for l in top.iter().take(12) {
         let sum = diets[l.slot as usize].iter().sum::<f32>().max(1.0);
         say(format!("{} is a {:?} and lives from {:.2?}", l.name(), group(l), diets[l.slot as usize].map(|d| d / sum)));

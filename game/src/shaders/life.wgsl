@@ -247,7 +247,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   let ways = species[g_at].eat * (1.0 - c.rest);
   // Moulds sweat out a poison that only harms the mesh in the wall of bacteria: penicillin. The dead become scraps, which they
   // drink. Bit 2 says who can be harmed by it, and the last byte how much of it comes out.
-  let mould = species[g_at].outside * f32(c.org[NUCLEUS] > 0) * (1.0 - c.rest);
+  let mould = species[g_at].outside * f32(c.org[NUCLEUS] > 0 && c.org[CHLOROPLASTS] == 0) * (1.0 - c.rest);
   let meshed = c.org[NUCLEUS] == 0 && c.rest == 0.0 && wall_kinds(species[g_at].walls).y > 0.4 && f32(c.org[WALL]) > 0.02 * b;
   sorted[P.capacity + at] = vec4u(pack4x8unorm(species[g_at].cut), pack4x8unorm(wall / 3.0), pack4x8unorm(ways),
     u32(species[g_at].want[0].z > 0.0) | (u32(lodges(id.x) && c.rest == 0.0) << 1u) | (u32(clamp(species[g_at].sea.w, 0.0, 1.0) * 255.0) << 8u) | (u32(clamp(species[g_at].taste, 0.0, 1.0) * 255.0) << 16u)
@@ -298,6 +298,7 @@ fn hurt_of(i: u32) -> f32 { return f32((bitcast<u32>(push[i * 3u].w) >> 21u) & 1
 fn holes_of(i: u32) -> f32 { return f32(bitcast<u32>(push[i * 3u].w) >> 28u) / 15.0; }
 const LOOKS = 160u;                // the most neighbours that one cell looks at
 const ENTERS = 0.05;               // how often a parasite gets into a cell that it touches, per 1/30 s
+const SEEPS = 3.0;                 // how far penicillin seeps
 const DARTS = 1.5;                 // how far darts fly beyond the skin
 const SQUARE = 3.2;                // the side of a grid square, as in world.rs
 @compute @workgroup_size(256)
@@ -380,8 +381,9 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       if (foe && armed > 0.0 && l2 < (reach + DARTS) * (reach + DARTS)) {
         hurt += many * armed * clamp((reach + DARTS - sqrt(l2)) / DARTS, 0.0, 1.0);
       }
-      if (foe && (also.w & 4u) != 0u && their_kind == 3u && l2 < (reach + DARTS) * (reach + DARTS)) {
-        hurt += many * 0.22 * f32(sorted[P.capacity + i].w >> 24u) / 255.0 * clamp((reach + DARTS - sqrt(l2)) / DARTS, 0.0, 1.0);
+      if (foe && (also.w & 4u) != 0u && l2 < (reach + SEEPS) * (reach + SEEPS)) {
+        // The wall is what it breaks, so a wall is no help. What `live` takes off for one is added here.
+        hurt += many * 0.5 * f32(sorted[P.capacity + i].w >> 24u) / 255.0 * clamp((reach + SEEPS - sqrt(l2)) / SEEPS, 0.0, 1.0);
       }
       // Partners pull each other close and hold on.
       if (pals && l2 > reach * reach && l2 < (reach + 2.0) * (reach + 2.0)) {
@@ -1084,16 +1086,32 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   ate_a.w += f32(bite);
   // Those with enzymes for cellulose or chitin also get at the fibers of dead walls.
   let fibers = look(at, FIBER);
-  let chewed = take(at, FIBER, whole(dt * 0.8 * open * max(sp.cut.x, sp.cut.z) * (f32(min(c.org[LYSOSOMES], c.org[FOOD_VACUOLES] * 2)) + 0.4 * bf * sp.outside) * fibers / (60.0 + fibers) * clamp(1.0 - f32(c.gut_c) / bf, 0.0, 1.0)));
+  let chewed = take(at, FIBER, whole(dt * 0.8 * open * max(sp.cut.x, sp.cut.z) * (f32(min(c.org[LYSOSOMES], c.org[FOOD_VACUOLES] * 2)) + 0.4 * bf * sp.outside * mouthy) * fibers / (60.0 + fibers) * clamp(1.0 - f32(c.gut_c) / bf, 0.0, 1.0)));
   c.gut_c += chewed; ate_a.w += f32(chewed);
   c.gut_n += take(at, DEBRIS_N, whole(f32(bite) * look(at, DEBRIS_N) / max(deb, 1.0)));
   // Fungi send their enzymes out and drink what these dissolve. Others nearby get some of it, too.
   if (sp.outside > 0.02) {
     let near = look(at, DEBRIS_C);
-    let loose = take(at, DEBRIS_C, whole(dt * 0.18 * (1.0 - 0.75 * mouthy) * bf * sp.outside * open * power * near / (70.0 + near) * clamp(1.0 - f32(c.sugar) / (0.7 * bf), 0.0, 1.0)));
+    // Threads of a mould grow right into the scraps, so it finds them even where there are few.
+    let threads = f32(c.org[NUCLEUS] > 0 && c.org[CHLOROPLASTS] == 0) * (1.0 - mouthy);
+    let loose = take(at, DEBRIS_C, whole(dt * 0.18 * (1.0 + 1.5 * threads) * (1.0 - 0.75 * mouthy) * bf * sp.outside * open * power * near / (70.0 - 45.0 * threads + near) * clamp(1.0 - f32(c.sugar) / (0.7 * bf), 0.0, 1.0)));
     let loose_n = take(at, DEBRIS_N, whole(f32(loose) * look(at, DEBRIS_N) / max(near, 1.0)));
     give(at, SUGAR, loose / 3); c.sugar += loose - loose / 3;
     c.ammonium += loose_n;
+    if (threads > 0.0) {
+      // Its threads reach far beyond the cell. With the right enzymes it also lives from the fibers of dead walls. Before
+      // there were fungi that could, wood piled up for millions of years and became coal.
+      let rate = dt * 0.45 * threads * bf * sp.outside * open * power * clamp(1.0 - f32(c.sugar) / (0.7 * bf), 0.0, 1.0);
+      for (var i = 0u; i < 5u; i++) {
+        let a = f32(i) * 1.5707963;
+        let there = spot(c.pos + select(vec2f(0.0), vec2f(cos(a), sin(a)) * 2.0, i < 4u));
+        let old_ = look(there, FIBER); let soft_ = select(0.0, look(there, DEBRIS_C), i < 4u);
+        let wood = take(there, FIBER, whole(rate * 0.5 * max(sp.cut.x, sp.cut.z) * old_ / (30.0 + old_)));
+        let bits_ = take(there, DEBRIS_C, whole(rate * 0.5 * soft_ / (30.0 + soft_)));
+        c.ammonium += take(there, DEBRIS_N, whole(f32(bits_) * look(there, DEBRIS_N) / max(soft_, 1.0)));
+        c.sugar += wood + bits_; ate_a.w += f32(wood + bits_);
+      }
+    }
     ate_a.w += f32(loose - loose / 3);
     spent += f32(loose) * 0.03 + dt * pace * bf * 0.005 * sp.outside;
   }
@@ -1491,8 +1509,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Light, sulfide, dissolved sugar, scraps outside and what fermenting leaves keep others awake, or wake them,
   // where these bring in more than staying alive costs.
   // Large bodies burn less for each part, as in all real life (Kleiber's law).
-  let upkeep = 0.045 * bf * pow(180.0 / max(bf, 40.0), 0.2) * select(1.0, mix(P.cost.x, P.cost.y, meat), animal);
-  let fare = 14.0 * hands * skin * drive * sug / (40.0 * calm + sug) + fixed + gassy + 0.18 * (1.0 - 0.75 * mouthy) * bf * sp.outside * power * deb / (70.0 + deb)
+  // Moulds live slowly.
+  let mould = f32(c.org[NUCLEUS] > 0 && c.org[CHLOROPLASTS] == 0) * (1.0 - mouthy) * sp.outside;
+  let upkeep = 0.045 * bf * pow(180.0 / max(bf, 40.0), 0.2) * select(1.0, mix(P.cost.x, P.cost.y, meat), animal) * (1.0 - 0.35 * mould);
+  let fare = 14.0 * hands * skin * drive * sug / (40.0 * calm + sug) + fixed + gassy + 0.18 * (1.0 - 0.75 * mouthy) * bf * sp.outside * power * (deb + 2.0 * mould * max(sp.cut.x, sp.cut.z) * fibers) / (70.0 - 45.0 * mould + deb + mould * fibers) * (1.0 + 1.5 * mould)
     + 0.5 * (1.0 + 9.0 * sp.leftover) * skin * broth / (30.0 + broth);
   let earns = fare + 4.2 * min(fare, 1.1 * breath * oxy / (0.08 + oxy));
   let starving = c.divide <= 0.0 && c.gut_c < 8 && f32(c.sugar) < bf * 0.05 && c.atp < atp_max * 0.2;
@@ -1775,7 +1795,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
     let air_ = f32(c.o2) / max(c.volume, 1.0);
     let down = smoothstep(0.2, 0.5, air_) - smoothstep(0.08, 0.02, air_);
     let north = 1.5707963 + f32(chain) * P.more.y * 3.0 * sin(P.time * 0.7 + c.pos.x * 0.02);
-    turn += min(P.dt, 0.5) * awake * strong * (sin(north) * cos(c.angle) - cos(north) * sin(c.angle)) * down * select(0.4, 1.0, chain);
+    turn += min(P.dt, 0.5) * awake * strong * (sin(north) * cos(c.angle) - cos(north) * sin(c.angle)) * down * select(0.25, 1.0, chain);
   }
   let hit = push[id.x * 3u];
   let felt = unpack4x8unorm(bitcast<u32>(hit.z));

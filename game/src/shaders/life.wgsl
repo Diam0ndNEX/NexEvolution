@@ -64,7 +64,7 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
   } else { s = 0u; }
   var sp = species[s];
   var c: Cell;
-  c.pos = P.world * vec2f(0.5, 0.12);
+  c.pos = P.world * select(vec2f(0.5, 0.12), bitcast<vec2f>(P.deep.zw), P.founders <= 1u);
   // The very first cell is one that fits the water it lives in.
   if (P.founders <= 1u) { sp.warm = climate_at(ground[patch_of(c.pos)], c.pos); }
   if (P.founders > 1u) {
@@ -90,9 +90,10 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
   species[TABLE + i] = sp;
   c.age = roll() * 60.0;
   if (P.founders <= 1u) {
-    // All life to come hangs on this one, so it brings food for its first days.
+    // All life to come hangs on this one, so it brings food for its first days: starch, which sinks, and fat, which floats,
+    // so that it stays in the light.
     let b = body(&c);
-    c.age = 0.0; c.starch = 2 * b; c.lipid += b / 2; c.amino += b / 10; c.ammonium += b / 10; c.phosphate += b / 12; c.iron = b / 50;
+    c.age = 0.0; c.starch = 5 * b / 4; c.lipid += 5 * b / 4; c.amino += b / 10; c.ammonium += b / 10; c.phosphate += b / 12; c.iron = b / 50;
   }
   c.radius = radius_of(body(&c));
   cells[i] = c;

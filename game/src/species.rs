@@ -680,6 +680,8 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             let hue = hues[k][0] + (hues[k][1] - hues[k][0]) * spread - if vents { 0.06 } else if fungus { 0.34 } else if brewer { 0.2 } else { 0.0 };
             // Every sort starts with a few weapons or defences, except in worlds of simple cells, where they must evolve.
             let (arms, glow) = if start == Start::Early { ([0.0; 4], 0.0) } else { arms(kind, i) };
+            // Bacteria on sinking flakes shine in the dark, so that someone swallows the flake and carries them along.
+            let glow = if brewer && i == 1 && start != Start::Early { 0.8 } else { glow };
             let nitro = if start != Start::Early && kind == Kind::Plant && i == 4 { 0.6 } else { 0.0 };
             let (form, coat, rear) = if start == Start::Early { (PLAIN.form, PLAIN.coat, 0.0) } else { build(kind, i) };
             // One sort of hunter eats plants as well, and one sort of grazer smaller animals.

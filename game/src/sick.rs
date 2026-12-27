@@ -41,8 +41,8 @@ pub const FAMILIES: [Family; 6] = [
     Family {
         name: ["Sleepers", "Schläfer"],
         signs: ["Nothing to see, until heat, cold, hunger or broken DNA wake them", "Nichts zu sehen, bis Hitze, Kälte, Hunger oder kaputte DNA sie wecken"],
-        about: ["Most of them hide in the DNA and are passed on to the daughters. While they sleep, they keep viruses like them out", "Die meisten verstecken sich in der DNA und gehen an die Töchter über. Solange sie schlafen, halten sie ähnliche Viren fern"],
-        fact: ["The virus lambda sleeps in gut bacteria until harsh light damages their DNA. About 8% of our own DNA comes from old viruses", "Das Virus Lambda schläft in Darmbakterien, bis hartes Licht deren DNA schädigt. Etwa 8 % unserer eigenen DNA stammen von alten Viren"],
+        about: ["Most of them hide in the DNA and are passed on to the daughters. While they sleep, they keep viruses like them out. Some give a bacterium venom and the antidote to it", "Die meisten verstecken sich in der DNA und gehen an die Töchter über. Solange sie schlafen, halten sie ähnliche Viren fern. Manche schenken einem Bakterium Gift und das Gegenmittel dazu"],
+        fact: ["The virus lambda sleeps in gut bacteria until harsh light damages their DNA. The poison of cholera comes from such a virus. About 8% of our own DNA comes from old viruses", "Das Virus Lambda schläft in Darmbakterien, bis hartes Licht deren DNA schädigt. Auch das Gift der Cholera stammt von so einem Virus. Etwa 8 % unserer eigenen DNA stammen von alten Viren"],
     },
     Family {
         name: ["Sinkers", "Senker"],

@@ -403,6 +403,17 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
         (pair[0].habit, pair[0].kin, pair[1].kin) = (2.0, 0.0, 0.0);
         shoot("state-bridge", &full, &stage(&full, &pair), [middle[0] + 1.8 * mat[0].radius, middle[1]], short / (6.0 * mat[0].radius), 3.0)?;
     }
+    // Bacteria that shine together, from far away.
+    if "state-milky".contains(only) {
+        let k = full.tree.lines.iter().position(|l| l.genes.glow > 0.7).unwrap_or(find(&full, Kind::Simple, 0));
+        let crowd: Vec<Cell> = (0..400u32)
+            .map(|n| {
+                let (far, at) = (60.0 * (n as f32 / 400.0).sqrt() * (0.7 + 0.3 * (n as f32 * 1.7).sin()), n as f32 * 2.4);
+                Cell { flash: (n % 5 != 0) as u32 as f32, ..grown(&full.tree.lines[k], k as u32, 7919 * (n + 1), [middle[0] + 1.6 * far * at.cos(), middle[1] + 0.6 * far * at.sin()], at, 0.8) }
+            })
+            .collect();
+        shoot("state-milky", &full, &stage(&full, &crowd), middle, short / 160.0, 0.0)?;
+    }
     for (i, divide) in [0.08, 0.22, 0.4, 0.52, 0.66, 0.8, 0.94].into_iter().enumerate() {
         let name = format!("division-{}", i + 1);
         if name.contains(only) {

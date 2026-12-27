@@ -558,36 +558,38 @@ impl Maker {
         });
     }
     /// A wide bowl with a raised rim and a peak in its middle, cracked all through, with hot springs along the ring.
-    fn crater(&mut self, x: f32, wide: f32, floor: &[f32]) -> f32 {
+    fn crater(&mut self, x: f32, wide: f32, floor: &[f32]) {
         let h = self.h as f32;
-        let ground = h * floor[(x.max(0.0) as usize).min(self.w - 1)].clamp(0.6, 0.8);
+        let ground = h * floor[(x.max(0.0) as usize).min(self.w - 1)].clamp(0.68, 0.76);
         let shape = |t: f32| {
             let t = t.abs();
-            let bowl = 0.2 * (1.0 - (t / 0.7).powi(4)).max(0.0);
-            let rim = 0.12 * (-((t - 0.76) / 0.09).powi(2)).exp();
-            let peak = 0.15 * (-(t / 0.12).powi(2)).exp();
-            h * (bowl - rim - peak - 0.06)
+            let bowl = 0.17 * smooth((0.74 - t) / 0.2);
+            // Steep toward the bowl, and gentle on the outside.
+            let rim = 0.17 * if t < 0.78 { smooth((t - 0.6) / 0.18) } else { smooth((1.02 - t) / 0.24) };
+            let peak = 0.16 * (-(t / 0.17).powi(2)).exp();
+            // As wide as real ones: never a pit between two towers.
+            h.min(wide * 2.4) * (bowl - rim - peak)
         };
-        self.around(x, h * 0.75, wide, h * 0.35, |m, i, px, py| {
+        self.around(x, h * 0.66, wide, h * 0.34, |m, i, px, py| {
             let t = m.across(px, x) / wide;
             let top = ground + shape(t) + 5.0 * (m.grain(190, px, 0.0, 9.0) - 0.5);
             if py > top {
                 let bx = px + 5.0 * (m.grain(191, px, py, 9.0) - 0.5);
                 let crack = (m.grain(192, bx, py, 13.0) - 0.5).abs().min((m.grain(193, bx, py, 19.0) - 0.5).abs());
-                m.rock[i] = crack > 0.035 || py < top + 4.0 || py > top + h * 0.12 || py > h * 0.95;
+                m.rock[i] = crack > 0.03 || py < top + 9.0 || py > top + h * 0.12 || py > h * 0.95;
                 m.soft[i] = py < top + h * 0.12;
                 if !m.rock[i] {
                     m.zone[i] = CAVES as u8;
                 }
-            } else if py > top - h * (0.14 + 0.16 * (1.0 - t * t).max(0.0)) && t.abs() < 0.9 {
+            } else if py > h * (0.36 + 0.3 * t.abs().powi(3)) + 14.0 * (m.grain(194, px, py, 20.0) - 0.5) {
+                // The blast left nothing standing above it.
                 m.rock[i] = false;
             }
         });
-        for t in [-0.55, 0.0, 0.55] {
-            let strong = 0.75 + 0.25 * self.d.roll();
-            self.vent_group(x + wide * t, h * 0.45, strong, wide * 0.12);
+        for t in [-0.45, 0.45] {
+            let strong = 0.3 + 0.1 * self.d.roll();
+            self.vent_group(x + wide * t, h * 0.45, strong, wide * 0.06);
         }
-        ground / h
     }
     /// A flat mountain whose top lies in the light, for kelp to stand on.
     fn shelf(&mut self, x: f32, wide: f32, top: f32) {
@@ -1054,7 +1056,7 @@ fn shape(w: u32, h: u32, seed: u32, plan: &MapPlan, rare: [bool; 6]) -> Raw {
     for r in &mut all {
         // In a large sea, most of the room is open water over the deep.
         let open = if r.land == PLAIN && !r.under && matches!(r.area, 0 | DEEP) { plan.size.side().powf(1.3) } else { 1.0 };
-        r.wide = open * (0.75 + 0.6 * m.d.roll()) * if r.land == VOLCANO { 1.5 } else if r.under || matches!(r.land, GLOW | MAZE | PILLARS | STREAM | CRATER) { 1.25 } else if matches!(r.land, CITY | ATOLL | KELP) { 1.6 } else { 1.0 };
+        r.wide = open * (0.75 + 0.6 * m.d.roll()) * if r.land == VOLCANO { 1.5 } else if r.under || matches!(r.land, GLOW | MAZE | PILLARS | STREAM) { 1.25 } else if matches!(r.land, CITY | ATOLL | KELP | CRATER) { 1.6 } else { 1.0 };
     }
     let sum: f32 = all.iter().map(|r| r.wide).sum();
     let mut from = 0.0;
@@ -1186,7 +1188,8 @@ fn shape(w: u32, h: u32, seed: u32, plan: &MapPlan, rare: [bool; 6]) -> Raw {
                 m.stream(x, half * 0.95, &floor);
                 0.84
             }
-            CRATER => m.crater(x, half * 0.95, &floor),
+            // It strikes last, see below.
+            CRATER => floor[(x.max(0.0) as usize).min(w as usize - 1)].clamp(0.68, 0.76),
             KELP => {
                 m.shelf(x, half, 0.27 / lift);
                 0.16
@@ -1252,7 +1255,10 @@ fn shape(w: u32, h: u32, seed: u32, plan: &MapPlan, rare: [bool; 6]) -> Raw {
         Form::Shaft => m.ledges(),
         _ => {}
     }
-    for r in all.iter().filter(|r| r.area == VENTS && r.land != VOLCANO) {
+    for r in all.iter().filter(|r| r.land == CRATER) {
+        m.crater(r.mid(), r.wide * 0.475, &floor);
+    }
+    for r in all.iter().filter(|r| r.area == VENTS && r.land != VOLCANO && r.land != CRATER) {
         for f in [0.22, 0.5, 0.78] {
             let strong = 0.7 + 0.3 * m.d.roll();
             m.vent_group(r.from + r.wide * f, hf * 0.25, strong, r.wide * 0.16);

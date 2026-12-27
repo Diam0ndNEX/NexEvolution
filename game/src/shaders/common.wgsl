@@ -162,6 +162,9 @@ const ODOR = 17u;                 // all scents here, each times the `odor` of i
 const NITRATE = 18u; const METHANE = 19u; const RUST = 20u; const CHALK = 21u;
 const ALARM = 22u;                // the smell of cells that are attacked
 const SILICA = 23u;               // dissolved glass: counted as matter, only glass walls take it in
+// Viruses come in families, by which skin they fit, see sick.rs. Copies change a little, so one family can turn into the next.
+const THIEF = 0u; const LEAKER = 1u; const GIANT = 2u; const LANCER = 3u; const SLEEPER = 4u; const SINKER = 5u;
+fn family(strain: f32) -> u32 { return min(u32(max(strain, 0.0) * 6.0), 5u); }
 const VIRUS = 24u;                // free viruses: how many (lower 16 bits), and the sum of their strains (upper 16 bits)
 const WAYS = 25u;                 // how the water moves here, see `ways_at` in life.wgsl
 const CHANNELS = 26u;

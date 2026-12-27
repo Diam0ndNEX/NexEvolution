@@ -240,9 +240,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   v[4] -= burn; v[1] -= burn; v[0] += burn;
   let burn2 = min(min(whole(f32(v[3]) * 0.0008 * stride), v[3]), v[1]);
   v[3] -= burn2; v[1] -= burn2; v[0] += burn2;
-  // Viruses fall apart, faster in harsh light. Those that are left keep their mean strain.
+  // Viruses fall apart, faster in harsh light and in the warmth. In cold deep water they last long. Those that are left keep their mean strain.
   if (both.x > 0) {
-    let spoilt = min(whole(f32(both.x) * (0.001 + 0.002 * ultraviolet(depth_of(2.0 * f32(y)), P.day) * shade_of(g)) * stride), both.x);
+    let spoilt = min(whole(f32(both.x) * (0.001 * exp2(1.4 * (f32(v[HEAT]) / 1000.0 - 1.0)) + 0.004 * ultraviolet(depth_of(2.0 * f32(y)), P.day) * shade_of(g)) * stride), both.x);
     let last = min(both.x - spoilt, 30000);
     v[VIRUS] = last | (clamp(i32(f32(both.y) * f32(last) / f32(both.x) + roll()), 0, last) << 16u);
   } else { v[VIRUS] = 0; }

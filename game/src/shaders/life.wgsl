@@ -971,7 +971,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   
   // Chromatophores make more of dim light, but bright light is wasted on them.
   let caught_light = green * light + f32(c.org[CHLOROPLASTS]) * sp.guest.y * (0.95 * light / (0.5 + light) - light);
-  let shone = caught_light * (0.4 + 0.6 * min(f32(c.iron) / (0.004 * bf), 1.0)) * (1.0 - 0.85 * torn);
+  // Viruses of the first family bring genes for photosynthesis with them, so the light goes on working for them until the end.
+  let lent = 1.0 + 0.5 * max(c.virus, 0.0) * f32(family(c.strain) == THIEF);
+  let shone = lent * caught_light * (0.4 + 0.6 * min(f32(c.iron) / (0.004 * bf), 1.0)) * (1.0 - 0.85 * torn);
   let work = shone + by_stone;
   let co2 = f32(c.co2) / vol;
   let full = clamp(f32(c.sugar + c.starch) / (bf * 0.9 + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
@@ -1378,7 +1380,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Viruses. They hold on to a mark on the skin, and only fit those whose mark is like their own.
   let catching = viruses_at(at);
   if (c.virus <= 0.0 && catching.x > 0.0) {
-    let fits = 1.0 - 9.0 * abs(catching.y - sp.ill.x);
+    let clan = family(catching.y);
+    // Real algae that are a little too warm no longer let viruses in, and giant viruses need a large host.
+    let fits = (1.0 - 9.0 * abs(catching.y - sp.ill.x)) * (1.0 - 0.7 * smoothstep(0.02, 0.15, c.stress)) * select(1.0, 1.5 * smoothstep(70.0, 200.0, bf), clan == GIANT);
     let held = c.virus < 0.0 && abs(c.strain - catching.y) < 0.15;       // a sleeping virus keeps out others like it
     let reached = 1.0 - exp(-P.dt * SPREAD * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w));
     if (fits > 0.0 && !held && roll() < reached * fits) {
@@ -1386,19 +1390,30 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       if (known || roll() < 0.75 * sp.ill.y) {
         // Its enzymes cut the foreign DNA to pieces. Now and then the cell keeps one of them, and knows that virus from then on.
         if (roll() < 0.2) { species[TABLE + id.x].ill.z = max(catching.y, 0.001); }
-      } else { c.strain = clamp(catching.y, 0.0, 1.0); c.virus = select(0.01, -1.0, roll() < 0.12); }
+      } else { c.strain = clamp(catching.y, 0.0, 1.0); c.virus = select(0.01, -1.0, roll() < select(0.12, 0.8, clan == SLEEPER)); }
     }
   }
   // Jumping genes can break free when the DNA is damaged. That is how new viruses begin.
   if (c.virus == 0.0 && roll() < P.dt * 0.0004 * (0.02 + sp.ill.w) * (0.1 + min(c.harm, 1.5))) { c.virus = 0.01; c.strain = sp.ill.x; }
   if (c.virus < 0.0) {
     // It wakes up when its host is in trouble, or gets stuck in the DNA and only jumps around there.
-    if (roll() < P.dt * (0.0006 + 0.02 * max(c.harm - 0.5, 0.0) + 0.01 * f32(c.health < 0.4))) { c.virus = 0.01; }
+    if (roll() < P.dt * (0.0006 + 0.03 * max(c.harm - 0.3, 0.0) + 0.02 * f32(c.health < 0.4) + 0.03 * smoothstep(0.05, 0.3, abs(c.stress)))) { c.virus = 0.01; }
     else if (roll() < P.dt * 0.0003) { c.virus = 0.0; species[TABLE + id.x].ill.w = min(sp.ill.w + 0.15, 1.0); }
   } else if (c.virus > 0.0) {
-    // The cell builds new viruses instead of itself.
-    c.virus += P.dt / 25.0 * (0.4 + 0.6 * power) * pace;
-    c.atp = max(c.atp - P.dt * bf * 0.02, 0.0);
+    // The cell builds new viruses instead of itself. Everything in it runs faster in the warmth, and so does this.
+    let clan = family(c.strain);
+    c.virus += P.dt / 25.0 * (0.4 + 0.6 * power) * pace * select(select(1.0, 1.4, clan == THIEF), 0.4, clan == GIANT);
+    c.atp = max(c.atp - P.dt * bf * select(0.02, 0.008, clan == LEAKER), 0.0);
+    if (clan == LEAKER && c.virus > 0.6) {
+      // These don't burst their cell. New ones leave through the skin all the time, and it stays weak.
+      c.virus = 0.6;
+      let out = whole(P.dt * pace * bf * 0.006);
+      if (out > 0) { atomicAdd(&water[at + VIRUS], out | (i32(f32(out) * c.strain + roll()) << 16u)); }
+      c.health -= P.dt * 0.022;
+      if (roll() < P.dt * 0.03 * sp.ill.y) { c.virus = 0.0; }
+    }
+    // Some give themselves up before the viruses are ready. It saves their relatives nearby, so it comes with the gene that warns them.
+    if (c.virus < 0.6 && roll() < P.dt * 0.12 * sp.sea.z * smoothstep(0.05, 0.3, c.virus) * c.kin) { c.health = -0.2; }
     if (c.virus >= 1.0) { c.health = -0.2; }
   }
   // Time wears on cysts too, so that they don't wait for ever.
@@ -1576,7 +1591,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Cysts of animals are light and drift up to where plants live, until they are near the surface.
   let rise = vec2f(0.0, -1.5) * c.rest * smoothstep(0.06, 0.2, depth_of(c.pos.y)) * f32(species[TABLE + id.x].kind == 1u || species[TABLE + id.x].kind == 2u);
   // Floats lift the cell, a shell drags it down, and with floats it changes depth faster when it wants to.
-  let sinking = 1.5 * awake * strong * act_a.z * (1.0 + 1.5 * coat.y) + 5.0 * heavy * (1.0 - 0.5 * species[g_at].spikes)
+  let sinking = 1.5 * awake * strong * act_a.z * (1.0 + 1.5 * coat.y) + 9.0 * max(c.virus, 0.0) * f32(family(c.strain) == SINKER) + 5.0 * heavy * (1.0 - 0.5 * species[g_at].spikes)
     // Fat is lighter than water, starch heavier.
     + clamp(0.8 * f32(c.starch) / b - 0.7 * f32(c.lipid) / b, -0.6, 0.6) - 1.1 * coat.y * awake * smoothstep(0.12, 0.35, depth_of(c.pos.y));
   var p = c.pos + (fwd * (speed + crawl + 4.0 * snap) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, sinking)) * P.dt + jitter + hit.xy;
@@ -2177,7 +2192,7 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   if (c.virus >= 1.0) {
     // Its viruses are out. Copies are never perfect, so they slowly come to fit other skins.
     dice = pcg(c.seed ^ (P.tick * 961748941u));
-    let n = clamp(b * 0.3, 15.0, 250.0);
+    let n = clamp(b * 0.3, 15.0, 250.0) * select(1.0, 2.0, family(c.strain) == GIANT);
     let strain = clamp(c.strain + (roll() + roll() - 1.0) * 0.07, 0.0, 1.0);
     atomicAdd(&water[at + VIRUS], i32(n) | (i32(n * strain) << 16u));
   }
@@ -2186,7 +2201,7 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   // The likeliest cause, from the state it was in.
   var cause = CROWDED;
   if (c.health < -0.5) { cause = REMOVED; }
-  else if (c.virus >= 1.0) { cause = LYSED; }
+  else if (c.virus >= 1.0 || (c.virus > 0.05 && c.atp > 0.0 && killer == 0u && !old)) { cause = LYSED; }
   else if (killer != 0u) { cause = EATEN; }
   else if (old) { cause = OLD_AGE; }
   else if (c.venom > 0.2 || holes_of(id.x) > 0.3) { cause = VENOMOUS; }

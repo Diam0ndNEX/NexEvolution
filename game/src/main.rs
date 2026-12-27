@@ -31,6 +31,7 @@ mod race;
 mod save;
 mod shape;
 mod share;
+mod sick;
 mod soak;
 mod sound;
 mod species;

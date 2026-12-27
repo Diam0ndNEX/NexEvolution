@@ -833,7 +833,7 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   let torn_grip = select(1.0, select(0.35, 0.6, animal), is_torn(id.x));
   let nimble = select(clamp(pow(500.0 / max(species[TABLE + eater - 1u].size, 40.0), 0.4), 0.6, 1.2), 1.0, animal);
   // A hunter that has found one of the few grazers of a young sea doesn't let go just because there are no others.
-  let known = max(crowd * crowd / (1.0 + crowd * crowd), 0.07 * f32(animal));
+  let known = max(crowd * crowd / (1.0 + crowd * crowd), 0.03 * f32(animal));
   if (roll() > P.grip[u32(animal)] * chase * practice * warned * bulk * torn_grip * nimble * fooled * escape * P.stride * known) { return; }
   let toxic = species[TABLE + id.x].arms.y > 0.25;
   if (toxic || roll() < 0.5) { atomicStore(&meals[(eater - 1u) * 8u + 6u], select(i32(c.species + 1u), -1 - i32(species[TABLE + id.x].hue * 1000.0), toxic)); }
@@ -1463,8 +1463,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // An alarm lets calcium flood the cell: when someone tries to swallow it, when darts hit it, when a hunter
   // bumps into a stranger, or when its network wants to.
   let alarm = awake > 0.0 && c.atp > 0.1 * atp_max && (eater_of(id.x) != 0u || hurt > 0.1 || (hunts && sp.arms.x > 0.05 && c.touched > 0.05 && c.kin <= 0.0) || fires(act_a.w)
-    // With snap muscles it also leaps at prey right in front of it. After each leap the calcium has to be pumped back first.
-    || (sp.arms.w > 0.05 && c.spark < 0.15 && c.org[FOOD_VACUOLES] > 0 && c.mouth >= 0.0 && prey_ahead(id.x) > 0.6));
+    // With snap muscles a pure hunter also leaps at prey right in front of it. Plants don't run, so nobody else needs to. After each leap the calcium has to be pumped back first.
+    || (sp.arms.w > 0.05 && c.spark < 0.15 && c.org[FOOD_VACUOLES] > 0 && c.mouth >= 0.0 && prey_ahead(id.x) > 0.6 && diet(sp.taste).y > 0.8));
   c.spark = select(c.spark * exp(-2.5 * P.dt), 1.0, alarm);
   if (c.spark > 0.5) {
     // Darts are made of protein, which stays behind in the water.
@@ -1682,7 +1682,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Only when they have grown thin, they form a cyst and rest, almost without cost.
   // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
   // Hunters notice it at less smell than would feed them well. Any lower, and too few would be left in cysts for a winter.
-  let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 0.75, meat) * P.prey_smell;
+  let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 0.8, meat) * P.prey_smell;
   // Light, sulfide, dissolved sugar, scraps outside and what fermenting leaves keep others awake, or wake them,
   // where these bring in more than staying alive costs.
   // Large bodies burn less for each part, as in all real life (Kleiber's law).
@@ -1970,7 +1970,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let g_at = TABLE + id.x;
   let form = species[g_at].form; let coat = species[g_at].coat; let rear = species[g_at].rear;
   let snap = (1.0 - 0.8 * clamp(f32(c.org[WALL]) / b * 14.0, 0.0, 1.0)) * species[TABLE + id.x].arms.w * strong * awake
-    * max(f32(eater_of(id.x) != 0u || hurt_of(id.x) > 0.1), 2.0 * f32(c.spark > 0.6 && c.org[FOOD_VACUOLES] > 0 && prey_ahead(id.x) > 0.6));
+    * max(f32(eater_of(id.x) != 0u || hurt_of(id.x) > 0.1), 2.0 * f32(c.spark > 0.6 && c.org[FOOD_VACUOLES] > 0 && prey_ahead(id.x) > 0.6 && diet(species[TABLE + id.x].taste).y > 0.8));
   let bend = clamp(agile * c.turn * (0.13 + clamp(f32(c.org[CILIA]) / b, 0.0, 0.1)) * strong * P.stride * (1.0 - 0.3 * long), -1.2, 1.2);
   var turn = bend + (roll() - 0.5) * 0.1 * sqrt(P.stride);
   // A long step follows the middle of the curve that the cell swims.

@@ -42,6 +42,9 @@ pub const OIL: usize = 16;
 pub const CALM: usize = 17;
 pub const NINO: usize = 18;
 pub const FIRE: usize = 19;
+pub const SPOUT: usize = 20;
+pub const EDDY: usize = 21;
+pub const FIELD: usize = 22;
 
 /// The places of a moment as the shaders want them, in world units: the middle, the reach and the spin, then heat, methane,
 /// sulfide and food. Food below 0 is oil.
@@ -75,8 +78,7 @@ pub struct Happen {
 impl Happen {
     /// The numbers of the event itself and of the player's call for it, see tree.rs.
     pub fn of(what: u32) -> Option<(usize, &'static Self)> {
-        let i = what.checked_sub(if what >= tree::CALL_HAPPEN { tree::CALL_HAPPEN } else { tree::HAPPEN })? as usize;
-        ALL.get(i).map(|h| (i, h))
+        ALL.iter().enumerate().find(|(i, _)| what == tree::happened(*i) || what == tree::calling(*i))
     }
 }
 pub fn say(w: Words) -> &'static str {
@@ -88,7 +90,7 @@ pub fn about(h: &Happen) -> String {
 }
 
 #[rustfmt::skip]
-pub const ALL: [Happen; 20] = [
+pub const ALL: [Happen; 23] = [
     Happen { every: 3100.0, lasts: 420.0, whole: false, color: [240, 132, 74],
         name: ["Heat wave", "Hitzewelle"],
         about: ["Click where the upper water shall get up to 10 degrees warmer. A real one in the Pacific, called the Blob, lasted for years", "Klicke, wo das obere Wasser bis zu 10 Grad wärmer werden soll. Eine echte im Pazifik, der Blob, dauerte Jahre"],
@@ -262,13 +264,40 @@ pub const ALL: [Happen; 20] = [
         news: ["Warm water has settled on top of the buffet and does not plan to move for a while. Fishermen in Peru gave it its name around Christmas. Nobody here has met one.", "Warmes Wasser hat sich auf das Büfett gelegt und will vorerst nicht weg. Fischer in Peru gaben ihm um Weihnachten seinen Namen. Hier hat noch niemand einen getroffen."] },
     Happen { every: 5200.0, lasts: 300.0, whole: true, color: [206, 96, 52],
         name: ["Wildfires", "Waldbrände"],
-        about: ["The land burns, and its smoke drifts over the sea. In 2020 smoke from Australia made algae bloom in the ocean thousands of kilometers away", "Das Land brennt, und sein Rauch zieht über das Meer. 2020 ließ Rauch aus Australien Tausende Kilometer entfernt im Ozean Algen blühen"],
+        about: ["The land burns, and its smoke drifts over the sea. In 2020 smoke from Australia fed a bloom in the ocean thousands of kilometers away", "Das Land brennt, und sein Rauch zieht über das Meer. 2020 ließ Rauch aus Australien Tausende Kilometer entfernt das Leben im Ozean aufblühen"],
         good: ["Ash brings iron and nitrogen, which most of the open sea lacks", "Asche bringt Eisen und Stickstoff, die dem offenen Meer meist fehlen"],
         bad: ["The smoke dims the sun for days", "Der Rauch verdunkelt tagelang die Sonne"],
         deed: ["Smoke from burning land drifts over the sea", "Rauch von brennendem Land zieht über das Meer"], called: ["You set the land on fire", "Du setzt das Land in Brand"],
         told: ["Somewhere beyond the horizon a forest is burning. Down here its ashes are lunch.", "Irgendwo hinter dem Horizont brennt ein Wald. Hier unten ist seine Asche das Mittagessen."],
         head: ["Forest delivered by air", "Wald per Luftpost geliefert"],
         news: ["The sunsets are beautiful and nobody wants to talk about why. Algae have thanked the trees in a short statement and asked for more.", "Die Sonnenuntergänge sind wunderschön, und niemand will darüber reden, warum. Die Algen dankten den Bäumen in einer kurzen Erklärung und baten um mehr."] },
+    Happen { every: 2900.0, lasts: 70.0, whole: false, color: [164, 190, 206],
+        name: ["Waterspout", "Wasserhose"],
+        about: ["Click where a tornado shall dance over the water. Real ones have lifted fish and frogs, which then rained down on land", "Klicke, wo ein Tornado über das Wasser tanzen soll. Echte haben schon Fische und Frösche mitgerissen, die dann über Land herabregneten"],
+        good: ["It carries cells across the whole sea, where they can start anew", "Sie trägt Zellen über das ganze Meer, wo sie neu anfangen können"],
+        bad: ["The flight dries out whoever has no wall and no shell", "Der Flug trocknet alle aus, die weder Wand noch Schale haben"],
+        deed: ["A waterspout dances over the sea", "Eine Wasserhose tanzt über das Meer"], called: ["You send a waterspout", "Du schickst eine Wasserhose"],
+        told: ["A thin finger of wind reaches down and picks up a few hundred passengers. Nobody asked where they wanted to go.", "Ein dünner Finger aus Wind greift herab und nimmt ein paar Hundert Fahrgäste mit. Niemand hat gefragt, wohin sie wollten."],
+        head: ["New airline, no landing planned", "Neue Fluglinie, Landung nicht geplant"],
+        news: ["Travellers describe the start as sudden and the view as excellent. Luggage and water content may arrive separately.", "Reisende beschreiben den Start als plötzlich und die Aussicht als hervorragend. Gepäck und Zellwasser können getrennt ankommen."] },
+    Happen { every: 4700.0, lasts: 900.0, whole: false, color: [90, 190, 170],
+        name: ["Drifting eddy", "Wandernder Wirbel"],
+        about: ["Click where a wide, slow ring of cold water shall set out. Real eddies wander through the oceans for months, like islands with a climate of their own", "Klicke, wo ein weiter, langsamer Ring aus kaltem Wasser losziehen soll. Echte Wirbel wandern monatelang durch die Ozeane, wie Inseln mit eigenem Klima"],
+        good: ["Its middle lifts food out of the deep, and life travels along with it", "Seine Mitte hebt Nahrung aus der Tiefe, und das Leben reist mit"],
+        bad: ["Whoever is caught in it leaves home for good, and ends up in other water", "Wer hineingerät, verlässt sein Zuhause für immer und landet in anderem Wasser"],
+        deed: ["An eddy sets out across the sea", "Ein Wirbel zieht los über das Meer"], called: ["You set an eddy adrift", "Du schickst einen Wirbel auf die Reise"],
+        told: ["A piece of the sea has decided to go its own way, and takes everyone in it along.", "Ein Stück Meer hat beschlossen, seinen eigenen Weg zu gehen, und nimmt alle mit, die darin sind."],
+        head: ["Neighbourhood moves away", "Ganzes Viertel zieht um"],
+        news: ["An entire district has left with all its residents. The rent is said to be low and the food good. The address changes daily.", "Ein ganzer Bezirk ist samt Bewohnern abgereist. Die Miete soll niedrig und das Essen gut sein. Die Adresse ändert sich täglich."] },
+    Happen { every: 5600.0, lasts: 700.0, whole: false, color: [226, 140, 90],
+        name: ["New vent field", "Neues Quellfeld"],
+        about: ["Click where the seabed shall crack open and hot water full of sulfide pour out. Real vent fields die after some decades, and new ones open elsewhere", "Klicke, wo der Meeresgrund aufreißen und heißes Wasser voller Sulfid austreten soll. Echte Quellfelder sterben nach einigen Jahrzehnten, und anderswo öffnen sich neue"],
+        good: ["A city without sunlight can grow here, from microbes to their hunters", "Hier kann eine Stadt ohne Sonnenlicht wachsen, von Mikroben bis zu ihren Jägern"],
+        bad: ["It is hot, and sulfide chokes whoever breathes oxygen. When it goes out, everyone has to leave", "Es ist heiß, und Sulfid erstickt alle, die Sauerstoff atmen. Wenn es versiegt, müssen alle fort"],
+        deed: ["A new vent field opens in the deep", "In der Tiefe öffnet sich ein neues Quellfeld"], called: ["You open a vent field", "Du öffnest ein Quellfeld"],
+        told: ["The ground opens, and the dark gets its own sun, one that smells of eggs.", "Der Boden öffnet sich, und das Dunkel bekommt eine eigene Sonne, eine, die nach Eiern riecht."],
+        head: ["Building land with heating", "Bauland mit Heizung"],
+        news: ["Plots at the new vent field went within minutes. Free heating, free sulfide, no windows. The contract ends without notice.", "Die Grundstücke am neuen Quellfeld waren in Minuten vergeben. Heizung und Sulfid gratis, keine Fenster. Der Vertrag endet ohne Vorwarnung."] },
 ];
 
 #[cfg(test)]
@@ -277,7 +306,7 @@ mod tests {
     #[test]
     fn every_event_has_its_words_and_numbers() {
         for (i, h) in ALL.iter().enumerate() {
-            assert!(h.lasts < h.every && Happen::of(tree::HAPPEN + i as u32).unwrap().0 == i && Happen::of(tree::CALL_HAPPEN + i as u32).unwrap().0 == i);
+            assert!(h.lasts < h.every && Happen::of(tree::happened(i)).unwrap().0 == i && Happen::of(tree::calling(i)).unwrap().0 == i);
             for w in [h.name, h.about, h.good, h.bad, h.deed, h.called, h.told, h.head, h.news] {
                 assert!(!w[0].is_empty() && !w[1].is_empty() && w[0] != w[1], "{w:?}");
             }

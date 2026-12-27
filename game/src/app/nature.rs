@@ -12,7 +12,7 @@ use egui::{pos2, vec2, Align, Rect};
 /// What happened, in a few words.
 pub(super) fn deed(what: u32) -> &'static str {
     if let Some((_, h)) = Happen::of(what) {
-        return say(if what >= tree::CALL_HAPPEN { h.called } else { h.deed });
+        return say(if tree::is_call(what) { h.called } else { h.deed });
     }
     match what {
         tree::ERUPTION => tr("An undersea volcano erupts"),
@@ -68,7 +68,7 @@ pub const CALLS: [u32; 7 + happen::ALL.len()] = {
     let old = [tree::CALL_STORM, tree::CALL_METEOR, tree::CALL_ERUPTION, tree::CALL_QUAKE, tree::CALL_SLIDE, tree::CALL_ICE, tree::CALL_WARM];
     let mut n = 0;
     while n < all.len() {
-        all[n] = if n < 7 { old[n] } else { tree::CALL_HAPPEN + n as u32 - 7 };
+        all[n] = if n < 7 { old[n] } else { tree::calling(n - 7) };
         n += 1;
     }
     all

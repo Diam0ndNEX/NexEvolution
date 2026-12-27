@@ -251,6 +251,26 @@ fn sky(p: vec2f) -> vec3f {
     c += (vec3f(0.07, 0.085, 0.1) * (0.25 + 0.75 * lit) + vec3f(0.2) * bolt.x) * f32(rnd(h) < 0.35 + 0.5 * C.rain) * drop * (1.0 - smoothstep(0.05, 0.16, abs(fract(q) - 0.5))) * C.rain * (1.0 - smoothstep(0.26, 0.4, t));
     c = mix(c, vec3f(0.05, 0.06, 0.07) * (0.1 + 0.9 * lit), 0.35 * C.rain * (1.0 - smoothstep(0.1, 0.4, t)));
   }
+  // A waterspout reaches down from the clouds: a thin, swaying tube with a skirt of spray where it touches the sea.
+  for (var i = 0u; i < ZONES; i++) {
+    if (C.zones[i].w < 6.0 || C.zones[i].y > 1.0 || t > 0.8) { continue; }
+    let strong = min(C.zones[i].w / 34.0, 1.0);
+    let sway = air_high() * (0.05 * sin(t * 9.0 + C.time * 0.7) + 0.02 * sin(t * 23.0 - C.time * 1.1)) * smoothstep(0.0, 0.2, t);
+    var aside = p.x - C.zones[i].x - sway;
+    aside -= C.world.x * round(aside / C.world.x);
+    let half = air_high() * (0.035 + 0.09 * t + 3.2 * pow(t, 3.2)) * (0.4 + 0.6 * strong);
+    let off = aside / half;
+    let twist = 0.5 + 0.5 * sin(off * 2.2 + t * 46.0 - C.time * 9.0);
+    let reach_down = smoothstep(1.0 - 1.4 * strong, 1.15 - 1.4 * strong, t + 0.15);
+    let tube = exp(-pow(off, 4.0)) * reach_down * (1.0 - smoothstep(0.42, 0.62, t));
+    c = mix(c, vec3f(0.07, 0.09, 0.11) * (0.15 + 0.85 * lit) * (0.55 + 0.35 * twist + 0.7 * pow(min(abs(off), 1.0), 3.0)), 0.88 * tube);
+    // The dark cloud that it hangs from.
+    let flat_ = (p.x - C.zones[i].x - C.world.x * round((p.x - C.zones[i].x) / C.world.x)) / (air_high() * 0.9);
+    let roof = exp(-flat_ * flat_) * exp(-pow((t - 0.5) / 0.13, 2.0)) * smoothstep(0.1, 0.5, puffs + 0.25);
+    c = mix(c, vec3f(0.05, 0.06, 0.075) * (0.15 + 0.85 * lit) * (0.6 + puffs), 0.85 * roof * strong);
+    let skirt = exp(-pow(aside / (air_high() * 0.13), 2.0)) * (1.0 - smoothstep(0.02, 0.16, t)) * strong;
+    c += vec3f(0.2, 0.24, 0.27) * (0.12 + 0.88 * lit) * skirt * (0.4 + 0.9 * cloud(vec2f(aside * 0.5 + C.time * 4.0, up * 0.6 - C.time * 3.0)));
+  }
   // A rainbow stands opposite the sun when rain and sunlight meet.
   let bow = C.rain * (1.0 - smoothstep(0.1, 0.45, C.storm)) * smoothstep(0.05, 0.3, high) * (1.0 - smoothstep(0.55, 0.9, high));
   if (bow > 0.02) {

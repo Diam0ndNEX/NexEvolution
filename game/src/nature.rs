@@ -1,7 +1,7 @@
 //! What changes in a sea by itself: storms, the moon and its tides, ice, eruptions, hot vents that move, earthquakes,
 //! and very rarely a meteor. All of it follows from the seed and the age of the world, so a world that is rewound meets the
 //! same weather again, and nothing about it has to be saved.
-use crate::happen::{Zone, ALL, BLACK, CALM, COLD, COMET, DUST as SANDS, FLARE, FLOOD, GAS as BURST, FIRE, HEAT, HURRICANE, ICEBERG, NINO, NOVA, OIL, PLAGUE, RICH, WAVE, WHIRL, WINTER, ZONES};
+use crate::happen::{Zone, ALL, BLACK, CALM, COLD, COMET, DUST as SANDS, FLARE, FLOOD, GAS as BURST, EDDY, FIELD, FIRE, HEAT, HURRICANE, ICEBERG, NINO, NOVA, OIL, PLAGUE, RICH, SPOUT, WAVE, WHIRL, WINTER, ZONES};
 use crate::map::{light_up, Map, MapPlan, DEEP, ICE, KIND_A, KIND_B, ROCK, VENTS};
 use crate::planet::Planet;
 use crate::species::Dice;
@@ -321,7 +321,7 @@ impl Nature {
             tree::CALL_QUAKE => moves,
             tree::CALL_SLIDE => moves && (self.slides(age) as usize) < sites.slopes.len(),
             tree::CALL_ICE | tree::CALL_WARM => moves,
-            tree::CALL_HAPPEN.. => moves,
+            what if tree::is_call(what) => moves,
             _ => true,
         }
     }
@@ -462,7 +462,7 @@ impl Nature {
     fn going(&self, i: usize, age: f64) -> impl Iterator<Item = (f64, f32, f32)> + '_ {
         let k = K_HAPPEN + i as u32;
         let own = self.last(k, self.every(ALL[i].every), age).filter(|_| !self.wild.calm()).map(|(n, at)| (age - at, self.roll(k, n, 1) as f32, self.roll(k, n, 2) as f32));
-        self.called(tree::CALL_HAPPEN + i as u32, 0, age).map(|(t, c)| (t, c.x, 0.5)).chain(own).filter(move |g| g.0 < ALL[i].lasts)
+        self.called(tree::calling(i), 0, age).map(|(t, c)| (t, c.x, 0.5)).chain(own).filter(move |g| g.0 < ALL[i].lasts)
     }
     /// What the events of happen.rs do, and what eruptions and earthquakes do to the water around them.
     fn happenings(&self, sites: &Sites, age: f64, w: &mut Weather) {
@@ -497,6 +497,10 @@ impl Nature {
                         w.desert = w.desert.max(0.45 * much);
                         Zone { food: 0.9 * much, ..zone(0.26, 0.0) }
                     }
+                    // Whoever swims at the surface below it is thrown into the air, see `swim` in life.wgsl.
+                    SPOUT => Zone { at: [(x + (t / h.lasts) as f32 * 0.25).rem_euclid(1.0), 0.0], spin: 34.0 * much, ..zone(0.035, 0.0) },
+                    EDDY => Zone { at: [(x + (t / h.lasts) as f32 * 0.6).rem_euclid(1.0), 0.2], spin: 5.0 * much, heat: -0.07 * much, food: 0.45 * much, ..zone(0.12, 0.2) },
+                    FIELD => Zone { sulfide: 1.6 * much, methane: 0.5 * much, heat: 0.35 * much, food: 0.2 * much, ..zone(0.06, 0.9) },
                     HURRICANE => {
                         w.storm = w.storm.max(0.9 * much);
                         w.rain = w.rain.max(much);
@@ -897,7 +901,7 @@ impl Nature {
                 each(K_SLIDE, self.every(SLIDES), &mut |n, age| sites.slopes.get(n as usize + self.called(tree::CALL_SLIDE, 0, age).count()).map(|s| (tree::SLIDE, s.at)));
                 for (i, one) in ALL.iter().enumerate() {
                     let k = K_HAPPEN + i as u32;
-                    each(k, self.every(one.every), &mut |n, _| Some((tree::HAPPEN + i as u32, [self.roll(k, n, 1) as f32 * size[0], 0.0])));
+                    each(k, self.every(one.every), &mut |n, _| Some((tree::happened(i), [self.roll(k, n, 1) as f32 * size[0], 0.0])));
                 }
                 each(K_FLIP, self.every(FLIPS), &mut |_, _| Some((tree::FLIP, [0.0, 0.0])));
                 each(K_METEOR, self.every(METEORS), &mut |n, _| Some((tree::METEOR, [self.roll(K_METEOR, n, 1) as f32 * size[0], 0.0])));

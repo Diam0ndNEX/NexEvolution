@@ -825,7 +825,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let off = warmth - sp.warm;
   // Soft membranes stay supple in the cold, stiff ones and those of archaea hold together in the heat.
   let range = select(0.3 * sp.skin.x - 0.12 * sp.skin.y - 0.2 * sp.ether, 0.25 * sp.skin.y + 0.6 * sp.ether - 0.15 * sp.skin.x, off > 0.0);
-  let width = max(0.26 + 0.35 * sp.helper + range, 0.1);
+  // In the cold, stored fat keeps membranes supple, so whoever ate well before an ice age gets through it better.
+  let larder = 0.14 * min(f32(c.lipid) / (0.3 * f32(max(body(&c), 1))), 1.0) * f32(off < 0.0);
+  let width = max(0.26 + 0.35 * sp.helper + range + larder, 0.1);
   // The weight of deep water stiffens membranes just as cold does, and guests stand less heat than their host: corals bleach
   // for that reason.
   c.stress = sign(off) * max(abs(off) - width * (1.0 - 0.3 * min(c.lodgers, 1.0) * f32(off > 0.0) - 0.3 * squeezed * f32(off < 0.0)), 0.0);
@@ -1706,7 +1708,9 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   }
   // Waves throw small cells into the air as spray. The wind carries them far, and they rain down in other waters, half dried
   // out, unless a tough shell keeps them wet. In calm weather bursting bubbles do the same now and then.
-  if (to.y < 2.0 && roll() < P.dt * (0.0015 + 0.05 * P.sky.z) * min(0.5 / c.radius, 1.5) && !solid(to)) {
+  var spout = 0.0;
+  for (var i = 0u; i < ZONES; i++) { if (P.zones[i].w > 25.0 && P.zones[i].y < 1.0) { let off = zone_off(c.pos, i); spout += 0.5 * exp(-dot(off, off)); } }
+  if (to.y < 2.0 + 8.0 * spout && roll() < P.dt * (spout + 0.0015 + 0.05 * P.sky.z) * min(0.5 / c.radius, 1.5) && !solid(to)) {
     let far = P.world.x * (0.04 + 0.4 * roll()) * select(-1.0, 1.0, wind_over(c.pos.x, P.world, 1.0, P.wind_at) + 0.3 * (roll() - 0.5) > 0.0);
     let land = vec2f(fract((to.x + far) / P.world.x) * P.world.x, c.radius + 0.5);
     if (!solid(land)) {
@@ -2182,7 +2186,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   // In hard times it takes over a stretch of the DNA of another cell of its kind, so good ideas can meet.
   // What the mother went through shows in her daughters, too: they are made a bit more for the warmth that she lived in, as in
   // corals and algae. So the ice, the vents and the tropics soon have races of their own.
-  g.warm = clamp(g.warm + 0.12 * clamp(look(spot(mid), HEAT) / 1000.0 - g.warm, -1.0, 1.0), 0.1, 2.8);
+  g.warm = clamp(g.warm + 0.2 * clamp(look(spot(mid), HEAT) / 1000.0 - g.warm, -1.0, 1.0), 0.1, 2.8);
   let hard = clamp(d.harm + 2.0 * abs(d.stress) + 0.3 * abs(d.virus), 0.0, 1.0);
   if (g.bond.x > 0.0 && roll() < g.bond.x * (0.1 + 0.6 * hard) * (1.0 + 3.0 * moonlit())) {
     let mate = neighbour(id.x, mid);

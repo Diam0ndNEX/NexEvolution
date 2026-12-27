@@ -1633,8 +1633,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Hungry cells do what real ones do. First they live on their own body and go on looking for food.
   // Only when they have grown thin, they form a cyst and rest, almost without cost.
   // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
-  // Hunters notice a single one that comes near.
-  let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 0.5, meat) * P.prey_smell;
+  // Hunters notice it at half the smell that would feed them well. Any lower, and too few would be left in cysts for a winter.
+  let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 0.8, meat) * P.prey_smell;
   // Light, sulfide, dissolved sugar, scraps outside and what fermenting leaves keep others awake, or wake them,
   // where these bring in more than staying alive costs.
   // Large bodies burn less for each part, as in all real life (Kleiber's law).

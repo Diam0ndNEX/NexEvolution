@@ -93,7 +93,20 @@ fn climate_at(g: u32, p: vec2f) -> f32 {
   let pole = cos(6.2831853 * (p.x - P.climes.x) / P.world.x);
   let place = warmth_of(g) - P.climes.y * pole * top - P.climes.z * (1.0 - top) + 0.9 * vent_of(g);
   let felt = P.climes.w * (P.season * P.green - 1.0) * (0.12 + top * (1.0 + 0.6 * pole));
-  return clamp(place + felt, 0.02, 3.4);
+  var more = 0.0;
+  for (var i = 0u; i < ZONES; i++) { if (P.brews[i].x != 0.0) { let off = zone_off(p, i); more += P.brews[i].x * exp(-dot(off, off)); } }
+  // Where a meteor just fell, the water boils.
+  if (P.fall.y > 0.0) { let off = around(p.x, P.fall.x) / P.fall.z; more += 6.0 * P.fall.y * exp(-off * off - 6.0 * deep); }
+  return clamp(place + felt + more, 0.02, 3.9);
+}
+// How far a place lies to the right of another one, the short way around the world.
+fn around(x: f32, from_: f32) -> f32 { return x - from_ - P.world.x * round((x - from_) / P.world.x); }
+fn zone_off(p: vec2f, i: u32) -> vec2f { return vec2f(around(p.x, P.zones[i].x), p.y - P.zones[i].y) / max(P.zones[i].z, 1.0); }
+// How the water runs around the middle of such places, as the same hills as `hill` in water.wgsl.
+fn whirls(p: vec2f) -> vec2f {
+  var v = vec2f(0.0);
+  for (var i = 0u; i < ZONES; i++) { if (P.zones[i].w != 0.0) { let off = zone_off(p, i); v += 2.0 * P.zones[i].w * exp(-dot(off, off)) * vec2f(off.y, -off.x); } }
+  return v;
 }
 fn patches() -> u32 { return P.water_w * P.water_h; }
 fn patch_of(p: vec2f) -> u32 {
@@ -165,7 +178,7 @@ fn swirls() -> vec4f {
   return vec4f(lap * max(round(0.045 / lap), 1.0), 0.045, lap * max(round(0.0167 / lap), 1.0), 0.0184);
 }
 // Storms stir the upper water. Tides move all of it to and fro in two large rings.
-fn stirred(y: f32) -> f32 { return 0.9 * (1.0 + 1.8 * P.storm * exp(-7.0 * depth_of(y))); }
+fn stirred(y: f32) -> f32 { return 0.9 * (1.0 + 5.0 * P.storm * exp(-7.0 * depth_of(y))); }
 fn tides() -> vec2f { return vec2f(12.5663706 / P.world.x, 3.1415927 / P.world.y); }
 // The swirls as hills and valleys: water runs along lines of equal height, so as much flows into any place as
 // flows out. The hills end at rock and at the seabed. The second half of `ground` says how near those are.

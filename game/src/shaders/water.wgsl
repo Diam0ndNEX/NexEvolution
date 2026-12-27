@@ -25,16 +25,18 @@ fn hill(x: u32, y: u32) -> f32 {
   let calm = f32(ground[patches() + y * P.water_w + x % P.water_w] & 0xffffu) / 65535.0;
   // Warm water floats on the cold deep, and hardly any stream crosses the border. Only storms break through.
   let to_deep = (f32(y) - f32(P.deep.x)) / 14.0;
-  let border = 1.0 - (0.95 - 0.5 * P.storm) * exp(-to_deep * to_deep);
+  let border = 1.0 - (0.95 - 0.8 * P.storm) * exp(-to_deep * to_deep);
   let far = tides();
   let off = from_slide(p);
   let rush = P.slide.z * P.slide.w * off.x * exp(-dot(off, off));
   // The river pushes fresh water out along the surface.
   let out = vec2f(p.x - P.river.x - P.world.x * round((p.x - P.river.x) / P.world.x), p.y - P.river.y) / P.river.w;
   let push = -P.river.z * P.river.w * out.y * exp(-dot(out, out));
-  return -calm * border * (rush + push + stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
+  var turning = 0.0;
+  for (var i = 0u; i < ZONES; i++) { if (P.zones[i].w != 0.0) { let z = zone_off(p, i); turning += P.zones[i].w * P.zones[i].z * exp(-dot(z, z)); } }
+  return -calm * border * (turning + rush + push + stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
     + 0.7 * P.tide * sin(p.x * far.x) * sin(p.y * far.y) / max(far.x, far.y)
-    - 0.8 * p.y * exp(-p.y / wind_deep(P.world, sea_side())) * wind_over(p.x, P.world, P.wind, P.wind_at));
+    - 1.2 * p.y * exp(-p.y / wind_deep(P.world, sea_side())) * wind_over(p.x, P.world, P.wind, P.wind_at));
 }
 // How the water leaves a patch, in one number: 6 bits each for how fast it streams out to the left, right, up
 // and down, up to one patch a second, and 4 bits each for how much it mixes up and down.
@@ -265,6 +267,22 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
         v[NITROGEN] += breathe(NITROGEN, whole(1.2 * near * stride));
       }
       let bare = min(whole(f32(v[RUST]) * 0.02 * near * stride), v[RUST]); v[RUST] -= bare; v[IRON] += bare;
+    }
+    // Events that fill a place with gas or food, see happen.rs.
+    for (var i = 0u; i < ZONES; i++) {
+      if (dot(P.brews[i].yzw, vec3f(1.0)) > 0.0) {
+        let off = zone_off(vec2f(f32(x), f32(y)) * 2.0, i);
+        let near = exp(-dot(off, off));
+        if (near > 0.02) {
+          let gas = breathe(CO2, whole(1.6 * P.brews[i].y * near * stride)); v[METHANE] += gas; puff(OXYGEN, gas);
+          v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride);
+        }
+      }
+    }
+    // Pieces of a comet melt near the surface: food from far away, which is the air as far as this sea is concerned.
+    if (P.sky.x > 0.0 && depth_of(2.0 * f32(y)) < 0.3) {
+      let made = breathe(CO2, whole(0.35 * P.sky.x * stride)); v[SUGAR] += made; puff(OXYGEN, made);
+      v[NITROGEN] += breathe(NITROGEN, whole(0.07 * P.sky.x * stride));
     }
     // A dead giant falls apart: its flesh comes from far away, which is the air as far as this sea is concerned.
     if (P.giant.z > 0.0) {

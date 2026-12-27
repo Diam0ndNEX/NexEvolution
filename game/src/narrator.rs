@@ -181,6 +181,7 @@ impl Narrator {
                 tree::PASS_SHUT => Some(tr("The ground shook, and rocks closed the way between two basins. From now on, life on each side goes its own way.")),
                 tree::PASS_OPEN => Some(tr("The ground shook, and a new way opened between two basins. Strangers will meet.")),
                 tree::VENT | tree::CALL_METEOR => None,
+                tree::HAPPEN.. => crate::happen::Happen::of(e.what).map(|(_, h)| crate::happen::say(h.told)),
                 tree::CALL_STORM => Some(tr("You have called, and the wind has come. Whoever floats near the surface will be somewhere else tomorrow.")),
                 tree::CALL_QUAKE => Some(tr("You shake the ground, and a mountain gives in. Its way through is no longer where it was.")),
                 tree::ICE_AGE | tree::CALL_ICE => Some(tr("It grows cold. The ice will spread from the edges and take the light away from the water below.")),

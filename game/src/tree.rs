@@ -23,11 +23,11 @@ impl Event {
     }
     /// It concerns one place, and not the whole sea.
     pub fn local(&self) -> bool {
-        self.nature() && !matches!(self.what, ICE_AGE | WARM_AGE | AGE_OVER | FLIP | CALL_STORM | CALL_ICE | CALL_WARM)
+        self.nature() && !matches!(self.what, ICE_AGE | WARM_AGE | AGE_OVER | FLIP | CALL_STORM | CALL_ICE | CALL_WARM) && !crate::happen::Happen::of(self.what).is_some_and(|h| h.1.whole)
     }
     /// The player called for it.
     pub fn called(&self) -> bool {
-        (CALLED..=CALL_METEOR).contains(&self.what)
+        (CALLED..=CALL_METEOR).contains(&self.what) || self.what >= CALL_HAPPEN
     }
     /// Its place in `Tree::lines`, if it is about a species.
     pub fn line(&self) -> Option<usize> {
@@ -68,6 +68,9 @@ pub const CALL_METEOR: u32 = 20;
 pub const GIANT: u32 = 21;
 /// Spores that slept in the mud hatch, of a way of life that had nearly died out. See `World::hatch`.
 pub const HATCH: u32 = 22;
+/// From here on the events of happen.rs, first by themselves and then as called by the player.
+pub const HAPPEN: u32 = 40;
+pub const CALL_HAPPEN: u32 = 60;
 /// Packs a place, from 0 to 1 across and down, into the room of a species.
 pub fn place(x: f32, y: f32) -> u32 {
     let part = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u32;

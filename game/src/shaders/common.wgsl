@@ -103,6 +103,7 @@ struct Species {
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;
+const ZONES = 4u;
 struct Params {
   capacity: u32, grid_w: u32, grid_h: u32, water_w: u32,
   water_h: u32, water_side: u32, tick: u32, time: f32,
@@ -132,6 +133,9 @@ struct Params {
   giant: vec4f,                    // a dead giant: where it is, how much of it is left, and a number of its own
   river: vec4f,                    // the mouth of a river: where, how strongly it pushes to the right, and how far
   climes: vec4f,                   // where the cold end of the world is, how much warmer the other end is, how cold the deep is, and how strongly seasons are felt
+  zones: array<vec4f, ZONES>,      // where something goes on: its middle, how far it reaches, and how fast the water turns around it
+  brews: array<vec4f, ZONES>,      // how much warmer it is there, and the methane, sulfide and food that come up
+  sky: vec4f,                      // comet rain, how strongly the ground shakes, and how much spray the storm throws up
   floats: array<vec4f, FLOATS>,    // what drifts on the sea: its middle, half its width, how deep it is, and how far it moved in this step
 }
 const FLOATS = 8u;

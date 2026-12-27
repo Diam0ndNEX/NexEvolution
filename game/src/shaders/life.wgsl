@@ -1435,11 +1435,13 @@ fn current(p: vec2f) -> vec2f {
   let tide = 0.7 * P.tide * vec2f(-sin(p.x * far.x) * cos(p.y * far.y) * far.y, cos(p.x * far.x) * sin(p.y * far.y) * far.x) / max(far.x, far.y);
   // The wind drags the upper water along.
   let deep = wind_deep(P.world, sea_side());
-  let push = 0.8 * exp(-p.y / deep) * vec2f((1.0 - p.y / deep) * wind_over(p.x, P.world, P.wind, P.wind_at), 0.0)
-    - vec2f(0.0, 0.8 * p.y * exp(-p.y / deep) * (wind_over(p.x + 1.0, P.world, P.wind, P.wind_at) - wind_over(p.x - 1.0, P.world, P.wind, P.wind_at)) * 0.5);
+  let push = 1.2 * exp(-p.y / deep) * vec2f((1.0 - p.y / deep) * wind_over(p.x, P.world, P.wind, P.wind_at), 0.0)
+    - vec2f(0.0, 1.2 * p.y * exp(-p.y / deep) * (wind_over(p.x + 1.0, P.world, P.wind, P.wind_at) - wind_over(p.x - 1.0, P.world, P.wind, P.wind_at)) * 0.5);
   let off = from_slide(p);
+  // An earthquake shakes everything to and fro, near the ground most.
+  let shaken = P.sky.y * (0.3 + 0.7 * depth_of(p.y)) * vec2f(9.0 * sin(P.time * 11.0 + p.y * 0.05), 3.0 * sin(P.time * 7.0 + p.x * 0.05));
   let rush = P.slide.z * exp(-dot(off, off)) * vec2f(2.0 * off.x * off.y, 1.0 - 2.0 * off.x * off.x);
-  return ((a + b) * stirred(p.y) + tide + push + rush - vec2f(0.0, select(2.5, 0.8, white(g))) * vent_of(g)) * (1.0 - 0.8 * rock_of(g));     // hot water rises from vents
+  return ((a + b) * stirred(p.y) + tide + push + rush + whirls(p) + shaken - vec2f(0.0, select(2.5, 0.8, white(g))) * vent_of(g)) * (1.0 - 0.8 * rock_of(g));     // hot water rises from vents
 }
 // Whether a cell sleeps inside ice or mud. There nothing touches it and it doesn't grow older, until the ice melts or its
 // turn has come to work its way out of the mud.
@@ -1617,6 +1619,19 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
     if (!caught && solid(to)) { to = c.pos; }
     // It turns away, each cell to its own side.
     turn += min(3.5 * P.dt, 0.6) * select(-1.0, 1.0, (c.seed & 1u) == 0u);
+  }
+  // Waves throw small cells into the air as spray. The wind carries them far, and they rain down in other waters, half dried
+  // out, unless a tough shell keeps them wet. In calm weather bursting bubbles do the same now and then.
+  if (to.y < 2.0 && roll() < P.dt * (0.0015 + 0.05 * P.sky.z) * min(0.5 / c.radius, 1.5) && !solid(to)) {
+    let far = P.world.x * (0.04 + 0.4 * roll()) * select(-1.0, 1.0, wind_over(c.pos.x, P.world, 1.0, P.wind_at) + 0.3 * (roll() - 0.5) > 0.0);
+    let land = vec2f(fract((to.x + far) / P.world.x) * P.world.x, c.radius + 0.5);
+    if (!solid(land)) {
+      let wet = max(c.rest, 0.8 * clamp(f32(c.org[WALL]) / b * 12.0, 0.0, 1.0));
+      cells[id.x].pos = land; cells[id.x].prev = land;
+      cells[id.x].volume *= mix(0.7, 1.0, wet);
+      cells[id.x].health -= 0.35 * (1.0 - wet) * (0.5 + roll());
+      return;
+    }
   }
   // Swimming out on one side means coming in on the other.
   let lap = -P.world.x * floor(to.x / P.world.x);

@@ -75,6 +75,9 @@ pub fn powers(recipe: Recipe, first: u32, only: &str, out: Option<&std::path::Pa
     for (name, call) in [("storm", tree::CALL_STORM), ("eruption", tree::CALL_ERUPTION), ("earthquake", tree::CALL_QUAKE), ("landslide", tree::CALL_SLIDE), ("ice age", tree::CALL_ICE), ("warm age", tree::CALL_WARM), ("meteor", tree::CALL_METEOR)] {
         all.push((format!("call: {name}"), Try::Call(call)));
     }
+    for (i, h) in crate::happen::ALL.iter().enumerate() {
+        all.push((format!("call: {}", h.name[0]), Try::Call(tree::CALL_HAPPEN + i as u32)));
+    }
     // These last for all of the test, much longer than in a real sea.
     all.push(("weather: no wind".into(), Try::Weather(|w| w.wind = 0.15)));
     all.push(("weather: strong wind".into(), Try::Weather(|w| w.wind = 1.5)));
@@ -209,7 +212,7 @@ const RULES: &[Rule] = &[
     ("no nights", &[("let shining = P.day *", "let shining =")]),
     ("harsh light x0.4", &[("* P.uv /", "* 0.4 * P.uv /")]),
     ("harsh light x2.5", &[("* P.uv /", "* 2.5 * P.uv /")]),
-    ("seasons x2.5", &[("* P.season * P.green", "* mix(1.0, P.season, 2.5) * P.green")]),
+    ("seasons x2.5", &[("P.climes.w * (P.season * P.green - 1.0)", "2.5 * P.climes.w * (P.season * P.green - 1.0)")]),
     ("no tides", &[("0.7 * P.tide", "0.0 * P.tide")]),
     ("tides x3", &[("0.7 * P.tide", "2.1 * P.tide")]),
     ("cost of living x0.7", &[("let upkeep = 0.045", "let upkeep = 0.0315")]),

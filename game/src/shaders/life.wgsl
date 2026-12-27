@@ -961,7 +961,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.ammonium += got; c.o2 += got; spent += f32(got) * 0.8;
   }
   let ferr = look(at, IRON);
-  c.iron += take(at, IRON, whole(dt * 1.5 * skin * drive * ferr / (3.0 * thin + ferr) * clamp(1.0 - f32(c.iron) / (0.015 * bf), 0.0, 1.0)));
+  // Cells with a nucleus lock iron up in little cages of protein, ferritin, so they can store more of it without harm.
+  let caged = f32(c.org[NUCLEUS] > 0);
+  c.iron += take(at, IRON, whole(dt * 1.5 * skin * drive * ferr / (3.0 * thin + ferr) * clamp(1.0 - f32(c.iron) / ((0.015 + 0.007 * caged) * bf), 0.0, 1.0)));
   // Nitroplasts turn nitrogen from the air into ammonium. That costs much energy, so they only work when it is scarce.
   // They work best at about 27 degrees, which is why their kind blooms in the tropics.
   // Oxygen breaks their enzyme. Large cells with a nucleus shield it better.
@@ -1243,7 +1245,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.atp += dt * bf * 0.06 * rays * sp.coat.z * (1.0 - c.rest);
   c.harm += dt * at_risk * (0.025 * burnt + 0.4 * max(poison - 0.025, 0.0)
     // Iron turns peroxide into something far worse, so a full store of it is a risk without peroxisomes.
-    + 0.25 * min(poison, 0.1) * min(f32(c.iron) / (0.012 * bf), 1.5));
+    + 0.25 * (1.0 - 0.6 * caged) * min(poison, 0.1) * min(f32(c.iron) / (0.012 * bf), 1.5));
   // One of the repair enzymes runs on light itself, so harm heals faster by day.
   let mend = min(c.harm, dt * pace * power * (0.004 + 0.05 * sp.repair) * (0.7 + 0.8 * min(light, 1.0)));
   c.harm = min(c.harm - mend, 2.0);
@@ -1409,10 +1411,12 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       let clears = 1.0 + 0.6 * smoothstep(0.02, 0.05, poison);
       let shreds = 1.0 + 0.6 * smoothstep(0.04, 0.1, f32(c.waste) / bf);
       let solves = 1.0 + 0.3 * smoothstep(0.2, 0.6, f32(c.gut_c) / bf);
+      // Proteins that wait to be folded make the rough ER grow.
+      let folds = 1.0 + 0.5 * smoothstep(0.02, 0.07, f32(c.raw) / bf) + 0.3 * smoothstep(0.05, 0.12, f32(c.waste) / bf);
       let pumped = 1.0 + 0.4 * smoothstep(0.2, 0.5, na_in);
       for (var k = 0u; k < PARTS; k++) {
         let suits = select(1.0, bright, k == CHLOROPLASTS) * select(1.0, ovens, k == MITOCHONDRIA) * select(1.0, detox, k == SMOOTH_ER) * select(1.0, clears, k == PEROXISOMES)
-          * select(1.0, shreds, k == PROTEASOMES) * select(1.0, solves, k == LYSOSOMES) * select(1.0, pumped, k == PUMPS);
+          * select(1.0, shreds, k == PROTEASOMES) * select(1.0, solves, k == LYSOSOMES) * select(1.0, pumped, k == PUMPS) * select(1.0, folds, k == ROUGH_ER);
         let want = suits * sp.want[k / 4u][k % 4u] * select(1.0, a.y, a.x == f32(k)) * select(1.0, b.y, b.x == f32(k)) * select(1.0, d3.y, d3.x == f32(k));
         let d = want - f32(c.org[k]) / bf + roll() * 0.004;
         // New ribosomes come from the nucleolus.
@@ -1550,7 +1554,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     digest_self(&c, whole(dt * bf * 0.006 * pace * pace));
   } else if (c.atp > 0.25 * atp_max) {
     // Wounds close with fat for new skin.
-    c.health = min(c.health + dt * 0.02 * (0.7 + 0.7 * min(4.0 * f32(c.lipid) / bf, 1.0)), 1.0);
+    // Giants with a nucleus in reach of every place grow whole parts again, as the trumpet animalcule does from a hundredth of
+    // itself.
+    let regrows = 1.0 + (0.6 + 0.9 * sp.kinds[1].w) * smoothstep(500.0, 900.0, bf) * f32(c.org[NUCLEUS] > 0);
+    c.health = min(c.health + dt * 0.02 * regrows * (0.7 + 0.7 * min(4.0 * f32(c.lipid) / bf, 1.0)), 1.0);
   }
   c.atp = min(c.atp, atp_max);
   // Viruses. They hold on to a mark on the skin, and only fit those whose mark is like their own.

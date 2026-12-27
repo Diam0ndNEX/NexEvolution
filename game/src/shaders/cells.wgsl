@@ -813,6 +813,15 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
     let barrel = edge(max(abs(gv.x) - 0.11, abs(gv.y) - 0.21), gp) * (0.7 + 0.3 * sin(gv.y * 52.0));
     o += vec3f(0.85, 0.32, 0.75) * barrel * smoothstep(0.08, 0.13, deep) * 0.8 * fine;
   }
+  if (cells[id].org[NUCLEUS] > 0) {
+    // Iron waits in cages of protein, small brown balls.
+    let caged = clamp(f32(cells[id].iron) / b * 45.0, 0.0, 1.0);
+    let at_ = in.p * 9.0 + 32.0;
+    let hh = pcg(u32(i32(floor(at_.x))) * 523u + u32(i32(floor(at_.y))) * 1319u + seed);
+    let vv = length(fract(at_) - 0.5 - (vec2f(rnd(hh), rnd(hh + 1u)) - 0.5) * 0.5);
+    let shell_ = line(abs(vv - 0.13), 0.035, px * 9.0) * (0.75 + 0.25 * sin(12.0 * atan2(fract(at_.y) - 0.5, fract(at_.x) - 0.5)));
+    o += (vec3f(0.85, 0.36, 0.14) * shell_ + vec3f(0.55, 0.13, 0.03) * edge(vv - 0.09, px * 9.0)) * f32(rnd(hh + 2u) < 0.22 * caged) * smoothstep(0.08, 0.16, deep) * seen(4.0, px) * 0.8;
+  }
   if (cells[id].org[NUCLEUS] == 0) {
     // Genes against poison and viruses lie on small rings of DNA of their own.
     let me = species[TABLE + id];

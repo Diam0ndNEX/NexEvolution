@@ -341,7 +341,7 @@ pub const ALL: [Happen; 28] = [
         head: ["Rain forgets appointment", "Regen vergisst Termin"],
         news: ["The rain did not come and has not called. Residents complain of a salty taste and tight skin. Those who like it salty call it a spa.", "Der Regen kam nicht und hat nicht angerufen. Bewohner klagen über salzigen Geschmack und spannende Haut. Wer es salzig mag, nennt es Kur."] },
     Happen { every: 26800.0, lasts: 640.0, whole: true, color: [240, 226, 196],
-        name: ["Great drying", "Große Austrocknung"],
+        name: ["Great drying", "Austrocknung"],
         about: ["The way to the ocean closes and the sea almost dries up, then the water breaks back in. This happened to the Mediterranean about 6 million years ago", "Der Weg zum Ozean schließt sich, und das Meer trocknet fast aus, dann bricht das Wasser wieder herein. So erging es dem Mittelmeer vor etwa 6 Millionen Jahren"],
         good: ["Those who live through the brine find an empty sea when the water returns", "Wer die Lake übersteht, findet ein leeres Meer vor, wenn das Wasser zurückkehrt"],
         bad: ["The water gets five times as salty, which kills many who can't sleep or keep salt out", "Das Wasser wird fünfmal so salzig, und das tötet viele, die nicht schlafen oder das Salz abwehren können"],

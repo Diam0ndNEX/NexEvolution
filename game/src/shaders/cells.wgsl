@@ -733,6 +733,14 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
     let ball = blister(turn, d, seed, dying);
     rgb += (base * 0.35 + vec3f(0.22, 0.19, 0.16)) * (0.2 + 1.4 * pow(min(ball.x, 1.0), 4.0)) * edge(ball.x - 1.0, px / ball.y) * calm * g * (1.0 - inside);
   }
+  // Moulds sweat out golden drops of penicillin.
+  let mould = species[TABLE + id].outside * f32(cells[id].org[NUCLEUS] > 0) * (1.0 - cells[id].rest);
+  if (mould > 0.1 && d > 0.0 && d < 0.42) {
+    let at_ = vec2f(turn * 34.0 / 6.2831853 + 60.0, d * 9.0 - C.time * 0.35 + 40.0);
+    let hh = pcg(u32(floor(at_.x)) % 34u * 331u + u32(i32(floor(at_.y)) + 100000) * 1777u + seed);
+    let vv = (fract(at_) - 0.5 - (vec2f(rnd(hh), rnd(hh + 1u)) - 0.5) * 0.5) * vec2f(0.185, 0.111);
+    rgb += vec3f(1.1, 0.8, 0.2) * line(length(vv), 0.016, px) * f32(rnd(hh + 2u) < 0.45) * smoothstep(0.42, 0.1, d) * mould * (1.0 - inside) * calm * 0.8;
+  }
   // Slime: a soft, cloudy coat around the skin.
   // In a mat the coats of relatives reach each other and become one film.
   let kinds = species[TABLE + id].skin;

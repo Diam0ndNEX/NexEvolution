@@ -245,8 +245,13 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   wall.w *= glazed(&c, species[g_at].walls);
   wall += vec4f(0.0, 0.0, 0.0, 0.35) * species[g_at].kinds[1].y;   // armour plates under the skin
   let ways = species[g_at].eat * (1.0 - c.rest);
+  // Moulds sweat out a poison that only harms the mesh in the wall of bacteria: penicillin. The dead become scraps, which they
+  // drink. Bit 2 says who can be harmed by it, and the last byte how much of it comes out.
+  let mould = species[g_at].outside * f32(c.org[NUCLEUS] > 0) * (1.0 - c.rest);
+  let meshed = c.org[NUCLEUS] == 0 && c.rest == 0.0 && wall_kinds(species[g_at].walls).y > 0.4 && f32(c.org[WALL]) > 0.02 * b;
   sorted[P.capacity + at] = vec4u(pack4x8unorm(species[g_at].cut), pack4x8unorm(wall / 3.0), pack4x8unorm(ways),
-    u32(species[g_at].want[0].z > 0.0) | (u32(lodges(id.x) && c.rest == 0.0) << 1u) | (u32(clamp(species[g_at].sea.w, 0.0, 1.0) * 255.0) << 8u) | (u32(clamp(species[g_at].taste, 0.0, 1.0) * 255.0) << 16u));
+    u32(species[g_at].want[0].z > 0.0) | (u32(lodges(id.x) && c.rest == 0.0) << 1u) | (u32(clamp(species[g_at].sea.w, 0.0, 1.0) * 255.0) << 8u) | (u32(clamp(species[g_at].taste, 0.0, 1.0) * 255.0) << 16u)
+      | (u32(meshed) << 2u) | (u32(clamp(mould, 0.0, 1.0) * 255.0) << 24u));
 }
 
 // ---- 2. contacts, and who swallows whom ----
@@ -374,6 +379,9 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       let foe = stranger && !pals;
       if (foe && armed > 0.0 && l2 < (reach + DARTS) * (reach + DARTS)) {
         hurt += many * armed * clamp((reach + DARTS - sqrt(l2)) / DARTS, 0.0, 1.0);
+      }
+      if (foe && (also.w & 4u) != 0u && their_kind == 3u && l2 < (reach + DARTS) * (reach + DARTS)) {
+        hurt += many * 0.22 * f32(sorted[P.capacity + i].w >> 24u) / 255.0 * clamp((reach + DARTS - sqrt(l2)) / DARTS, 0.0, 1.0);
       }
       // Partners pull each other close and hold on.
       if (pals && l2 > reach * reach && l2 < (reach + 2.0) * (reach + 2.0)) {

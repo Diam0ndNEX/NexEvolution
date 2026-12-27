@@ -213,7 +213,7 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
     n = several(K_HYDRO, hydro, unit, 8u, one * 0.72, clamp(energy, 0.15, 1.0), s, n);
   }
   // In bacteria the enzymes for the nitrogen of the air float freely. Only a guest has a body of its own.
-  if (c.org[NUCLEUS] > 0 && g.nitro > 0.02) { n = several(K_NITRO, i32(ceil(unit * 2.0 * g.nitro)), unit, 2u, one * 0.95, 0.7, s, n); }
+  if (c.org[NUCLEUS] > 0 && g.nitro > 0.02) { n = several(K_NITRO, i32(ceil(unit * select(2.0, 6.0, is_nurse(s, g.nitro, g.sea.w, c.kin)) * g.nitro)), unit, 6u, one * 0.95, 0.7, s, n); }
   n = several(K_PEROX, c.org[PEROXISOMES], unit * 0.6, 4u, one * 0.42, clamp(c.peroxide / b * 20.0, 0.2, 1.0), s, n);
   n = several(K_LYSO, c.org[LYSOSOMES], unit * 0.9, 8u, one * 0.5, clamp(meal * 5.0, 0.25, 1.0), s, n);
   if (c.org[CONTRACTILE] > 0) {

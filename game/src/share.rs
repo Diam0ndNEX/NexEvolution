@@ -254,7 +254,7 @@ mod tests {
         let mut any = |n: u32| (d.roll() * n as f32) as u32 % n;
         for _ in 0..500 {
             let areas = std::array::from_fn(|_| Wish::ALL[any(3) as usize]);
-            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(7) as usize], size: Size::ALL[any(4) as usize], planet: Planet::ALL[any(28) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
+            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(7) as usize], size: Size::ALL[any(4) as usize], planet: Planet::ALL[any(32) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
             let map = if any(2) == 1 { new } else { MapPlan::classic(areas) };
             let r = Recipe {
                 scale: SIZES[any(if map.classic { 4 } else { 5 }) as usize],

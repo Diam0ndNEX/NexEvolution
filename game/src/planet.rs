@@ -31,6 +31,10 @@ pub enum Planet {
     Venus,
     Mars,
     Chalk,
+    Titan,
+    Layers,
+    Springs,
+    Sealed,
 }
 /// What makes a planet different from the blue one, where all of these are 1 and the air is as at the beginning of a world.
 #[derive(Clone, Copy, Debug)]
@@ -50,11 +54,12 @@ pub struct Traits {
     /// How many times faster it turns, and how much more often genes change because of its rays.
     pub turn: f64,
     pub rays: f32,
-    /// What the water holds when a world begins: salt, food and iron against the blue planet, sulfide in atoms for each patch, and silica.
-    pub water: [f32; 5],
+    /// What the water holds when a world begins: salt, food and iron against the blue planet, sulfide in atoms for each patch,
+    /// silica, and how far the deep is cut off, with sulfide instead of oxygen.
+    pub water: [f32; 6],
 }
 impl Planet {
-    pub const ALL: [Self; 28] = [Self::Blue, Self::IceMoon, Self::Methane, Self::RedSun, Self::TwinSuns, Self::Fire, Self::Storms, Self::Young, Self::Wanderer, Self::Snowball, Self::Hothouse, Self::Sour, Self::Pulsar, Self::Thick, Self::White, Self::Slow, Self::Hydrogen, Self::Flares, Self::Salt, Self::Fresh, Self::Iron, Self::Purple, Self::Glass, Self::Desert, Self::Soup, Self::Venus, Self::Mars, Self::Chalk];
+    pub const ALL: [Self; 32] = [Self::Blue, Self::IceMoon, Self::Methane, Self::RedSun, Self::TwinSuns, Self::Fire, Self::Storms, Self::Young, Self::Wanderer, Self::Snowball, Self::Hothouse, Self::Sour, Self::Pulsar, Self::Thick, Self::White, Self::Slow, Self::Hydrogen, Self::Flares, Self::Salt, Self::Fresh, Self::Iron, Self::Purple, Self::Glass, Self::Desert, Self::Soup, Self::Venus, Self::Mars, Self::Chalk, Self::Titan, Self::Layers, Self::Springs, Self::Sealed];
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
             Self::Blue => ("Blue planet", "A sun, a moon and four seasons, much like on Earth"),
@@ -85,10 +90,14 @@ impl Planet {
             Self::Venus => ("Early Venus", "A hot sea below a bright sun that hardly moves, and air thick with carbon dioxide. Venus may have had such a sea before it boiled away"),
             Self::Mars => ("Young Mars", "A cold sea full of iron, thin air, harsh light and a small sun. Mars had rivers and lakes until its air escaped, and its rust still colours it red"),
             Self::Chalk => ("Dinosaur sea", "Warm, calm and rich in carbon dioxide, with high seas and long summers. In such seas chalk algae rained down for millions of years and built the white cliffs of Dover"),
+            Self::Titan => ("Far methane moon", "A dim, cold sea below orange clouds, with three times the methane. Titan, a moon of Saturn, hides such a sea under its ice, and lakes of liquid methane lie on top"),
+            Self::Layers => ("Two-layer sea", "Bright and full of life on top, poisoned below. Hardly any wind mixes the two. The real Black Sea has had no oxygen below about 150 meters for thousands of years, and old wooden ships lie there unharmed"),
+            Self::Springs => ("Hot springs", "Hot water full of sulfide and silica, and ground that never rests. A microbe from a spring in Yellowstone gave us the enzyme that copies DNA in every laboratory"),
+            Self::Sealed => ("Sealed lake", "Almost dark, icy and poor in food, but with more than twice the oxygen. Lake Vostok has lain under nearly four kilometers of Antarctic ice for millions of years"),
         }
     }
     pub fn traits(self) -> Traits {
-        let blue = Traits { sun: 1.0, warmth: 1.0, uv: 1.0, tides: 1.0, storms: 1.0, fire: 1.0, ice: 0.0, air: [1.0, 1.0, 0.0], turn: 1.0, rays: 1.0, water: [1.0, 1.0, 1.0, 0.0, 1.0] };
+        let blue = Traits { sun: 1.0, warmth: 1.0, uv: 1.0, tides: 1.0, storms: 1.0, fire: 1.0, ice: 0.0, air: [1.0, 1.0, 0.0], turn: 1.0, rays: 1.0, water: [1.0, 1.0, 1.0, 0.0, 1.0, 0.0] };
         match self {
             Self::Blue => blue,
             Self::IceMoon => Traits { sun: 0.55, warmth: 0.93, uv: 0.4, tides: 2.8, storms: 0.4, ice: 0.7, ..blue },
@@ -109,16 +118,20 @@ impl Planet {
             Self::Slow => Traits { warmth: 1.02, tides: 0.5, storms: 0.6, turn: 0.25, ..blue },
             Self::Hydrogen => Traits { sun: 0.55, warmth: 1.14, uv: 0.1, storms: 0.7, ice: -0.5, air: [1.3, 0.5, 0.6], ..blue },
             Self::Flares => Traits { sun: 0.85, warmth: 0.98, uv: 2.6, tides: 2.2, rays: 3.0, ..blue },
-            Self::Salt => Traits { sun: 1.15, warmth: 1.08, water: [1.7, 0.8, 1.0, 0.0, 1.0], ..blue },
-            Self::Fresh => Traits { warmth: 0.95, tides: 0.2, storms: 0.8, air: [1.0, 1.2, 0.0], water: [0.3, 0.8, 1.0, 0.0, 1.5], ..blue },
-            Self::Iron => Traits { sun: 0.85, uv: 1.8, fire: 1.8, air: [1.5, 0.3, 0.35], water: [1.0, 1.0, 12.0, 0.0, 1.5], ..blue },
-            Self::Purple => Traits { sun: 0.9, uv: 1.5, fire: 2.2, air: [1.3, 0.3, 0.15], water: [1.0, 1.2, 0.5, 90.0, 1.0], ..blue },
-            Self::Glass => Traits { water: [1.0, 1.1, 1.0, 0.0, 8.0], ..blue },
-            Self::Desert => Traits { sun: 1.15, warmth: 1.05, storms: 0.4, fire: 0.5, water: [1.1, 0.35, 0.5, 0.0, 0.6], ..blue },
-            Self::Soup => Traits { sun: 0.95, warmth: 1.03, storms: 1.4, water: [0.8, 2.5, 1.6, 0.0, 1.5], ..blue },
+            Self::Salt => Traits { sun: 1.15, warmth: 1.08, water: [1.7, 0.8, 1.0, 0.0, 1.0, 0.0], ..blue },
+            Self::Fresh => Traits { warmth: 0.95, tides: 0.2, storms: 0.8, air: [1.0, 1.2, 0.0], water: [0.3, 0.8, 1.0, 0.0, 1.5, 0.0], ..blue },
+            Self::Iron => Traits { sun: 0.85, uv: 1.8, fire: 1.8, air: [1.5, 0.3, 0.35], water: [1.0, 1.0, 12.0, 0.0, 1.5, 0.0], ..blue },
+            Self::Purple => Traits { sun: 0.9, uv: 1.5, fire: 2.2, air: [1.3, 0.3, 0.15], water: [1.0, 1.2, 0.5, 90.0, 1.0, 0.0], ..blue },
+            Self::Glass => Traits { water: [1.0, 1.1, 1.0, 0.0, 8.0, 0.0], ..blue },
+            Self::Desert => Traits { sun: 1.15, warmth: 1.05, storms: 0.4, fire: 0.5, water: [1.1, 0.35, 0.5, 0.0, 0.6, 0.0], ..blue },
+            Self::Soup => Traits { sun: 0.95, warmth: 1.03, storms: 1.4, water: [0.8, 2.5, 1.6, 0.0, 1.5, 0.0], ..blue },
             Self::Venus => Traits { sun: 1.35, warmth: 1.18, uv: 1.4, tides: 0.3, storms: 1.6, fire: 2.0, ice: -0.7, air: [3.0, 0.6, 0.0], turn: 0.4, ..blue },
-            Self::Mars => Traits { sun: 0.7, warmth: 0.93, uv: 2.4, tides: 0.2, storms: 0.7, fire: 1.5, ice: 0.45, air: [1.4, 0.5, 0.0], water: [1.4, 0.8, 5.0, 0.0, 1.2], ..blue },
-            Self::Chalk => Traits { sun: 1.05, warmth: 1.12, uv: 0.8, storms: 0.7, fire: 1.4, ice: -0.6, air: [2.0, 1.15, 0.0], water: [1.0, 1.2, 1.2, 0.0, 0.7], ..blue },
+            Self::Mars => Traits { sun: 0.7, warmth: 0.93, uv: 2.4, tides: 0.2, storms: 0.7, fire: 1.5, ice: 0.45, air: [1.4, 0.5, 0.0], water: [1.4, 0.8, 5.0, 0.0, 1.2, 0.0], ..blue },
+            Self::Chalk => Traits { sun: 1.05, warmth: 1.12, uv: 0.8, storms: 0.7, fire: 1.4, ice: -0.6, air: [2.0, 1.15, 0.0], water: [1.0, 1.2, 1.2, 0.0, 0.7, 0.0], ..blue },
+            Self::Titan => Traits { sun: 0.4, warmth: 0.9, uv: 0.1, tides: 2.2, storms: 0.8, ice: 0.3, air: [1.0, 0.3, 3.0], ..blue },
+            Self::Layers => Traits { tides: 0.15, storms: 0.3, fire: 1.3, water: [0.8, 1.2, 1.0, 0.0, 1.0, 1.0], ..blue },
+            Self::Springs => Traits { warmth: 1.2, tides: 0.3, storms: 0.6, fire: 4.5, ice: -0.8, air: [1.4, 0.8, 0.0], water: [0.7, 1.0, 2.0, 45.0, 4.0, 0.0], ..blue },
+            Self::Sealed => Traits { sun: 0.22, warmth: 0.9, uv: 0.05, tides: 0.2, storms: 0.2, fire: 1.5, ice: 1.0, air: [1.0, 2.3, 0.0], water: [0.4, 0.5, 0.8, 0.0, 1.0, 0.0], ..blue },
         }
     }
     /// Light, hour and season there, before the weather.

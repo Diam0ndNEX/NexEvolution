@@ -150,8 +150,8 @@ const ROWS: &[Row] = &[
         ["Opens the glass of diatoms, which few others can eat", "Each kind of enzyme costs growth and energy, even if nobody nearby has such a wall"],
         ["Öffnet das Glas von Kieselalgen, die sonst kaum jemand frisst", "Jede Art Enzym kostet Wachstum und Energie, auch wenn niemand in der Nähe so eine Wand hat"]),
     ("Parasite",
-        ["Lives safe inside a larger cell and takes its food", "Outside of a host it can hardly feed itself. Too many of them kill their host"],
-        ["Lebt sicher in einer größeren Zelle und nimmt ihre Nahrung", "Außerhalb eines Wirts kann sie sich kaum ernähren. Zu viele töten ihren Wirt"]),
+        ["Lives safe inside a larger cell and takes its food. Several of them steer their host up to the light", "Outside of a host it can hardly feed itself. Too many of them kill their host"],
+        ["Lebt sicher in einer größeren Zelle und nimmt ihre Nahrung. Mehrere zusammen lenken ihren Wirt hinauf ans Licht", "Außerhalb eines Wirts kann sie sich kaum ernähren. Zu viele töten ihren Wirt"]),
     // Defence.
     ("Spikes", ["Hard to swallow, and they hurt whoever does it. They grow twice as long where the water smells of grazers", "Up to a quarter slower, and costly"], ["Schwer zu verschlucken, und sie verletzen jeden, der es tut. Wo das Wasser nach Pflanzenfressern riecht, werden sie doppelt so lang", "Bis zu ein Viertel langsamer und teuer"]),
     ("Darts", ["Hit strangers a little beyond its own skin, even without a mouth", "Every shot uses up protein"], ["Treffen Fremde auch etwas jenseits der eigenen Haut, sogar ohne Mund", "Jeder Schuss verbraucht Eiweiß"]),

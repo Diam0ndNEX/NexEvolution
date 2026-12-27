@@ -1002,7 +1002,7 @@ impl World {
             climes: climes(&map.sites, plan, seed, [water_w, water_h]),
             zones: [[0.0; 4]; ZONES],
             // While the water is filled, these say what the planet puts into it. From the first step on they are places in the sea.
-            brews: { let mut b = [[0.0; 4]; ZONES]; (b[0][1..4].copy_from_slice(&t.water[..3]), b[1][1..3].copy_from_slice(&t.water[3..])); b },
+            brews: { let mut b = [[0.0; 4]; ZONES]; (b[0][1..4].copy_from_slice(&t.water[..3]), b[1][1..4].copy_from_slice(&t.water[3..])); b },
             sky: [0.0; 4],
             deep: [plan.size.deep().filter(|_| !plan.classic).map_or(4 * water_h, |d| (d * water_h as f32) as u32), side.to_bits(), home[0].to_bits(), home[1].to_bits()],
             floats: [[0.0; 4]; FLOATS],

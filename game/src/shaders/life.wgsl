@@ -106,15 +106,17 @@ fn init_water(@builtin(global_invocation_id) id: vec3u) {
   let g = ground[id.x];
   if (closed(g)) { return; }
   atomicStore(&water[a + CO2], i32(f32(max(wet(air() + CO2), 0)) / f32(patches()) * (47.0 + 6.0 * roll())));
-  atomicStore(&water[a + OXYGEN], i32(f32(max(wet(air() + OXYGEN), 0)) / f32(patches()) * (1.6 + 0.13 * roll()) * select(1.0, 0.1, area_of(g) == AREA_BRINE)));
+  // On some planets the deep is cut off: heavier, without oxygen and full of sulfide.
+  let cut_off = P.brews[1].w * smoothstep(0.3, 0.45, depth_of(f32(id.x / P.water_w) * 2.0));
+  atomicStore(&water[a + OXYGEN], i32(f32(max(wet(air() + OXYGEN), 0)) / f32(patches()) * (1.6 + 0.13 * roll()) * select(1.0, 0.1, area_of(g) == AREA_BRINE) * (1.0 - 0.98 * cut_off)));
   // The deep has little to live on.
   let poor = select(1.0, 0.12, id.x / P.water_w >= P.deep.x);
   atomicStore(&water[a + NITROGEN], i32((85.0 + 20.0 * roll()) * poor * P.brews[0].z));
   atomicStore(&water[a + SUGAR], i32(30.0 * roll()));
   atomicStore(&water[a + PHOSPHATE], i32((20.0 + 8.0 * roll()) * P.brews[0].z));
-  atomicStore(&water[a + SALT], i32(P.brews[0].y * (290.0 + 20.0 * roll()) * select(1.0, 3.5, area_of(g) == AREA_BRINE)));
+  atomicStore(&water[a + SALT], i32((1.0 + 0.3 * cut_off) * P.brews[0].y * (290.0 + 20.0 * roll()) * select(1.0, 3.5, area_of(g) == AREA_BRINE)));
   atomicStore(&water[a + POTASSIUM], i32(22.0 + 8.0 * roll()));
-  atomicStore(&water[a + SULFIDE], i32(400.0 * vent_of(g) + P.brews[1].y * (0.7 + 0.6 * roll())));
+  atomicStore(&water[a + SULFIDE], i32(400.0 * vent_of(g) + (P.brews[1].y + 130.0 * cut_off) * (0.7 + 0.6 * roll())));
   atomicStore(&water[a + IRON], i32((7.0 + 3.0 * roll()) * P.brews[0].w));
   atomicStore(&water[a + SILICA], i32((12.0 + 6.0 * roll()) * P.brews[1].z));
   atomicStore(&water[a + HEAT], i32(1000.0 * climate_at(g, vec2f(f32(id.x % P.water_w), f32(id.x / P.water_w)) * 2.0)));
@@ -1647,11 +1649,13 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let jitter = (vec2f(roll(), roll()) - 0.5) * 0.05 * sqrt(P.stride) / c.radius;
   // Cysts of animals are light and drift up to where plants live, until they are near the surface.
   let rise = vec2f(0.0, -1.5) * c.rest * smoothstep(0.06, 0.2, depth_of(c.pos.y)) * f32(species[TABLE + id.x].kind == 1u || species[TABLE + id.x].kind == 2u);
+  // Some parasites steer their host up into the light, where it is seen and eaten, as a fluke does with ants on blades of grass.
+  let driven = -1.6 * awake * smoothstep(1.5, 5.0, c.lodgers) * smoothstep(0.03, 0.12, depth_of(c.pos.y));
   // Floats lift the cell, a shell drags it down, and with floats it changes depth faster when it wants to.
   let sinking = 1.5 * awake * strong * act_a.z * (1.0 + 1.5 * coat.y) + 9.0 * max(c.virus, 0.0) * f32(family(c.strain) == SINKER) + 5.0 * heavy * (1.0 - 0.5 * species[g_at].spikes) * (1.0 - 0.6 * form.y * (0.4 + 0.6 * form.z))
     // Fat is lighter than water, starch heavier.
     + clamp(0.8 * f32(c.starch) / b - 0.7 * f32(c.lipid) / b, -0.6, 0.6) - 1.1 * coat.y * awake * smoothstep(0.12, 0.35, depth_of(c.pos.y));
-  var p = c.pos + (fwd * (speed + crawl + 4.0 * snap) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, sinking)) * P.dt + jitter + hit.xy;
+  var p = c.pos + (fwd * (speed + crawl + 4.0 * snap) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, sinking + driven)) * P.dt + jitter + hit.xy;
   // A stalk grows where the cell leans on rock or the seabed, and holds it at a distance from there.
   var anchor = vec2f(c.anchor_x, c.anchor_y);
   if (anchor.y > 0.0) {

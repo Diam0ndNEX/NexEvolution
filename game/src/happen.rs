@@ -334,7 +334,7 @@ pub const ALL: [Happen; 28] = [
     Happen { every: 5400.0, lasts: 540.0, whole: true, color: [222, 196, 130],
         name: ["Drought", "Dürre"],
         about: ["No rain falls, no river flows, and the sun steams the sea away, so what is left gets more than twice as salty", "Kein Regen fällt, kein Fluss fließt, und die Sonne lässt das Meer verdampfen, also wird der Rest mehr als doppelt so salzig"],
-        good: ["Whoever stands salt gets the sea to themselves, and salty water lifts cells into the light", "Wer Salz verträgt, hat das Meer für sich, und salziges Wasser hebt Zellen ins Licht"],
+        good: ["Salty water lifts cells into the light, and whoever stands salt suffers least", "Salziges Wasser hebt Zellen ins Licht, und wer Salz verträgt, leidet am wenigsten"],
         bad: ["Salt draws the water out of cells, so they shrink, grow slowly and dry out", "Salz zieht das Wasser aus den Zellen, also schrumpfen sie, wachsen langsam und trocknen aus"],
         deed: ["A drought makes the sea salty", "Eine Dürre macht das Meer salzig"], called: ["You bring a drought", "Du bringst eine Dürre"],
         told: ["Not a cloud for weeks. The sea is thirsty, and so is everyone in it.", "Seit Wochen keine Wolke. Das Meer hat Durst, und alle darin auch."],

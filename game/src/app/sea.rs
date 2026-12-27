@@ -12,7 +12,7 @@ use crate::planet::Planet;
 use crate::shape::Shape;
 use crate::species::Genes;
 use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, pale, text, way, BLUE, BONE, GOLD, GOOD, KINDS, LEFT, MID, RIGHT, TROUBLE};
-use crate::world::{Sky, CHANNELS, DAY, YEAR};
+use crate::world::{CHANNELS, DAY, YEAR};
 use egui::{pos2, vec2, Align, Mesh, Pos2, Rect, Stroke};
 use std::f32::consts::TAU;
 
@@ -1316,7 +1316,7 @@ impl App {
         // The day, and how fast it goes.
         let left = r.right() + 20.0;
         let room = dock.right() - left - 14.0;
-        let sky = Sky::at(at);
+        let sky = self.live.as_ref().map_or(Planet::Blue, |l| l.world.weather.planet).sky(at);
         k.fitted(pos2(left, dock.top() + 32.0), LEFT, &fill("Day {}", &[&sky.date]), 24.0, room, BONE);
         let y = dock.top() + 58.0;
         if self.writer.is_some() {

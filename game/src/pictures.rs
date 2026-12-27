@@ -338,7 +338,8 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
         if !name.contains(only) {
             continue;
         }
-        let k = find(&full, kind, if name == "state-magnet" { 0 } else { 1 });
+        let k = find(&full, kind, 1);
+        let k = if name == "state-magnet" { full.tree.lines.iter().position(|l| l.genes.bond[3] > 0.1).unwrap_or(k) } else { k };
         let mut c = grown(&full.tree.lines[k], k as u32, 12 * 7919, middle, 0.35, 0.95);
         let body = c.org.iter().sum::<i32>() as f32;
         match name {

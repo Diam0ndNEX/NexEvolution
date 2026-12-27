@@ -817,7 +817,7 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
       o += vec3f(0.95, 0.35, 1.2) * line(abs(length(q) - bent_), 0.009, px) * (0.75 + 0.25 * sin(24.0 * atan2(q.y, q.x))) * calm * 0.9;
     }
     // A chain of iron crystals is their compass.
-    if (f32(cells[id].iron) >= 0.008 * b && me.skin_vent + me.bond.y + me.bond.z + me.bond.w > 0.2) {
+    if (f32(cells[id].iron) >= 0.008 * b && me.bond.w > 0.1) {
       let x = in.p.x * 15.0;
       let q = vec2f(abs(fract(x) - 0.5) / 15.0, abs(in.p.y - 0.42 + 0.10 * in.p.x * in.p.x));
       let bit = edge(max(q.x - 0.024, q.y - 0.027), px) * step(abs(floor(x) + 0.5), 7.0);

@@ -282,7 +282,9 @@ fn sky(p: vec2f) -> vec3f {
   c = mix(c, vec3f(0.2, 0.12, 0.045) * (0.1 + 0.9 * lit) * (0.6 + 0.7 * puffs), 0.7 * C.sky.z);
   // Over a sea that dries up the air is white with heat and salt, and it shimmers.
   let parched = min(C.sky.w, 2.0) * (0.35 + 0.65 * exp(-3.0 * high_up(up)));
-  c = mix(c, vec3f(0.36, 0.235, 0.11) * (0.06 + 0.94 * lit) * (0.8 + 0.3 * cloud(vec2f(from_middle * 0.02 + C.time * 0.02, up * 0.025))), 0.42 * parched);
+  let haze = vec2f(from_middle * 0.02 + C.time * 0.02, up * 0.025);
+  let soft = 0.5 * cloud(haze) + 0.3 * cloud(mat2x2f(1.4, 1.1, -1.1, 1.4) * haze + 7.0) + 0.2 * cloud(mat2x2f(0.8, 3.2, -3.2, 0.8) * haze + 19.0);
+  c = mix(c, vec3f(0.36, 0.235, 0.11) * (0.06 + 0.94 * lit) * (0.8 + 0.3 * soft), 0.42 * parched);
   // In a solar storm the sky glows in curtains, at night and faintly by day.
   if (C.sky.y > 0.01) {
     let fold = sin(from_middle * 0.05 + 2.5 * cloud(vec2f(from_middle * 0.02, C.time * 0.08)) * 3.0 + C.time * 0.15);

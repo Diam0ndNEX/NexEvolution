@@ -615,15 +615,64 @@ fn partners(a: u32, b: u32) -> bool {
 fn mates(a: u32, b: u32) -> bool {
   return species[TABLE + a].sea.w > 0.1 && species[TABLE + b].sea.w > 0.1 && cells[a].species == cells[b].species;
 }
+// The large partner that a bacterium holds on to, or itself. It keeps the number of that one where others keep the foot of a stalk.
+fn held(me: u32) -> u32 {
+  if (cells[me].anchor_y >= 0.0) { return me; }
+  let host = min(u32(max(cells[me].anchor_x, 0.0)), P.capacity - 1u);
+  if (cells[host].alive == 0u || cells[host].host != 0u || cells[me].rest > 0.0 || cells[host].radius < 1.3 * cells[me].radius || species[TABLE + host].want[2].y > 0.0 || !partners(me, host)) { return me; }
+  let off = cells[host].pos - cells[me].pos;
+  if (length(off) > cells[host].radius + cells[me].radius + 5.0) { return me; }
+  return host;
+}
+// Bacteria with tails swim to the nearest large partner that they can reach. Once they sit on it, they push on and row it along.
+fn row_partner(me: u32) {
+  let pos = cells[me].pos;
+  if (held(me) != me) {
+    let host = held(me);
+    let to = cells[host].pos - pos;
+    cells[me].angle = atan2(to.y, to.x);
+    cells[host].idle = 1.0;
+    // So that the host knows whom to feed. Only those without a stalk have room for the number.
+    if (cells[host].anchor_y == 0.0) { cells[host].anchor_x = f32(me + 1u); }
+    return;
+  }
+  var best = 1e9; var goal = vec2f(0.0); var who = me;
+  for (var k = 0u; k < 25u; k++) {
+    let p = pos + vec2f(f32(k % 5u) - 2.0, f32(k / 5u) - 2.0) * SQUARE;
+    if (p.x < 0.0 || p.y < 0.0 || p.x >= P.world.x || p.y >= P.world.y) { continue; }
+    let at = grid_of(p);
+    let from_ = starts[at]; let many = min(starts[at + 1u] - from_, 6u);
+    for (var n = 0u; n < many; n++) {
+      let other = sorted[from_ + n].z & ID;
+      if (cells[other].alive == 0u || cells[other].rest > 0.0 || cells[other].radius < 1.5 * cells[me].radius || species[TABLE + other].want[2].y > 0.0 || !partners(me, other)) { continue; }
+      let off = cells[other].pos - pos;
+      let gap = length(off) - cells[other].radius;
+      if (gap < best) { best = gap; goal = off; who = other; }
+    }
+  }
+  if (who == me) { return; }
+  cells[me].angle = atan2(goal.y, goal.x);
+  if (best < cells[me].radius + 0.8 && cells[me].anchor_y <= 0.0) { cells[me].anchor_x = f32(who); cells[me].anchor_y = -1.0; }
+}
 fn trade_with_partner(me: u32) {
   dice = pcg(cells[me].seed ^ (P.tick * 39916801u));
   if (cells[me].rest > 0.0) { return; }
   // The first partner that it touches, from a random place in its square on.
-  let at = grid_of(cells[me].pos);
+  // Large cells also look at a random place just outside their skin, since small ones that sit there have their middle in
+  // another square.
+  let way = roll() * 6.2831853;
+  let at = grid_of(cells[me].pos + vec2f(cos(way), sin(way)) * select(0.0, cells[me].radius + 1.5, cells[me].radius > 2.0 && roll() < 0.5));
   let from_ = starts[at]; let many = starts[at + 1u] - from_;
   let first = u32(roll() * f32(many));
   var who = me;
-  for (var n = 0u; n < min(many, 12u); n++) {
+  if (species[TABLE + me].pact.x > 0.05 && cells[me].org[NUCLEUS] == 0 && cells[me].org[FLAGELLA] > 0) { row_partner(me); }
+  // Whoever rows it comes first, half of the time.
+  if (cells[me].anchor_y == 0.0 && cells[me].anchor_x > 0.0) {
+    let rower = min(u32(cells[me].anchor_x) - 1u, P.capacity - 1u);
+    if (cells[rower].alive == 0u || held(rower) != me) { cells[me].anchor_x = 0.0; }
+    else if (roll() < 0.5) { who = rower; }
+  }
+  for (var n = 0u; n < select(0u, min(many, 12u), who == me); n++) {
     let other = sorted[from_ + (first + n) % many].z & ID;
     if (other == me || cells[other].alive == 0u || !(partners(me, other) || mates(me, other)) || cells[other].rest > 0.0) { continue; }
     let off = cells[me].pos - cells[other].pos;
@@ -631,8 +680,6 @@ fn trade_with_partner(me: u32) {
     if (dot(off, off) <= reach * reach) { who = other; break; }
   }
   if (who == me) { return; }
-  // Bacteria that sit on a much larger partner row it along with their tails.
-  if (cells[who].org[NUCLEUS] == 0 && cells[who].org[FLAGELLA] > 1 && cells[me].radius > 1.5 * cells[who].radius && species[TABLE + me].want[2].y <= 0.0) { cells[me].idle = 1.0; }
   // Whole numbers from here on, so that what leaves one cell is what reaches the other.
   let mine = vec3i(species[TABLE + me].pact.xyz * 16.0);
   let theirs = vec3i(species[TABLE + who].pact.xyz * 16.0);
@@ -640,7 +687,9 @@ fn trade_with_partner(me: u32) {
   let trust = 16 - select(0, 8 + mine.z / 2, theirs.y < 2);
   let dock = select(min(mine.x, theirs.x), i32(16.0 * min(species[TABLE + me].sea.w, species[TABLE + who].sea.w)), cells[me].species == cells[who].species);
   let gives = select(1, 2, cells[me].species == cells[who].species && job_of(cells[me].seed, species[TABLE + me].sea.w, cells[me].kin) == JOB_GIVER);
-  let part = dock * mine.y * trust * clamp(i32(P.stride), 1, 4) * 12 * gives / 4096;     // in 256ths
+  // Who rows gets the best of what its large partner has, since it is seldom found among all that touch that one.
+  let rows = cells[who].org[NUCLEUS] == 0 && cells[who].org[FLAGELLA] > 0 && cells[me].radius > 1.5 * cells[who].radius;
+  let part = min(dock * mine.y * trust * clamp(i32(P.stride), 1, 4) * 12 * gives * select(1, 8, rows) / 4096, 128);     // in 256ths
   if (part <= 0) { return; }
   var size = 1;
   for (var k = 0u; k < PARTS; k++) { size += cells[me].org[k]; }
@@ -750,6 +799,8 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   let escape = (1.0 - 0.25 * species[TABLE + id.x].spikes) * (1.0 - 0.75 * species[TABLE + id.x].glow * f32(c.flash > 0.4) * (1.0 - 0.75 * min(c.light, 1.0))) * (1.0 - 0.3 * species[TABLE + id.x].arms.w * f32(c.spark > 0.4) * (1.0 - c.rest) * (1.0 - 0.8 * clamp(f32(c.org[WALL]) / f32(max(body(&c), 1)) * 14.0, 0.0, 1.0)));
   // Hunters spare what smells like their own children. Prey that copies their smell slips by.
   // Partners are spared for what they give. Who only takes is prey like anyone else.
+  // Who sits tight on the skin of a large partner is hard to pick off.
+  if (cells[id.x].anchor_y < 0.0 && !is_torn(id.x) && roll() < 0.8 && held(id.x) != id.x) { return; }
   if (partners(id.x, eater - 1u) && !is_torn(id.x) && roll() < 0.9 * min(2.0 * species[TABLE + id.x].pact.y, 1.0)) { return; }
   let alike = 1.0 - clamp(abs(species[TABLE + id.x].odor - species[TABLE + eater - 1u].odor) * 12.0, 0.0, 1.0);
   let fooled = 1.0 - 0.7 * alike * f32(animal && cells[eater - 1u].species != c.species && species[TABLE + eater - 1u].cannibal < 0.5);
@@ -1608,8 +1659,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Hungry cells do what real ones do. First they live on their own body and go on looking for food.
   // Only when they have grown thin, they form a cyst and rest, almost without cost.
   // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
-  // Hunters are large, so a chase only pays off where prey is plentiful.
-  let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 1.6, meat) * P.prey_smell;
+  // Hunters notice it at half the smell that would feed them well. Any lower, and too few would be left in cysts for a winter.
+  let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 0.8, meat) * P.prey_smell;
   // Light, sulfide, dissolved sugar, scraps outside and what fermenting leaves keep others awake, or wake them,
   // where these bring in more than staying alive costs.
   // Large bodies burn less for each part, as in all real life (Kleiber's law).
@@ -1948,7 +1999,16 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   var p = c.pos + (fwd * (speed + crawl + 4.0 * snap) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, sinking + driven)) * P.dt + jitter + hit.xy;
   // A stalk grows where the cell leans on rock or the seabed, and holds it at a distance from there.
   var anchor = vec2f(c.anchor_x, c.anchor_y);
-  if (anchor.y > 0.0) {
+  if (anchor.y < 0.0) {
+    // A bacterium that rows a partner moves along with it. Its daughters stay there, too.
+    let host = held(id.x);
+    if (host == id.x) { anchor = vec2f(0.0); }
+    else {
+      let off = p - cells[host].pos;
+      let l = max(length(off), 0.01);
+      p -= off / l * max(l - cells[host].radius - c.radius, 0.0) * (1.0 - exp(-6.0 * P.dt));
+    }
+  } else if (anchor.y > 0.0) {
     if (coat.w < 0.1 || act_b.x < -0.6 || c.rest > 0.0 || c.divide > 0.5 || eater_of(id.x) != 0u) { anchor = vec2f(0.0); }
     else {
       var away = p - anchor;
@@ -2441,7 +2501,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   d.o2 = c.o2 / 2; c.o2 -= d.o2;
   d.co2 = c.co2 / 2; c.co2 -= d.co2;
   d.shell = c.shell / 2; c.shell -= d.shell; d.iron = c.iron / 2; c.iron -= d.iron;
-  d.anchor_x = 0.0; d.anchor_y = 0.0;
+  if (c.anchor_y >= 0.0) { d.anchor_x = 0.0; d.anchor_y = 0.0; }
   d.na = c.na / 2; c.na -= d.na;
   d.k = c.k / 2; c.k -= d.k;
   c.volume *= 0.5; d.volume = c.volume; c.peroxide *= 0.5; d.peroxide = c.peroxide; c.flash = 0.0; d.flash = 0.0;

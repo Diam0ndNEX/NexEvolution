@@ -1580,7 +1580,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Time wears on cysts too, so that they don't wait for ever.
   // Bacteria and archaea, without a nucleus, keep their few genes in order more easily and wear out half as fast.
   // Whoever eats little clears away its old parts and lives longer, as yeast, worms and mice do.
-  c.age += dt * (1.0 - 0.35 * smoothstep(0.4, 0.8, hungry)) * max(pace, 0.25) * select(0.5, 1.0, c.org[NUCLEUS] > 0);
+  c.age += dt * (1.0 - 0.18 * smoothstep(0.4, 0.8, hungry)) * max(pace, 0.25) * select(0.5, 1.0, c.org[NUCLEUS] > 0);
   if (c.age > sp.life) { c.health -= dt * 0.05; }
   // In a sea that is nearly full, waste and touch wear everyone down, and the hungriest first.
   let packed = 1.0 - clamp(f32(atomicLoad(&free[0])) / (0.12 * f32(P.capacity)), 0.0, 1.0);

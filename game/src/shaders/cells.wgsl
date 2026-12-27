@@ -558,8 +558,8 @@ fn starch(q0: vec2f, p: f32) -> Ink {
   let rings = 0.86 + 0.14 * sin(length(q - vec2f(0.3, 0.0)) * 24.0) * seen(5.0, p);
   return Ink(bead(q, q, vec3f(0.55, 0.62, 0.66) * rings, vec3f(0.55, 0.65, 0.75)), edge(r - 1.0, p * 1.2) * 0.96, around(r, vec3f(0.3, 0.36, 0.4) * 0.12, 5.0));
 }
-fn fat(q: vec2f, r: f32, p: f32) -> Ink {
-  return Ink(bead(q, q, vec3f(0.95, 0.60, 0.08) * 0.7, vec3f(1.1, 0.75, 0.2)), edge(r - 1.0, p) * 0.97, around(r, vec3f(0.6, 0.36, 0.04) * 0.24, 3.6));
+fn fat(q: vec2f, r: f32, p: f32, red: f32) -> Ink {
+  return Ink(bead(q, q, mix(vec3f(0.95, 0.60, 0.08), vec3f(1.1, 0.12, 0.05), red) * 0.7, mix(vec3f(1.1, 0.75, 0.2), vec3f(1.2, 0.4, 0.25), red)), edge(r - 1.0, p) * 0.97, around(r, vec3f(0.6, 0.36, 0.04) * 0.24, 3.6));
 }
 fn vesicle(q: vec2f, r: f32, p: f32) -> Ink {
   let c = vec3f(0.35, 0.22, 0.05) + vec3f(1.15, 0.8, 0.32) * line(abs(r - 0.84), 0.13, p) + vec3f(1.2, 0.95, 0.5) * (1.0 - smoothstep(0.15, 0.5, r));
@@ -654,7 +654,7 @@ fn paint(part: Part, p0: vec2f, bite: Bite) -> Ink {
     case K_LYSO: { ink = lysosome(q, r, p, part); }
     case K_PUMP: { ink = water_pump(q, r, p, part); }
     case K_STARCH: { ink = starch(q, p); }
-    case K_FAT: { ink = fat(q, r, p); }
+    case K_FAT: { ink = fat(q, r, p, 1.0 - part.lit); }
     case K_CENTRO: { ink = centrosome(q, r, p); }
     case K_CHROMO: { ink = chromosome(q, p, part); }
     case K_VESICLE: { ink = vesicle(q, r, p); }
@@ -823,6 +823,13 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
       let bit = edge(max(q.x - 0.024, q.y - 0.027), px) * step(abs(floor(x) + 0.5), 7.0);
       o = mix(o, vec3f(0.10, 0.10, 0.12) + vec3f(0.75, 0.62, 0.5) * smoothstep(0.012, 0.027, max(q.x, q.y)) * 0.8, bit * calm * 0.95);
     }
+  }
+  // Before a bacterium divides, proteins swing from one end to the other and back. They are rarest in the middle, and so it
+  // finds the place for the cut.
+  let ready = f32(cells[id].org[NUCLEUS] == 0) * smoothstep(1.3, 1.9, f32(cells[id].dna) / 24.0) * (1.0 - t) * smoothstep(0.0, 0.1, shown[id].energy);
+  if (ready > 0.0) {
+    let side = sin(C.time * 1.3 + sf);
+    o += vec3f(0.2, 1.0, 0.45) * ready * exp(-deep * 14.0) * smoothstep(0.15, 0.9, in.p.x * sign(side)) * abs(side) * 0.4 * g;
   }
   // The first cells catch light, or the chemicals of vents, with folds of their own skin.
   let sp = TABLE + id;

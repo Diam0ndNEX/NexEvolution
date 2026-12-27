@@ -916,7 +916,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   spent += squeeze * 0.12 * (1.0 + 0.25 * sp.kinds[2].y);
   c.volume = clamp(c.volume, bf * 0.5, bf * 2.0);
   if (swell > 1.45 && c.rest == 0.0) { c.health -= dt * 0.25 * (swell - 1.45); }     // about to burst
-  if (swell < 0.75 && c.rest == 0.0) { c.health -= dt * 0.25 * (0.75 - swell); }     // cause of death: dried out by salt
+  // Sugar turns to glass around the parts of a drying cell and holds them in shape. Dry yeast in a packet lives on that.
+  let glazed = 1.0 - 0.5 * smoothstep(0.05, 0.3, f32(c.starch) / bf);
+  if (swell < 0.75 && c.rest == 0.0) { c.health -= dt * 0.25 * (0.75 - swell) * glazed; }     // cause of death: dried out by salt
 
   // Oxygen and carbon dioxide seep through the membrane by themselves.
   let o_diff = look(at, OXYGEN) / PATCH_VOLUME - f32(c.o2) / vol;
@@ -1004,7 +1006,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Too much light breaks the machines that catch it faster than they are mended. Pigment that screens them helps.
   // With threads of actin to pull on, chloroplasts also turn their narrow side to the glare and hide along the walls.
   let dodge = 0.4 * clamp(30.0 * f32(c.org[ACTIN]) / bf, 0.0, 1.0) * f32(c.org[CHLOROPLASTS] > 0);
-  let dazed = 0.65 * smoothstep(1.3, 2.4, light) * (1.0 - 0.8 * sp.coat.z) * (1.0 - dodge);
+  // Algae full of oil dissolve a red pigment in it, which shades their chloroplasts. That colours old snow red, and salmon.
+  let red_oil = smoothstep(0.5, 1.1, f32(c.lipid) / bf) * f32(c.org[CHLOROPLASTS] > 0);
+  let dazed = 0.65 * (1.0 - 0.6 * red_oil) * smoothstep(1.3, 2.4, light) * (1.0 - 0.8 * sp.coat.z) * (1.0 - dodge);
   let green = f32(c.org[CHLOROPLASTS]) + sp.skin_light * film;
   // In dim light algae give each of their machines a larger antenna. That takes more iron, and helps little in the dark.
   let dim = smoothstep(0.02, 0.12, light) * (1.0 - smoothstep(0.2, 0.7, light));
@@ -1207,7 +1211,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // The harsh light at the surface burns. A cell wall, a shell and sunscreen keep most of it out.
   // A spore outlasts almost anything.
   let tough = c.rest * sp.kinds[5].x;
-  let burnt = (1.0 - inside) * burns(c.pos, f32(c.org[WALL]) / bf, c.rest + 4.0 * tough + 4.0 * f32(c.shell) / bf + sp.coat.z);
+  let burnt = (1.0 - inside) * burns(c.pos, f32(c.org[WALL]) / bf, c.rest + 4.0 * tough + 4.0 * f32(c.shell) / bf + max(sp.coat.z, 0.6 * red_oil));
   c.health -= dt * 0.04 * burnt;   // cause of death: sunburn
   // Where water is about to freeze, ice crystals pierce the skin of whoever has no proteins against them.
   let crystals = clamp(1.0 - warmth / 0.08, 0.0, 1.0) * clamp(sp.warm * 1.5 - 0.3 - sp.helper, 0.0, 1.0);
@@ -1371,7 +1375,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let fo = some(c.raw, whole(dt * 0.6 * f32(c.raw) * able(c.org[ROUGH_ER], 0.07, bf)));
     c.raw -= fo;
     // Heat, cold and salt inside make more of them come out wrong. Helper proteins hold them in shape while they fold.
-    let bad = whole(f32(fo) * min(0.06 + 0.5 * heat + 0.2 * cold + 0.15 * max(na_in * mild - 0.3, 0.0), 0.5) * (1.0 - 0.7 * sp.helper));
+    // Long chains of phosphate do that, too, and did it perhaps before there were any proteins for it.
+    let chained = 1.0 - 0.35 * smoothstep(0.08, 0.25, f32(c.phosphate) / bf);
+    let bad = whole(f32(fo) * min(0.06 + 0.5 * heat + 0.2 * cold + 0.15 * max(na_in * mild - 0.3, 0.0), 0.5) * (1.0 - 0.7 * sp.helper) * chained);
     c.folded += fo - min(bad, fo); c.waste += min(bad, fo); spent += f32(fo) * 0.4;
     // Heat unfolds proteins.
     let undone = some(c.folded, whole(dt * 2.0 * heat * f32(c.folded)));
@@ -1448,7 +1454,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.waste -= out_waste;
   c.amino += out_waste;
   // What piles up clumps together and gets in the way of everything, as in the nerve cells of old people.
-  c.health -= dt * min(0.6 * max(f32(c.waste) / bf - 0.1, 0.0), 0.08);   // cause of death: old age
+  // A storage vacuole takes some of it in, where it harms nobody.
+  c.health -= dt * min(0.6 * max(f32(c.waste) / bf - 0.1 - 0.5 * min(f32(c.org[STORAGE_VACUOLE]) / bf, 0.08), 0.0), 0.08);   // cause of death: old age
 
   // Surplus protein is stripped for fuel, and the ammonium leaves through the membrane.
   let strip = some(c.amino, whole(dt * 0.6 * (f32(c.amino) - bf * select(0.25, 0.02, c.sugar + c.lipid < 8 && c.atp < 0.4 * atp_max))));

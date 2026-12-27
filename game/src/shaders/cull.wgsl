@@ -235,7 +235,15 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   // In bacteria the enzymes for the nitrogen of the air float freely. Only a guest has a body of its own.
   if (c.org[NUCLEUS] > 0 && g.nitro > 0.02) { n = several(K_NITRO, i32(ceil(unit * select(2.0, 6.0, is_nurse(s, g.nitro, g.sea.w, c.kin)) * g.nitro)), unit, 6u, one * 0.95, 0.7, s, n); }
   n = several(K_PEROX, c.org[PEROXISOMES], unit * 0.6, 4u, one * 0.42, clamp(c.peroxide / b * 20.0, 0.2, 1.0), s, n);
+  let from_l = count;
   n = several(K_LYSO, c.org[LYSOSOMES], unit * 0.9, 8u, one * 0.5, clamp(meal * 5.0, 0.25, 1.0), s, n);
+  // Lysosomes crowd around a meal to pour their enzymes into it. In a starving cell they gather near the nucleus.
+  for (var i = from_l; i < count; i++) {
+    for (var j = 0u; j < big; j++) {
+      if (bag[j].kind == K_FOOD) { bag[i].at = mix(bag[i].at, bag[j].at + normalize(bag[i].at - bag[j].at + 1e-4) * (bag[j].size + bag[i].size), 0.85 * smoothstep(0.02, 0.1, meal)); }
+    }
+    if (c.org[NUCLEUS] > 0) { bag[i].at = mix(bag[i].at, NUCLEUS_AT + normalize(bag[i].at - NUCLEUS_AT + 1e-4) * (er_out + bag[i].size), 0.8 * smoothstep(0.2, 0.05, energy) * (1.0 - smoothstep(0.02, 0.1, meal))); }
+  }
   if (c.org[CONTRACTILE] > 0) {
     // It fills slowly, then squeezes its water out. The fresher the water outside, the more seeps in and the faster it beats.
     // In salty water it stands still.
@@ -247,7 +255,21 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
     put(Part(way(3.25) * 0.72, 0.07 + clamp(sqrt(f32(c.org[CONTRACTILE]) / b) * 0.6, 0.0, 0.13), 0.0, K_PUMP, 1.0, fill, s));
   }
   n = several(K_STARCH, c.starch, b / 8.0, 5u, one * 0.36, 1.0, s, n);
-  n = several(K_FAT, c.lipid, b / 8.0, 7u, one * (0.32 + 0.16 * smoothstep(0.5, 1.1, f32(c.lipid) / b)), 1.0, s, n);
+  let from_f = count;
+  let oily = smoothstep(0.5, 1.1, f32(c.lipid) / b);
+  n = several(K_FAT, c.lipid, b / 8.0, 7u, one * (0.32 + 0.16 * oily), 1.0 - oily * f32(c.org[CHLOROPLASTS] > 0) * smoothstep(0.6, 1.4, c.light), s, n);
+  // In hunger, fat drops go to the mitochondria that burn them, and stick to them.
+  let burns_ = smoothstep(0.35, 0.15, energy);
+  if (burns_ > 0.0) {
+    for (var i = from_f; i < count; i++) {
+      var best = 9.0; var to = bag[i].at;
+      for (var j = big; j < from_f; j++) {
+        let d = length(bag[j].at - bag[i].at);
+        if (bag[j].kind == K_MITO && d < best) { best = d; to = bag[j].at + normalize(bag[i].at - bag[j].at + 1e-4) * (reach_of(bag[j]) + bag[i].size); }
+      }
+      bag[i].at = mix(bag[i].at, to, burns_);
+    }
+  }
   // New viruses, more and more of them until the cell bursts.
   if (c.virus > 0.0) { n = several(K_VIRUS, i32(c.virus * 160.0), 10.0, 16u, 0.05, 1.0, s, n); }
 

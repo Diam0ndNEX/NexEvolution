@@ -505,7 +505,9 @@ fn mitochondrion(q0: vec2f, r0: f32, p: f32, part: Part) -> Ink {
 }
 // Stacks of green plates that catch light.
 fn chloroplast(q: vec2f, r0: f32, p: f32, part: Part) -> Ink {
-  let e = q / vec2f(1.0, 0.64);
+  // They still divide by themselves, as the bacteria did that they come from. So one in six has a waist.
+  let waist = 1.0 - 0.5 * f32((part.seed >> 7u) % 6u == 0u) * exp(-18.0 * q.x * q.x);
+  let e = q / vec2f(1.0, 0.64 * waist);
   let r = length(e);
   let z = sqrt(max(1.0 - r * r, 0.0));
   let s = f32(part.seed & 31u);

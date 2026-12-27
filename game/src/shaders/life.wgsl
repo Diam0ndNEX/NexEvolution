@@ -1064,6 +1064,16 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let drunk = take(at, BROTH, whole(dt * (1.0 + 9.0 * sp.leftover) * skin * open * broth / (30.0 + broth) * clamp(1.0 - f32(c.pyruvate) / (0.12 * bf), 0.0, 1.0)));
   c.pyruvate += drunk;
   ate_a.w += f32(drunk);
+  // Soft cells with a mouth throw up folds of skin with threads of actin, and swallow whole gulps of water with what is in it.
+  // It is a small meal for a hunter between two prey.
+  if (c.org[FOOD_VACUOLES] > 0 && c.org[NUCLEUS] > 0 && c.rest == 0.0) {
+    let folds_ = min(20.0 * f32(c.org[ACTIN]) / bf, 1.0) * (1.0 - min(12.0 * f32(c.org[WALL]) / bf, 1.0));
+    let sip = take(at, BROTH, whole(dt * 0.03 * bf * folds_ * open * power * broth / (60.0 + broth) * clamp(1.0 - f32(c.pyruvate) / (0.12 * bf), 0.0, 1.0)));
+    let sweet = look(at, SUGAR);
+    let sip2 = take(at, SUGAR, whole(dt * 0.03 * bf * folds_ * open * power * sweet / (60.0 + sweet) * clamp(1.0 - f32(c.sugar) / (0.5 * bf), 0.0, 1.0)));
+    c.pyruvate += sip; c.sugar += sip2; ate_a.w += f32(sip); ate_a.z += f32(sip2);
+    spent += f32(sip + sip2) * 0.15;
+  }
 
   // Methane is food for those who have the enzyme for it, but only together with oxygen.
   // A plain membrane catches only what falls on the outside, which is little for a large cell.
@@ -1128,7 +1138,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // In an alga with plenty of chloroplasts, that enzyme gathers in dense drops, where carbon dioxide is pumped to. So it works
   // on when there is little of it. A third of all carbon that life on Earth takes up goes through such drops.
   let drops = pyrenoid(f32(c.org[CHLOROPLASTS]) / bf, c.org[NUCLEUS]);
-  let fixed = 1.7 * (1.0 - 0.3 * sp.kinds[4].y) * (1.0 - fooled * (1.0 - sp.kinds[4].y)) * green_warm * work * co2 / (0.12 * (1.0 - 0.4 * drops) * (1.0 - 0.75 * sp.kinds[4].y) + co2);
+  // Peroxisomes and mitochondria side by side with the chloroplasts win back much of what that mistake costs.
+  let rescue = min(60.0 * f32(c.org[PEROXISOMES]) / bf, 1.0) * min(25.0 * f32(c.org[MITOCHONDRIA]) / bf, 1.0);
+  let fixed = 1.7 * (1.0 - 0.3 * sp.kinds[4].y) * (1.0 - fooled * (1.0 - sp.kinds[4].y) * (1.0 - 0.6 * rescue)) * green_warm * work * co2 / (0.12 * (1.0 - 0.4 * drops) * (1.0 - 0.75 * sp.kinds[4].y) + co2);
   let could = some(c.co2, whole(dt * fixed * lit * (1.0 - full * full)));
   var made = could;
   if (by_stone > 0.0) {
@@ -1236,7 +1248,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Much sulfide kills whoever breathes, within minutes, as in a sewer. Large bodies hold out longer.
   let gassed = clamp(sulfide / 250.0 - 0.8, 0.0, 1.2) * (1.0 - min(sp.skin_vent, 1.0)) * (1.0 - 0.8 * sp.kinds[3].y) * (1.0 - 0.8 * c.rest) * (1.0 - 0.7 * sp.guest.z);
   c.health -= dt * 0.014 * gassed * min(sqrt(250.0 / bf), 1.0) * f32(c.org[MITOCHONDRIA] > 0);   // cause of death: poison
-  let split = some(c.sugar, whole(dt * 0.14 * bf * need * clamp(1.3 - f32(c.pyruvate) / (0.1 * bf), 0.0, 1.0)));
+  // For a sprint, animals split sugar three times as fast and don't wait for oxygen. That can't last, and it leaves acid behind.
+  let sprint = 1.0 + 2.0 * c.spark * f32(animal);
+  let split = some(c.sugar, whole(dt * 0.14 * bf * need * sprint * clamp(1.3 - f32(c.pyruvate) / (0.1 * bf), 0.0, 1.0)));
   c.sugar -= split;
   c.pyruvate += split; c.atp += f32(split);
   // Fat becomes fuel in the peroxisomes when sugar is short.
@@ -1255,7 +1269,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // They are fast and wasteful, or slow and thrifty.
   let thrift = sp.kinds[2].x * f32(stoves > 0.0);
   // The calcium of an alarm also wakes the mitochondria, so the energy to flee or fight is there within a moment.
-  let roused = 1.0 + 1.5 * c.spark * f32(stoves > 0.0);
+  // It comes out of the smooth ER, so a cell with little of that is slow to wake.
+  let roused = 1.0 + 1.5 * c.spark * f32(stoves > 0.0) * (0.3 + 0.7 * min(30.0 * f32(c.org[SMOOTH_ER]) / bf, 1.0));
   let burn = min(whole(dt * 1.1 * (1.0 - 0.55 * thrift) * roused * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
   c.pyruvate -= burn; c.o2 -= burn; c.co2 += burn;
   // A hungry cell joins its mitochondria to long tubes that share what they have and waste less. It takes tubes to pull them together.

@@ -942,7 +942,7 @@ impl World {
         let ground = buf("ground", w * 8, st);
         queue.write_buffer(&ground, 0, bytemuck::cast_slice(&map.ground));
         queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::nature::notes(&map.ground, &map.base, &map.sites, water_w as usize)));
-        // Most of the air is nitrogen, as on Earth. The sea holds two and a half times as much oxygen as the air above
+        // Most of the air is nitrogen, as on Earth. The sea holds five thirds as much oxygen as the air above
         // it, and fifty times as much carbon dioxide, so blooms and rot change what everyone breathes. Before there are plants,
         // there is hardly any oxygen.
         let (co2, o2) = if start == Start::Early { (10.0, 24.0) } else { (FRESH_CO2, FRESH_AIR) };
@@ -1942,7 +1942,7 @@ impl World {
         if air[2] as f32 > 0.5 * NITROGEN_AIR * n {
             return None;
         }
-        // Its water held four times as much oxygen as its air, and now it is two and a half times.
+        // Its water held four times as much oxygen as its air, and now it is five thirds.
         let keep = (FRESH_AIR * n / air[1].max(1) as f32).min(1.0);
         air[1] = (air[1] as f32 * keep) as i32;
         air[2] = (NITROGEN_AIR * n) as i32;
@@ -1952,7 +1952,7 @@ impl World {
         let before = count * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8);
         for patch in raw[before..][..patches * CHANNELS as usize * 4].chunks_exact_mut(CHANNELS as usize * 4) {
             let had = i32::from_le_bytes(patch[4..8].try_into().unwrap());
-            patch[4..8].copy_from_slice(&((had as f32 * keep * 0.6) as i32).to_le_bytes());
+            patch[4..8].copy_from_slice(&((had as f32 * keep * 0.42) as i32).to_le_bytes());
         }
         Some(raw)
     }

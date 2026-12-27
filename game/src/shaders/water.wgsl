@@ -14,6 +14,9 @@ fn breathe(what: u32, n: i32) -> i32 {
   if (got < n) { atomicAdd(&sky[what], n - got); }
   return got;
 }
+// What gases that come from elsewhere are made of: the carbon dioxide of the water around, and only then that of the air,
+// which holds very little of it.
+fn spare(have: i32, want: i32) -> i32 { return clamp(have - 60, 0, max(want, 0)); }
 const PAIRS = CHANNELS / 2u;
 
 // ---- 3. the water ----
@@ -263,7 +266,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let off = (f32(x) * 2.0 - P.fall.x - P.world.x * round((f32(x) * 2.0 - P.fall.x) / P.world.x)) / P.fall.z;
       let near = P.fall.y * exp(-off * off);
       if (y < 4u && near > 0.02) {
-        let made = breathe(CO2, whole(4.0 * near * stride)); v[SUGAR] += made; v[OXYGEN] += made;
+        let own1 = spare(v[CO2], whole(4.0 * near * stride)); v[CO2] -= own1; let made = own1 + breathe(CO2, whole(4.0 * near * stride) - own1); v[SUGAR] += made; v[OXYGEN] += made;
         v[NITROGEN] += breathe(NITROGEN, whole(1.2 * near * stride));
       }
       let bare = min(whole(f32(v[RUST]) * 0.02 * near * stride), v[RUST]); v[RUST] -= bare; v[IRON] += bare;
@@ -274,21 +277,21 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
         let off = zone_off(vec2f(f32(x), f32(y)) * 2.0, i);
         let near = exp(-dot(off, off));
         if (near > 0.02) {
-          let gas = breathe(CO2, whole(1.6 * P.brews[i].y * near * stride)); v[METHANE] += gas; puff(OXYGEN, gas);
+          let own2 = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride)); v[CO2] -= own2; let gas = own2 + breathe(CO2, whole(1.6 * P.brews[i].y * near * stride) - own2); v[METHANE] += gas; puff(OXYGEN, gas);
           v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride);
         }
       }
     }
     // Pieces of a comet melt near the surface: food from far away, which is the air as far as this sea is concerned.
     if (P.sky.x > 0.0 && depth_of(2.0 * f32(y)) < 0.3) {
-      let made = breathe(CO2, whole(0.35 * P.sky.x * stride)); v[SUGAR] += made; puff(OXYGEN, made);
+      let own3 = spare(v[CO2], whole(0.35 * P.sky.x * stride)); v[CO2] -= own3; let made = own3 + breathe(CO2, whole(0.35 * P.sky.x * stride) - own3); v[SUGAR] += made; puff(OXYGEN, made);
       v[NITROGEN] += breathe(NITROGEN, whole(0.07 * P.sky.x * stride));
     }
     // A dead giant falls apart: its flesh comes from far away, which is the air as far as this sea is concerned.
     if (P.giant.z > 0.0) {
       let off = vec2f(f32(x) * 2.0 - P.giant.x - P.world.x * round((f32(x) * 2.0 - P.giant.x) / P.world.x), f32(y) * 2.0 - P.giant.y + 6.0) / vec2f(34.0, 11.0);
       if (dot(off, off) < 1.0) {
-        let meat = breathe(CO2, whole(0.5 * P.giant.z * stride)); v[DEBRIS_C] += meat; puff(OXYGEN, meat);
+        let own4 = spare(v[CO2], whole(0.5 * P.giant.z * stride)); v[CO2] -= own4; let meat = own4 + breathe(CO2, whole(0.5 * P.giant.z * stride) - own4); v[DEBRIS_C] += meat; puff(OXYGEN, meat);
         v[DEBRIS_N] += breathe(NITROGEN, whole(0.12 * P.giant.z * stride));
       }
     }
@@ -297,14 +300,14 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let off = f32(x) * 2.0 - P.river.x - P.world.x * round((f32(x) * 2.0 - P.river.x) / P.world.x);
       if (abs(off) < 0.4 * P.river.w) {
         let much = 0.2 * abs(P.river.z) * stride;
-        let leaves = breathe(CO2, whole(0.3 * much)); v[DEBRIS_C] += leaves; puff(OXYGEN, leaves);
+        let own5 = spare(v[CO2], whole(0.3 * much)); v[CO2] -= own5; let leaves = own5 + breathe(CO2, whole(0.3 * much) - own5); v[DEBRIS_C] += leaves; puff(OXYGEN, leaves);
         v[NITROGEN] += breathe(NITROGEN, whole(0.12 * much));
       }
     }
     // Cold seeps: old methane bubbles out of the seabed, with some sulfide.
     let note = ground[n + id.x];
     if ((note & SEEP) != 0u) {
-      let gas = breathe(CO2, whole(0.5 * stride)); v[METHANE] += gas; puff(OXYGEN, gas);
+      let own6 = spare(v[CO2], whole(0.5 * stride)); v[CO2] -= own6; let gas = own6 + breathe(CO2, whole(0.5 * stride) - own6); v[METHANE] += gas; puff(OXYGEN, gas);
       v[NITROGEN] += breathe(NITROGEN, whole(0.02 * stride));
       v[SULFIDE] += whole(0.5 * stride);
     }

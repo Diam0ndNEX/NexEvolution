@@ -832,7 +832,9 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   // slowly, so neither is best for everyone.
   let torn_grip = select(1.0, select(0.35, 0.6, animal), is_torn(id.x));
   let nimble = select(clamp(pow(500.0 / max(species[TABLE + eater - 1u].size, 40.0), 0.4), 0.6, 1.2), 1.0, animal);
-  if (roll() > P.grip[u32(animal)] * chase * practice * warned * bulk * torn_grip * nimble * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
+  // A hunter that has found one of the few grazers of a young sea doesn't let go just because there are no others.
+  let known = max(crowd * crowd / (1.0 + crowd * crowd), 0.07 * f32(animal));
+  if (roll() > P.grip[u32(animal)] * chase * practice * warned * bulk * torn_grip * nimble * fooled * escape * P.stride * known) { return; }
   let toxic = species[TABLE + id.x].arms.y > 0.25;
   if (toxic || roll() < 0.5) { atomicStore(&meals[(eater - 1u) * 8u + 6u], select(i32(c.species + 1u), -1 - i32(species[TABLE + id.x].hue * 1000.0), toxic)); }
   if (is_torn(id.x)) { lose_a_piece(id.x, &c, eater - 1u, select(select(0u, sort, animal), 3u, cells[eater - 1u].species == c.species)); return; }
@@ -1669,8 +1671,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Hungry cells do what real ones do. First they live on their own body and go on looking for food.
   // Only when they have grown thin, they form a cyst and rest, almost without cost.
   // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
-  // Hunters notice it at half the smell that would feed them well. Any lower, and too few would be left in cysts for a winter.
-  let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 0.8, meat) * P.prey_smell;
+  // Hunters notice it at less smell than would feed them well. Any lower, and too few would be left in cysts for a winter.
+  let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 0.75, meat) * P.prey_smell;
   // Light, sulfide, dissolved sugar, scraps outside and what fermenting leaves keep others awake, or wake them,
   // where these bring in more than staying alive costs.
   // Large bodies burn less for each part, as in all real life (Kleiber's law).

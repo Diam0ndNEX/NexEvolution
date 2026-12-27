@@ -1768,7 +1768,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     }
   }
   // Jumping genes can break free when the DNA is damaged. That is how new viruses begin.
-  if (c.virus == 0.0 && roll() < P.dt * 0.0004 * P.more.z * (0.02 + sp.ill.w) * (0.1 + min(c.harm, 1.5))) { c.virus = 0.01; c.strain = sp.ill.x; }
+  if (c.virus == 0.0 && roll() < P.more.z * P.dt * 0.0004 * (0.02 + sp.ill.w) * (0.1 + min(c.harm, 1.5))) { c.virus = 0.01; c.strain = sp.ill.x; }
   if (c.virus < 0.0) {
     // It wakes up when its host is in trouble, or gets stuck in the DNA and only jumps around there.
     if (roll() < P.dt * (0.0006 + 0.03 * max(c.harm - 0.3, 0.0) + 0.02 * f32(c.health < 0.4) + 0.03 * smoothstep(0.05, 0.3, abs(c.stress)))) { c.virus = 0.01; }

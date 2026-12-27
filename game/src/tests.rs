@@ -782,7 +782,12 @@ fn small_cells_live_in_crumbly_rock() {
     s.steps(&mut w, 3600, 8);
     assert_eq!(before.matter(), s.count(&mut w).matter());
     let wide = w.water_size()[0] as usize;
-    let cells = s.cells(&mut w);
+    // Only one or two cells are in there at a time, so look at several moments.
+    let mut cells = s.cells(&mut w);
+    for _ in 0..9 {
+        s.steps(&mut w, 240, 8);
+        cells.extend(s.cells(&mut w));
+    }
     // Cells that have this kind of rock on all sides, because its corners are round.
     let inside = |kind: u32| -> Vec<&Cell> {
         let rock = |x: f32, y: f32| w.land.get((y / 2.0) as usize * wide + (x / 2.0) as usize % wide).is_some_and(|g| g & KINDS == kind);

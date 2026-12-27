@@ -651,6 +651,8 @@ const WORDS: &[(&str, &str)] = &[
     // Overview
     ("{} h {} min", "{} Std. {} Min."),
     ("All life has died. The water lives on.", "Alles Leben ist gestorben. Das Wasser bleibt."),
+    ("{}% by weight", "{} % vom Gewicht"),
+    ("How many there are, and their part of all living weight. Simple cells are tiny, so there can be many that weigh little", "Wie viele es sind und ihr Anteil am Gewicht allen Lebens. Einfache Zellen sind winzig, darum können viele von ihnen wenig wiegen"),
     ("{} in cysts", "{} in Zysten"),
     ("Most cells", "Meiste Zellen"),
     ("Most cysts", "Meiste Zysten"),

@@ -853,7 +853,7 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   log_it(EATEN, id.x, c.seed, c.species, eater - 1u, cells[eater - 1u].seed, winner, c.pos);
   // Very rarely a swallowed cell stays alive inside and becomes part of its eater, as mitochondria
   // and chloroplasts once did.
-  if (roll() < 0.006 * P.mutation) { move_in(id.x, eater - 1u, c.pos); }
+  if (roll() < 0.012 * P.mutation) { move_in(id.x, eater - 1u, c.pos); }
   // The drawing shows the prey inside its eater.
   cells[id.x].touched = f32(eater);
   release_slot(id.x);
@@ -2427,8 +2427,8 @@ fn lose_mouth(g: ptr<function, Species>) {
   let room = (*g).want[3].x + max((*g).want[2].z - 0.012, 0.0);
   (*g).want[2].y = max((*g).want[2].y, min((*g).want[2].y + room, 0.18)); (*g).want[3].x = 0.0; (*g).want[2].z = min((*g).want[2].z, 0.012);
   // Who no longer swallows can afford a stiff skin. The gene for cellulose came with the guest, see `move_in`.
-  (*g).want[0].y = max((*g).want[0].y, 0.08); (*g).walls.x = max((*g).walls.x, 0.6);
-  (*g).size = max((*g).size * 0.75, 40.0);
+  // It is as thick as in other plants, and the cell keeps its size, since most of the first plants get eaten.
+  (*g).want[0].y = max((*g).want[0].y, 0.11); (*g).walls.x = max((*g).walls.x, 0.6);
 }
 // Makes a set of genes whole again after a change.
 fn settle(g: ptr<function, Species>) {
@@ -2940,6 +2940,7 @@ fn add_room() { atomicAdd(&free[0], i32(P.pick.x)); }
 @compute @workgroup_size(256)
 fn stats_clear(@builtin(global_invocation_id) id: vec3u) {
   // The rest lasts for the whole life of a world.
+  if (id.x < 4u) { atomicStore(&stats[S_WEIGHT + id.x], 0u); }
   if (id.x < 16u) { atomicStore(&stats[id.x], select(0u, 0xffffffffu, id.x == 4u)); atomicStore(&stats[S_SEA + id.x], 0u); }
   if (id.x == 16u) { atomicStore(&stats[S_SILICA], 0u); atomicStore(&stats[S_LODGERS], 0u); atomicStore(&stats[S_SILICA + 2u], 0u); }
   let row = row_of(id.x);
@@ -2972,7 +2973,8 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u, @builtin(subgroup_invoc
   sum_up(15, u32(c.iron));
   sum_up(S_SILICA, u32(c.glass)); sum_up(S_LODGERS, u32(c.host != 0u));
   atomicAdd(&stats[row_of(c.species)], 1u);
-  for (var k = 0u; k < 4u; k++) { sum_up(S_KINDS + k, u32(species[TABLE + id.x].kind == k)); }
+  let kind = species[TABLE + id.x].kind; let weight = u32(max(body(&c), 0));
+  for (var k = 0u; k < 4u; k++) { sum_up(S_KINDS + k, u32(kind == k)); sum_up(S_WEIGHT + k, select(0u, weight, kind == k)); }
   if (c.rest > 0.0) { sum_up(7, 1u); atomicAdd(&stats[row_of(c.species) + 1u], 1u); }
   // The cell nearest to where the player clicked.
   let d = distance(c.pos, P.pick) - c.radius;

@@ -440,6 +440,8 @@ pub struct Stats {
     pub cysts: Vec<u32>,
     /// Plants, grazers, hunters and simple cells.
     pub kinds: [u32; 4],
+    /// How much their bodies hold, all cells of a kind together. Simple cells are tiny, so their number alone misleads.
+    pub weight: [u32; 4],
     /// Species with at least one living cell.
     pub species: u32,
     pub born: u32,
@@ -2230,6 +2232,7 @@ impl World {
             resting: v[7],
             cysts,
             kinds: [v[11], v[12], v[13], v[14]],
+            weight: [v[16], v[17], v[18], v[19]],
             species: counts.iter().filter(|n| **n > 0).count() as u32,
             born: v[S_BORN],
             starved: v[S_BORN + 1],

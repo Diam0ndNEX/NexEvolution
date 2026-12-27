@@ -100,7 +100,7 @@ fn joined(a: u32, b: u32, what: u32) -> bool {
 // The dark water far below moves slowly, so its streams take their turn in two of eight steps. Nothing crosses the border
 // to it in between. What happens inside each patch goes four times as fast in those two, so it is right on average.
 fn asleep(y: u32) -> bool { return y >= P.deep.x && ((P.tick >> 1u) & 3u) != 0u; }
-fn risen(iron: i32, y: u32) -> u32 { return select(65536u, 98304u, iron > 4 && y > P.water_h / 16u); }
+fn risen(iron: i32, y: u32) -> u32 { return select(65536u, 98304u, iron > 1 && y > P.water_h / 16u); }
 @compute @workgroup_size(256)
 fn flow(@builtin(global_invocation_id) id: vec3u) {
   let n = patches();
@@ -185,6 +185,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       else if (what == IRON) {
         // Plumes from the vents carry fine grains of iron up through the whole sea, wherever the water holds more than a
         // little of it. Otherwise it would all lie on the seabed one day, and the plants could make no more chlorophyll.
+        // In worlds from one early cell it still got stuck half way up, and only the smallest cells could live from what was left above.
         t.own = ends(own_way, mixes, risen(had, y));
         t.above.x = ends(their.z, mixes.yx, risen(o[i], max(y, hop) - hop)).w;
         t.below = ends(their.w, mixes.yx, risen(u[i], y + hop)).yz;

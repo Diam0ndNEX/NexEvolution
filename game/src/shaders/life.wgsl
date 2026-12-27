@@ -213,6 +213,8 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   // Membrane, cell wall and tough filaments resist it.
   var power = 4.0 * f32(c.org[LYSOSOMES] + c.org[ACTIN] + c.org[FOOD_VACUOLES]) / b;
   if (c.mouth < 0.0 || c.divide > 0.0 || c.rest > 0.0 || c.org[FOOD_VACUOLES] == 0 || f32(c.gut_c) > b * 0.3 || f32(c.sugar + c.lipid + c.starch / 2) > b * 1.2) { power = 0.0; }
+  // The skin around each meal comes from the cell's own skin and has to go back first, so a full cell bites more weakly.
+  power *= 1.0 - 0.25 * min(f32(c.gut_c) / (0.3 * b), 1.0);
   // Poison numbs the mouth. What it hunts, plants or animals, is a matter of taste: who takes both is good at neither.
   power *= 1.0 - 0.8 * min(c.venom, 1.0);
   let g_at = TABLE + id.x;
@@ -693,6 +695,8 @@ fn move_inside(me: u32, host: u32) -> bool {
 }
 // Spines grow when the water smells of grazers. Where there are none, they stay short.
 fn bristling(pos: vec2f) -> f32 { return 0.6 + 0.8 * smoothstep(0.0, 40.0, look(spot(pos), SCENT_GRAZER)); }
+// How much iron and other metal a cell has to spare, from 0 to 1.
+fn metal_of(i: u32) -> f32 { return clamp(f32(cells[i].iron) / (0.012 * pow(max(cells[i].radius, 0.1) / 0.045, 2.0)), 0.0, 1.0); }
 fn ate_a_plant(sorts: vec4f) -> bool { return sorts.x > 0.0; }
 // One step inside a host: is it still there, does it digest its guest, and if not, the guest asks for food.
 fn stay_inside(me: u32) {
@@ -771,6 +775,10 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   let toxic = species[TABLE + id.x].arms.y > 0.25;
   if (toxic || roll() < 0.5) { atomicStore(&meals[(eater - 1u) * 8u + 6u], select(i32(c.species + 1u), -1 - i32(species[TABLE + id.x].hue * 1000.0), toxic)); }
   if (is_torn(id.x)) { lose_a_piece(id.x, &c, eater - 1u, select(select(0u, sort, animal), 3u, cells[eater - 1u].species == c.species)); return; }
+  // Cysts, slime and chalk can last until the eater spits them out again. Metal that is pumped into the stomach kills most of
+  // what would survive the acid.
+  let lasts = max(c.rest, 0.5 * species[TABLE + id.x].skin.w + clamp(2.0 * f32(c.shell) / f32(max(body(&c), 1)), 0.0, 0.5));
+  if (c.health > 0.3 && roll() < 0.4 * lasts * (1.0 - 0.7 * metal_of(eater - 1u))) { cells[id.x].health = c.health - 0.1; return; }
   atomicAdd(&stats[S_EATEN], 1u);
   let winner = cells[eater - 1u].species;
   // What sort of prey it was, counted in one byte each.
@@ -1178,7 +1186,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   // Enzymes made for protein or fat are quicker with flesh, and get more out of it.
   let flesh = clamp(3.0 * f32(c.gut_n) / f32(max(c.gut_c, 1)), 0.0, 1.0);
-  let melt = some(c.gut_c, whole(dt * 1.6 * (1.0 - 0.5 * torn) * (lyso + 0.1 * bf * sp.outside * f32(chewed > 0)) * (1.0 + 0.6 * sp.kinds[4].z * (2.0 * flesh - 0.6)) * (0.3 + 0.7 * power)));
+  let melt = some(c.gut_c, whole(dt * 1.6 * (1.0 - 0.5 * torn) * (lyso + 0.1 * bf * sp.outside * f32(chewed > 0)) * (1.0 + 0.6 * sp.kinds[4].z * (2.0 * flesh - 0.6)) * (0.3 + 0.7 * power) * (0.92 + 0.16 * min(f32(c.iron) / (0.012 * bf), 1.0))));
   c.gut_c -= melt;
   let melt_n = min(some(c.gut_n, whole(f32(melt) * f32(c.gut_n) / f32(max(c.gut_c + melt, 1)) + 0.02)), melt);
   c.gut_n -= melt_n;
@@ -1499,6 +1507,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       }
       // Ribosomes hold much of the phosphorus of a cell. Where it is rare, those that grow fast feel it first.
       if (best == RIBOSOMES) { go = min(whole(f32(go) * (0.25 + 0.75 * clamp(f32(c.phosphate) / (0.03 * bf), 0.0, 1.0))), go); }
+      // Proteins of the skin are threaded into it while they are built, which in cells with a nucleus only the rough ER does.
+      if (best == MEMBRANE && c.org[NUCLEUS] > 0) { go = min(whole(f32(go) * (0.6 + 0.4 * min(f32(c.org[ROUGH_ER]) / (0.03 * bf), 1.0))), go); }
       c.org[best] += go; c.packed -= go; c.lipid -= go * 2; spent += f32(go) * 0.4;
     }
     // Before dividing, the whole DNA is copied.
@@ -2351,8 +2361,11 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   var d = c;
   // Tubes pull the guests to both sides. Without them chance decides, and one daughter may get few chloroplasts or mitochondria.
   let fair = min(20.0 * f32(c.org[MICROTUBULES]) / f32(max(body(&c), 1)), 1.0);
+  // Bacteria without a wall and without threads just wobble apart, so their halves are seldom alike.
+  let loose = f32(c.org[NUCLEUS] == 0) * (1.0 - min(30.0 * f32(c.org[WALL] + c.org[FILAMENTS]) / f32(max(body(&c), 1)), 1.0));
+  let uneven = (rnd(pcg(c.seed + 99u)) - 0.5) * 0.4 * loose;
   for (var k = 0u; k < PARTS; k++) {
-    var part = 0.5;
+    var part = 0.5 + uneven;
     if (k == CHLOROPLASTS || k == MITOCHONDRIA) { part += (rnd(pcg(c.seed + k)) - 0.5) * 0.7 * (1.0 - fair); }
     d.org[k] = clamp(i32(f32(c.org[k]) * part), 0, c.org[k]); c.org[k] -= d.org[k];
   }

@@ -76,7 +76,7 @@ fn body(c: ptr<function, Cell>) -> i32 {
 // A glass wall is only as good as the silica that the cell could find for it.
 fn glazed(c: ptr<function, Cell>, walls: vec4f) -> f32 {
   let need = 0.5 * wall_kinds(walls).w * f32((*c).org[WALL]);
-  return 0.2 + 0.8 * clamp(f32((*c).glass) / max(need, 1.0), 0.0, 1.0);
+  return 0.2 + 0.8 * clamp(f32((*c).glass) / max(need, 1.0), 0.0, 1.5);
 }
 fn radius_of(b: i32) -> f32 { return clamp(0.045 * sqrt(f32(max(b, 1))), 0.25, 1.59); }
 

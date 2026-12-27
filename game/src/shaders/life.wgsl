@@ -913,7 +913,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   spent += squeeze * 0.12 * (1.0 + 0.25 * sp.kinds[2].y);
   c.volume = clamp(c.volume, bf * 0.5, bf * 2.0);
   if (swell > 1.45 && c.rest == 0.0) { c.health -= dt * 0.25 * (swell - 1.45); }     // about to burst
-  if (swell < 0.72 && c.rest == 0.0) { c.health -= dt * 0.12 * (0.72 - swell); }     // cause of death: dried out by salt
+  if (swell < 0.75 && c.rest == 0.0) { c.health -= dt * 0.25 * (0.75 - swell); }     // cause of death: dried out by salt
 
   // Oxygen and carbon dioxide seep through the membrane by themselves.
   let o_diff = look(at, OXYGEN) / PATCH_VOLUME - f32(c.o2) / vol;
@@ -958,7 +958,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.ammonium += fixed; spent += f32(fixed) * 5.0 + dt * pace * bf * 0.002 * sp.nitro;
   }
   // Glass walls take silica, and give back what is too much.
-  let glass_need = i32(0.5 * wall_kinds(sp.walls).w * f32(c.org[WALL]));
+  // Where there is plenty, the glass grows half as thick again.
+  let glass_need = i32((0.5 + 0.25 * smoothstep(25.0, 90.0, look(at, SILICA))) * wall_kinds(sp.walls).w * f32(c.org[WALL]));
   if (c.glass < glass_need) { let sil = look(at, SILICA); c.glass += take(at, SILICA, min(whole(dt * 3.0 * skin * open * sil / (6.0 * thin + sil)), glass_need - c.glass)); }
   else if (c.glass > glass_need + 2) { let off_ = some(c.glass, whole(dt * 0.1 * f32(c.glass - glass_need))); c.glass -= off_; give(at, SILICA, off_); }
   // Stores also hold phosphate, packed as shining grains, so that one feast lasts through the next famine.
@@ -1114,6 +1115,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   // Energy. Glycolysis in the cell fluid splits sugar without oxygen and gains a little.
   let need = hungry * pace + 0.02;
+  // Much sulfide kills whoever breathes, within minutes, as in a sewer. Large bodies hold out longer.
+  let gassed = clamp(sulfide / 250.0 - 0.8, 0.0, 1.2) * (1.0 - min(sp.skin_vent, 1.0)) * (1.0 - 0.8 * sp.kinds[3].y) * (1.0 - 0.8 * c.rest) * (1.0 - 0.7 * sp.guest.z);
+  c.health -= dt * 0.014 * gassed * min(sqrt(250.0 / bf), 1.0) * f32(c.org[MITOCHONDRIA] > 0);   // cause of death: poison
   let split = some(c.sugar, whole(dt * 0.14 * bf * need * clamp(1.3 - f32(c.pyruvate) / (0.1 * bf), 0.0, 1.0)));
   c.sugar -= split;
   c.pyruvate += split; c.atp += f32(split);
@@ -1742,6 +1746,8 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let driven = -1.6 * awake * smoothstep(1.5, 5.0, c.lodgers) * smoothstep(0.03, 0.12, depth_of(c.pos.y));
   // Floats lift the cell, a shell drags it down, and with floats it changes depth faster when it wants to.
   let sinking = 1.5 * awake * strong * act_a.z * (1.0 + 1.5 * coat.y) + 9.0 * max(c.virus, 0.0) * f32(family(c.strain) == SINKER) + 5.0 * heavy * (1.0 - 0.5 * species[g_at].spikes) * (1.0 - 0.6 * form.y * (0.4 + 0.6 * form.z))
+    // Salty water is heavy, so everyone floats up in it, as bathers do in the Dead Sea.
+    - 1.2 * clamp(look(spot(c.pos), SALT) / 600.0 - 0.8, 0.0, 1.0) * smoothstep(0.03, 0.12, depth_of(c.pos.y))
     // Fat is lighter than water, starch heavier.
     + clamp(0.8 * f32(c.starch) / b - 0.7 * f32(c.lipid) / b, -0.6, 0.6) - 1.1 * coat.y * awake * smoothstep(0.12, 0.35, depth_of(c.pos.y));
   var p = c.pos + (fwd * (speed + crawl + 4.0 * snap) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, sinking + driven)) * P.dt + jitter + hit.xy;
@@ -1788,7 +1794,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Waves throw small cells into the air as spray. The wind carries them far, and they rain down in other waters, half dried
   // out, unless a tough shell keeps them wet. In calm weather bursting bubbles do the same now and then.
   var spout = 0.0;
-  for (var i = 0u; i < ZONES; i++) { if (P.zones[i].w > 25.0 && P.zones[i].y < 1.0) { let off = zone_off(c.pos, i); spout += 0.35 * exp(-dot(off, off)); } }
+  for (var i = 0u; i < ZONES; i++) { if (P.zones[i].w > 25.0 && P.zones[i].y < 1.0) { let off = zone_off(c.pos, i); spout += 0.2 * exp(-dot(off, off)); } }
   if (to.y < 2.0 + 8.0 * spout && roll() < P.dt * (spout + 0.0015 + 0.05 * P.sky.z) * min(0.5 / c.radius, 1.5) && !solid(to)) {
     let far = P.world.x * (0.04 + 0.4 * roll()) * select(-1.0, 1.0, wind_over(c.pos.x, P.world, 1.0, P.wind_at) + 0.3 * (roll() - 0.5) > 0.0);
     let land = vec2f(fract((to.x + far) / P.world.x) * P.world.x, c.radius + 0.5);
@@ -2388,8 +2394,9 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   else if (old) { cause = OLD_AGE; }
   else if (c.venom > 0.2 || holes_of(id.x) > 0.3) { cause = VENOMOUS; }
   else if (c.atp <= 0.0) { cause = STARVED; }
+  else if (look(at, SULFIDE) > 260 && c.org[MITOCHONDRIA] > 0 && species[TABLE + id.x].skin_vent < 0.5) { cause = POISONED; }
   else if (sourness(at) > 1.0 || stale > 0.9) { cause = ACID; }
-  else if (c.volume / b > 1.45 && c.rest == 0.0) { cause = BURST; }
+  else if ((c.volume / b > 1.45 || c.volume / b < 0.72) && c.rest == 0.0) { cause = BURST; }
   else if (c.peroxide / b > 0.03 || nit > 500.0 || (species[TABLE + id.x].guest.w > 0.3 && oxy > 0.25)) { cause = POISONED; }
   else if (burns(c.pos, f32(c.org[WALL]) / b, c.rest + 4.0 * f32(c.shell) / b + species[TABLE + id.x].coat.z) > 0.3) { cause = SUNBURN; }
   else if (c.stress > 0.1 || c.stress < -0.15 || P.slide.z * exp(-dot(from_slide(c.pos), from_slide(c.pos))) > 2.0) { cause = WEATHER; }

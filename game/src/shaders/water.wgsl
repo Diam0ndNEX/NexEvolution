@@ -333,6 +333,8 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     // Vents give off sulfide, and so does rot where no oxygen is left. Oxygen turns it back into harmless sulfate,
     // of which the sea has more than enough, so sulfur isn't counted as matter.
     let rot = (1.0 - min(f32(v[OXYGEN]) / 60.0, 1.0)) * min(f32(v[DEBRIS_C]) / 60.0, 1.0);
+    // On some planets microbes in the whole seabed go on making sulfide, so all but the top of the sea stays full of it.
+    v[SULFIDE] += whole(0.012 * stride * max(P.sky.w * smoothstep(0.02, 0.3, depth_of(2.0 * f32(y))) - f32(v[SULFIDE]), 0.0));
     v[SULFIDE] += whole((select(2.5, 0.8, white(g)) * vent_of(g) + 0.4 * rot) * stride);
     // In the rock under white vents, water and carbon dioxide turn into simple food by themselves, and into some methane.
     if (white(g)) {

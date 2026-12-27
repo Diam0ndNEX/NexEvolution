@@ -1254,7 +1254,7 @@ impl World {
         self.params.uv = self.ozone * (1.0 + 1.5 * bare) * (1.0 + 9.0 * a.flare) * a.planet.traits().uv;
         self.params.mutation = (self.recipe.mutation * (1.0 + 1.5 * bare) * (1.0 + 4.0 * a.flare) * a.planet.traits().rays).min(1.0);
         [self.params.zones, self.params.brews] = crate::happen::laid(&a.zones, self.size);
-        self.params.sky = [a.comet, a.quake, a.storm * a.storm, 0.0];
+        self.params.sky = [a.comet, a.quake, a.storm * a.storm, a.planet.traits().water[3]];
         self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 20.0 * a.slide, (high * 0.15).clamp(8.0, 100.0)];
         let since = a.meteor - crate::nature::FALL as f32;
         let hot = if a.meteor >= 0.0 && since > 0.0 { (1.0 - since / 30.0).max(0.0) } else { 0.0 };

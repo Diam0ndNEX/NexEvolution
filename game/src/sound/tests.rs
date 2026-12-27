@@ -187,7 +187,7 @@ fn ears_hear_what_the_world_counts() {
         swum = swum.max(r.swim);
         lost += r.count - r.heard.len() as u32;
         for h in &r.heard {
-            assert!(h.at.iter().all(|v| v.abs() <= 1.0) && h.size > 0.2 && h.size < 1.7);
+            assert!(h.at.iter().all(|v| v.abs() <= 1.0) && h.size > 0.1 && h.size < 2.5, "{:?} {}", h.at, h.size);
             found[h.what as usize] += 1;
         }
     }

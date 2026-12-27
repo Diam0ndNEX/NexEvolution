@@ -377,7 +377,9 @@ fn hills(p: vec2f, far: f32) -> f32 {
       let leaf = smoothstep(px, -px, abs(across_) - 2.1 * sqrt(t) * (1.0 - t)) * step(0.0, along) * step(along, long);
       let stalk = smoothstep(px, -px, abs(off) - 0.22);
       let ball = smoothstep(px, -px, length(vec2f(along - 0.45, across_)) - 0.36);
-      let there = smoothstep(0.25, 0.6, forest) * f32(rnd(h + 4u) > 0.15) * mix(0.55, 0.9, near_);
+      // A leaf is there as a whole, or not at all. What counts is the place where it is rooted.
+      let root = looks_at(vec2f(place.x - off, place.y - across_), 3).y;
+      let there = smoothstep(0.38, 0.42, root) * f32(rnd(h + 4u) > 0.15) * mix(0.55, 0.9, near_);
       let shine = (0.22 + 1.1 * sun) * mix(0.55, 1.0, near_) * (0.7 + 0.3 * cloud(in.p * 0.7));
       let green = mix(vec3f(0.045, 0.085, 0.012), vec3f(0.14, 0.12, 0.018), 0.5 + 0.5 * sin(f32(h & 63u)));
       c = mix(c, green * shine * (1.0 + 0.8 * smoothstep(0.12, 0.0, abs(across_))), leaf * there);

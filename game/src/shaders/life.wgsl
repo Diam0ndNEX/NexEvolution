@@ -480,7 +480,7 @@ fn nitrogen(c: ptr<function, Cell>) -> i32 { return body(c) + (*c).ammonium + mo
 fn phosphorus(c: ptr<function, Cell>) -> i32 { return (*c).phosphate + genetic(c) + (*c).gut_p; }
 // Gases and salts of a dead cell mix straight into the water.
 fn spill(c: ptr<function, Cell>, at: u32) {
-  give(at, OXYGEN, (*c).o2); give(at, CO2, (*c).co2); give(at, CHALK, (*c).shell); give(at, SALT, (*c).na); give(at, POTASSIUM, (*c).k); give(at, IRON, (*c).iron); give(at, SILICA, (*c).glass);
+  give(at, OXYGEN, (*c).o2); give(at, CO2, (*c).co2); give(at, CHALK, (*c).shell); give(at, SALT, (*c).na); give(at, POTASSIUM, (*c).k); give(at, IRON, (*c).iron); give(at, SILICA, (*c).glass); give(at, NITRATE, (*c).tank);
 }
 fn watched(a: u32, b: u32) -> bool {
   for (var k = 0u; k < WATCHED; k++) {
@@ -660,16 +660,16 @@ fn build_bridge(me: u32) {
   if (c.habit > 0.0) { who = min(u32(c.habit) - 1u, P.capacity - 1u); }
   else {
     let pressed = c.venom > 0.05 || holes_of(me) > 0.02;
-    if (roll() >= P.dt * select(0.003, 0.03, pressed)) { return; }
-    who = neighbour(me, c.pos);
+    if (roll() >= P.dt * select(0.01, 0.05, pressed)) { return; }
+    for (var t = 0; t < 3 && (who == me || cells[who].org[NUCLEUS] > 0); t++) { who = neighbour(me, c.pos); }
     let from_ = species[TABLE + who]; let own = species[TABLE + me];
     if (who == me || cells[who].org[NUCLEUS] > 0 || cells[who].rest > 0.0 || cells[who].host != 0u || max(from_.arms.z - own.arms.z, from_.ill.y - own.ill.y) < 0.1) { return; }
   }
   var off = cells[who].pos - c.pos;
   off.x -= P.world.x * round(off.x / P.world.x);
   let far = length(off) - c.radius - cells[who].radius;
-  if (who == me || c.habit < 0.0 || cells[who].alive == 0u || c.rest > 0.0 || far > 3.0) { cells[me].habit = 0.0; return; }
-  if (c.habit == 0.0) { if (far < 2.0) { cells[me].habit = f32(who + 1u); } return; }
+  if (who == me || c.habit < 0.0 || cells[who].alive == 0u || c.rest > 0.0 || far > 4.0) { cells[me].habit = 0.0; return; }
+  if (c.habit == 0.0) { if (far < 3.0) { cells[me].habit = f32(who + 1u); } return; }
   if (roll() < P.dt * 0.2) {
     species[TABLE + me].arms.z = max(species[TABLE + me].arms.z, species[TABLE + who].arms.z);
     species[TABLE + me].ill.y = max(species[TABLE + me].ill.y, species[TABLE + who].ill.y);
@@ -870,7 +870,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let dt = P.dt * quick * (1.0 - 0.6 * squeezed - 0.4 * loose_);
   let own = id.x * SIGNALS;
   // Every kind of life is made for some warmth. Helper proteins widen the range, but cost energy.
-  let off = warmth - sp.warm;
+  // Within a minute or two it gets used to a little more or less, by building other fats into its skin, as fish do in winter.
+  if (c.rest == 0.0) { c.used += clamp(clamp(warmth - sp.warm, -0.15, 0.15) - c.used, -P.dt * 0.0015, P.dt * 0.0015); }
+  let off = warmth - sp.warm - c.used;
   // Soft membranes stay supple in the cold, stiff ones and those of archaea hold together in the heat.
   let range = select(0.3 * sp.skin.x - 0.12 * sp.skin.y - 0.2 * sp.ether, 0.25 * sp.skin.y + 0.6 * sp.ether - 0.15 * sp.skin.x, off > 0.0);
   // In the cold, stored fat keeps membranes supple, so whoever ate well before an ice age gets through it better.
@@ -898,6 +900,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Well fed bacteria divide at a larger size than hungry ones.
   let plump = select(1.0, 0.92 + 0.16 * min(f32(c.sugar + c.amino) / (0.4 * f32(max(body(&c), 1))), 1.0), c.org[NUCLEUS] == 0);
   let aim = sp.size * boxed * plump * clamp(1.0 + 0.5 * (1.0 - warmth), 0.65, 1.4);
+  // Under heat, cold or poison proteins gather in drops to wait. Short stress leaves no trace, but after long stress the drops
+  // set and hardly melt again. Helper proteins and shredders take them apart.
+  let strained = clamp(2.5 * abs(c.stress) + c.venom - 0.2, 0.0, 1.0) * (1.0 - c.rest);
+  c.stuck = clamp(c.stuck + P.dt * (0.012 * strained - (0.001 + 0.006 * sp.helper + 0.12 * f32(c.org[PROTEASOMES]) / f32(max(body(&c), 1))) * (1.0 - strained)), 0.0, 1.0);
   let heat = max(c.stress, 0.0);
   let cold = max(-c.stress, 0.0);
   let animal = sp.kind == 1u || sp.kind == 2u;
@@ -994,6 +1000,17 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let got = take(at, NITRATE, whole(dt * 14.0 * hands * skin * drive * salts / (14.0 * thin * calm + salts) * clamp(1.0 - f32(c.ammonium) / (0.1 * hoard * bf), 0.0, 1.0)));
     c.ammonium += got; c.o2 += got; spent += f32(got) * 0.8;
   }
+  // Diatoms and giant bacteria fill their vacuole with nitrate where there is plenty. In airless mud or in the dark they live on
+  // its oxygen for a while, and the nitrogen feeds them as well.
+  let vat = 1.2 * f32(c.org[STORAGE_VACUOLE]);
+  if (vat > 1.0 && salts > 8) { c.tank += take(at, NITRATE, whole(dt * 6.0 * skin * open * power * f32(salts) / (30.0 + f32(salts)) * clamp(1.0 - f32(c.tank) / vat, 0.0, 1.0))); }
+  if (c.tank > 0) {
+    let airless = 1.0 - min(f32(c.o2) / vol / 0.1, 1.0);
+    let poor = clamp(1.0 - f32(c.ammonium) / (0.04 * bf), 0.0, 1.0);
+    let drawn = some(c.tank, whole(dt * bf * (0.08 * airless + 0.04 * poor) * (1.0 - 0.8 * c.rest) + max(f32(c.tank) - 1.3 * vat, 0.0)));
+    c.tank -= drawn; c.o2 += drawn;
+    if (f32(c.ammonium) > 0.25 * hoard * bf) { give(at, NITROGEN, drawn); } else { c.ammonium += drawn; }
+  }
   let ferr = look(at, IRON);
   // Cells with a nucleus lock iron up in little cages of protein, ferritin, so they can store more of it without harm.
   let caged = f32(c.org[NUCLEUS] > 0);
@@ -1073,7 +1090,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let by_stone = by_vent + by_salt + by_iron;
   
   // Chromatophores make more of dim light, but bright light is wasted on them.
-  let caught_light = green * light + f32(c.org[CHLOROPLASTS]) * sp.guest.y * (0.95 * light / (0.5 + light) - light);
+  // At night the machines for light are taken down and their parts are used elsewhere. At dawn it takes half a minute until they run.
+  if (c.rest == 0.0) { c.idle = clamp(c.idle + P.dt * select(-0.02 - 0.03 * power, 0.01, light < 0.04), 0.0, 0.6); }
+  let caught_light = (1.0 - 0.6 * c.idle) * green * light + f32(c.org[CHLOROPLASTS]) * sp.guest.y * (0.95 * light / (0.5 + light) - light);
   // Viruses of the first family bring genes for photosynthesis with them, so the light goes on working for them until the end.
   let lent = 1.0 + 0.5 * max(c.virus, 0.0) * f32(family(c.strain) == THIEF);
   let shone = select(1.0, 0.1, nurse) * lent * caught_light * (1.0 + 0.25 * dim) * (1.0 - dazed) * (0.4 + 0.6 * min(f32(c.iron) / (0.004 * (1.0 + dim) * bf), 1.0)) * (1.0 - 0.85 * torn);
@@ -1416,6 +1435,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     slow *= clamp(1.0 - 1.5 * mild * (0.85 - swell), 0.4, 1.0);
     // Viruses take over the ribosomes, so hardly anything is built for the cell itself any more.
     slow *= 1.0 - 0.8 * min(2.0 * max(c.virus, 0.0), 1.0);
+    // Drops of protein that have set hard hold on to messages and helpers that the cell needs.
+    slow *= 1.0 - 0.45 * c.stuck;
     let spare_room = max(1.0 - f32(genome) * select(1.5, 1.0, c.org[NUCLEUS] > 0) / bf, 0.3);
     slow *= spare_room * spare_room * select(min(pow(320.0 / bf, 1.4), 1.15), 1.0, animal);
     // Half of all algae can't make vitamin B12 and get it from bacteria. Where microbes work on leftovers, there is enough of it.
@@ -2395,6 +2416,9 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   c.burnt = 0.0; d.burnt = 0.0; d.lodgers = 0.0;
   if (species[TABLE + id.x].kind == 3u) { c.habit = 0.0; d.habit = 0.0; }
   d.glass = c.glass / 2; c.glass -= d.glass;
+  d.tank = c.tank / 2; c.tank -= d.tank;
+  // Clumps that no longer dissolve stay with the mother, so that her daughter starts clean. Yeast does the same.
+  d.stuck = 0.2 * c.stuck;
   // Whoever divides inside another cell stays there with both daughters. Nothing out there touches the new one.
   if (c.host != 0u) { push[slot * 3u] = vec4f(0.0); push[slot * 3u + 1u] = vec4f(0.0); push[slot * 3u + 2u] = vec4f(0.0); }
   // One daughter keeps the genes as they were, the other may carry a mistake.
@@ -2769,9 +2793,9 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u, @builtin(subgroup_invoc
   if (c.alive == 0u) { return; }
   sum_up(0, 1u);
   sum_up(1, u32(carbon(&c)));
-  sum_up(2, u32(nitrogen(&c)));
+  sum_up(2, u32(nitrogen(&c) + c.tank));
   sum_up(1, u32(c.co2 + c.shell));
-  sum_up(3, u32(c.o2 + c.co2 + c.shell));
+  sum_up(3, u32(c.o2 + c.co2 + c.shell + c.tank));
   sum_up(8, u32(phosphorus(&c)));
   sum_up(9, u32(c.na));
   sum_up(10, u32(c.k));

@@ -356,7 +356,7 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
         }
     }
     // What happens to a cell shows inside it: a virus, old age, a full store, glaring light, an alarm.
-    for (name, kind) in [("state-sick", Kind::Grazer), ("state-old", Kind::Grazer), ("state-fed", Kind::Plant), ("state-glare", Kind::Plant), ("state-alarm", Kind::Hunter), ("state-hot", Kind::Hunter), ("state-oil", Kind::Plant), ("state-dry", Kind::Plant), ("state-dying", Kind::Grazer), ("state-starved", Kind::Simple), ("state-red", Kind::Plant), ("state-hunger", Kind::Hunter), ("state-magnet", Kind::Simple), ("state-mould", Kind::Simple), ("state-ready", Kind::Simple), ("state-iron", Kind::Grazer)] {
+    for (name, kind) in [("state-sick", Kind::Grazer), ("state-old", Kind::Grazer), ("state-fed", Kind::Plant), ("state-glare", Kind::Plant), ("state-alarm", Kind::Hunter), ("state-hot", Kind::Hunter), ("state-stuck", Kind::Grazer), ("state-dawn", Kind::Plant), ("state-oil", Kind::Plant), ("state-dry", Kind::Plant), ("state-dying", Kind::Grazer), ("state-starved", Kind::Simple), ("state-red", Kind::Plant), ("state-hunger", Kind::Hunter), ("state-magnet", Kind::Simple), ("state-mould", Kind::Simple), ("state-ready", Kind::Simple), ("state-iron", Kind::Grazer)] {
         if !name.contains(only) {
             continue;
         }
@@ -371,6 +371,8 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
             "state-glare" => c.light = 2.4,
             "state-oil" => (c.lipid, c.ammonium, c.amino) = ((body * 1.1) as i32, 0, 0),
             "state-dry" => c.volume = body * 0.62,
+            "state-stuck" => c.stuck = 0.8,
+            "state-dawn" => (c.idle, c.light) = (0.6, 0.3),
             "state-dying" => c.health = 0.08,
             "state-starved" => c.atp = 0.0,
             "state-red" => (c.lipid, c.light) = ((body * 1.1) as i32, 2.0),

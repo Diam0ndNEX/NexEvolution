@@ -425,8 +425,22 @@ impl App {
                 (tr("Cells swallowed"), thousands(c.meals.max(0.0) as u32), tr("In its whole life")),
                 viruses,
             ];
-            let many = rows.len() + work.is_some() as usize;
-            for (n, (name, v, about)) in rows.into_iter().chain(work).enumerate() {
+            // What it remembers, if there is anything to remember.
+            let mut more: Vec<_> = work.into_iter().collect();
+            if c.tank > 0 {
+                more.push((tr("Nitrate tank"), thousands(c.tank as u32), tr("Kept in its storage vacuole. It breathes this where there is no oxygen, and lives on its nitrogen when that runs short")));
+            }
+            if close.genes.want[9] > 0.0 && c.idle > 0.05 {
+                more.push((tr("Machines for light"), fill("{} taken down", &[&percent(c.idle)]), tr("It takes them down at night. At dawn it takes half a minute until all of them run again")));
+            }
+            if c.stuck > 0.03 {
+                more.push((tr("Hardened drops"), percent(c.stuck), tr("Long heat, cold or poison made protein set in amber beads. It grows more slowly until helper proteins and proteasomes dissolve them. When it divides, most of them stay in one half")));
+            }
+            if c.used.abs() > 0.02 {
+                more.push((tr("Used to warmth"), format!("{:+.1}\u{b0}", c.used * 20.0).replace('-', "\u{2212}"), tr("It has rebuilt its skin for warmer or colder water than it was born for. That takes a minute or two")));
+            }
+            let many = rows.len() + more.len();
+            for (n, (name, v, about)) in rows.into_iter().chain(more).enumerate() {
                 let r = Rect::from_min_size(pos2(r.left(), y + 30.0 * n as f32), vec2(r.width(), 30.0));
                 k.ui.interact(r, egui::Id::unique(("vital", n)), egui::Sense::hover()).on_hover_text(about);
                 k.plain(pos2(r.left() + 4.0, r.center().y), LEFT, name, text(18.0), SOFT);

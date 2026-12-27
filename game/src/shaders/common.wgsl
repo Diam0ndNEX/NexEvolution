@@ -51,6 +51,10 @@ struct Cell {
   // The species that it caught last, as its number + 1. It has practice with that one. Below 0: the color of a venomous meal.
   // Simple cells don't hunt. For them it is the slot of the cell that a gene bridge leads to + 1, or 0.
   habit: f32,
+  tank: i32,                       // nitrate in its storage vacuole = 1 N + 1 O
+  idle: f32,                       // how much of its machines for light it has taken down in the dark, from 0 to 1
+  stuck: f32,                      // how firmly its drops of protein have set after long stress, from 0 to 1
+  used: f32,                       // how much warmth more or less than it was born for it has got used to
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle

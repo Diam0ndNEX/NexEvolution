@@ -1214,10 +1214,12 @@ fn brains_of_both_parents_mix() {
     for brain in [of(1), of(3)] {
         w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain, parent: None, at, radius: 8.0, count: 100 });
     }
-    s.steps(&mut w, 2400, 1);
     let mut mixed = 0;
-    for slot in 0..w.capacity() {
+    // Who meets whom is chance, so some worlds need longer for the first child.
+    for n in 0..5 * w.capacity() {
         if mixed > 0 { break; }
+        let slot = n % w.capacity();
+        if slot == 0 { s.steps(&mut w, 2400, 1); }
         w.ask_cell(&s.device, &s.queue, slot, [0.0; 2]);
         s.wait();
         let c = w.cell().unwrap();

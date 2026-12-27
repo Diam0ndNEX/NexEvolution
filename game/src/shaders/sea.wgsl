@@ -19,7 +19,7 @@ fn above(x: u32) {
     let old = sea[n + x];
     // `half` says whether it was filled yet.
     let next = select(now, mix(vec3f(old.shown, old.heat), now, C.ease), old.half.x > 0.0);
-    sea[n + x] = Sea(vec2f(1.0), next.xy, next.z, 0.0);
+    sea[n + x] = Sea(vec2f(1.0), next.xy, next.z, 0.0, 0.0, 0.0);
   }
   if (x >= C.water_w) { return; }
   var deep = 0u;
@@ -35,7 +35,7 @@ fn above(x: u32) {
   }
   let now = vec2f(f32(deep) * 2.0, select(old.pad, icy, deep > 0u));
   let next = select(now, mix(vec2f(old.heat, old.pad), now, C.ease), old.half.x > 0.0);
-  sea[n + x] = Sea(vec2f(1.0), vec2f(1.0), next.x, next.y);
+  sea[n + x] = Sea(vec2f(1.0), vec2f(1.0), next.x, next.y, 0.0, 0.0);
 }
 
 fn part(have: i32, half: f32) -> f32 { let h = f32(max(have, 0)); return h / (h + half); }
@@ -53,7 +53,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) group
   let now = 60.0 / (60.0 + max(vec2f(f32(water[a + SUGAR]), f32(water[a + DEBRIS_C])), vec2f(0.0)));
   var s = sea[i];
   let first = s.shown.x == 0.0;
-  if (first) { s = Sea(now, now, 0.0, 0.0); }
+  if (first) { s = Sea(now, now, 0.0, 0.0, 0.0, 0.0); }
   let glide = select(C.ease, 1.0, first);
   // Two steps, so that a change neither starts nor ends suddenly.
   s.half = mix(s.half, now, C.ease);
@@ -102,6 +102,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) group
       s.pad = mix(s.pad, part(water[a + CHALK], 90.0) - part(water[a + RUST], 25.0), glide);
     }
   }
+  let germs = bitcast<u32>(water[a + VIRUS]);
+  s.germs = mix(s.germs, part(i32(germs & 0xffffu), 12.0), glide);
+  if ((germs & 0xffffu) != 0u) { s.mark = f32(germs >> 16u) / f32(germs & 0xffffu); }
   s.heat = mix(s.heat, heat, glide);
   sea[i] = s;
 }

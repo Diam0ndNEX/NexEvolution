@@ -33,6 +33,13 @@ pub const PLAGUE: usize = 7;
 pub const DUST: usize = 8;
 pub const WAVE: usize = 9;
 
+/// The places of a moment as the shaders want them, in world units: the middle, the reach and the spin, then heat, methane,
+/// sulfide and food.
+pub fn laid(zones: &[Zone; ZONES], [wide, high]: [f32; 2]) -> [[[f32; 4]; ZONES]; 2] {
+    let at = |z: &Zone| if z.in_patches { z.at.map(|v| v * 2.0) } else { [z.at[0] * wide, z.at[1] * high] };
+    [zones.map(|z| [at(&z)[0], at(&z)[1], if z.size > 0.0 { (z.size * wide).max(12.0) } else { 0.0 }, z.spin]), zones.map(|z| [z.heat, z.methane, z.sulfide, z.food])]
+}
+
 type Words = [&'static str; 2];
 pub struct Happen {
     /// Seconds between two of them at the normal pace, and how long one lasts.

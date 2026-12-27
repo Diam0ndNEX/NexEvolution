@@ -65,6 +65,7 @@ fn small_moon(q: vec2f, at: vec2f, size: f32) -> f32 {
   let d = (q - at) / size;
   return (1.0 - smoothstep(0.95, 1.05, length(d))) * (0.25 + 0.75 * smoothstep(-0.7, 0.5, d.x + d.y)) * (0.6 + 0.6 * cloud(d * 2.6 + at * 40.0 + 30.0));
 }
+fn high_up(up: f32) -> f32 { return clamp(up / air_high(), 0.0, 1.0); }
 fn sky(p: vec2f) -> vec3f {
   let planet = u32(C.more.y);
   let up = -p.y;
@@ -228,6 +229,23 @@ fn sky(p: vec2f) -> vec3f {
     let r = (length(vec2f(from_middle + sun_at.x, up + high * reach * 0.5)) / reach - 1.05) / 0.09;
     let band = smoothstep(-0.55, -0.3, r) * (1.0 - smoothstep(0.3, 0.55, r));
     c += bow * 0.16 * band * max(vec3f(1.0 - abs(r - 0.35) * 3.0, 1.0 - abs(r) * 3.0, 1.0 - abs(r + 0.35) * 3.0), vec3f(0.0));
+  }
+  // Desert dust hangs in the air like yellow fog.
+  c = mix(c, vec3f(0.2, 0.12, 0.045) * (0.1 + 0.9 * lit) * (0.6 + 0.7 * puffs), 0.7 * C.sky.z);
+  // In a solar storm the sky glows in curtains, at night and faintly by day.
+  if (C.sky.y > 0.01) {
+    let fold = sin(from_middle * 0.05 + 2.5 * cloud(vec2f(from_middle * 0.02, C.time * 0.08)) * 3.0 + C.time * 0.15);
+    let hang = smoothstep(0.1, 0.35, high_up(up)) * (1.0 - smoothstep(0.5, 1.0, high_up(up)));
+    c += (vec3f(0.35, 0.05, 0.12) * (0.5 + 0.5 * fold) + vec3f(0.03, 0.3, 0.12) * (0.5 - 0.5 * fold)) * hang * C.sky.y * (1.0 - 0.6 * lit);
+  }
+  // Pieces of a comet burn up as they fall.
+  if (C.sky.x > 0.01) {
+    let q = rot(0.5) * vec2f(p.x, p.y) * 0.05;
+    let lane = floor(q.x * 3.0);
+    let k = rnd(pcg(u32(i32(lane) + 9000)));
+    let along = fract(q.y * 0.35 - C.time * (0.5 + 0.5 * k) + k * 7.0);
+    let thin = 1.0 - smoothstep(0.0, 0.12, abs(fract(q.x * 3.0) - 0.5));
+    c += vec3f(1.1, 1.0, 1.3) * thin * smoothstep(0.75, 1.0, along) * f32(k > 0.45) * C.sky.x;
   }
   // Dust of a meteor hides the sky for days.
   c = mix(c, vec3f(0.06, 0.028, 0.014) * (0.15 + 0.85 * lit) * (0.6 + 0.8 * puffs), 0.8 * C.dust);

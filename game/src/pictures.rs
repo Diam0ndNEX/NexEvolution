@@ -196,6 +196,36 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
     Ok(())
 }
 
+/// Each event of happen.rs at its height, and the sickest cells after an outbreak.
+fn befalls(s: &Studio, new: impl Fn() -> World, only: &str, size: [u32; 2], dir: &Path) -> Result<(), String> {
+    use crate::happen::{ALL, PLAGUE};
+    for (i, h) in ALL.iter().enumerate().filter(|(_, h)| only.is_empty() || only.contains(h.name[0])) {
+        let mut w = new();
+        s.soak.steps(&mut w, 900, 8);
+        w.call_up(crate::tree::CALL_HAPPEN + i as u32, 0.7);
+        s.soak.steps(&mut w, (h.lasts.min(90.0) * 12.0) as u32 + 300, 8);
+        let name = h.name[0].replace(' ', "-");
+        let shoot = |at: [f32; 2], zoom: f32, place: &str| {
+            let v = View::new(&s.soak.device, &s.pipes, &w);
+            let t = s.draw(&w, &v, at, zoom, w.age() as f32, size);
+            s.save(&t, &dir.join(format!("befall-{name}-{place}.png")))
+        };
+        shoot([w.size[0] / 2.0, w.size[1] * 0.42], (size[0] as f32 / w.size[0]).min(size[1] as f32 / (w.size[1] * 1.25)), "whole")?;
+        if i == PLAGUE {
+            let bytes = s.read(w.capacity() as u64 * size_of::<Cell>() as u64, |enc, buf| enc.copy_buffer_to_buffer(&w.cells, 0, buf, 0, buf.size()));
+            let cells: Vec<Cell> = bytemuck::pod_collect_to_vec(&bytes);
+            println!("{} of {} cells are sick", cells.iter().filter(|c| c.alive == 1 && c.virus > 0.0).count(), cells.iter().filter(|c| c.alive == 1).count());
+            for (n, far) in [0.35f32, 0.65, 0.95].into_iter().enumerate() {
+                if let Some(c) = cells.iter().filter(|c| c.alive == 1 && c.virus > 0.0 && c.radius > 0.6).min_by(|a, b| (a.virus - far).abs().total_cmp(&(b.virus - far).abs())) {
+                    shoot(c.pos, 34.0, &format!("sick-{n}"))?;
+                    shoot(c.pos, 110.0, &format!("close-{n}"))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Pictures of single cells, of a division, and of a living world from far to near.
 /// `only` limits it to pictures whose name contains that text.
 pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &str, size: [u32; 2]) -> Result<(), String> {
@@ -207,6 +237,9 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
         let recipe = Recipe { scale: cells, one_cell: false, start, map: map, seed, balance: BALANCE, mutation: MUTATION };
         World::new(&s.soak.device, &s.soak.queue, &s.soak.pipes, recipe)
     };
+    if let Some(only) = only.strip_prefix("befall") {
+        return befalls(&s, || new(cells, Start::Full), only.trim_start_matches('-'), size, dir);
+    }
     let shoot = |name: &str, w: &World, v: &View, center, zoom, time| {
         let clock = std::time::Instant::now();
         let t = s.draw(w, v, center, zoom, time, size);

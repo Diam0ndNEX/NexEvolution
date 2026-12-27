@@ -1232,11 +1232,7 @@ impl World {
         let bare = 1.0 - a.magnet;
         self.params.uv = self.ozone * (1.0 + 1.5 * bare) * (1.0 + 3.0 * a.flare) * a.planet.traits().uv;
         self.params.mutation = (self.recipe.mutation * (1.0 + 1.5 * bare) * (1.0 + 1.5 * a.flare)).min(1.0);
-        for (n, z) in a.zones.iter().enumerate() {
-            let at = if z.in_patches { z.at.map(|v| v * 2.0) } else { [z.at[0] * wide, z.at[1] * high] };
-            self.params.zones[n] = [at[0], at[1], if z.size > 0.0 { (z.size * wide).max(12.0) } else { 0.0 }, z.spin];
-            self.params.brews[n] = [z.heat, z.methane, z.sulfide, z.food];
-        }
+        [self.params.zones, self.params.brews] = crate::happen::laid(&a.zones, self.size);
         self.params.sky = [a.comet, a.quake, a.storm * a.storm, 0.0];
         self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 20.0 * a.slide, (high * 0.09).clamp(6.0, 60.0)];
         let since = a.meteor - crate::nature::FALL as f32;

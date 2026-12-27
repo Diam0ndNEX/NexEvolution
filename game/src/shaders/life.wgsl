@@ -1597,14 +1597,17 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // Without energy its pumps stand still. Before the water bursts it, a starving cell shuts itself in.
     else if (starving && swell > 1.3 && sleepy > -0.6) { c.rest = 1.0; }
     else if (starving && bf > 0.42 * sp.size && !waits) { digest_self(&c, whole(dt * bf * 0.006)); }
-    else if (starving && !good && sleepy > -0.6) { c.rest = 1.0; }
+    else if (starving && !good && sleepy > -0.6) {
+      // When a slime mould starves, one in five of its cells dies in the stalk that lifts the spores of the others.
+      if (sp.sea.w > 0.1 && c.kin > 0.3 && (c.seed >> 5u) % 5u == 0u) { c.health = -0.2; } else { c.rest = 1.0; }
+    }
   } else if (!early && (c.atp > 0.35 * atp_max || good)) { c.rest = 0.0; }
   // The brine that drips from the ice freezes everyone it touches. Whoever lives through it wakes up when it is gone.
   if (stuff(ground[patch_of(c.pos)]) == ICICLE) { c.rest = 1.0; c.health -= dt * 0.004; }   // cause of death: heat or cold
 
   // Waves shake those that can glow, and at night a stormy sea lights up.
   // Bacteria that can glow do it together, once enough of their kind are around. At night they turn whole seas milky.
-  let milky = sp.kind == 3u && sp.glow > 0.05 && P.day < 0.7 && c.kin > 1.5 && roll() < 1.0 - exp(-P.dt * 2.0 * sp.glow);
+  let milky = sp.kind == 3u && sp.glow > 0.05 && P.day < 0.7 && c.kin > 0.3 && roll() < 1.0 - exp(-P.dt * 2.0 * sp.glow);
   let tossed = milky || sp.glow > 0.05 && P.day < 0.7 && roll() < (1.0 - exp(-P.dt * 1.2 * sp.glow)) * smoothstep(0.15, 0.6, P.storm) * exp(-9.0 * depth_of(c.pos.y));
   // Flashing, changing its smell and floating or sinking on purpose cost energy too.
   c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && (flashes(act_a.w) || (c.spark > 0.5 && sp.glow > 0.05) || tossed));
@@ -1883,8 +1886,8 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let crawl = c.thrust * strong * (12.0 * sqrt(f32(c.org[ACTIN]) / b) * grab * (1.0 + 0.5 * k6.w * shape_of.x)
     + leans * awake * (4.5 * k6.z + 22.0 * k0.w * sqrt(f32(c.org[CILIA]) / b)));
   let jitter = (vec2f(roll(), roll()) - 0.5) * 0.05 * sqrt(P.stride) / c.radius;
-  // Cysts of animals are light and drift up to where plants live, until they are near the surface.
-  let rise = vec2f(0.0, -1.5) * c.rest * smoothstep(0.06, 0.2, depth_of(c.pos.y)) * f32(species[TABLE + id.x].kind == 1u || species[TABLE + id.x].kind == 2u);
+  // The spores of a mat are thrown up. Cysts of animals are light and drift up to where plants live, until they are near the surface.
+  let rise = vec2f(0.0, -1.5) * c.rest * smoothstep(0.06, 0.2, depth_of(c.pos.y)) * f32(species[TABLE + id.x].kind == 1u || species[TABLE + id.x].kind == 2u || species[TABLE + id.x].sea.w > 0.1);
   // Some parasites steer their host up into the light, where it is seen and eaten, as a fluke does with ants on blades of grass.
   let driven = -1.6 * awake * smoothstep(1.5, 5.0, c.lodgers) * smoothstep(0.03, 0.12, depth_of(c.pos.y));
   // Floats lift the cell, a shell drags it down, and with floats it changes depth faster when it wants to.

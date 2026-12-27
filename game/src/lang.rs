@@ -287,6 +287,8 @@ const WORDS: &[(&str, &str)] = &[
     ("Nitrate tank", "Nitrat-Tank"),
     ("Kept in its storage vacuole. It breathes this where there is no oxygen, and lives on its nitrogen when that runs short", "Er liegt in ihrer Speichervakuole. Wo Sauerstoff fehlt, atmet sie ihn, und wenn Stickstoff knapp wird, lebt sie davon"),
     ("Machines for light", "Lichtmaschinen"),
+    ("Rowers", "Ruderer"),
+    ("Bacteria that hold on to its skin row it along with their tails. It feeds them for that", "Bakterien, die sich an ihrer Haut festhalten, rudern sie mit ihren Schwänzen voran. Dafür füttert sie sie"),
     ("{} taken down", "{} abgebaut"),
     ("It takes them down at night. At dawn it takes half a minute until all of them run again", "Nachts baut sie sie ab. Morgens dauert es eine halbe Minute, bis alle wieder laufen"),
     ("Hardened drops", "Verhärtete Tropfen"),

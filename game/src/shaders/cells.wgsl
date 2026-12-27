@@ -48,7 +48,9 @@ const HALO = 2.2;
   let d = dot(in.uv, in.uv);
   let a = 1.0 - smoothstep(0.5, 1.25, d);
   let halo = max(exp(-d * 1.1 / (in.wide * in.wide)) - 0.0048, 0.0);
-  return vec4f(in.color * (0.62 * a + 0.16 * halo / in.wide) + vec3f(0.028, 0.05, 0.056) * halo * f32(in.wide > 1.5) + in.core * a, a * 0.7) * in.there;
+  // The milky light covers what is behind it a little, so a dense crowd settles at a dim glow instead of adding up to white.
+  let milk = halo * f32(in.wide > 1.5);
+  return vec4f(in.color * (0.62 * a + 0.16 * halo / (in.wide * in.wide)) + vec3f(0.008, 0.026, 0.034) * milk + in.core * a, max(a * 0.7, 0.13 * milk)) * in.there;
 }
 // The sea is joined at its sides, so a cell is drawn at whichever of its places is nearer.
 fn place_at(p: vec2f) -> vec2f {

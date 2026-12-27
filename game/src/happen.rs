@@ -324,7 +324,7 @@ pub const ALL: [Happen; 26] = [
         name: ["Invaders", "Eindringlinge"],
         about: ["Click where strangers from another sea shall arrive. In real life a comb jelly in the ballast water of ships emptied the Black Sea of plankton within ten years", "Klicke, wo Fremde aus einem anderen Meer ankommen sollen. In echt hat eine Rippenqualle aus dem Ballastwasser von Schiffen das Schwarze Meer in zehn Jahren fast leer gefressen"],
         good: ["New genes and new ways to live", "Neue Gene und neue Arten zu leben"],
-        bad: ["Nobody here knows them, and the viruses here don't fit them, so they can push others out", "Niemand hier kennt sie, und die Viren hier passen nicht zu ihnen, also können sie andere verdrängen"],
+        bad: ["They are large, tough and venomous, and the viruses here don't fit them, so they can push others out", "Sie sind groß, zäh und giftig, und die Viren hier passen nicht zu ihnen, also können sie andere verdrängen"],
         deed: ["Strangers from another sea arrive", "Fremde aus einem anderen Meer kommen an"], called: ["You bring strangers in", "Du bringst Fremde herein"],
         told: ["Someone from far away has arrived, hungry, and without a single enemy.", "Jemand von weit her ist angekommen, hungrig und ohne einen einzigen Feind."],
         head: ["Tourists plan to stay", "Touristen wollen bleiben"],

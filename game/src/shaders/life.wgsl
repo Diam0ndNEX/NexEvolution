@@ -597,6 +597,11 @@ fn move_in(guest: u32, host: u32, pos: vec2f) -> bool {
 fn partners(a: u32, b: u32) -> bool {
   return species[TABLE + a].pact.x > 0.05 && species[TABLE + b].pact.x > 0.05 && cells[a].species != cells[b].species;
 }
+// Relatives in one slime mat share, too, as cells of a biofilm feed each other through their slime. Who holds on but gives
+// nothing is a cheater: it grows at the cost of the others, until too few are left who give.
+fn mates(a: u32, b: u32) -> bool {
+  return species[TABLE + a].sea.w > 0.1 && species[TABLE + b].sea.w > 0.1 && cells[a].species == cells[b].species;
+}
 fn trade_with_partner(me: u32) {
   dice = pcg(cells[me].seed ^ (P.tick * 39916801u));
   if (cells[me].rest > 0.0) { return; }
@@ -607,7 +612,7 @@ fn trade_with_partner(me: u32) {
   var who = me;
   for (var n = 0u; n < min(many, 12u); n++) {
     let other = sorted[from_ + (first + n) % many].z & ID;
-    if (other == me || cells[other].alive == 0u || !partners(me, other) || cells[other].rest > 0.0) { continue; }
+    if (other == me || cells[other].alive == 0u || !(partners(me, other) || mates(me, other)) || cells[other].rest > 0.0) { continue; }
     let off = cells[me].pos - cells[other].pos;
     let reach = cells[me].radius + cells[other].radius + 0.5;
     if (dot(off, off) <= reach * reach) { who = other; break; }
@@ -618,7 +623,8 @@ fn trade_with_partner(me: u32) {
   let theirs = vec3i(species[TABLE + who].pact.xyz * 16.0);
   // Whoever gives nothing gets half at most, and less from those who remember it.
   let trust = 16 - select(0, 8 + mine.z / 2, theirs.y < 2);
-  let part = min(mine.x, theirs.x) * mine.y * trust * clamp(i32(P.stride), 1, 4) * 12 / 4096;     // in 256ths
+  let dock = select(min(mine.x, theirs.x), i32(16.0 * min(species[TABLE + me].sea.w, species[TABLE + who].sea.w)), cells[me].species == cells[who].species);
+  let part = dock * mine.y * trust * clamp(i32(P.stride), 1, 4) * 12 / 4096;     // in 256ths
   if (part <= 0) { return; }
   var size = 1;
   for (var k = 0u; k < PARTS; k++) { size += cells[me].org[k]; }
@@ -677,7 +683,7 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   // Most cells have nothing to do here, so look before fetching all of a cell.
   if (cells[id.x].alive == 0u) { return; }
   if (cells[id.x].host != 0u) { stay_inside(id.x); return; }
-  if (species[TABLE + id.x].pact.x > 0.05 && ((id.x + P.tick / max(u32(P.stride), 1u)) & 3u) == 0u) { trade_with_partner(id.x); }
+  if ((species[TABLE + id.x].pact.x > 0.05 || (species[TABLE + id.x].sea.w > 0.1 && species[TABLE + id.x].pact.y > 0.05)) && ((id.x + P.tick / max(u32(P.stride), 1u)) & 3u) == 0u) { trade_with_partner(id.x); }
   let eater = eater_of(id.x);
   if (eater == 0u) { return; }
   var c = cells[id.x];
@@ -1139,6 +1145,16 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let gas = some(c.pyruvate, whole(dt * 0.4 * bf * sp.guest.w * need / (1.0 + 25.0 * oxy)));
     c.pyruvate -= gas; give(at, METHANE, gas);
     c.atp += f32(gas) * 2.4;
+    // At vents, hot rock splits water, and the hydrogen is food: with it, they turn carbon dioxide into methane, and need no
+    // light, no prey and no oxygen. This may be the oldest way to live on Earth.
+    let split_ = min(vent_of(here), 1.0);
+    if (split_ > 0.05) {
+      let made = take(at, CO2, whole(dt * 0.5 * bf * sp.guest.w * split_ / (1.0 + 12.0 * oxy)));
+      // A part of it becomes part of the cell. The oxygen that is left over stays in the water.
+      let own_ = min(some(made, whole(f32(made) * 0.3)), max(i32(0.5 * bf) - c.sugar, 0));
+      c.sugar += own_; give(at, METHANE, made - own_); give(at, OXYGEN, made);
+      c.atp += f32(made - own_) * 1.6;
+    }
     c.health -= dt * 0.012 * sp.guest.w * clamp(oxy - 0.2, 0.0, 0.5);   // cause of death: poison
   }
   let stale = broth / PATCH_VOLUME;
@@ -1712,7 +1728,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Waves throw small cells into the air as spray. The wind carries them far, and they rain down in other waters, half dried
   // out, unless a tough shell keeps them wet. In calm weather bursting bubbles do the same now and then.
   var spout = 0.0;
-  for (var i = 0u; i < ZONES; i++) { if (P.zones[i].w > 25.0 && P.zones[i].y < 1.0) { let off = zone_off(c.pos, i); spout += 0.5 * exp(-dot(off, off)); } }
+  for (var i = 0u; i < ZONES; i++) { if (P.zones[i].w > 25.0 && P.zones[i].y < 1.0) { let off = zone_off(c.pos, i); spout += 0.35 * exp(-dot(off, off)); } }
   if (to.y < 2.0 + 8.0 * spout && roll() < P.dt * (spout + 0.0015 + 0.05 * P.sky.z) * min(0.5 / c.radius, 1.5) && !solid(to)) {
     let far = P.world.x * (0.04 + 0.4 * roll()) * select(-1.0, 1.0, wind_over(c.pos.x, P.world, 1.0, P.wind_at) + 0.3 * (roll() - 0.5) > 0.0);
     let land = vec2f(fract((to.x + far) / P.world.x) * P.world.x, c.radius + 0.5);
@@ -1994,7 +2010,11 @@ fn neighbour(me: u32, pos: vec2f) -> u32 {
 fn harden(g: ptr<function, Species>) {
   let k = u32(roll() * 9.0) % 9u;
   let by = (roll() - 0.45) * 0.5;
-  if (k < 4u) { (*g).sea[k] = clamp((*g).sea[k] + by, 0.0, 1.0); }
+  if (k < 4u) {
+    // Whoever begins to live in a mat also begins to share there. That can get lost again.
+    if (k == 3u && (*g).sea.w == 0.0 && by > 0.0) { (*g).pact.y = max((*g).pact.y, 0.4); }
+    (*g).sea[k] = clamp((*g).sea[k] + by, 0.0, 1.0);
+  }
   else if (k == 4u) { if ((*g).size < 500.0 || (*g).lodge.x > 0.0) { (*g).lodge.x = clamp((*g).lodge.x + by, 0.0, 1.0); } }
   else if (k == 5u) { (*g).lodge.y = clamp((*g).lodge.y + by, 0.0, 1.0); }
   else { (*g).life = clamp((*g).life * exp((roll() - 0.5) * 0.6), 80.0, 3000.0); }

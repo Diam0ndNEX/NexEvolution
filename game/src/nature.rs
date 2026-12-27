@@ -498,9 +498,9 @@ impl Nature {
                         Zone { food: 0.9 * much, ..zone(0.26, 0.0) }
                     }
                     // Whoever swims at the surface below it is thrown into the air, see `swim` in life.wgsl.
-                    SPOUT => Zone { at: [(x + (t / h.lasts) as f32 * 0.25).rem_euclid(1.0), 0.0], spin: 34.0 * much, ..zone(0.035, 0.0) },
-                    EDDY => Zone { at: [(x + (t / h.lasts) as f32 * 0.6).rem_euclid(1.0), 0.2], spin: 5.0 * much, heat: -0.07 * much, food: 0.45 * much, ..zone(0.12, 0.2) },
-                    FIELD => Zone { sulfide: 1.6 * much, methane: 0.5 * much, heat: 0.35 * much, food: 0.2 * much, ..zone(0.06, 0.9) },
+                    SPOUT => Zone { at: [(x + (t / h.lasts) as f32 * 0.25).rem_euclid(1.0), 0.0], spin: 34.0 * much, ..zone(0.03, 0.0) },
+                    EDDY => Zone { at: [(x + (t / h.lasts) as f32 * 0.6).rem_euclid(1.0), 0.2], spin: 1.0 * much, heat: -0.1 * much, food: 0.7 * much, ..zone(0.12, 0.15) },
+                    FIELD => Zone { sulfide: 3.5 * much, methane: 0.6 * much, heat: 0.7 * much, food: 0.5 * much, ..zone(0.085, 0.88) },
                     CHOKE => Zone { methane: -2.0 * much, spin: 3.0 * much, ..zone(0.13, 0.5) },
                     WEEDS => Zone { at: [(x + (t / h.lasts) as f32 * 0.2).rem_euclid(1.0), 0.0], sulfide: -much, food: 0.25 * much, ..zone(0.16, 0.0) },
                     HURRICANE => {

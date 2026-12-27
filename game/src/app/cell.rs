@@ -402,6 +402,19 @@ impl App {
             } else {
                 (tr("Viruses"), tr("knows none").into(), tr("It does not know any virus yet."))
             };
+            // What it does for the others in its mat, or the bridge that it holds to one of them.
+            let work = if close.genes.kind == 3 && c.habit > 0.0 {
+                Some((tr("Gene bridge"), tr("open").into(), tr("It copies a ring of DNA from another bacterium. A gene against poison or viruses lies on it")))
+            } else {
+                match c.job(close.genes.sea[3]) {
+                    1 => Some((tr("Job in the mat"), tr("makes slime").into(), tr("Pale, thick slime. It makes almost twice as much as the others, which holds the mat together. It grows more slowly for that"))),
+                    2 => Some((tr("Job in the mat"), tr("scout").into(), tr("It makes little slime and swims well, so it can leave and begin a new mat elsewhere"))),
+                    3 => Some((tr("Job in the mat"), tr("feeds others").into(), tr("Golden slime. It hands its relatives twice as much food, and grows more slowly for that"))),
+                    4 => Some((tr("Job in the mat"), tr("sleeper").into(), tr("Dark slime. It hardly grows, and so poison hardly harms it. When all others die of it, it begins the mat anew"))),
+                    _ if close.genes.sea[3] > 0.1 && c.kin > 0.4 => Some((tr("Job in the mat"), tr("grows").into(), tr("It eats and divides, so that the mat gets larger"))),
+                    _ => None,
+                }
+            };
             let rows = [
                 (tr("Water inside"), percent(c.volume / b), tr("Too little and it shrivels, too much and it bursts")),
                 (tr("Voltage"), voltage, tr("The charge across its skin, which drives many of its pumps")),
@@ -412,13 +425,14 @@ impl App {
                 (tr("Cells swallowed"), thousands(c.meals.max(0.0) as u32), tr("In its whole life")),
                 viruses,
             ];
-            for (n, (name, v, about)) in rows.into_iter().enumerate() {
+            let many = rows.len() + work.is_some() as usize;
+            for (n, (name, v, about)) in rows.into_iter().chain(work).enumerate() {
                 let r = Rect::from_min_size(pos2(r.left(), y + 30.0 * n as f32), vec2(r.width(), 30.0));
                 k.ui.interact(r, egui::Id::unique(("vital", n)), egui::Sense::hover()).on_hover_text(about);
                 k.plain(pos2(r.left() + 4.0, r.center().y), LEFT, name, text(18.0), SOFT);
                 k.plain(pos2(r.right() - 6.0, r.center().y), RIGHT, v, text(18.0), BONE);
             }
-            y += 30.0 * 8.0 + 14.0;
+            y += 30.0 * many as f32 + 14.0;
             // What makes it ill, how one sees that, and what is known about it.
             if c.virus != 0.0 {
                 use crate::sick::{color, family, say};

@@ -24,6 +24,8 @@ pub const S_DUG: usize = S_SEA + 16;
 pub const DUG: usize = 63;
 /// How often partners gave each other something.
 pub const S_TRADED: usize = S_DUG + 1 + DUG;
+/// How many gene bridges between bacteria brought something over.
+pub const S_BRIDGED: usize = S_TRADED + 1;
 /// What genes did for those who had them, see `tally` in life.wgsl: how often each kind of life ended in which way, the sums of
 /// all genes for each, and the sums of their squares.
 pub const S_PICK: usize = 17490;
@@ -380,6 +382,11 @@ pub struct Tale {
     pub trades: u64,
     #[serde(skip)]
     traded: u32,
+    /// How many gene bridges brought something over, counted the same way.
+    #[serde(default)]
+    pub bridges: u64,
+    #[serde(skip)]
+    bridged: u32,
     /// Which genes help and which harm, see pick.rs.
     pub pick: crate::pick::Pick,
     /// The numbers of the statistics page over time.
@@ -479,6 +486,8 @@ impl Tale {
         }
         self.trades += v[S_TRADED].wrapping_sub(self.traded) as u64;
         self.traded = v[S_TRADED];
+        self.bridges += v[S_BRIDGED].wrapping_sub(self.bridged) as u64;
+        self.bridged = v[S_BRIDGED];
         self.pick.hear(age, v);
         let read = |from: usize, n: usize| -> Vec<Note> {
             v[from..from + n * 8]

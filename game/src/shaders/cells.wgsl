@@ -77,6 +77,18 @@ fn tail(v: u32, id: u32) -> Tail {
     let edge_at = r * 0.9 * (1.0 + dot(shown[id].soft_a.xy, vec2f(cos(2.0 * at), sin(2.0 * at))));
     local = rot(at) * vec2f(-edge_at - (q.x * 0.5 + 0.5) * len, q.y * r * TAIL_WIDE);
   }
+  // A bridge to another bacterium, through which a ring of DNA comes over. Both hold still for that.
+  if (cells[id].habit > 0.0 && species[TABLE + id].kind == 3u) {
+    let who = min(u32(cells[id].habit) - 1u, arrayLength(&cells) - 1u);
+    var to = shown[who].pos - shown[id].pos;
+    to.x -= C.world.x * round(to.x / C.world.x);
+    let whole = max(length(to), 0.01);
+    let far = whole - r * 0.8 - shown[who].radius * 0.8;
+    let u = to / whole;
+    let here = select(0.0, 1.0, cells[who].alive == 1u && far < 5.0);
+    let along = place_at(shown[id].pos) + u * (r * 0.8 + max(far, 0.1) * (q.x * 0.5 + 0.5)) + vec2f(-u.y, u.x) * q.y * r * TAIL_WIDE;
+    return Tail(clip(along), vec2f(q.x * 0.5 + 0.5, q.y), mix(body_color(TABLE + id), vec3f(0.55, 0.9, 1.0), 0.6) * (0.4 + shown[id].energy), vec4f(shown[id].beat, r, max(far, 0.1), -1.0), there(id) * here);
+  }
   // A stalk holds on to the ground, and the cell has no use for its tail then.
   if (cells[id].anchor_y > 0.0) {
     var to = vec2f(cells[id].anchor_x, cells[id].anchor_y) - shown[id].pos;
@@ -97,6 +109,15 @@ fn tail(v: u32, id: u32) -> Tail {
   let half = in.wave.y * TAIL_WIDE;
   let p = 1.0 / (C.zoom * half);
   var light = 0.0; var solid = 0.0; var core = 0.0;
+  if (in.wave.w < 0.0) {
+    // The bridge: a thin tube, and the ring of DNA that slides over from the other cell.
+    let d = abs(in.uv.y - 0.05 * sin(in.uv.x * 3.1415927));
+    let tube = line(abs(d - 0.11), 0.03, p) + 0.35 * line(d, 0.11, p);
+    let at = 1.0 - fract(C.time * 0.35 + in.wave.y);
+    let ring = length(vec2f((in.uv.x - at) * in.wave.z / half, in.uv.y));
+    let bead = line(abs(ring - 0.15), 0.05, p) + 0.5 * exp(-ring * 7.0);
+    return vec4f(in.color * tube * 0.8 + vec3f(1.0, 0.75, 0.25) * bead, 0.5 * line(d, 0.13, p)) * in.there;
+  }
   if (in.wave.w == 0.0) {
     // The stalk: a clear tube with a thread inside, wider at its foot.
     let d = abs(in.uv.y - 0.06 * sin(in.uv.x * 6.0 + C.time * 0.6) * in.uv.x * (1.0 - in.uv.x) * 4.0);
@@ -744,12 +765,18 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
   // Slime: a soft, cloudy coat around the skin.
   // In a mat the coats of relatives reach each other and become one film.
   let kinds = species[TABLE + id].skin;
-  let mat = species[TABLE + id].sea.w;
+  let job = job_of(cells[id].seed, species[TABLE + id].sea.w, cells[id].kin);
+  let mat = min(species[TABLE + id].sea.w * select(select(1.0, 0.3, job == JOB_SCOUT), 1.8, job == JOB_BUILDER), 1.0);
   let slime = max(kinds.w, mat);
   if (slime > 0.03 && d > 0.0 && d < 0.42) {
     let thick = max(0.08 + 0.18 * kinds.w, 0.4 * mat);
     let swirl = 0.55 + 0.45 * cloud(vec2f(turn * 6.0 + sf, d * 14.0 - C.time * 0.1));
-    rgb += (base * 0.6 + vec3f(0.10, 0.16, 0.14)) * smoothstep(thick, thick * 0.4, d) * swirl * slime * 0.32 * g * (1.0 - inside) * calm;
+    // The slime shows its job: pale around makers of slime, full of golden sugar around givers, and dark around sleepers.
+    var film = base * 0.6 + vec3f(0.10, 0.16, 0.14);
+    if (job == JOB_BUILDER) { film = base * 0.4 + vec3f(0.42, 0.5, 0.5); }
+    if (job == JOB_GIVER) { film = base * 0.25 + vec3f(0.62, 0.42, 0.1); }
+    if (job == JOB_SLEEPER) { film = base * 0.12 + vec3f(0.03, 0.04, 0.08); }
+    rgb += film * smoothstep(thick, thick * 0.4, d) * swirl * slime * 0.32 * g * (1.0 - inside) * calm;
     rgb += (base + 0.1) * line(abs(d - thick * 0.85), 0.005, px) * slime * 0.16 * (1.0 - inside) * calm;
   }
   // A lance at the front, for piercing others and sucking them out.

@@ -376,6 +376,10 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     let burst: u32 = w.tale.folks.iter().map(|f| f.fates[crate::tale::LYSED]).sum();
     let docked: Vec<usize> = (0..4).map(|k| cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.kind == k && g.pact[0] > 0.05).count()).collect();
     say(format!("Partners gave each other food {} times. Cells that dock: {} plants, {} grazers, {} hunters, {} simple. Of all cells give: {:.3}, remember cheaters: {:.3}", w.tale.trades, docked[0], docked[1], docked[2], docked[3], mean(|g| f32::from(g.pact[1] > 0.05)), mean(|g| f32::from(g.pact[2] > 0.05))));
+    let jobs = cells.iter().zip(&genes).filter(|(c, _)| c.alive == 1).fold([0u32; 5], |mut n, (c, g)| { n[c.job(g.sea[3])] += 1; n });
+    let simple: Vec<_> = cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.want[2] == 0.0).collect();
+    let mats: Vec<f32> = cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.sea[3] > 0.1).map(|(c, _)| c.kin).collect();
+    say(format!("Jobs in mats ({} cells that make slime, {} of them close together): {} builders, {} scouts, {} givers, {} sleepers. Gene bridges: {}, now open: {}. Of {} cells without a nucleus have an antidote: {}", mats.len(), mats.iter().filter(|k| **k > 0.4).count(), jobs[1], jobs[2], jobs[3], jobs[4], w.tale.bridges, cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.kind == 3 && c.habit > 0.0).count(), simple.len(), simple.iter().filter(|(_, g)| g.arms[2] > 0.1).count()));
     say(format!("Burst by viruses: {burst}. Mixed their genes: {}. On average: cutting enzymes {:.2}, jumping genes {:.2}, mixing {:.2}. Remember a virus: {}", last.mated, mean(|g| g.ill[1]), mean(|g| g.ill[3]), mean(|g| g.bond[0]), genes.iter().zip(&cells).filter(|(g, c)| c.alive == 1 && g.ill[2] > 0.0).count()));
     // Where the scarce atoms are: what is left in the water, and what cells hold in reserve or in their DNA.
     let hold = |what: fn(&crate::world::Cell) -> i32| cells.iter().filter(|c| c.alive == 1).map(|c| what(c) as i64).sum::<i64>();

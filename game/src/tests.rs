@@ -912,6 +912,23 @@ fn partners_trade_without_losing_an_atom() {
 }
 
 #[test]
+fn bacteria_hand_genes_over_a_bridge() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 3000, false, Start::Early, 7);
+    let base = w.tree.lines.iter().find(|l| l.genes.kind == 3 && l.genes.skin_light > 0.0).unwrap().genes;
+    for (antidote, hue) in [(0.0, 0.1), (1.0, 0.4)] {
+        let genes = Genes { arms: [0.0, 0.0, antidote, 0.0], hue, ..base };
+        w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at: [w.size[0] * 0.5, w.size[1] * 0.1], radius: 8.0, count: 200 });
+    }
+    s.steps(&mut w, 2, 1);
+    let start = s.count(&mut w);
+    s.steps(&mut w, 3600, 4);
+    let end = s.count(&mut w);
+    assert_eq!(start.matter(), end.matter());
+    assert!(w.tale.bridges > 5, "{} bridges", w.tale.bridges);
+}
+
+#[test]
 fn a_changing_sea_keeps_its_matter() {
     let s = Soak::new().unwrap();
     let plan = MapPlan { wild: crate::nature::Wild::Wild, ..Default::default() };

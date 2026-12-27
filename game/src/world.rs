@@ -338,7 +338,7 @@ pub struct Cell {
     pub burnt: f32,
     /// How many parasites live inside it.
     pub lodgers: f32,
-    /// The species that it caught last, as its number + 1.
+    /// The species that it caught last, as its number + 1. For simple cells the slot + 1 of the cell that a gene bridge leads to.
     pub habit: f32,
 }
 /// The network of a cell: its senses and the signals of its own, see life.wgsl.
@@ -358,6 +358,19 @@ pub const NEWER_CELL: usize = 24;
 impl Cell {
     pub fn body(&self) -> i32 {
         self.org.iter().sum()
+    }
+    /// What it does for the mat that it lives in, as a place in `JOBS`: `job_of` in common.wgsl.
+    pub fn job(&self, slime: f32) -> usize {
+        if slime <= 0.1 || self.kin <= 0.4 {
+            return 0;
+        }
+        match self.seed & 15 {
+            1 | 9 => 1,
+            2 => 2,
+            3 | 4 => 3,
+            5 => 4,
+            _ => 0,
+        }
     }
 }
 

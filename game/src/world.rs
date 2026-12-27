@@ -32,14 +32,16 @@ fn stats_for(slots: u32) -> u64 {
     (S_ROWS + ROW * kinds_for(slots) as usize) as u64
 }
 /// The number of slots of a saved world that has grown, from the size of its copy.
-pub fn slots_in(recipe: &Recipe, raw: usize) -> Option<u32> {
+pub fn slots_in(recipe: &Recipe, raw: usize) -> Option<u32> { slots_with(recipe, raw, size_of::<Cell>()) }
+/// The same for cells of another size, as in saves of older versions.
+fn slots_with(recipe: &Recipe, raw: usize, cell: usize) -> Option<u32> {
     let patches = sea_size(recipe.scale, &recipe.map).map(|n| n as usize).iter().product::<usize>();
-    let each = size_of::<Cell>() + SIGNALS * 4 + LINKS * 8 + 4 + size_of::<Genes>();
+    let each = cell + SIGNALS * 4 + LINKS * 8 + 4 + size_of::<Genes>();
     let rest = 4 + 32 + TABLE * size_of::<Genes>() + AIR as usize + patches * (CHANNELS as usize * 4 + 4);
     // Seas that change also keep their ground without the changes.
     [rest, rest + patches * 4].into_iter().filter_map(|r| raw.checked_sub(r)).find_map(|all| {
         let n = all / each;
-        (all % each == 0 && n % 64 == 0 && n > slots(recipe.scale) as usize && n <= MAX_CELLS as usize).then_some(n as u32)
+        (all % each == 0 && n % 64 == 0 && n >= slots(recipe.scale) as usize && n <= MAX_CELLS as usize).then_some(n as u32)
     })
 }
 const S_BORN: usize = 528;
@@ -338,14 +340,24 @@ pub struct Cell {
     pub burnt: f32,
     /// How many parasites live inside it.
     pub lodgers: f32,
-    /// The species that it caught last, as its number + 1.
+    /// The species that it caught last, as its number + 1. For simple cells the slot + 1 of the cell that a gene bridge leads to.
     pub habit: f32,
+    /// Nitrate in its storage vacuole.
+    pub tank: i32,
+    /// How much of its machines for light it has taken down in the dark, from 0 to 1.
+    pub idle: f32,
+    /// How firmly the drops of protein in it have set after long stress, from 0 to 1.
+    pub stuck: f32,
+    /// How much warmth more or less than it was born for it has got used to.
+    pub used: f32,
 }
+/// How long a cell was in versions 10 and 11.
+pub const CELL_11: usize = size_of::<Cell>() - 16;
 /// The network of a cell: its senses and the signals of its own, see life.wgsl.
 pub const SIGNALS: usize = 80;
 /// How many signals saves of version 9 kept, and how long a cell was in versions 5 to 9.
 pub const SIGNALS_9: usize = 64;
-pub const CELL_9: usize = size_of::<Cell>() - 24;
+pub const CELL_9: usize = CELL_11 - 24;
 /// How many signals saves of version 3 to 8 kept.
 pub const SIGNALS_7: usize = 48;
 /// Bytes at the end of a cell that saves of version 2 don't have, and how many signals those kept.
@@ -358,6 +370,19 @@ pub const NEWER_CELL: usize = 24;
 impl Cell {
     pub fn body(&self) -> i32 {
         self.org.iter().sum()
+    }
+    /// What it does for the mat that it lives in, as a place in `JOBS`: `job_of` in common.wgsl.
+    pub fn job(&self, slime: f32) -> usize {
+        if slime <= 0.1 || self.kin <= 0.4 {
+            return 0;
+        }
+        match self.seed & 15 {
+            1 | 9 => 1,
+            2 => 2,
+            3 | 4 => 3,
+            5 => 4,
+            _ => 0,
+        }
     }
 }
 
@@ -701,7 +726,7 @@ pub const PATCH_VOLUME: f32 = 600.0;
 /// The parts at the beginning of a saved world that have one row for each slot: how many bytes, and how many of
 /// them make a row. It only helps to pack the world better, so a wrong guess does no harm.
 pub fn rows(version: u32, scale: u32, raw: usize, known: Option<u32>) -> Vec<(usize, usize)> {
-    let cell = if version > 9 { size_of::<Cell>() } else { CELL_9 }
+    let cell = if version > 11 { size_of::<Cell>() } else if version > 9 { CELL_11 } else { CELL_9 }
         - match version {
             5.. => 0,
             3 | 4 => NEW_IN_5,
@@ -1998,6 +2023,16 @@ impl World {
 
     /// Makes a world exactly as it was saved. Fails if the copy does not fit the recipe.
     pub fn restore(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, age: f64, tick: u32, tree: Tree, raw: &[u8]) -> Option<Self> {
+        // Cells of versions 10 and 11 only lack what they remember since then.
+        let longer;
+        let raw = match (slots_in(&recipe, raw.len()), slots_with(&recipe, raw.len(), CELL_11)) {
+            (None, Some(n)) => {
+                let (cells, rest) = raw.split_at(n as usize * CELL_11);
+                longer = [&widen(cells, CELL_11, &[0; size_of::<Cell>() - CELL_11])[..], rest].concat();
+                &longer
+            }
+            _ => raw,
+        };
         let slots = slots_in(&recipe, raw.len()).unwrap_or(slots(recipe.scale));
         let mut w = Self::with_slots(device, queue, p, recipe, crate::species::founders(recipe.seed, recipe.start), slots);
         // Seas that change also keep their ground without the changes.

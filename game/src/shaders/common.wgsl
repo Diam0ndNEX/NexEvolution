@@ -48,7 +48,13 @@ struct Cell {
   host: u32, host_seed: u32,       // the cell that this one lives inside, as its slot + 1 and its seed, or 0
   burnt: f32,                      // energy spent in this life
   lodgers: f32,                    // how many parasites live inside it, eased
-  habit: f32,                      // the species that it caught last, as its number + 1. It has practice with that one. Below 0: the color of a venomous meal
+  // The species that it caught last, as its number + 1. It has practice with that one. Below 0: the color of a venomous meal.
+  // Simple cells don't hunt. For them it is the slot of the cell that a gene bridge leads to + 1, or 0.
+  habit: f32,
+  tank: i32,                       // nitrate in its storage vacuole = 1 N + 1 O
+  idle: f32,                       // how much of its machines for light it has taken down in the dark, from 0 to 1
+  stuck: f32,                      // how firmly its drops of protein have set after long stress, from 0 to 1
+  used: f32,                       // how much warmth more or less than it was born for it has got used to
 }
 struct Species {
   want: array<vec4f, 6>,           // share of the body for each organelle
@@ -184,6 +190,15 @@ fn pyrenoid(share: f32, nucleus: i32) -> f32 { return smoothstep(0.08, 0.18, sha
 // In a mat of relatives that can bind the nitrogen of the air, one in eight gives up catching light and makes ammonium for
 // the others, who feed it with sugar. Chains of cyanobacteria do this.
 fn is_nurse(seed: u32, nitro: f32, mat: f32, kin: f32) -> bool { return (seed & 7u) == 0u && nitro > 0.05 && mat > 0.1 && kin > 0.4; }
+// The others in a mat share the work, too, though their genes are the same: chance decides at birth who does what. Films of
+// real bacteria have makers of slime, scouts that swim off, givers, and sleepers that outlive a poison. Whoever drifts out
+// of the mat is an ordinary cell again. body.rs has the same rule.
+const JOB_NONE = 0u; const JOB_BUILDER = 1u; const JOB_SCOUT = 2u; const JOB_GIVER = 3u; const JOB_SLEEPER = 4u;
+fn job_of(seed: u32, mat: f32, kin: f32) -> u32 {
+  if (mat <= 0.1 || kin <= 0.4) { return JOB_NONE; }
+  let lot = seed & 15u;
+  return select(select(select(select(JOB_NONE, JOB_SLEEPER, lot == 5u), JOB_GIVER, lot == 3u || lot == 4u), JOB_SCOUT, lot == 2u), JOB_BUILDER, lot == 1u || lot == 9u);
+}
 // Which number of `kinds` stands for what, in the order of `VERSIONS` in parts.rs.
 const V_WHIP = 0u; const V_WAVE = 1u; const V_ROWS = 2u; const V_LEGS = 3u;               // tails and hairs
 const V_CUP = 4u; const V_PLATES = 5u; const V_SECOND = 6u; const V_MANY = 7u;            // eye, armour, nuclei

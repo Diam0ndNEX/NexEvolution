@@ -57,6 +57,7 @@ const S_PICK = 17490u; const ENDS = 8u; const S_PICK_SUM = 17522u; const GENES =
 const S_GREW = 22418u;
 const S_SILICA = 22430u; const S_LODGERS = 22431u; // silica in the world and parasites inside cells, at each count
 const S_TRADED = 17488u;           // how often partners gave each other something
+const S_BRIDGED = 17489u;          // how many gene bridges brought something over
 const EATEN = 0u; const STARVED = 1u; const OLD_AGE = 2u; const POISONED = 3u; const BURST = 4u; const REMOVED = 5u; const CROWDED = 6u; const SUNBURN = 7u; const ACID = 11u; const WEATHER = 8u; const BROKEN = 9u; const VENOMOUS = 10u;
 const BORN = 12u; const FED = 13u; const JOINED = 14u; const LYSED = 15u; const CHILD = 16u;
 

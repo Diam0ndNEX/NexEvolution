@@ -8,7 +8,7 @@ use crate::{
     soak::Soak,
     species::{Genes, Start, ESSENTIAL, GENES_3, GENES_4, GENES_7, GENES_9, LINKS, OLDER_GENES, TABLE},
     tree::Tree,
-    world::{older_slots, CELL_9, CHANNELS, CHANNELS_6, CHANNELS_9, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, SIGNALS_7, SIGNALS_9, YEAR},
+    world::{older_slots, CELL_9, CELL_11, CHANNELS, CHANNELS_6, CHANNELS_9, Cell, Recipe, Sky, Stats, World, BALANCE, DAY, MUTATION, NEWER_CELL, NEW_IN_3, NEW_IN_5, OLDER_SIGNALS, SIGNALS, SIGNALS_7, SIGNALS_9, YEAR},
 };
 
 fn world(s: &Soak, cells: u32, one: bool, start: Start, seed: u32) -> World {
@@ -67,6 +67,10 @@ fn before_the_glass(w: &World, raw: &[u8]) -> Vec<u8> {
     let patches = w.water_cells();
     let cut = |raw: &[u8], size: usize, to: usize| raw.chunks(size).flat_map(|c| &c[..to]).copied().collect::<Vec<u8>>();
     let (cells, rest) = raw.split_at(n * size_of::<Cell>());
+    // Nobody had a tank yet, so its nitrate counts as the ammonium and oxygen that it is made of.
+    let mut cells: Vec<Cell> = bytemuck::pod_collect_to_vec(cells);
+    cells.iter_mut().for_each(|c| (c.ammonium, c.o2, c.tank) = (c.ammonium + c.tank, c.o2 + c.tank, 0));
+    let cells: &[u8] = bytemuck::cast_slice(&cells);
     let (signals, rest) = rest.split_at(n * SIGNALS * 4);
     let (links, rest) = rest.split_at(n * LINKS * 8);
     let size = CHANNELS as usize * 4;
@@ -791,6 +795,31 @@ fn small_cells_live_in_crumbly_rock() {
 }
 
 #[test]
+fn worlds_saved_before_the_nitrate_tank_open() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 5);
+    s.steps(&mut w, 600, 1);
+    let copy = w.export(&s.device, &s.queue, &s.pipes);
+    s.wait();
+    let raw = copy.read().unwrap();
+    let a = s.count(&mut w);
+    let n = w.capacity() as usize * size_of::<Cell>();
+    // As version 11 kept it: cells without what they remember since then, so the nitrate in their tanks is missing.
+    let mut tanks = 0;
+    let mut old: Vec<u8> = raw[..n].chunks(size_of::<Cell>()).flat_map(|c| {
+        let cell: Cell = bytemuck::pod_read_unaligned(c);
+        tanks += cell.tank;
+        c[..CELL_11].to_vec()
+    }).collect();
+    assert!(tanks > 0, "somebody has filled its tank");
+    old.extend_from_slice(&raw[n..]);
+    let recipe = Recipe { scale: 2000, one_cell: false, start: Start::Full, map: MapPlan::classic([Wish::Any; 6]), seed: 5, balance: BALANCE, mutation: MUTATION };
+    let mut back = World::restore(&s.device, &s.queue, &s.pipes, recipe, w.age(), w.tick(), w.tree.clone(), &old).unwrap();
+    let b = s.count(&mut back);
+    assert_eq!((a.alive, a.carbon, a.nitrogen - tanks as u32, a.phosphorus), (b.alive, b.carbon, b.nitrogen, b.phosphorus));
+}
+
+#[test]
 fn worlds_saved_before_partners_open() {
     let s = Soak::new().unwrap();
     let mut w = world(&s, 2000, false, Start::Full, 5);
@@ -909,6 +938,23 @@ fn partners_trade_without_losing_an_atom() {
     };
     let (some, many) = (trades([0.0; 4]), trades([1.0, 1.0, 1.0, 0.0]));
     assert!(many > 200 && 2 * many > 3 * some, "{some} trades without, {many} with the new pair");
+}
+
+#[test]
+fn bacteria_hand_genes_over_a_bridge() {
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 3000, false, Start::Early, 7);
+    let base = w.tree.lines.iter().find(|l| l.genes.kind == 3 && l.genes.skin_light > 0.0).unwrap().genes;
+    for (antidote, hue) in [(0.0, 0.1), (1.0, 0.4)] {
+        let genes = Genes { arms: [0.0, 0.0, antidote, 0.0], hue, ..base };
+        w.act(&s.device, &s.queue, &s.pipes, Act::Place { genes, brain: Vec::new(), parent: None, at: [w.size[0] * 0.5, w.size[1] * 0.1], radius: 8.0, count: 200 });
+    }
+    s.steps(&mut w, 2, 1);
+    let start = s.count(&mut w);
+    s.steps(&mut w, 3600, 4);
+    let end = s.count(&mut w);
+    assert_eq!(start.matter(), end.matter());
+    assert!(w.tale.bridges > 5, "{} bridges", w.tale.bridges);
 }
 
 #[test]

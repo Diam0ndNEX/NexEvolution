@@ -356,7 +356,7 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
         }
     }
     // What happens to a cell shows inside it: a virus, old age, a full store, glaring light, an alarm.
-    for (name, kind) in [("state-sick", Kind::Grazer), ("state-old", Kind::Grazer), ("state-fed", Kind::Plant), ("state-glare", Kind::Plant), ("state-alarm", Kind::Hunter), ("state-hot", Kind::Hunter), ("state-oil", Kind::Plant), ("state-dry", Kind::Plant), ("state-dying", Kind::Grazer), ("state-starved", Kind::Simple), ("state-red", Kind::Plant), ("state-hunger", Kind::Hunter), ("state-magnet", Kind::Simple), ("state-mould", Kind::Simple), ("state-ready", Kind::Simple), ("state-iron", Kind::Grazer)] {
+    for (name, kind) in [("state-sick", Kind::Grazer), ("state-old", Kind::Grazer), ("state-fed", Kind::Plant), ("state-glare", Kind::Plant), ("state-alarm", Kind::Hunter), ("state-hot", Kind::Hunter), ("state-stuck", Kind::Grazer), ("state-dawn", Kind::Plant), ("state-oil", Kind::Plant), ("state-dry", Kind::Plant), ("state-dying", Kind::Grazer), ("state-starved", Kind::Simple), ("state-red", Kind::Plant), ("state-hunger", Kind::Hunter), ("state-magnet", Kind::Simple), ("state-mould", Kind::Simple), ("state-ready", Kind::Simple), ("state-iron", Kind::Grazer)] {
         if !name.contains(only) {
             continue;
         }
@@ -371,6 +371,8 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
             "state-glare" => c.light = 2.4,
             "state-oil" => (c.lipid, c.ammonium, c.amino) = ((body * 1.1) as i32, 0, 0),
             "state-dry" => c.volume = body * 0.62,
+            "state-stuck" => c.stuck = 0.8,
+            "state-dawn" => (c.idle, c.light) = (0.6, 0.3),
             "state-dying" => c.health = 0.08,
             "state-starved" => c.atp = 0.0,
             "state-red" => (c.lipid, c.light) = ((body * 1.1) as i32, 2.0),
@@ -383,6 +385,23 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
             _ => c.spark = 0.55,
         }
         shoot(name, &full, &stage(&full, &[c]), middle, short * 0.36 / c.radius, 3.0)?;
+    }
+    // A mat in which each cell has its job, and two bacteria with a gene bridge.
+    if "state-mat".contains(only) || "state-bridge".contains(only) {
+        let k = find(&full, Kind::Simple, 0);
+        let mat: Vec<Cell> = (0..19u32)
+            .map(|n| {
+                let (ring, at) = if n == 0 { (0.0, 0.0) } else if n < 7 { (1.0, n as f32 / 6.0) } else { (2.0, n as f32 / 12.0) };
+                let r = grown(&full.tree.lines[k], k as u32, 0, middle, 0.0, 0.95).radius * 2.15 * ring;
+                let place = [middle[0] + r * (at * std::f32::consts::TAU).cos(), middle[1] + r * (at * std::f32::consts::TAU).sin()];
+                Cell { kin: 0.8, ..grown(&full.tree.lines[k], k as u32, 7919 * 16 * (n + 1) + n % 16, place, at * 5.0, 0.95) }
+            })
+            .collect();
+        shoot("state-mat", &full, &stage(&full, &mat), middle, short / (12.0 * mat[0].radius), 3.0)?;
+        let mut pair = [mat[0], mat[1]];
+        pair[1].pos = [middle[0] + 3.6 * mat[0].radius, middle[1] + 0.5];
+        (pair[0].habit, pair[0].kin, pair[1].kin) = (2.0, 0.0, 0.0);
+        shoot("state-bridge", &full, &stage(&full, &pair), [middle[0] + 1.8 * mat[0].radius, middle[1]], short / (6.0 * mat[0].radius), 3.0)?;
     }
     for (i, divide) in [0.08, 0.22, 0.4, 0.52, 0.66, 0.8, 0.94].into_iter().enumerate() {
         let name = format!("division-{}", i + 1);

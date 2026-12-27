@@ -692,12 +692,14 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             let (eat, walls, cut, skin) = if fungus { ([0.0; 4], [0.0, 0.0, 1.0, 0.0], [0.7, 0.0, 0.4, 0.0], [0.0; 4]) } else { outfit(kind, i) };
             let eats = |n| if brewer && i == n { 0.9 } else { 0.0 };
             // Some sorts can live together, such as algae and fungi in lichens.
+            let mat = vents && i % 2 == 0 || kind == Kind::Plant && i == 2;
             let docks = fungus || brewer && i == 0 || kind == Kind::Plant && matches!(i, 1 | 2) || kind == Kind::Grazer && i == 1;
-            let pact = if docks && start != Start::Early { [0.7, 0.6, 0.5, 0.0] } else { PLAIN.pact };
+            let pact = if docks && start != Start::Early { [0.7, 0.6, 0.5, 0.0] } else if mat && start != Start::Early { [0.0, 0.4, 0.0, 0.0] } else { PLAIN.pact };
             // What it can stand and how it sticks together. Vents lie deep down.
             let sea = if start == Start::Early { [0.0, if vents { 0.8 } else { 0.0 }, 0.0, 0.0] } else {
                 match (kind, i) {
-                    _ if vents => [0.1, 0.8, 0.0, 0.0],
+                    // White mats of bacteria cover the ground around real vents.
+                    _ if vents => [0.1, 0.8, 0.0, if i % 2 == 0 { 0.6 } else { 0.0 }],
                     (Kind::Plant, 2) => [0.0, 0.0, 0.0, 0.5],
                     (Kind::Plant, 4) => [0.6, 0.0, 0.0, 0.0],
                     (Kind::Plant, 1) => [0.0, 0.0, 0.5, 0.0],

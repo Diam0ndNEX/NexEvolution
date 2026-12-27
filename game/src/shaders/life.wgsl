@@ -213,6 +213,8 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   // Membrane, cell wall and tough filaments resist it.
   var power = 4.0 * f32(c.org[LYSOSOMES] + c.org[ACTIN] + c.org[FOOD_VACUOLES]) / b;
   if (c.mouth < 0.0 || c.divide > 0.0 || c.rest > 0.0 || c.org[FOOD_VACUOLES] == 0 || f32(c.gut_c) > b * 0.3 || f32(c.sugar + c.lipid + c.starch / 2) > b * 1.2) { power = 0.0; }
+  // The skin around each meal comes from the cell's own skin and has to go back first, so a full cell bites more weakly.
+  power *= 1.0 - 0.25 * min(f32(c.gut_c) / (0.3 * b), 1.0);
   // Poison numbs the mouth. What it hunts, plants or animals, is a matter of taste: who takes both is good at neither.
   power *= 1.0 - 0.8 * min(c.venom, 1.0);
   let g_at = TABLE + id.x;
@@ -223,13 +225,14 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   let bitter = 0.6 + 1.2 * clamp(1.0 - f32(c.phosphate) / (0.05 * b), 0.0, 1.0) * f32(c.org[CHLOROPLASTS] > 0);
   let weapon = (1.0 - c.rest) * (0.05 * bitter * arms.y + f32(c.spark > 0.5 && c.packed > 0) * arms.x * (0.25 + 0.75 * arms.y));
   let slimy = species[g_at].skin.w;
+  let job = job_of(c.seed, species[g_at].sea.w, c.kin);
   let defence = 2.5 * c.rest + (1.4 * min(f32(c.org[MEMBRANE]), 0.3 * b) + 1.2 * f32(c.org[FILAMENTS]) + 0.8 * f32(c.shell)) / b + 0.12
     // Long bodies and arms are hard to get into a mouth.
     + 0.05 * species[g_at].form.x + 0.08 * species[g_at].form.y + 0.25 * species[g_at].spikes * bristling(c.pos)
     // Slime slips away, and stiff skin gives no hold.
     + 0.25 * slimy + 0.12 * species[g_at].skin.y
     // In a mat of slime relatives cover each other.
-    + 0.5 * species[g_at].sea.w * c.kin;
+    + 0.5 * species[g_at].sea.w * slimes(job) * c.kin;
   // Neighbours need all of this, and looking it up in the cells themselves would be slow. The place counts in parts of
   // the world, so that distances work across the seam. Its last bits are free: speed, cannibal, flash, docking and three bits of
   // the species go with x, and the weapon with y. Then slot, kind, two more bits of the species and radius. Then bites,
@@ -250,7 +253,7 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   let mould = species[g_at].outside * f32(c.org[NUCLEUS] > 0 && c.org[CHLOROPLASTS] == 0) * (1.0 - c.rest);
   let meshed = c.org[NUCLEUS] == 0 && c.rest == 0.0 && wall_kinds(species[g_at].walls).y > 0.4 && f32(c.org[WALL]) > 0.02 * b;
   sorted[P.capacity + at] = vec4u(pack4x8unorm(species[g_at].cut), pack4x8unorm(wall / 3.0), pack4x8unorm(ways),
-    u32(species[g_at].want[0].z > 0.0) | (u32(lodges(id.x) && c.rest == 0.0) << 1u) | (u32(clamp(species[g_at].sea.w, 0.0, 1.0) * 255.0) << 8u) | (u32(clamp(species[g_at].taste, 0.0, 1.0) * 255.0) << 16u)
+    u32(species[g_at].want[0].z > 0.0) | (u32(lodges(id.x) && c.rest == 0.0) << 1u) | (u32(clamp(species[g_at].sea.w * slimes(job), 0.0, 1.0) * 255.0) << 8u) | (u32(clamp(species[g_at].taste, 0.0, 1.0) * 255.0) << 16u)
       | (u32(meshed) << 2u) | (u32(clamp(mould, 0.0, 1.0) * 255.0) << 24u));
 }
 
@@ -393,7 +396,7 @@ fn contacts(@builtin(global_invocation_id) id: vec3u) {
       // Slime holds relatives together in mats.
       if (!stranger && sticky > 0.05 && l2 > reach * reach && l2 < (reach + 2.0) * (reach + 2.0)) {
         let gap = sqrt(l2) - reach;
-        f -= many * sticky * d / (gap + reach) * 0.05 * min(gap + 0.1, 1.0) * min(4.0 - 2.0 * gap, 1.0);
+        f -= many * sticky * d / (gap + reach) * 0.1 * min(gap + 0.1, 1.0) * min(4.0 - 2.0 * gap, 1.0);
       }
       if (l2 >= reach * reach) { continue; }
       let l = sqrt(max(l2, 1e-8));
@@ -479,7 +482,7 @@ fn nitrogen(c: ptr<function, Cell>) -> i32 { return body(c) + (*c).ammonium + mo
 fn phosphorus(c: ptr<function, Cell>) -> i32 { return (*c).phosphate + genetic(c) + (*c).gut_p; }
 // Gases and salts of a dead cell mix straight into the water.
 fn spill(c: ptr<function, Cell>, at: u32) {
-  give(at, OXYGEN, (*c).o2); give(at, CO2, (*c).co2); give(at, CHALK, (*c).shell); give(at, SALT, (*c).na); give(at, POTASSIUM, (*c).k); give(at, IRON, (*c).iron); give(at, SILICA, (*c).glass);
+  give(at, OXYGEN, (*c).o2); give(at, CO2, (*c).co2); give(at, CHALK, (*c).shell); give(at, SALT, (*c).na); give(at, POTASSIUM, (*c).k); give(at, IRON, (*c).iron); give(at, SILICA, (*c).glass); give(at, NITRATE, (*c).tank);
 }
 fn watched(a: u32, b: u32) -> bool {
   for (var k = 0u; k < WATCHED; k++) {
@@ -634,7 +637,8 @@ fn trade_with_partner(me: u32) {
   // Whoever gives nothing gets half at most, and less from those who remember it.
   let trust = 16 - select(0, 8 + mine.z / 2, theirs.y < 2);
   let dock = select(min(mine.x, theirs.x), i32(16.0 * min(species[TABLE + me].sea.w, species[TABLE + who].sea.w)), cells[me].species == cells[who].species);
-  let part = dock * mine.y * trust * clamp(i32(P.stride), 1, 4) * 12 / 4096;     // in 256ths
+  let gives = select(1, 2, cells[me].species == cells[who].species && job_of(cells[me].seed, species[TABLE + me].sea.w, cells[me].kin) == JOB_GIVER);
+  let part = dock * mine.y * trust * clamp(i32(P.stride), 1, 4) * 12 * gives / 4096;     // in 256ths
   if (part <= 0) { return; }
   var size = 1;
   for (var k = 0u; k < PARTS; k++) { size += cells[me].org[k]; }
@@ -645,6 +649,35 @@ fn trade_with_partner(me: u32) {
   cells[me].sugar -= sugar; cells[me].ammonium -= nitro; cells[me].phosphate -= phos;
   atomicAdd(&meals[who * 8u], sugar); atomicAdd(&meals[who * 8u + 1u], nitro); atomicAdd(&meals[who * 8u + 2u], phos);
   atomicAdd(&stats[S_TRADED], 1u);
+}
+// How much slime cells with a job in the mat make, compared with the others.
+fn slimes(job: u32) -> f32 { return select(select(1.0, 0.3, job == JOB_SCOUT), 1.8, job == JOB_BUILDER); }
+// Bacteria reach for each other with a thin hair and pull a bridge across, through which a ring of DNA is copied. It takes
+// a few seconds, and if they drift apart before that, nothing arrives. Poison in the water makes them do it much more often.
+fn build_bridge(me: u32) {
+  let c = cells[me];
+  if (c.habit == 0.0 && (c.org[NUCLEUS] > 0 || c.rest > 0.0 || c.divide > 0.0)) { return; }
+  dice = pcg(c.seed ^ (P.tick * 23456789u + 7u));
+  var who = me;
+  if (c.habit > 0.0) { who = min(u32(c.habit) - 1u, P.capacity - 1u); }
+  else {
+    let pressed = c.venom > 0.05 || holes_of(me) > 0.02;
+    if (roll() >= P.dt * select(0.01, 0.05, pressed)) { return; }
+    for (var t = 0; t < 3 && (who == me || cells[who].org[NUCLEUS] > 0); t++) { who = neighbour(me, c.pos); }
+    let from_ = species[TABLE + who]; let own = species[TABLE + me];
+    if (who == me || cells[who].org[NUCLEUS] > 0 || cells[who].rest > 0.0 || cells[who].host != 0u || max(from_.arms.z - own.arms.z, from_.ill.y - own.ill.y) < 0.1) { return; }
+  }
+  var off = cells[who].pos - c.pos;
+  off.x -= P.world.x * round(off.x / P.world.x);
+  let far = length(off) - c.radius - cells[who].radius;
+  if (who == me || c.habit < 0.0 || cells[who].alive == 0u || c.rest > 0.0 || far > 4.0) { cells[me].habit = 0.0; return; }
+  if (c.habit == 0.0) { if (far < 3.0) { cells[me].habit = f32(who + 1u); } return; }
+  if (roll() < P.dt * 0.2) {
+    species[TABLE + me].arms.z = max(species[TABLE + me].arms.z, species[TABLE + who].arms.z);
+    species[TABLE + me].ill.y = max(species[TABLE + me].ill.y, species[TABLE + who].ill.y);
+    cells[me].habit = 0.0;
+    atomicAdd(&stats[S_BRIDGED], 1u);
+  }
 }
 // Parasites. They slip through the skin of a larger cell, and from then on live inside it and from what it has.
 fn lodges(i: u32) -> bool { return species[TABLE + i].lodge.x > 0.25 && cells[i].host == 0u; }
@@ -662,6 +695,8 @@ fn move_inside(me: u32, host: u32) -> bool {
 }
 // Spines grow when the water smells of grazers. Where there are none, they stay short.
 fn bristling(pos: vec2f) -> f32 { return 0.6 + 0.8 * smoothstep(0.0, 40.0, look(spot(pos), SCENT_GRAZER)); }
+// How much iron and other metal a cell has to spare, from 0 to 1.
+fn metal_of(i: u32) -> f32 { return clamp(f32(cells[i].iron) / (0.012 * pow(max(cells[i].radius, 0.1) / 0.045, 2.0)), 0.0, 1.0); }
 fn ate_a_plant(sorts: vec4f) -> bool { return sorts.x > 0.0; }
 // One step inside a host: is it still there, does it digest its guest, and if not, the guest asks for food.
 fn stay_inside(me: u32) {
@@ -694,6 +729,7 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   if (cells[id.x].alive == 0u) { return; }
   if (cells[id.x].host != 0u) { stay_inside(id.x); return; }
   if ((species[TABLE + id.x].pact.x > 0.05 || (species[TABLE + id.x].sea.w > 0.1 && species[TABLE + id.x].pact.y > 0.05)) && ((id.x + P.tick / max(u32(P.stride), 1u)) & 3u) == 0u) { trade_with_partner(id.x); }
+  if (species[TABLE + id.x].kind == 3u) { build_bridge(id.x); }
   let eater = eater_of(id.x);
   if (eater == 0u) { return; }
   var c = cells[id.x];
@@ -739,6 +775,10 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   let toxic = species[TABLE + id.x].arms.y > 0.25;
   if (toxic || roll() < 0.5) { atomicStore(&meals[(eater - 1u) * 8u + 6u], select(i32(c.species + 1u), -1 - i32(species[TABLE + id.x].hue * 1000.0), toxic)); }
   if (is_torn(id.x)) { lose_a_piece(id.x, &c, eater - 1u, select(select(0u, sort, animal), 3u, cells[eater - 1u].species == c.species)); return; }
+  // Cysts, slime and chalk can last until the eater spits them out again. Metal that is pumped into the stomach kills most of
+  // what would survive the acid.
+  let lasts = max(c.rest, 0.5 * species[TABLE + id.x].skin.w + clamp(2.0 * f32(c.shell) / f32(max(body(&c), 1)), 0.0, 0.5));
+  if (c.health > 0.3 && roll() < 0.4 * lasts * (1.0 - 0.7 * metal_of(eater - 1u))) { cells[id.x].health = c.health - 0.1; return; }
   atomicAdd(&stats[S_EATEN], 1u);
   let winner = cells[eater - 1u].species;
   // What sort of prey it was, counted in one byte each.
@@ -838,7 +878,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let dt = P.dt * quick * (1.0 - 0.6 * squeezed - 0.4 * loose_);
   let own = id.x * SIGNALS;
   // Every kind of life is made for some warmth. Helper proteins widen the range, but cost energy.
-  let off = warmth - sp.warm;
+  // Within a minute or two it gets used to a little more or less, by building other fats into its skin, as fish do in winter.
+  if (c.rest == 0.0) { c.used += clamp(clamp(warmth - sp.warm, -0.15, 0.15) - c.used, -P.dt * 0.0015, P.dt * 0.0015); }
+  let off = warmth - sp.warm - c.used;
   // Soft membranes stay supple in the cold, stiff ones and those of archaea hold together in the heat.
   let range = select(0.3 * sp.skin.x - 0.12 * sp.skin.y - 0.2 * sp.ether, 0.25 * sp.skin.y + 0.6 * sp.ether - 0.15 * sp.skin.x, off > 0.0);
   // In the cold, stored fat keeps membranes supple, so whoever ate well before an ice age gets through it better.
@@ -866,6 +908,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Well fed bacteria divide at a larger size than hungry ones.
   let plump = select(1.0, 0.92 + 0.16 * min(f32(c.sugar + c.amino) / (0.4 * f32(max(body(&c), 1))), 1.0), c.org[NUCLEUS] == 0);
   let aim = sp.size * boxed * plump * clamp(1.0 + 0.5 * (1.0 - warmth), 0.65, 1.4);
+  // Under heat, cold or poison proteins gather in drops to wait. Short stress leaves no trace, but after long stress the drops
+  // set and hardly melt again. Helper proteins and shredders take them apart.
+  let strained = clamp(2.5 * abs(c.stress) + c.venom - 0.2, 0.0, 1.0) * (1.0 - c.rest);
+  c.stuck = clamp(c.stuck + P.dt * (0.012 * strained - (0.001 + 0.006 * sp.helper + 0.12 * f32(c.org[PROTEASOMES]) / f32(max(body(&c), 1))) * (1.0 - strained)), 0.0, 1.0);
   let heat = max(c.stress, 0.0);
   let cold = max(-c.stress, 0.0);
   let animal = sp.kind == 1u || sp.kind == 2u;
@@ -962,6 +1008,17 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let got = take(at, NITRATE, whole(dt * 14.0 * hands * skin * drive * salts / (14.0 * thin * calm + salts) * clamp(1.0 - f32(c.ammonium) / (0.1 * hoard * bf), 0.0, 1.0)));
     c.ammonium += got; c.o2 += got; spent += f32(got) * 0.8;
   }
+  // Diatoms and giant bacteria fill their vacuole with nitrate where there is plenty. In airless mud or in the dark they live on
+  // its oxygen for a while, and the nitrogen feeds them as well.
+  let vat = 1.2 * f32(c.org[STORAGE_VACUOLE]);
+  if (vat > 1.0 && salts > 8) { c.tank += take(at, NITRATE, whole(dt * 6.0 * skin * open * power * f32(salts) / (30.0 + f32(salts)) * clamp(1.0 - f32(c.tank) / vat, 0.0, 1.0))); }
+  if (c.tank > 0) {
+    let airless = 1.0 - min(f32(c.o2) / vol / 0.1, 1.0);
+    let poor = clamp(1.0 - f32(c.ammonium) / (0.04 * bf), 0.0, 1.0);
+    let drawn = some(c.tank, whole(dt * bf * (0.08 * airless + 0.04 * poor) * (1.0 - 0.8 * c.rest) + max(f32(c.tank) - 1.3 * vat, 0.0)));
+    c.tank -= drawn; c.o2 += drawn;
+    if (f32(c.ammonium) > 0.25 * hoard * bf) { give(at, NITROGEN, drawn); } else { c.ammonium += drawn; }
+  }
   let ferr = look(at, IRON);
   // Cells with a nucleus lock iron up in little cages of protein, ferritin, so they can store more of it without harm.
   let caged = f32(c.org[NUCLEUS] > 0);
@@ -970,6 +1027,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // They work best at about 27 degrees, which is why their kind blooms in the tropics.
   // Oxygen breaks their enzyme. Large cells with a nucleus shield it better.
   let nurse = is_nurse(c.seed, sp.nitro, sp.sea.w, c.kin);
+  // Work for the mat leaves less for growing. A sleeper hardly grows at all, and so a poison finds little to break in it.
+  let job = job_of(c.seed, sp.sea.w, c.kin);
+  let effort = select(select(1.0, 0.85, job == JOB_BUILDER || job == JOB_GIVER), 0.3, job == JOB_SLEEPER);
+  let dozes = select(1.0, 0.2, job == JOB_SLEEPER);
   if (sp.nitro > 0.02) {
     let fixed = take(air(), NITROGEN, whole(dt * 0.034 * select(1.0, 5.0, nurse) * bf * sp.nitro * max(exp(-pow((warmth - 1.35) / 0.55, 2.0)), 0.6 * sp.ether) * power / (1.0 + select(5.0, 0.5, nurse) * f32(c.o2) / vol * (1.0 - 0.6 * f32(c.org[NUCLEUS] > 0))) * clamp(1.0 - f32(c.ammonium) / (select(0.08, 0.18, nurse) * bf), 0.0, 1.0)));
     c.ammonium += fixed; spent += f32(fixed) * 5.0 + dt * pace * bf * 0.002 * sp.nitro;
@@ -1037,7 +1098,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let by_stone = by_vent + by_salt + by_iron;
   
   // Chromatophores make more of dim light, but bright light is wasted on them.
-  let caught_light = green * light + f32(c.org[CHLOROPLASTS]) * sp.guest.y * (0.95 * light / (0.5 + light) - light);
+  // At night the machines for light are taken down and their parts are used elsewhere. At dawn it takes half a minute until they run.
+  if (c.rest == 0.0) { c.idle = clamp(c.idle + P.dt * select(-0.02 - 0.03 * power, 0.01, light < 0.04), 0.0, 0.6); }
+  let caught_light = (1.0 - 0.6 * c.idle) * green * light + f32(c.org[CHLOROPLASTS]) * sp.guest.y * (0.95 * light / (0.5 + light) - light);
   // Viruses of the first family bring genes for photosynthesis with them, so the light goes on working for them until the end.
   let lent = 1.0 + 0.5 * max(c.virus, 0.0) * f32(family(c.strain) == THIEF);
   let shone = select(1.0, 0.1, nurse) * lent * caught_light * (1.0 + 0.25 * dim) * (1.0 - dazed) * (0.4 + 0.6 * min(f32(c.iron) / (0.004 * (1.0 + dim) * bf), 1.0)) * (1.0 - 0.85 * torn);
@@ -1123,7 +1186,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   // Enzymes made for protein or fat are quicker with flesh, and get more out of it.
   let flesh = clamp(3.0 * f32(c.gut_n) / f32(max(c.gut_c, 1)), 0.0, 1.0);
-  let melt = some(c.gut_c, whole(dt * 1.6 * (1.0 - 0.5 * torn) * (lyso + 0.1 * bf * sp.outside * f32(chewed > 0)) * (1.0 + 0.6 * sp.kinds[4].z * (2.0 * flesh - 0.6)) * (0.3 + 0.7 * power)));
+  let melt = some(c.gut_c, whole(dt * 1.6 * (1.0 - 0.5 * torn) * (lyso + 0.1 * bf * sp.outside * f32(chewed > 0)) * (1.0 + 0.6 * sp.kinds[4].z * (2.0 * flesh - 0.6)) * (0.3 + 0.7 * power) * (0.92 + 0.16 * min(f32(c.iron) / (0.012 * bf), 1.0))));
   c.gut_c -= melt;
   let melt_n = min(some(c.gut_n, whole(f32(melt) * f32(c.gut_n) / f32(max(c.gut_c + melt, 1)) + 0.02)), melt);
   c.gut_n -= melt_n;
@@ -1271,13 +1334,13 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.health -= dt * 0.05 * max(c.harm - 1.0, 0.0);   // cause of death: broken DNA
 
   // Venom of others comes in, less through a wall, and works weaker in a large body. Antidote takes it apart.
-  let hurt = hurt_of(id.x) * (1.0 - 0.6 * clamp((f32(c.org[WALL]) * 12.0 + f32(c.shell) * 6.0) / bf, 0.0, 1.0)) * (1.0 - 0.9 * c.rest) * (1.0 - 0.9 * sp.arms.z) * (1.0 - 0.5 * sp.skin.z) * (1.0 - 0.3 * sp.skin.w);
+  let hurt = hurt_of(id.x) * (1.0 - 0.6 * clamp((f32(c.org[WALL]) * 12.0 + f32(c.shell) * 6.0) / bf, 0.0, 1.0)) * (1.0 - 0.9 * c.rest) * (1.0 - 0.9 * sp.arms.z) * (1.0 - 0.5 * sp.skin.z) * (1.0 - 0.3 * sp.skin.w) * dozes;
   c.venom = min((c.venom + P.dt * 0.5 * hurt * min(sqrt(400.0 / bf), 2.0)) * exp(-P.dt * (0.4 + 0.6 * sp.arms.z
     // Smooth ER takes poisons apart, as in the cells of a liver.
     + 0.4 * min(12.0 * f32(c.org[SMOOTH_ER]) / bf, 1.0))), 1.5);
   c.health -= P.dt * 0.12 * max(c.venom - 0.15, 0.0);   // cause of death: poison
   // Some poisons make holes. What leaks out feeds whoever is near. A second membrane and a wall keep them out.
-  let holes = holes_of(id.x) * (1.0 - 0.7 * sp.skin.z) * (1.0 - 0.6 * clamp(f32(c.org[WALL]) * 8.0 / bf, 0.0, 1.0)) * (1.0 - 0.8 * c.rest)
+  let holes = holes_of(id.x) * dozes * (1.0 - 0.7 * sp.skin.z) * (1.0 - 0.6 * clamp(f32(c.org[WALL]) * 8.0 / bf, 0.0, 1.0)) * (1.0 - 0.8 * c.rest)
     // Fat stores patch holes within seconds.
     * (1.0 - 0.5 * clamp(4.0 * f32(c.lipid) / bf - 0.4, 0.0, 1.0))
     // Lysosomes rush to the hole, melt into the skin and close it.
@@ -1380,6 +1443,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     slow *= clamp(1.0 - 1.5 * mild * (0.85 - swell), 0.4, 1.0);
     // Viruses take over the ribosomes, so hardly anything is built for the cell itself any more.
     slow *= 1.0 - 0.8 * min(2.0 * max(c.virus, 0.0), 1.0);
+    // Drops of protein that have set hard hold on to messages and helpers that the cell needs.
+    slow *= 1.0 - 0.45 * c.stuck;
     let spare_room = max(1.0 - f32(genome) * select(1.5, 1.0, c.org[NUCLEUS] > 0) / bf, 0.3);
     slow *= spare_room * spare_room * select(min(pow(320.0 / bf, 1.4), 1.15), 1.0, animal);
     // Half of all algae can't make vitamin B12 and get it from bacteria. Where microbes work on leftovers, there is enough of it.
@@ -1396,7 +1461,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let message = 1.2 * f32(c.mrna) / (f32(c.mrna) + 0.045 * bf);
     // Ribosomes only hold together with plenty of potassium, which is why every cell on Earth pumps it in.
     let held_ = 0.4 + 0.6 * smoothstep(0.02, 0.2, f32(c.k) / bf);
-    let tl = some(c.amino, whole(dt * 1.8 * f32(c.org[RIBOSOMES]) * held_ * message * slow * stalled * power * queue));
+    let tl = some(c.amino, whole(dt * 1.8 * f32(c.org[RIBOSOMES]) * held_ * message * slow * stalled * power * queue * effort));
     c.amino -= tl;
     c.raw += tl; spent += f32(tl) * 2.0;
     // Rough ER folds them. Some come out wrong and are thrown away.
@@ -1442,6 +1507,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       }
       // Ribosomes hold much of the phosphorus of a cell. Where it is rare, those that grow fast feel it first.
       if (best == RIBOSOMES) { go = min(whole(f32(go) * (0.25 + 0.75 * clamp(f32(c.phosphate) / (0.03 * bf), 0.0, 1.0))), go); }
+      // Proteins of the skin are threaded into it while they are built, which in cells with a nucleus only the rough ER does.
+      if (best == MEMBRANE && c.org[NUCLEUS] > 0) { go = min(whole(f32(go) * (0.6 + 0.4 * min(f32(c.org[ROUGH_ER]) / (0.03 * bf), 1.0))), go); }
       c.org[best] += go; c.packed -= go; c.lipid -= go * 2; spent += f32(go) * 0.4;
     }
     // Before dividing, the whole DNA is copied.
@@ -1530,14 +1597,17 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // Without energy its pumps stand still. Before the water bursts it, a starving cell shuts itself in.
     else if (starving && swell > 1.3 && sleepy > -0.6) { c.rest = 1.0; }
     else if (starving && bf > 0.42 * sp.size && !waits) { digest_self(&c, whole(dt * bf * 0.006)); }
-    else if (starving && !good && sleepy > -0.6) { c.rest = 1.0; }
+    else if (starving && !good && sleepy > -0.6) {
+      // When a slime mould starves, one in five of its cells dies in the stalk that lifts the spores of the others.
+      if (sp.sea.w > 0.1 && c.kin > 0.3 && (c.seed >> 5u) % 5u == 0u) { c.health = -0.2; } else { c.rest = 1.0; }
+    }
   } else if (!early && (c.atp > 0.35 * atp_max || good)) { c.rest = 0.0; }
   // The brine that drips from the ice freezes everyone it touches. Whoever lives through it wakes up when it is gone.
   if (stuff(ground[patch_of(c.pos)]) == ICICLE) { c.rest = 1.0; c.health -= dt * 0.004; }   // cause of death: heat or cold
 
   // Waves shake those that can glow, and at night a stormy sea lights up.
   // Bacteria that can glow do it together, once enough of their kind are around. At night they turn whole seas milky.
-  let milky = sp.kind == 3u && sp.glow > 0.05 && P.day < 0.7 && c.kin > 1.5 && roll() < 1.0 - exp(-P.dt * 2.0 * sp.glow);
+  let milky = sp.kind == 3u && sp.glow > 0.05 && P.day < 0.7 && c.kin > 0.3 && roll() < 1.0 - exp(-P.dt * 2.0 * sp.glow);
   let tossed = milky || sp.glow > 0.05 && P.day < 0.7 && roll() < (1.0 - exp(-P.dt * 1.2 * sp.glow)) * smoothstep(0.15, 0.6, P.storm) * exp(-9.0 * depth_of(c.pos.y));
   // Flashing, changing its smell and floating or sinking on purpose cost energy too.
   c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && (flashes(act_a.w) || (c.spark > 0.5 && sp.glow > 0.05) || tossed));
@@ -1775,7 +1845,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let hairs = 0.5 * (1.0 + 0.7 * k0.z) * (1.0 - 0.6 * k0.w);
   // The tail of a bacterium is a motor that ions turn on their way in, so a good voltage drives it even when energy is short.
   let spins = select(strong, max(strong, clamp(-c.voltage / 70.0, 0.0, 0.8)), c.org[NUCLEUS] == 0);
-  let speed = (1.0 + 0.2 * shape_of.x - 0.25 * shape_of.y * (0.6 + 0.8 * shape_of.z) - 0.12 * shape_of.w) * (1.0 - 0.2 * front) * (1.0 - 0.8 * heavy) * thick * (1.0 - 0.6 * clamp(c.virus, 0.0, 1.0)) * 26.0 * sqrt((f32(c.org[FLAGELLA]) * tail * tail + hairs * f32(c.org[CILIA])) / b) * c.thrust * spins * (1.0 - 0.25 * species[TABLE + id.x].spikes - 0.15 * species[TABLE + id.x].skin.w - 0.2 * species[TABLE + id.x].sea.w) * (1.0 - 0.7 * min(c.divide * 4.0, 1.0)) * (1.0 + 0.15 * long) * (1.0 - clamp(-c.stress, 0.0, 0.7)) * (1.0 - 0.6 * min(c.venom, 1.0));
+  let speed = (1.0 + 0.2 * shape_of.x - 0.25 * shape_of.y * (0.6 + 0.8 * shape_of.z) - 0.12 * shape_of.w) * (1.0 - 0.2 * front) * (1.0 - 0.8 * heavy) * thick * (1.0 - 0.6 * clamp(c.virus, 0.0, 1.0)) * 26.0 * sqrt((f32(c.org[FLAGELLA]) * tail * tail + hairs * f32(c.org[CILIA])) / b) * c.thrust * spins * (1.0 - 0.25 * species[TABLE + id.x].spikes - 0.15 * species[TABLE + id.x].skin.w - 0.2 * species[TABLE + id.x].sea.w + 0.35 * f32(job_of(c.seed, species[TABLE + id.x].sea.w, c.kin) == JOB_SCOUT)) * (1.0 - 0.7 * min(c.divide * 4.0, 1.0)) * (1.0 + 0.15 * long) * (1.0 - clamp(-c.stress, 0.0, 0.7)) * (1.0 - 0.6 * min(c.venom, 1.0));
   // Snap muscles: the body shortens in a blink and shoots forward.
   let g_at = TABLE + id.x;
   let form = species[g_at].form; let coat = species[g_at].coat; let rear = species[g_at].rear;
@@ -1816,8 +1886,8 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let crawl = c.thrust * strong * (12.0 * sqrt(f32(c.org[ACTIN]) / b) * grab * (1.0 + 0.5 * k6.w * shape_of.x)
     + leans * awake * (4.5 * k6.z + 22.0 * k0.w * sqrt(f32(c.org[CILIA]) / b)));
   let jitter = (vec2f(roll(), roll()) - 0.5) * 0.05 * sqrt(P.stride) / c.radius;
-  // Cysts of animals are light and drift up to where plants live, until they are near the surface.
-  let rise = vec2f(0.0, -1.5) * c.rest * smoothstep(0.06, 0.2, depth_of(c.pos.y)) * f32(species[TABLE + id.x].kind == 1u || species[TABLE + id.x].kind == 2u);
+  // The spores of a mat are thrown up. Cysts of animals are light and drift up to where plants live, until they are near the surface.
+  let rise = vec2f(0.0, -1.5) * c.rest * smoothstep(0.06, 0.2, depth_of(c.pos.y)) * f32(species[TABLE + id.x].kind == 1u || species[TABLE + id.x].kind == 2u || species[TABLE + id.x].sea.w > 0.1);
   // Some parasites steer their host up into the light, where it is seen and eaten, as a fluke does with ants on blades of grass.
   let driven = -1.6 * awake * smoothstep(1.5, 5.0, c.lodgers) * smoothstep(0.03, 0.12, depth_of(c.pos.y));
   // Floats lift the cell, a shell drags it down, and with floats it changes depth faster when it wants to.
@@ -2294,8 +2364,11 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   var d = c;
   // Tubes pull the guests to both sides. Without them chance decides, and one daughter may get few chloroplasts or mitochondria.
   let fair = min(20.0 * f32(c.org[MICROTUBULES]) / f32(max(body(&c), 1)), 1.0);
+  // Bacteria without a wall and without threads just wobble apart, so their halves are seldom alike.
+  let loose = f32(c.org[NUCLEUS] == 0) * (1.0 - min(30.0 * f32(c.org[WALL] + c.org[FILAMENTS]) / f32(max(body(&c), 1)), 1.0));
+  let uneven = (rnd(pcg(c.seed + 99u)) - 0.5) * 0.4 * loose;
   for (var k = 0u; k < PARTS; k++) {
-    var part = 0.5;
+    var part = 0.5 + uneven;
     if (k == CHLOROPLASTS || k == MITOCHONDRIA) { part += (rnd(pcg(c.seed + k)) - 0.5) * 0.7 * (1.0 - fair); }
     d.org[k] = clamp(i32(f32(c.org[k]) * part), 0, c.org[k]); c.org[k] -= d.org[k];
   }
@@ -2357,7 +2430,11 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   let grew = S_GREW + min(species[TABLE + id.x].kind, 3u) * 3u;
   atomicAdd(&stats[grew], 1u); atomicAdd(&stats[grew + 1u], u32(age)); atomicAdd(&stats[grew + 2u], u32(16.0 * c.burnt / f32(max(body(&c), 1))));
   c.burnt = 0.0; d.burnt = 0.0; d.lodgers = 0.0;
+  if (species[TABLE + id.x].kind == 3u) { c.habit = 0.0; d.habit = 0.0; }
   d.glass = c.glass / 2; c.glass -= d.glass;
+  d.tank = c.tank / 2; c.tank -= d.tank;
+  // Clumps that no longer dissolve stay with the mother, so that her daughter starts clean. Yeast does the same.
+  d.stuck = 0.2 * c.stuck;
   // Whoever divides inside another cell stays there with both daughters. Nothing out there touches the new one.
   if (c.host != 0u) { push[slot * 3u] = vec4f(0.0); push[slot * 3u + 1u] = vec4f(0.0); push[slot * 3u + 2u] = vec4f(0.0); }
   // One daughter keeps the genes as they were, the other may carry a mistake.
@@ -2381,6 +2458,9 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   if (g.want[0].z > 0.0 && g.want[4].y > 0.0 && d.org[CENTROSOME] == 0 && roll() < 0.02 * P.mutation) { for (var n = 0; n < 5; n++) { mutate(&g); } }
   // Where many have just died, loose DNA lies around.
   if (g.want[0].z == 0.0 && roll() < P.mutation * (1.0 - 0.8 * g.ill.y) * (0.8 + 0.8 * min(look(spot(mid), DEBRIS_N) / 30.0, 1.0))) { let who = neighbour(id.x, mid); if (who != id.x) { pick_up(&g, who); } }
+  // A small ring of DNA sometimes stays behind in one half, so a gene that nobody needs is lost again. Who brews venom can't
+  // lose the antidote and live.
+  if (g.want[0].z == 0.0 && g.arms.z > 0.0 && g.arms.y < 0.05 && c.venom < 0.05 && roll() < 0.05) { g.arms.z = 0.0; }
   species[TABLE + slot] = g;
   d.species = sort_out(&g, c.species);
   cells[id.x] = c;
@@ -2729,9 +2809,9 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u, @builtin(subgroup_invoc
   if (c.alive == 0u) { return; }
   sum_up(0, 1u);
   sum_up(1, u32(carbon(&c)));
-  sum_up(2, u32(nitrogen(&c)));
+  sum_up(2, u32(nitrogen(&c) + c.tank));
   sum_up(1, u32(c.co2 + c.shell));
-  sum_up(3, u32(c.o2 + c.co2 + c.shell));
+  sum_up(3, u32(c.o2 + c.co2 + c.shell + c.tank));
   sum_up(8, u32(phosphorus(&c)));
   sum_up(9, u32(c.na));
   sum_up(10, u32(c.k));

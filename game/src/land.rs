@@ -485,7 +485,8 @@ impl Maker {
         let island = if self.d.roll() < 0.5 { 1.0 } else { -1.0 };
         self.around(x, h / 2.0, wide, h / 2.0, |m, i, px, py| {
             let t = m.across(px, x) / wide;
-            let far = t.abs();
+            // Below the waves its walls have ledges and hollows, different on both sides.
+            let far = t.abs() - 0.8 * (m.grain(173, if t < 0.0 { 0.0 } else { 40.0 }, py, 15.0) - 0.5) * smooth(py / h * 8.0 - 0.8);
             let bump = (m.grain(170, px, 0.0, 9.0) - 0.5) * 3.0;
             let rim = if t * island > 0.0 { -1.0 } else { 4.0 };
             let top = if far < 0.42 {
@@ -496,7 +497,7 @@ impl Maker {
                 rim + bump.abs()
             } else {
                 // Straight down first, then a slope of what broke off.
-                rim + h * (0.42 * smooth((far - 0.62) / 0.1) + 0.55 * ((far - 0.72) / 0.28).max(0.0))
+                rim + h * (0.26 * smooth((far - 0.62) / 0.12) + 0.75 * ((far - 0.68) / 0.32).max(0.0).powf(1.3))
             };
             let hang = 5.0 * (m.grain(171, px, py, 12.0) - 0.5);
             if py > top + if far > 0.62 { hang } else { 0.0 } {
@@ -562,10 +563,10 @@ impl Maker {
         let ground = h * floor[(x.max(0.0) as usize).min(self.w - 1)].clamp(0.6, 0.8);
         let shape = |t: f32| {
             let t = t.abs();
-            let bowl = 0.12 * (1.0 - (t / 0.7).powi(2)).max(0.0);
-            let rim = 0.07 * (-((t - 0.76) / 0.09).powi(2)).exp();
+            let bowl = 0.2 * (1.0 - (t / 0.7).powi(4)).max(0.0);
+            let rim = 0.12 * (-((t - 0.76) / 0.09).powi(2)).exp();
             let peak = 0.15 * (-(t / 0.12).powi(2)).exp();
-            h * (bowl - rim - peak)
+            h * (bowl - rim - peak - 0.06)
         };
         self.around(x, h * 0.75, wide, h * 0.35, |m, i, px, py| {
             let t = m.across(px, x) / wide;
@@ -573,12 +574,12 @@ impl Maker {
             if py > top {
                 let bx = px + 5.0 * (m.grain(191, px, py, 9.0) - 0.5);
                 let crack = (m.grain(192, bx, py, 13.0) - 0.5).abs().min((m.grain(193, bx, py, 19.0) - 0.5).abs());
-                m.rock[i] = crack > 0.035 || py > top + h * 0.12 || py > h * 0.95;
+                m.rock[i] = crack > 0.035 || py < top + 4.0 || py > top + h * 0.12 || py > h * 0.95;
                 m.soft[i] = py < top + h * 0.12;
                 if !m.rock[i] {
                     m.zone[i] = CAVES as u8;
                 }
-            } else if py > top - h * 0.14 && t.abs() < 0.9 {
+            } else if py > top - h * (0.14 + 0.16 * (1.0 - t * t).max(0.0)) && t.abs() < 0.9 {
                 m.rock[i] = false;
             }
         });
@@ -596,7 +597,7 @@ impl Maker {
             let edge = smooth((t - 0.8) / 0.2);
             let y = h * (top + 0.05 * (m.grain(201, px, 0.0, 24.0) - 0.5) + 0.5 * edge) + 6.0 * (m.grain(202, px, py, 12.0) - 0.5);
             // It stands on a narrower foot, with open water below its edges.
-            let foot = 1.0 - 0.6 * smooth((py - y) / (h * 0.4));
+            let foot = 1.0 - 0.6 * smooth((py - y) / (h * 0.4)) - 0.6 * m.grain(204, if m.across(px, x) < 0.0 { 0.0 } else { 40.0 }, py, 13.0) * smooth((py - y) / (h * 0.06));
             if t < 1.0 {
                 if py > y && t < foot {
                     m.rock[i] = true;
@@ -609,24 +610,21 @@ impl Maker {
     /// Kelp from the ground to the surface. It only grows where the ground is not too deep.
     fn forest(&mut self, x: f32, wide: f32) {
         let most = self.h as f32 * 0.5;
-        for k in -(wide as i32)..=wide as i32 {
+        let grounds: Vec<Option<i32>> = (-(wide as i32)..=wide as i32).map(|k| (2..self.h as i32).find(|y| self.rock[self.at((x + k as f32).floor() as i32, *y)]).filter(|y| (*y as f32) < most)).collect();
+        for (n, k) in (-(wide as i32)..=wide as i32).enumerate() {
             let px = (x + k as f32).floor() as i32;
             let edge = 1.0 - (k as f32 / wide).abs();
             // Clearings let the light in.
             if self.grain(200, px as f32, 0.0, 21.0) + 1.5 * edge.min(0.3) < 0.52 {
                 continue;
             }
-            let start = (2.0 + 30.0 * (0.25 - edge).max(0.0)) as i32;
-            let mut own = Vec::new();
-            for y in start..self.h as i32 {
-                let i = self.at(px, y);
-                if self.rock[i] {
-                    if (y as f32) < most {
-                        self.kelp.append(&mut own);
-                    }
-                    break;
-                }
-                own.push((i as u32, (y - start) as u16));
+            // Toward its edges, and where the ground falls away, the plants stay lower, each a little different.
+            let Some(ground) = grounds[n] else { continue };
+            let brink = (1..28).find(|d| n < *d || grounds.get(n + d).is_none_or(|g| g.is_none()) || grounds[n - d].is_none()).unwrap_or(28);
+            let tall = smooth((edge / 0.45).min(brink as f32 / 28.0) + 0.1) * (0.35 + 1.1 * self.grain(203, px as f32, 0.0, 8.0));
+            let start = (ground as f32 - (ground - 2) as f32 * tall.min(1.0)) as i32;
+            for y in start..ground {
+                self.kelp.push((self.at(px, y) as u32, (y - start) as u16));
             }
         }
     }
@@ -680,9 +678,9 @@ impl Maker {
                 }
             });
         }
-        for k in 0..(wf / 170.0).ceil() as i32 {
+        for k in 0..(wf / 420.0).ceil() as i32 {
             let strong = 0.6 + 0.3 * self.d.roll();
-            let x = (k as f32 + self.d.roll()) * 170.0;
+            let x = (k as f32 + self.d.roll()) * 420.0;
             self.vent_group(x, h * 0.8, strong, 40.0);
         }
     }

@@ -209,7 +209,7 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
 
   // Everything else floats in what room is left.
   let g = species[TABLE + list[2u * C.capacity + id.x]];
-  var n = several(select(K_CHLORO, K_CHROMA, g.guest.y > 0.5), c.org[CHLOROPLASTS], unit, 12u, one, 0.35 + 0.65 * c.light, s, 0u);
+  var n = several(select(K_CHLORO, K_CHROMA, g.guest.y > 0.5), c.org[CHLOROPLASTS], unit, 12u, one, (0.35 + 0.65 * c.light) * (1.0 - 0.6 * c.idle), s, 0u);
   // In glaring light chloroplasts hide along the walls. In dim light they spread out.
   if (pyrenoid(f32(c.org[CHLOROPLASTS]) / b, c.org[NUCLEUS]) > 0.4) { for (var i = big; i < count; i++) { bag[i].seed |= 0x80000000u; } }
   let glare = smoothstep(1.2, 2.0, c.light) * clamp(30.0 * f32(c.org[ACTIN]) / b, 0.0, 1.0);

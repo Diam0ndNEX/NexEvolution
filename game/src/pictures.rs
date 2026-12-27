@@ -228,6 +228,25 @@ fn befalls(s: &Studio, new: impl Fn() -> World, only: &str, size: [u32; 2], dir:
     Ok(())
 }
 
+/// The whole sea, and each of its rare places from near.
+fn wonders(s: &Studio, mut w: World, warm: u32, size: [u32; 2], dir: &Path) -> Result<(), String> {
+    s.soak.steps(&mut w, warm, 8);
+    let whole = (size[0] as f32 / w.size[0]).min(size[1] as f32 / (w.size[1] * 1.25));
+    let form = format!("{:?}", w.recipe.map.form).to_lowercase();
+    let mut shots = vec![(format!("form-{form}"), [w.size[0] / 2.0, w.size[1] * 0.42], whole)];
+    for (n, [x, y]) in w.places.iter().filter(|p| p.0 >= 8) {
+        let name = crate::land::WONDERS[(n - 8) % 6].to_lowercase().replace(' ', "-");
+        let at = [x * w.size[0], y * w.size[1]];
+        shots.push((format!("wonder-{name}"), at, size[1] as f32 / (w.size[1] * 0.4)));
+        shots.push((format!("wonder-{name}-near"), at, 5.0));
+    }
+    let v = View::new(&s.soak.device, &s.pipes, &w);
+    for (name, at, zoom) in shots {
+        s.save(&s.draw(&w, &v, at, zoom, w.age() as f32, size), &dir.join(format!("{name}.png")))?;
+    }
+    Ok(())
+}
+
 /// Pictures of single cells, of a division, and of a living world from far to near.
 /// `only` limits it to pictures whose name contains that text.
 pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &str, size: [u32; 2]) -> Result<(), String> {
@@ -261,6 +280,9 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
     }
     if only == "sky" {
         return sky(&s, cells, seed, size, dir);
+    }
+    if only == "wonders" {
+        return wonders(&s, new(cells, Start::Full), warm, size, dir);
     }
     if only == "maps" {
         return maps(&s, new(cells, Start::Full), warm, size, dir);

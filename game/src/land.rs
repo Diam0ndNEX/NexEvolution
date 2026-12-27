@@ -1,7 +1,7 @@
 //! Makes the seas of new worlds: many regions side by side, each with its own floor, and landmarks between them.
 //! Older worlds and their codes keep the maps of `classic` in map.rs. A sea must always come out the same for the same
 //! choices, so changes here also change what the codes of today lead to.
-use crate::map::{noise, paint_rock, soften, Map, MapPlan, Wish, BRINE, CAVES, DEEP, ICE, KIND_A, LAMP, ROCK, SHALLOWS, VENTS};
+use crate::map::{Form, noise, paint_rock, soften, Map, MapPlan, Wish, BRINE, CAVES, DEEP, ICE, KIND_A, LAMP, ROCK, SHALLOWS, VENTS};
 use crate::nature::{lay, Nature, Pass, Sites, Vent, Volcano, GROWS};
 use crate::species::Dice;
 
@@ -16,6 +16,17 @@ pub const ABOUT_LANDS: [&str; 8] = [
     "Crumbly reefs full of small chambers, where the smallest can hide",
     "Tall pillars of rock, some of them joined by arches",
 ];
+/// Rare places. A new sea has a few of them, but never one that is not wished for, so older seas have none. In `places` they
+/// come after the landmarks.
+pub const WONDERS: [&str; 6] = ["Lost City", "Coral atoll", "Kelp forest", "Blue hole", "Underwater river", "Impact crater"];
+pub const ABOUT_WONDERS: [&str; 6] = [
+    "White towers of lime, up to 60 meters high in the real Atlantic. Warm water seeps out of them for over 30,000 years, and there life may have begun",
+    "A volcano sank, and its ring of corals kept growing toward the light. Inside lies a calm, bright lagoon, outside the wall drops into the deep",
+    "Giant algae that grow half a meter in a day. Their leaves shade and calm the water, and the sugar that they leak feeds many",
+    "A cave from an ice age whose roof fell in. It drops straight down, and at its bottom lies salty water without oxygen, full of sulfide",
+    "Water so salty that it runs along the seabed in a bed of its own, with falls and pools. One in the Black Sea is 35 meters deep",
+    "An asteroid struck here. Its heat fed hot springs, and life in the broken rock. Below the crater that ended the dinosaurs, they ran for over a million years",
+];
 const BASINS: usize = 0;
 const ISLES: usize = 1;
 const TRENCH: usize = 2;
@@ -24,6 +35,14 @@ const GLOW: usize = 4;
 const VOLCANO: usize = 5;
 const MAZE: usize = 6;
 const PILLARS: usize = 7;
+const CITY: usize = 8;
+const ATOLL: usize = 9;
+const KELP: usize = 10;
+const HOLE: usize = 11;
+const STREAM: usize = 12;
+const CRATER: usize = 13;
+/// A region without a landmark.
+const PLAIN: usize = 99;
 
 /// The way through a rock must fit the largest cells, with room to spare. In patches, from its middle.
 const WAY: f32 = 2.6;
@@ -50,11 +69,23 @@ pub fn chosen(seed: u32, plan: &MapPlan) -> [bool; 8] {
     has
 }
 
+/// Which wonders a sea gets: all that are wished for, and up to three of those that may be there.
+fn wonders(w: u32, seed: u32, plan: &MapPlan) -> [bool; 6] {
+    let mut d = Dice(seed.wrapping_mul(3266489917).wrapping_add(29));
+    d.roll();
+    let rolls: [f32; 6] = std::array::from_fn(|_| d.roll());
+    let mut may: Vec<usize> = (0..6).filter(|i| plan.wonders[*i] == Wish::Any).collect();
+    may.sort_by(|a, b| rolls[*a].total_cmp(&rolls[*b]));
+    // A narrow sea has little room for them.
+    may.truncate(if w < 600 { 1 } else if d.roll() < 0.5 { 2 } else { 3 });
+    std::array::from_fn(|i| plan.wonders[i] == Wish::Always || may.contains(&i))
+}
+
 /// One stretch of the sea from left to right.
 #[derive(Clone, Copy)]
 struct Region {
     area: usize,
-    /// Its landmark, or 8 for none.
+    /// Its landmark or wonder, or `PLAIN`.
     land: usize,
     /// Whether a hidden sea lies below.
     under: bool,
@@ -72,6 +103,8 @@ impl Region {
 }
 
 struct Maker {
+    /// Whether left and right don't meet, because each will meet its own mirror image.
+    cut: bool,
     w: usize,
     h: usize,
     seed: u32,
@@ -80,6 +113,10 @@ struct Maker {
     /// Rock that is always crumbly, and water lit by crystals.
     soft: Vec<bool>,
     lamp: Vec<bool>,
+    /// Rock that corals have built, white lime, and kelp with how far it lies below the top of its forest.
+    coral: Vec<bool>,
+    lime: Vec<bool>,
+    kelp: Vec<(u32, u16)>,
     /// The area of each patch, once a landmark has set it. 255 leaves it to the region.
     zone: Vec<u8>,
     vents: Vec<Vent>,
@@ -403,6 +440,275 @@ impl Maker {
             }
         }
     }
+    // ---- wonders ----
+
+    /// Slim white towers, each with a mild vent on top that never goes out.
+    fn city(&mut self, x: f32, wide: f32) -> f32 {
+        let h = self.h as f32;
+        let n = (wide / 9.0).round().clamp(3.0, 9.0) as i32;
+        let mut top_of_all = h;
+        for c in 0..n {
+            let t = (c as f32 + 0.5 + 0.5 * (self.d.roll() - 0.5)) / n as f32 * 2.0 - 1.0;
+            let px = x + wide * 0.8 * t;
+            let ground = self.ground_below(px, h * 0.3);
+            // The highest ones stand in the middle.
+            let high = h * (0.07 + 0.17 * (1.0 - t * t) * (0.5 + 0.5 * self.d.roll()));
+            let foot = (high * 0.055).max(2.5);
+            let k = 160 + c as u32 * 2;
+            let top = ground - high;
+            self.around(px, ground - high / 2.0, foot * 2.4, high / 2.0 + 8.0, |m, i, qx, qy| {
+                let down = (qy - top) / high;
+                if !(0.0..1.3).contains(&down) {
+                    return;
+                }
+                // Ledges like the hats of mushrooms, where the warm water drips upward.
+                let hat = 1.0 + 0.7 * (down * high / 7.0 + m.grain(k, 0.0, qy, 9.0)).fract().powi(3);
+                let body = (1.3 + foot * down.powf(0.8)) * hat * (0.75 + 0.5 * m.grain(k + 1, qx, qy, 6.0));
+                if m.across(qx, px).abs() < body {
+                    m.rock[i] = true;
+                    m.lime[i] = true;
+                }
+            });
+            if top > 8.0 {
+                let group = 1000 + self.vents.len();
+                self.vents.push(Vent { x: px.rem_euclid(self.w as f32), y: top - 1.0, strong: 0.55 + 0.3 * self.d.roll(), white: true, group });
+            }
+            top_of_all = top_of_all.min(top);
+        }
+        top_of_all / h
+    }
+    /// A ring of corals on a sunken volcano: seen from the side, two walls up to the light and a lagoon between them.
+    fn atoll(&mut self, x: f32, wide: f32) {
+        let h = self.h as f32;
+        let shallow = (h * 0.045).clamp(6.0, 26.0);
+        // One side carries an island, the other one lies below the waves.
+        let island = if self.d.roll() < 0.5 { 1.0 } else { -1.0 };
+        self.around(x, h / 2.0, wide, h / 2.0, |m, i, px, py| {
+            let t = m.across(px, x) / wide;
+            let far = t.abs();
+            let bump = (m.grain(170, px, 0.0, 9.0) - 0.5) * 3.0;
+            let rim = if t * island > 0.0 { -1.0 } else { 4.0 };
+            let top = if far < 0.42 {
+                shallow + bump
+            } else if far < 0.5 {
+                shallow + (rim + bump.abs() - shallow) * smooth((far - 0.42) / 0.08)
+            } else if far < 0.62 {
+                rim + bump.abs()
+            } else {
+                // Straight down first, then a slope of what broke off.
+                rim + h * (0.42 * smooth((far - 0.62) / 0.1) + 0.55 * ((far - 0.72) / 0.28).max(0.0))
+            };
+            let hang = 5.0 * (m.grain(171, px, py, 12.0) - 0.5);
+            if py > top + if far > 0.62 { hang } else { 0.0 } {
+                m.rock[i] = true;
+                m.coral[i] = py < top.max(0.0) + 9.0 + hang && py < h * 0.3 && (far > 0.4 || m.grain(172, px, py, 11.0) > 0.62);
+            }
+            if far < 0.7 && py < h * 0.2 {
+                m.zone[i] = SHALLOWS as u8;
+            }
+        });
+    }
+    /// A shaft straight down from a shallow floor, wider below, with foul brine at its bottom.
+    fn hole(&mut self, x: f32, wide: f32) -> f32 {
+        let h = self.h as f32;
+        let mouth = (wide * 0.3).min(h * 0.09).max(5.0);
+        let top = self.ground_below(x, h * 0.02);
+        let end = h * 0.93;
+        self.around(x, (top + end) / 2.0, wide.max(mouth * 2.5), (end - top) / 2.0 + 4.0, |m, i, px, py| {
+            let down = (py - top) / (end - top);
+            let bell = mouth * (0.85 + 1.1 * smooth((down - 0.45) / 0.4)) * (0.8 + 0.4 * m.grain(180, px, py, 17.0));
+            let far = m.across(px, x).abs();
+            if py < end - 3.0 * m.grain(181, px, 0.0, 8.0) && far < bell {
+                m.rock[i] = false;
+                m.zone[i] = if down > 0.8 { BRINE } else if down > 0.1 { CAVES } else { SHALLOWS } as u8;
+            } else if far < bell + 5.0 && down > 0.05 {
+                // Firm walls, or a cave beside it would let the brine out.
+                m.rock[i] = true;
+            }
+        });
+        (top + end) / 2.0 / h
+    }
+    /// Pools in steps down the seabed, joined by thin falls of brine.
+    fn stream(&mut self, x: f32, wide: f32, floor: &[f32]) {
+        let h = self.h as f32;
+        let ground = floor[(x.max(0.0) as usize).min(self.w - 1)].clamp(0.6, 0.84);
+        let side = if self.d.roll() < 0.5 { 1.0 } else { -1.0 };
+        let steps = (wide / 14.0).round().clamp(3.0, 7.0);
+        let drop = (0.945 - ground - 0.03) / steps;
+        self.around(x, h * 0.8, wide, h * 0.26, |m, i, px, py| {
+            let t = (m.across(px, x) / wide * side + 1.0) / 2.0;
+            if !(0.0..1.0).contains(&t) {
+                return;
+            }
+            let k = (t * steps).floor().min(steps - 1.0);
+            let own = t * steps - k;
+            let level = h * (ground + drop * k);
+            // Each step is a trough whose lower rim is a little lower than its upper one.
+            let bowl = level + h * 0.03 * (own * std::f32::consts::PI).sin().max(0.0).powf(0.6) + if own > 0.93 { 1.5 } else { -1.5 * (1.0 - own / 0.1).max(0.0) };
+            // The water above stays open, and at both ends the land comes up to the seabed around it.
+            if py > bowl {
+                m.rock[i] = true;
+            } else if py > level - h * 0.1 * smooth(t.min(1.0 - t) * 8.0) {
+                m.rock[i] = false;
+            }
+            if py <= bowl && (py > level - 0.5 || own > 0.93 && py > bowl - 2.5) {
+                m.zone[i] = BRINE as u8;
+            }
+        });
+    }
+    /// A wide bowl with a raised rim and a peak in its middle, cracked all through, with hot springs along the ring.
+    fn crater(&mut self, x: f32, wide: f32, floor: &[f32]) -> f32 {
+        let h = self.h as f32;
+        let ground = h * floor[(x.max(0.0) as usize).min(self.w - 1)].clamp(0.6, 0.8);
+        let shape = |t: f32| {
+            let t = t.abs();
+            let bowl = 0.12 * (1.0 - (t / 0.7).powi(2)).max(0.0);
+            let rim = 0.07 * (-((t - 0.76) / 0.09).powi(2)).exp();
+            let peak = 0.15 * (-(t / 0.12).powi(2)).exp();
+            h * (bowl - rim - peak)
+        };
+        self.around(x, h * 0.75, wide, h * 0.35, |m, i, px, py| {
+            let t = m.across(px, x) / wide;
+            let top = ground + shape(t) + 5.0 * (m.grain(190, px, 0.0, 9.0) - 0.5);
+            if py > top {
+                let bx = px + 5.0 * (m.grain(191, px, py, 9.0) - 0.5);
+                let crack = (m.grain(192, bx, py, 13.0) - 0.5).abs().min((m.grain(193, bx, py, 19.0) - 0.5).abs());
+                m.rock[i] = crack > 0.035 || py > top + h * 0.12 || py > h * 0.95;
+                m.soft[i] = py < top + h * 0.12;
+                if !m.rock[i] {
+                    m.zone[i] = CAVES as u8;
+                }
+            } else if py > top - h * 0.14 && t.abs() < 0.9 {
+                m.rock[i] = false;
+            }
+        });
+        for t in [-0.55, 0.0, 0.55] {
+            let strong = 0.75 + 0.25 * self.d.roll();
+            self.vent_group(x + wide * t, h * 0.45, strong, wide * 0.12);
+        }
+        ground / h
+    }
+    /// A flat mountain whose top lies in the light, for kelp to stand on.
+    fn shelf(&mut self, x: f32, wide: f32, top: f32) {
+        let h = self.h as f32;
+        self.around(x, h / 2.0, wide, h / 2.0, |m, i, px, py| {
+            let t = m.across(px, x).abs() / wide;
+            let edge = smooth((t - 0.8) / 0.2);
+            let y = h * (top + 0.05 * (m.grain(201, px, 0.0, 24.0) - 0.5) + 0.5 * edge) + 6.0 * (m.grain(202, px, py, 12.0) - 0.5);
+            // It stands on a narrower foot, with open water below its edges.
+            let foot = 1.0 - 0.6 * smooth((py - y) / (h * 0.4));
+            if t < 1.0 {
+                if py > y && t < foot {
+                    m.rock[i] = true;
+                } else if py <= y && t < 0.9 {
+                    m.rock[i] = false;
+                }
+            }
+        });
+    }
+    /// Kelp from the ground to the surface. It only grows where the ground is not too deep.
+    fn forest(&mut self, x: f32, wide: f32) {
+        let most = self.h as f32 * 0.5;
+        for k in -(wide as i32)..=wide as i32 {
+            let px = (x + k as f32).floor() as i32;
+            let edge = 1.0 - (k as f32 / wide).abs();
+            // Clearings let the light in.
+            if self.grain(200, px as f32, 0.0, 21.0) + 1.5 * edge.min(0.3) < 0.52 {
+                continue;
+            }
+            let start = (2.0 + 30.0 * (0.25 - edge).max(0.0)) as i32;
+            let mut own = Vec::new();
+            for y in start..self.h as i32 {
+                let i = self.at(px, y);
+                if self.rock[i] {
+                    if (y as f32) < most {
+                        self.kelp.append(&mut own);
+                    }
+                    break;
+                }
+                own.push((i as u32, (y - start) as u16));
+            }
+        }
+    }
+
+    // ---- shapes that change everything ----
+
+    /// Water runs through all rock, between plates that no longer fit together, and pieces of them float free.
+    fn shatter(&mut self) {
+        let (wf, h) = (self.w as f32, self.h as f32);
+        self.around(wf / 2.0, h * 0.5, wf / 2.0, h * 0.5, |m, i, px, py| {
+            if !m.rock[i] || py > h * 0.95 || m.zone[i] == BRINE as u8 {
+                return;
+            }
+            // Plates are what lies nearest to each of many scattered points. Between two of them runs a crack.
+            let size = 30.0;
+            let across = (wf / size).round().max(2.0);
+            let (gx, gy) = (px / wf * across, py / size);
+            let mut near = [9.0f32; 2];
+            for j in -1..=1 {
+                for k in -1..=1 {
+                    let (cx, cy) = (gx.floor() as i32 + k, gy.floor() as i32 + j);
+                    let mut d = Dice(m.seed ^ (cx.rem_euclid(across as i32) as u32).wrapping_mul(73856093) ^ (cy as u32).wrapping_mul(19349663));
+                    d.roll();
+                    let far = (cx as f32 + 0.1 + 0.8 * d.roll() - gx).hypot(cy as f32 + 0.1 + 0.8 * d.roll() - gy);
+                    if far < near[0] {
+                        near = [far, near[0]];
+                    } else if far < near[1] {
+                        near[1] = far;
+                    }
+                }
+            }
+            if (near[1] - near[0]) * size < 6.5 {
+                m.rock[i] = false;
+                if py > h * 0.5 {
+                    m.zone[i] = CAVES as u8;
+                }
+            }
+        });
+        for k in 0..(wf / 26.0) as u32 {
+            let (x, y, size) = (self.d.roll() * wf, h * (0.14 + 0.6 * self.d.roll()), 3.0 + 9.0 * self.d.roll().powi(2));
+            let turn = self.d.roll() * 3.0;
+            if self.is_rock(x, y + size * 1.6) || self.is_rock(x, y - size * 1.6) {
+                continue;
+            }
+            // Pieces with corners, not round ones.
+            self.around(x, y, size * 1.6, size * 1.6, |m, i, px, py| {
+                let (dx, dy) = (px - x, py - y);
+                let edge = (0..5).map(|n| turn + n as f32 * 1.2566 + 0.4 * ((k + n) % 3) as f32).map(|a| dx * a.cos() + dy * a.sin()).fold(0.0, f32::max);
+                if edge < size * 0.85 && m.zone[i] != BRINE as u8 {
+                    m.rock[i] = true;
+                }
+            });
+        }
+        for k in 0..(wf / 170.0).ceil() as i32 {
+            let strong = 0.6 + 0.3 * self.d.roll();
+            let x = (k as f32 + self.d.roll()) * 170.0;
+            self.vent_group(x, h * 0.8, strong, 40.0);
+        }
+    }
+    /// Ledges all the way down, with crystals below them.
+    fn ledges(&mut self) {
+        let (wf, h) = (self.w as f32, self.h as f32);
+        let n = 26;
+        for k in 0..n {
+            let y = h * (0.1 + 0.82 * k as f32 / n as f32);
+            // From side to side, so that there is always a way past them.
+            let x = wf * (0.38 * k as f32 + 0.12 * self.d.roll()).fract();
+            let wide = wf * (0.09 + 0.07 * self.d.roll());
+            self.around(x, y, wide * 1.2, wide * 0.4, |m, i, px, py| {
+                let t = m.across(px, x).abs() / wide;
+                let up = (py - y) / (wide * 0.17);
+                if t.powi(4) + up * up + 0.6 * (m.grain(210 + k, px, py, 9.0) - 0.5) < 0.9 {
+                    m.rock[i] = true;
+                }
+            });
+            self.around(x, y + wide * 0.22, wide * 0.75, wide * 0.3, |m, i, px, py| {
+                if !m.rock[i] && m.is_rock(px, py - 1.0) && m.grain(211, px, py, 6.0) > 0.35 {
+                    m.lamp[i] = true;
+                }
+            });
+        }
+    }
     /// A hot vent, and places nearby where the heat may break out later.
     fn vent_group(&mut self, x: f32, from: f32, strong: f32, near: f32) {
         let group = 1000 + self.vents.len();
@@ -503,7 +809,8 @@ impl Maker {
     }
     fn sides(&self, i: usize) -> [Option<usize>; 4] {
         let (x, y, w) = (i % self.w, i / self.w, self.w);
-        [Some(y * w + (x + 1) % w), Some(y * w + (x + w - 1) % w), (y > 0).then(|| i.wrapping_sub(w)), (y + 1 < self.h).then_some(i + w)]
+        let round = |from: usize| !(self.cut && x == from);
+        [round(w - 1).then_some(y * w + (x + 1) % w), round(0).then_some(y * w + (x + w - 1) % w), (y > 0).then(|| i.wrapping_sub(w)), (y + 1 < self.h).then_some(i + w)]
     }
     /// Fills tiny holes, clears crumbs of rock, and digs a way to every larger water that is closed off.
     fn join_up(&mut self) {
@@ -573,17 +880,79 @@ impl Maker {
 }
 
 pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
+    let mirror = plan.form == Form::Mirror;
+    let wide = if mirror { w / 2 } else { w };
+    let mut rare = wonders(wide, seed, plan);
+    let mut raw = shape(wide, h, seed, plan, rare);
+    // Where a small sea would be mostly rock, it goes without some of them.
+    while raw.base.iter().filter(|g| **g & ROCK == 0).count() * 5 < raw.base.len() * 2 + raw.base.len() / 10 {
+        let Some(n) = [KELP, ATOLL, HOLE, CITY, CRATER, STREAM].into_iter().find(|n| rare[n - CITY]) else { break };
+        rare[n - CITY] = false;
+        raw = shape(wide, h, seed, plan, rare);
+    }
+    if mirror {
+        double(&mut raw, w as usize / 2);
+    }
+    finish(w, h, seed, plan, raw)
+}
+
+/// A sea before anything in it that needs to know all of it.
+struct Raw {
+    base: Vec<u32>,
+    has: [bool; 6],
+    places: Vec<(usize, [f32; 2])>,
+    sites: Sites,
+    /// Rock that turns to white lime.
+    lime: Vec<u32>,
+}
+
+/// Puts the same sea next to itself, left and right swapped.
+fn double(raw: &mut Raw, w: usize) {
+    let twice = |i: u32| ((i as usize / w * 2 * w + i as usize % w) as u32, (i as usize / w * 2 * w + 2 * w - 1 - i as usize % w) as u32);
+    let both = |all: &mut Vec<u32>| *all = all.iter().map(|i| twice(*i).0).chain(all.iter().map(|i| twice(*i).1)).collect();
+    let far = |x: f32| 2.0 * w as f32 - x;
+    raw.base = raw.base.chunks(w).flat_map(|row| row.iter().chain(row.iter().rev()).copied().collect::<Vec<_>>()).collect();
+    both(&mut raw.lime);
+    let s = &mut raw.sites;
+    s.kelp = s.kelp.iter().map(|k| (twice(k.0).0, k.1)).chain(s.kelp.iter().map(|k| (twice(k.0).1, k.1))).collect();
+    let fire = s.volcanoes.len();
+    // The groups of all volcanoes still come first.
+    let group = |g: usize, other: usize| if g < fire { g + other * fire } else { 2 * g + other };
+    s.vents = s.vents.iter().map(|v| Vent { group: group(v.group, 0), ..*v }).chain(s.vents.iter().map(|v| Vent { x: far(v.x), group: group(v.group, 1), ..*v })).collect();
+    s.vents.sort_by_key(|v| v.group);
+    let old = std::mem::take(&mut s.volcanoes);
+    s.volcanoes = old.iter().map(|v| Volcano { at: v.at, lava: v.lava.iter().map(|l| (twice(l.0).0, l.1)).collect() })
+        .chain(old.iter().map(|v| Volcano { at: [far(v.at[0]), v.at[1]], lava: v.lava.iter().map(|l| (twice(l.0).1, l.1)).collect() }))
+        .collect();
+    let old = std::mem::take(&mut s.passes);
+    for p in old {
+        let mut other = Pass { at: p.at.map(|[x, y]| [far(x), y]), ways: p.ways.clone() };
+        let mut own = p;
+        own.ways.iter_mut().for_each(|w| w.iter_mut().for_each(|i| *i = twice(*i).0));
+        other.ways.iter_mut().for_each(|w| w.iter_mut().for_each(|i| *i = twice(*i).1));
+        s.passes.extend([own, other]);
+    }
+    // The ice lies over the seam, so both get the same share.
+    // It is wider, because the mountains take the middle of it.
+    if let Some((x, half)) = &mut s.ice {
+        *x = w as f32;
+        *half *= 1.7;
+    }
+    raw.places = raw.places.iter().flat_map(|(n, [x, y])| [(*n, [x / 2.0, *y]), (*n, [1.0 - x / 2.0, *y])]).collect();
+}
+
+fn shape(w: u32, h: u32, seed: u32, plan: &MapPlan, rare: [bool; 6]) -> Raw {
     let lands = chosen(seed, plan);
     let mut d = Dice(seed.wrapping_mul(747796405).wrapping_add(3));
     d.roll();
-    let mut has = plan.areas.map(|a| match a {
+    let has = plan.areas.map(|a| match a {
         Wish::Always => true,
         Wish::Never => false,
         Wish::Any => d.roll() < 0.72,
     });
     let (wf, hf) = (w as f32, h as f32);
     let n = (w * h) as usize;
-    let mut m = Maker { w: w as usize, h: h as usize, seed, d, rock: vec![false; n], soft: vec![false; n], lamp: vec![false; n], zone: vec![255; n], vents: Vec::new(), cones: Vec::new(), passes: Vec::new(), river: None };
+    let mut m = Maker { cut: plan.form == Form::Mirror, w: w as usize, h: h as usize, seed, d, rock: vec![false; n], soft: vec![false; n], lamp: vec![false; n], coral: vec![false; n], lime: vec![false; n], kelp: Vec::new(), zone: vec![255; n], vents: Vec::new(), cones: Vec::new(), passes: Vec::new(), river: None };
 
     // ---- which regions there are ----
     // What needs light lies as far below the surface in a deep sea as in a small one, or nearly so.
@@ -610,11 +979,11 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     let least = ((wf / 165.0).round() as usize).clamp(4, most.max(4));
     let times = (wf / 1400.0).round().max(1.0) as usize;
     for _ in 0..times {
-        all.extend(kinds.iter().map(|a| region(*a, 8)));
+        all.extend(kinds.iter().map(|a| region(*a, PLAIN)));
         // Landmarks move into regions with a floor that suits them, or bring their own.
         for land in [GLOW, MAZE, VOLCANO, TRENCH, PILLARS].into_iter().filter(|l| lands[*l]) {
             let suits = |r: &Region| {
-                r.land == 8
+                r.land == PLAIN
                     && match land {
                         GLOW => r.area == CAVES,
                         MAZE => r.area == SHALLOWS,
@@ -628,18 +997,26 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
                 None => all.push(region(if land == MAZE && has[SHALLOWS - 1] { SHALLOWS } else { 0 }, land)),
             }
         }
+        for land in (CITY..=CRATER).filter(|l| rare[*l - CITY]) {
+            let floor = match land {
+                KELP | HOLE if has[SHALLOWS - 1] => SHALLOWS,
+                CITY | STREAM if has[DEEP - 1] => DEEP,
+                _ => 0,
+            };
+            all.push(region(floor, land));
+        }
         if lands[HIDDEN] {
             // A hidden sea needs a high seabed above it.
-            match all.iter_mut().find(|r| !r.under && r.land != GLOW && (r.area == SHALLOWS || r.land == MAZE || r.area == CAVES && r.land == 8)) {
+            match all.iter_mut().find(|r| !r.under && r.land != GLOW && ((r.area == SHALLOWS || r.land == MAZE) && r.land < CITY || r.area == SHALLOWS && r.land == PLAIN || r.area == CAVES && r.land == PLAIN)) {
                 Some(r) => r.under = true,
-                None => all.push(Region { under: true, ..region(0, 8) }),
+                None => all.push(Region { under: true, ..region(0, PLAIN) }),
             }
         }
     }
     while all.len() < least {
         // More of what there is, and open sea in between.
         let k = (m.d.roll() * (kinds.len() * 2).max(1) as f32) as usize;
-        all.push(region(kinds.get(k).copied().unwrap_or(0), 8));
+        all.push(region(kinds.get(k).copied().unwrap_or(0), PLAIN));
     }
     for r in &mut all {
         (r.floor, r.hills) = match r.land {
@@ -648,9 +1025,19 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
             TRENCH => (0.62, 0.05),
             VOLCANO => (0.86, 0.08),
             PILLARS => (r.floor.max(0.84), 0.06),
+            CITY => (0.78, 0.05),
+            ATOLL => (0.86, 0.06),
+            KELP => (0.3 / lift, 0.04),
+            HOLE => (0.2, 0.03),
+            STREAM => (0.76, 0.03),
+            CRATER => (0.74, 0.03),
             _ if r.under => (0.42, 0.07),
             _ => (r.floor + 0.08 * (m.d.roll() - 0.5), r.hills),
         };
+    }
+    if plan.form == Form::Shaft {
+        // Deeper floors, or most of the well would be rock.
+        all.iter_mut().for_each(|r| r.floor = 1.0 - (1.0 - r.floor) * 0.64);
     }
     // The best of a few orders: neighbours should differ.
     let same = |a: &Region, b: &Region| (a.area == b.area) as u32 * 3 + ((a.floor - b.floor).abs() < 0.15) as u32;
@@ -668,8 +1055,8 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
     let mut all = best.1;
     for r in &mut all {
         // In a large sea, most of the room is open water over the deep.
-        let open = if r.land == 8 && !r.under && matches!(r.area, 0 | DEEP) { plan.size.side().powf(1.3) } else { 1.0 };
-        r.wide = open * (0.75 + 0.6 * m.d.roll()) * if r.land == VOLCANO { 1.5 } else if r.under || matches!(r.land, GLOW | MAZE | PILLARS) { 1.25 } else { 1.0 };
+        let open = if r.land == PLAIN && !r.under && matches!(r.area, 0 | DEEP) { plan.size.side().powf(1.3) } else { 1.0 };
+        r.wide = open * (0.75 + 0.6 * m.d.roll()) * if r.land == VOLCANO { 1.5 } else if r.under || matches!(r.land, GLOW | MAZE | PILLARS | STREAM | CRATER) { 1.25 } else if matches!(r.land, CITY | ATOLL | KELP) { 1.6 } else { 1.0 };
     }
     let sum: f32 = all.iter().map(|r| r.wide).sum();
     let mut from = 0.0;
@@ -744,7 +1131,7 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
             }
         });
     }
-    for r in all.iter().filter(|r| r.area == CAVES && r.land == 8) {
+    for r in all.iter().filter(|r| r.area == CAVES && r.land == PLAIN) {
         m.around(r.mid(), hf * 0.65, r.wide * 0.5, hf * 0.32, |m, i, px, py| {
             if py > hf * 0.95 || !m.rock[i] {
                 return;
@@ -791,6 +1178,21 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
                 m.pillars(x, half * 0.85);
                 0.45
             }
+            CITY => m.city(x, half * 0.9),
+            ATOLL => {
+                m.atoll(x, (half * 0.95).min(hf * 0.42));
+                0.05
+            }
+            HOLE => m.hole(x, half * 0.9),
+            STREAM => {
+                m.stream(x, half * 0.95, &floor);
+                0.84
+            }
+            CRATER => m.crater(x, half * 0.95, &floor),
+            KELP => {
+                m.shelf(x, half, 0.27 / lift);
+                0.16
+            }
             _ => continue,
         };
         places.push((r.land, [x / wf, y]));
@@ -808,7 +1210,7 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
             let (x, y) = (m.d.roll() * wf, hf * (0.16 + 0.5 * m.d.roll()));
             let deep = floor[x as usize % w as usize] * hf;
             let alone = there.iter().all(|t| (m.across(t[0], x) / 1.35).hypot(t[1] - y) > t[2] + size + 6.0);
-            let own = all.iter().rfind(|r| x >= r.from).is_some_and(|r| matches!(r.land, VOLCANO | PILLARS | MAZE));
+            let own = all.iter().rfind(|r| x >= r.from).is_some_and(|r| matches!(r.land, VOLCANO | PILLARS | MAZE | CITY | ATOLL | KELP | HOLE | STREAM | CRATER));
             if y + size * 1.3 < deep - 6.0 && alone && !own {
                 m.isle(x, y, size);
                 there.push([x, y, size]);
@@ -825,8 +1227,16 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
         // Mountains on borders between regions, as far apart as they get.
         let n = ((wf / 480.0).round() as usize).clamp(2, count.max(2));
         let turn = (m.d.roll() * count as f32) as usize;
+        let mut taken: Vec<usize> = Vec::new();
         for k in 0..n {
-            let r = all[(turn + k * count / n) % count];
+            // Not on top of a rare place, if there is room elsewhere.
+            let free = |i: &usize| [*i, *i + count - 1].iter().all(|i| all[i % count].land < CITY || all[i % count].land == PLAIN) && !taken.contains(&(i % count));
+            let first = (turn + k * count / n) % count;
+            let i = (first..first + count).find(free).unwrap_or(first) % count;
+            taken.push(i);
+            let r = all[i];
+            // A mirrored sea gets its own mountain there.
+            let r = if m.cut && r.from < 1.0 { all[count / 2] } else { r };
             m.wall(r.from, plan.size.side());
             // Small seas have no room for a lagoon.
             if k == 0 && plan.size != crate::map::Size::Small {
@@ -836,6 +1246,13 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
                 places.push((BASINS, [r.from / wf, 0.4]));
             }
         }
+    }
+    match plan.form {
+        // Mountains at the seam keep the two halves apart, but for a narrow way.
+        Form::Mirror => m.wall(0.0, plan.size.side()),
+        Form::Shattered => m.shatter(),
+        Form::Shaft => m.ledges(),
+        _ => {}
     }
     for r in all.iter().filter(|r| r.area == VENTS && r.land != VOLCANO) {
         for f in [0.22, 0.5, 0.78] {
@@ -860,7 +1277,11 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
         // Where the most open water lies at the surface.
         let half = wf * (0.09 + 0.07 * m.d.roll());
         let tries: [f32; 9] = std::array::from_fn(|_| m.d.roll() * wf);
-        let open = |x: f32| (0..24).filter(|k| !m.is_rock(x + half * (*k as f32 / 12.0 - 1.0), 2.0)).count();
+        let open = |x: f32| (0..24).filter(|k| {
+            let at = (x + half * (*k as f32 / 12.0 - 1.0)).rem_euclid(wf);
+            // Corals and kelp need the sun.
+            !m.is_rock(at, 2.0) && !all.iter().rfind(|r| at >= r.from).is_some_and(|r| matches!(r.land, ATOLL | KELP))
+        }).count();
         (tries.into_iter().max_by_key(|x| open(*x)).unwrap_or(0.0), half)
     });
     let mut base = vec![0u32; n];
@@ -912,9 +1333,35 @@ pub fn generate(w: u32, h: u32, seed: u32, plan: &MapPlan) -> Map {
             }
         }
     }
+    for (g, _) in base.iter_mut().zip(&m.coral).filter(|(g, coral)| **coral && **g & ROCK != 0) {
+        *g = *g & !(KIND_A | crate::map::KIND_B) | crate::nature::BUILT;
+    }
+    // An earthquake can only move a way that is there. In the newest shapes other landmarks may lie across it.
+    if !matches!(plan.form, Form::Grand | Form::Broad | Form::Endless | Form::Abyss | Form::Trench | Form::Lagoon | Form::Murky) {
+        passes.retain(|p| p.ways.iter().all(|w| !w.is_empty()));
+    }
+    // Kelp grows last, so that it stands on the ground as it is.
+    for r in all.iter().filter(|r| r.land == KELP) {
+        let before = m.kelp.len();
+        m.forest(r.mid(), r.wide * 0.46);
+        // Its sign stands in the middle of what really grew.
+        let own = &m.kelp[before..];
+        let off = own.iter().map(|k| m.across((k.0 % w) as f32, r.mid())).sum::<f32>() / own.len().max(1) as f32;
+        if let Some(p) = places.iter_mut().find(|p| p.0 == KELP && p.1[0] == r.mid() / wf) {
+            p.1[0] = ((r.mid() + off) / wf).rem_euclid(1.0);
+        }
+    }
     let volcanoes = m.cones.iter().map(|c| Volcano { at: [c.x, c.top], lava: m.lava(c, &base) }).collect();
-    let mut sites = Sites { river: m.river, vents: m.vents, volcanoes, passes, ice, ..Default::default() };
+    let sites = Sites { river: m.river, vents: m.vents, volcanoes, passes, ice, kelp: m.kelp, ..Default::default() };
+    let lime = (0..n).filter(|i| m.lime[*i] && base[*i] & ROCK != 0).map(|i| i as u32).collect();
+    Raw { base, has, places, sites, lime }
+}
+
+fn finish(w: u32, h: u32, seed: u32, plan: &MapPlan, raw: Raw) -> Map {
+    let Raw { base, mut has, places, mut sites, lime } = raw;
+    let n = (w * h) as usize;
     crate::nature::find_sites(&base, w as usize, seed, &mut sites);
+    sites.chalk.extend(lime);
     let state = Nature::new(seed, plan).state(&sites, w as usize, 0.0);
     let ground = lay(&base, &sites, &state, w as usize, seed, plan);
     has[ICE - 1] = false;

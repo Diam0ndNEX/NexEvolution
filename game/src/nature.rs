@@ -2,7 +2,7 @@
 //! and very rarely a meteor. All of it follows from the seed and the age of the world, so a world that is rewound meets the
 //! same weather again, and nothing about it has to be saved.
 use crate::happen::{Zone, ALL, BLACK, CALM, CHOKE, COLD, COMET, DROUGHT, DRYING, DUST as SANDS, FLARE, FLOOD, GAS as BURST, EDDY, FIELD, FIRE, HEAT, HURRICANE, ICEBERG, INVADER, NINO, NOVA, OIL, PLAGUE, RICH, SPOUT, WAVE, WEEDS, WHIRL, WINTER, ZONES};
-use crate::map::{light_up, Map, MapPlan, DEEP, ICE, KIND_A, KIND_B, ROCK, VENTS};
+use crate::map::{light_up, Form, Map, MapPlan, DEEP, ICE, KIND_A, KIND_B, ROCK, VENTS};
 use crate::planet::Planet;
 use crate::species::Dice;
 use crate::tree::{self, Event};
@@ -135,6 +135,8 @@ pub struct Sites {
     /// The columns of the sea that are open at the surface, from left to right. What drifts goes around the islands
     /// between them.
     pub lanes: Vec<u32>,
+    /// Water full of kelp, and how far each patch lies below the top of its forest.
+    pub kelp: Vec<(u32, u16)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -192,6 +194,8 @@ pub const SEEP: u32 = 1 << 16;
 pub const GAS: u32 = 1 << 17;
 /// Rock that shells and corals have built.
 pub const REEF: u32 = 1 << 18;
+/// Water between the stalks of a kelp forest.
+pub const KELP: u32 = 1 << 19;
 /// The same rock in the ground that is saved, where light has not been worked out yet.
 pub const BUILT: u32 = 4;
 /// In how many steps mud settles, and seconds for all of them.
@@ -268,6 +272,8 @@ pub struct Nature {
     wild: Wild,
     /// Seas from before there were landmarks only get the weather.
     classic: bool,
+    /// How strongly the moon pulls because of the shape of the sea.
+    pull: f32,
     /// What the player called up, in order.
     calls: Vec<Call>,
 }
@@ -312,7 +318,7 @@ const K_ICICLE: u32 = 800;
 
 impl Nature {
     pub fn new(seed: u32, plan: &MapPlan) -> Self {
-        Self { seed, wild: plan.wild, classic: plan.classic, planet: if plan.classic { Planet::Blue } else { plan.planet }, calls: Vec::new() }
+        Self { seed, wild: plan.wild, classic: plan.classic, planet: if plan.classic { Planet::Blue } else { plan.planet }, pull: if plan.form == Form::Breathing { 4.0 } else { 1.0 }, calls: Vec::new() }
     }
     /// Which of these may happen in this sea when the player wants it.
     pub fn may(&self, sites: &Sites, what: u32, age: f64) -> bool {
@@ -587,7 +593,7 @@ impl Nature {
         }
         // Tides turn four times a day, and run strongest at new and full moon.
         let spring = 0.6 + 0.4 * (month * 2.0 * std::f64::consts::TAU).cos();
-        w.tide = ((age / DAY * 2.0 * std::f64::consts::TAU).sin() * spring) as f32 * self.planet.traits().tides;
+        w.tide = ((age / DAY * 2.0 * std::f64::consts::TAU).sin() * spring) as f32 * (self.planet.traits().tides * self.pull).min(8.0);
         let every = self.every(STORMS / self.planet.traits().storms);
         if let Some((n, at)) = self.last(K_STORM, every, age) {
             // Autumn and winter are the stormy half of the year.
@@ -1002,7 +1008,8 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
     let mut hot = vec![[0.0f32; 2]; 0];
     let mut rows = (h, 0);
     let live = || sites.vents.iter().zip(&state.vents).filter(|(_, s)| **s > 0.02);
-    let high = hf * 0.16;
+    // In a shaft that would heat everything up to the top.
+    let high = if plan.form == Form::Shaft { hf * 0.035 } else { hf * 0.16 };
     for (v, strong) in live() {
         let up = (high * (1.0 + 0.5 * (strong - 1.0).max(0.0)) * (v.strong * strong / 0.01).ln()).max(0.0);
         rows = (rows.0.min((v.y + 2.0 - up).max(0.0) as usize), rows.1.max((v.y + 2.0) as usize + 1));
@@ -1141,6 +1148,11 @@ pub fn lay(base: &[u32], sites: &Sites, state: &State, w: usize, seed: u32, plan
     }
     light_up(&mut ground, w, plan, noon(plan, sites, w));
     // Light is worked out, so its two bits are free to say what else is there. Only lamps in the water still have to glow.
+    // Below the leaves it is dusky, though never quite dark.
+    for (i, deep) in &sites.kelp {
+        let g = &mut ground[*i as usize];
+        *g = *g & !255 | ((*g & 255) as f32 * (1.0 - 0.6 * (*deep as f32 / 24.0).min(1.0))) as u32;
+    }
     ground.iter_mut().for_each(|g| *g &= !if *g & ROCK != 0 { STUFF } else { crate::map::SHADE });
     for (i, what) in stuff {
         ground[i] |= what;
@@ -1182,6 +1194,10 @@ pub fn noon(plan: &MapPlan, sites: &Sites, w: usize) -> Option<f32> {
 pub fn notes(ground: &[u32], base: &[u32], sites: &Sites, w: usize) -> Vec<u32> {
     let mut out = crate::map::calm(ground, w);
     let h = ground.len() / w;
+    for i in sites.kelp.iter().map(|k| k.0 as usize).filter(|i| ground[*i] & ROCK == 0) {
+        // Stalks and leaves slow the water down to a third.
+        out[i] = out[i] / 3 | KELP;
+    }
     for (i, _) in base.iter().enumerate().filter(|(i, b)| **b & BUILT != 0 && ground[*i] & (ROCK | STUFF) == ROCK | CHALKY) {
         out[i] |= REEF;
     }
@@ -1395,7 +1411,7 @@ pub fn flash(time: f32, storm: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::map::{generate, Form, Size, Wish};
+    use crate::map::{generate, Size, Wish};
 
     fn hash(ground: &[u32]) -> u64 {
         ground.iter().fold(0xcbf2_9ce4_8422_2325, |h, g| (h ^ *g as u64).wrapping_mul(0x100_0000_01b3))
@@ -1468,6 +1484,16 @@ mod tests {
         }
         assert_eq!(n.slides(start + 10.0) as usize, m.sites.slopes.len());
     }
+    /// Saved worlds and codes from before the wonders must find their sea unchanged.
+    #[test]
+    fn seas_without_wonders_stay_the_same() {
+        let sums = [Form::Grand, Form::Lagoon, Form::Trench].map(|form| {
+            let plan = MapPlan::unpack([Wish::Any; 6], Wish::pack(&[Wish::Always, Wish::Any, Wish::Always, Wish::Always, Wish::Any, Wish::Always, Wish::Always, Wish::Any]) as u64 | (form as u64 & 3) << 13 | (form as u64 >> 2) << 24 | 1 << 17);
+            let [w, h] = crate::world::sea_size(20_000, &plan);
+            hash(&generate(w, h, 77, &plan).ground)
+        });
+        assert_eq!(sums, [17234693865069158522, 16704276257139838522, 1445060501514391673]);
+    }
     #[test]
     fn one_sea_holds_everything() {
         for (n, form) in Form::ALL.into_iter().enumerate() {
@@ -1483,10 +1509,10 @@ mod tests {
                     let (open, joined) = water(&m.base, w as usize);
                     assert!(open * 5 > m.base.len() * 2, "{form:?} {scale} {seed}: only {open} of {} open", m.base.len());
                     assert!(joined * 100 >= open * 99, "{form:?} {scale} {seed}: {joined} of {open} hang together, places {:?}", m.places);
-                    assert!(m.sites.vents.iter().any(|v| v.group >= m.sites.volcanoes.len()) && !m.sites.volcanoes.is_empty() && m.sites.passes.len() >= 2);
+                    assert!(m.sites.vents.iter().any(|v| v.group >= m.sites.volcanoes.len()) && !m.sites.volcanoes.is_empty() && (form == Form::Shaft || m.sites.passes.len() >= 2));
                     let s = &m.sites;
                     println!("{form:?} {scale} {seed}: beds {}, seeps {}, graves {}, reefs {}, river {:?}", s.beds.len(), s.seeps.len(), s.graves.len(), s.reefs.len(), s.river);
-                    assert!(!s.beds.is_empty() && !s.seeps.is_empty() && !s.graves.is_empty() && !s.reefs.is_empty() && s.river.is_some(), "{form:?} {scale} {seed}");
+                    assert!(!s.beds.is_empty() && !s.seeps.is_empty() && (form == Form::Shaft || !s.graves.is_empty()) && !s.reefs.is_empty() && s.river.is_some(), "{form:?} {scale} {seed}");
                     assert!(m.sites.passes.iter().all(|p| !p.ways[0].is_empty() && !p.ways[1].is_empty()), "{form:?} {scale} {seed}");
                 }
             }
@@ -1495,10 +1521,10 @@ mod tests {
         let mut d = Dice(5);
         for seed in 0..60 {
             let mut any = |n: usize| (d.roll() * n as f32) as usize % n;
-            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(7)], size: Size::ALL[any(3)], planet: Planet::ALL[any(15)], wild: Wild::Wild, classic: false };
+            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), wonders: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(11)], size: Size::ALL[any(3)], planet: Planet::ALL[any(15)], wild: Wild::Wild, classic: false };
             let [w, h] = crate::world::sea_size([1000, 3000, 20_000][any(3)], &plan);
             let m = generate(w, h, seed, &plan);
-            for land in (0..8).filter(|l| plan.lands[*l] == Wish::Never) {
+            for land in (0..14).filter(|l| if *l < 8 { plan.lands[*l] } else { plan.wonders[*l - 8] } == Wish::Never) {
                 assert!(!m.places.iter().any(|p| p.0 == land));
             }
             assert!(water(&m.base, w as usize).0 * 4 > m.base.len());

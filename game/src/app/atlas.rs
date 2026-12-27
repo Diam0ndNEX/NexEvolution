@@ -38,6 +38,12 @@ pub(super) fn title(p: &Place) -> String {
         Kind::Land(3) => fill("{} Hidden Sea", &[n]),
         Kind::Land(4) => fill("{} Glowing Caves", &[n]),
         Kind::Land(6) => fill("{} Reefs", &[n]),
+        Kind::Land(8) => fill("{} Lost City", &[n]),
+        Kind::Land(9) => fill("{} Atoll", &[n]),
+        Kind::Land(10) => fill("{} Kelp Forest", &[n]),
+        Kind::Land(11) => fill("{} Blue Hole", &[n]),
+        Kind::Land(12) => fill("{} River of Brine", &[n]),
+        Kind::Land(13) => fill("{} Crater", &[n]),
         Kind::Land(_) => fill("{} Pillars", &[n]),
     }
 }
@@ -51,7 +57,7 @@ fn about(p: &Place) -> &'static str {
         Kind::Reactor => tr("Ore in the rock heats itself. It warms the water and breaks DNA"),
         Kind::Seep => tr("Cold water full of methane bubbles out of the seabed. Some microbes live from it"),
         Kind::Lagoon => tr("A shallow shelf by the shore: a river, tide pools, and a calm lagoon behind a rim of rock"),
-        Kind::Land(n) => tr(crate::land::ABOUT_LANDS[n % 8]),
+        Kind::Land(n) => tr(if n < 8 { crate::land::ABOUT_LANDS[n] } else { crate::land::ABOUT_WONDERS[(n - 8) % 6] }),
     }
 }
 pub(super) fn sign(p: &Place) -> (Icon, Color32) {

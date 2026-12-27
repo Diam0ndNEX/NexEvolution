@@ -531,6 +531,8 @@ fn arms(kind: Kind, n: usize) -> ([f32; 4], f32) {
         (Kind::Grazer, 0) => ([0.3, 0.1, 0.2, 0.0], 0.0),
         (Kind::Grazer, _) => ([0.0, 0.0, 0.3, 0.4], 0.0),
         (Kind::Hunter, _) => ([0.35, 0.2, 0.2, 0.0], 0.0),
+        // A few bacteria stood penicillin long before there was medicine, and others can get that gene from them.
+        (Kind::Simple, 2) => ([0.0, 0.0, 0.5, 0.0], 0.0),
         _ => ([0.0; 4], 0.0),
     }
 }

@@ -47,9 +47,13 @@ pub enum Form {
     Trench,
     Lagoon,
     Murky,
+    Mirror,
+    Shattered,
+    Shaft,
+    Breathing,
 }
 impl Form {
-    pub const ALL: [Self; 7] = [Self::Grand, Self::Broad, Self::Endless, Self::Abyss, Self::Trench, Self::Lagoon, Self::Murky];
+    pub const ALL: [Self; 11] = [Self::Grand, Self::Broad, Self::Endless, Self::Abyss, Self::Trench, Self::Lagoon, Self::Murky, Self::Mirror, Self::Shattered, Self::Shaft, Self::Breathing];
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
             Self::Grand => ("Grand", "Wide and deep, with room for everything. It gets dark far below"),
@@ -59,6 +63,10 @@ impl Form {
             Self::Trench => ("Trench", "A crack twice as deep as wide. In the Mariana Trench, giant single cells as large as a fist live 10 kilometers down"),
             Self::Lagoon => ("Lagoon", "So shallow and clear that light reaches the ground almost everywhere. Wind and heat stir all of it"),
             Self::Murky => ("Murky", "Brown water swallows the light after a short way, as where the Amazon meets the sea. Plants crowd below the surface"),
+            Self::Mirror => ("Mirror", "The same seabed twice, with mountains between. Will evolution take the same way both times? In a real experiment, twelve equal flasks of bacteria have gone their own ways for 75,000 generations"),
+            Self::Shattered => ("Shattered", "The seabed broke into plates and pieces that float free, and water runs through every crack. Heat comes up from below"),
+            Self::Shaft => ("Shaft", "A well more than three times as deep as wide. Ledges with glowing crystals hang all the way down, each a small garden in the dark"),
+            Self::Breathing => ("Breathing", "A moon hangs so close that its tides are four times as strong. The whole sea sways to and fro, and nobody stays where they are"),
         }
     }
     pub fn wide(self) -> f32 {
@@ -70,15 +78,19 @@ impl Form {
             Self::Trench => 0.5,
             Self::Lagoon => 7.5,
             Self::Murky => 2.2,
+            Self::Mirror => 2.8,
+            Self::Shattered => 1.9,
+            Self::Shaft => 0.3,
+            Self::Breathing => 2.4,
         }
     }
     /// How much light the water itself lets through from the surface to the seabed, beyond what every sea does.
     pub fn clear(self) -> f32 {
         match self {
-            Self::Broad | Self::Endless | Self::Lagoon => 1.0,
-            Self::Grand => 0.55,
+            Self::Broad | Self::Endless | Self::Lagoon | Self::Breathing => 1.0,
+            Self::Grand | Self::Mirror | Self::Shattered => 0.55,
             Self::Abyss => 0.1,
-            Self::Trench => 0.04,
+            Self::Trench | Self::Shaft => 0.04,
             Self::Murky => 0.006,
         }
     }
@@ -128,6 +140,8 @@ pub struct MapPlan {
     pub areas: [Wish; 6],
     /// The landmarks, see land.rs.
     pub lands: [Wish; 8],
+    /// Rare places, see land.rs, too.
+    pub wonders: [Wish; 6],
     pub form: Form,
     pub size: Size,
     pub planet: Planet,
@@ -139,21 +153,25 @@ pub struct MapPlan {
 /// One world with everything in it.
 impl Default for MapPlan {
     fn default() -> Self {
-        Self { areas: [Wish::Always; 6], lands: [Wish::Always; 8], form: Form::Grand, size: Size::Large, planet: Planet::Blue, wild: Wild::Normal, classic: false }
+        Self { areas: [Wish::Always; 6], lands: [Wish::Always; 8], wonders: [Wish::Any; 6], form: Form::Grand, size: Size::Large, planet: Planet::Blue, wild: Wild::Normal, classic: false }
     }
 }
 impl MapPlan {
     /// The seas of older worlds and codes.
     pub const fn classic(areas: [Wish; 6]) -> Self {
-        Self { areas, lands: [Wish::Never; 8], form: Form::Broad, size: Size::Small, planet: Planet::Blue, wild: Wild::Calm, classic: true }
+        Self { areas, lands: [Wish::Never; 8], wonders: [Wish::Never; 6], form: Form::Broad, size: Size::Small, planet: Planet::Blue, wild: Wild::Calm, classic: true }
     }
-    /// All but the areas in 24 bits, for saved worlds and codes. Older seas have none of it, and the first ones with
-    /// landmarks were all small and on a blue planet, so their last five bits are 0.
-    pub fn pack(&self) -> u32 {
-        Wish::pack(&self.lands) | (self.form as u32 & 3) << 13 | (self.form as u32 >> 2) << 24 | (self.wild as u32) << 15 | (self.size as u32) << 17 | (self.planet as u32) << 19
+    /// All but the areas in 36 bits, for saved worlds and codes. Older seas have none of it, and the first ones with
+    /// landmarks were all small and on a blue planet, so their last bits are 0. There, 0 means that a wonder is not wanted.
+    pub fn pack(&self) -> u64 {
+        let wonders = self.wonders.iter().fold(0, |n, w| n * 3 + (*w as u64 + 1) % 3);
+        let first = Wish::pack(&self.lands) | (self.form as u32 & 3) << 13 | (self.form as u32 >> 2 & 1) << 24 | (self.wild as u32) << 15 | (self.size as u32) << 17 | (self.planet as u32) << 19;
+        first as u64 | wonders << 25 | (self.form as u64 >> 3) << 35
     }
-    pub fn unpack(areas: [Wish; 6], n: u32) -> Self {
-        Self { areas, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[((n >> 13 & 3) | (n >> 24 & 1) << 2) as usize % Form::ALL.len()], wild: Wild::ALL[(n >> 15 & 3) as usize], size: Size::ALL[(n >> 17 & 3) as usize], planet: Planet::ALL[(n >> 19 & 31) as usize % Planet::ALL.len()], classic: false }
+    pub fn unpack(areas: [Wish; 6], all: u64) -> Self {
+        let n = all as u32;
+        let wonders = Wish::unpack((all >> 25 & 0x3ff) as u32).map(|w| Wish::ALL[(w as usize + 2) % 3]);
+        Self { areas, wonders, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[((n >> 13 & 3) | (n >> 24 & 1) << 2 | ((all >> 35 & 1) as u32) << 3) as usize % Form::ALL.len()], wild: Wild::ALL[(n >> 15 & 3) as usize], size: Size::ALL[(n >> 17 & 3) as usize], planet: Planet::ALL[(n >> 19 & 31) as usize % Planet::ALL.len()], classic: false }
     }
 }
 

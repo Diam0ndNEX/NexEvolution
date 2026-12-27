@@ -255,5 +255,5 @@ fn rock_of(g: u32) -> f32 { return f32((g >> 28u) & 1u); }
 fn stuff(g: u32) -> u32 { return ((g >> 29u) & 3u) | ((g >> 26u) & 4u); }
 // More notes, in the upper half of the second number of each patch: methane that comes out of the seabed, its bubbles above,
 // and rock that shells have built.
-const SEEP = 0x10000u; const GAS = 0x20000u; const REEF = 0x40000u;
+const SEEP = 0x10000u; const GAS = 0x20000u; const REEF = 0x40000u; const KELP = 0x80000u;
 const RAYS = 1u; const LAMP = 2u; const ICICLE = 3u; const ORE = 5u; const CHALKY = 6u; const MUD = 7u;

@@ -354,6 +354,37 @@ fn hills(p: vec2f, far: f32) -> f32 {
     c += there * (vec3f(0.1, 0.16, 0.17) * smoothstep(0.05 + px, 0.02, abs(d - r)) + vec3f(0.012, 0.022, 0.025) * smoothstep(r + px, r, d));
     c += vec3f(0.006, 0.014, 0.016) * gas * gas * gas;
   }
+  // Kelp: long stalks that sway together, with leaves in turns and a gas ball at the foot of each.
+  let forest = looks_at(place, 3).y;
+  if (forest > 0.02) {
+    c *= 1.0 - 0.25 * forest;
+    for (var k = 0; k < 2; k++) {
+      let near_ = f32(k);
+      let gap = 15.0 - 3.0 * near_;
+      let sway = (1.0 - uv.y) * (3.0 + 2.0 * near_) * sin(C.time * 0.35 + in.p.x * 0.012 + in.p.y * 0.018 + near_ * 2.0) + 2.2 * sin(in.p.y * 0.05 + near_ * 4.0);
+      let q = in.p.x + sway + near_ * 5.0;
+      let column_ = floor(q / gap);
+      let h = pcg(u32(i32(column_) + 90000) * 31u + u32(k));
+      let off = q - (column_ + 0.3 + 0.4 * rnd(h)) * gap;
+      let step_ = 4.4 + 1.6 * rnd(h + 1u);
+      let turn = in.p.y / step_ + rnd(h + 2u) * 7.0;
+      let side = select(-1.0, 1.0, (i32(floor(turn)) & 1) == 0);
+      let along = off * side;
+      // Each leaf hangs a little, is broad in its middle, and has a wavy edge.
+      let across_ = (fract(turn) - 0.45) * step_ - 0.3 * along - 0.18 * sin(along * 1.7 + C.time * 0.8 + f32(h & 7u));
+      let long = 6.5 + 2.5 * rnd(h + 3u);
+      let t = clamp(along / long, 0.0, 1.0);
+      let leaf = smoothstep(px, -px, abs(across_) - 2.1 * sqrt(t) * (1.0 - t)) * step(0.0, along) * step(along, long);
+      let stalk = smoothstep(px, -px, abs(off) - 0.22);
+      let ball = smoothstep(px, -px, length(vec2f(along - 0.45, across_)) - 0.36);
+      let there = smoothstep(0.25, 0.6, forest) * f32(rnd(h + 4u) > 0.15) * mix(0.55, 0.9, near_);
+      let shine = (0.22 + 1.1 * sun) * mix(0.55, 1.0, near_) * (0.7 + 0.3 * cloud(in.p * 0.7));
+      let green = mix(vec3f(0.045, 0.085, 0.012), vec3f(0.14, 0.12, 0.018), 0.5 + 0.5 * sin(f32(h & 63u)));
+      c = mix(c, green * shine * (1.0 + 0.8 * smoothstep(0.12, 0.0, abs(across_))), leaf * there);
+      c = mix(c, vec3f(0.045, 0.034, 0.008) * shine, stalk * there);
+      c = mix(c, vec3f(0.13, 0.11, 0.03) * shine, ball * there);
+    }
+  }
   // The river is brown with what it washed off the land.
   if (C.river.z != 0.0) {
     let off = vec2f(in.p.x - C.river.x - C.world.x * round((in.p.x - C.river.x) / C.world.x), in.p.y - C.river.y) / C.river.w;

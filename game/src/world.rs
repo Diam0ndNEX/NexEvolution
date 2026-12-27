@@ -64,7 +64,9 @@ pub fn sea_size(scale: u32, plan: &MapPlan) -> [u32; 2] {
     let area = if plan.size == crate::map::Size::Ocean { area.min(MOST_WATER) } else { area };
     // Wide like an ocean, with a seam where left meets right.
     let wide = plan.form.wide();
-    [((area * wide).sqrt() / 2.0).ceil() as u32, ((area / wide).sqrt() / 2.0).ceil() as u32]
+    // Both halves of a mirrored sea are equally wide.
+    let even = |w: u32| if plan.form == crate::map::Form::Mirror { w + w % 2 } else { w };
+    [even(((area * wide).sqrt() / 2.0).ceil() as u32), ((area / wide).sqrt() / 2.0).ceil() as u32]
 }
 /// Patches of open, sunny water that each cell of the chosen number gets at the start of a large sea.
 const HOME: f32 = 1.5;

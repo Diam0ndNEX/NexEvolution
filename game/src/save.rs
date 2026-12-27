@@ -487,14 +487,14 @@ fn pack_map(map: &MapPlan) -> [u32; 6] {
     if map.classic {
         areas[5] |= CLASSIC;
     } else {
-        areas[5] |= (map.pack() & 0x7f_ffff) << 8;
-        areas[4] |= (map.pack() >> 23) << 8;
+        areas[5] |= ((map.pack() & 0x7f_ffff) as u32) << 8;
+        areas[4] |= ((map.pack() >> 23) as u32) << 8;
     }
     areas
 }
 fn unpack_map(from: [u32; 6], version: u32) -> MapPlan {
     let areas = from.map(|n| Wish::ALL[(n & 255) as usize % 3]);
-    if version > 5 && from[5] & CLASSIC == 0 { MapPlan::unpack(areas, from[5] >> 8 | (from[4] >> 8) << 23) } else { MapPlan::classic(areas) }
+    if version > 5 && from[5] & CLASSIC == 0 { MapPlan::unpack(areas, (from[5] >> 8) as u64 | ((from[4] >> 8) as u64) << 23) } else { MapPlan::classic(areas) }
 }
 /// The beginning of a file: what kind of world it holds.
 fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe, bool)> {

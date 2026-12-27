@@ -325,6 +325,12 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       v[NITROGEN] += breathe(NITROGEN, whole(0.02 * stride));
       v[SULFIDE] += whole(0.5 * stride);
     }
+    // Kelp leaks up to a third of the sugar that it makes, as slime. It feeds whoever lives between its leaves.
+    if ((note & KELP) != 0u) {
+      let sun = shade_of(g) * P.day * exp(-3.0 * depth_of(2.0 * f32(y)));
+      let drips = spare(v[CO2], whole(0.3 * sun * stride * clamp(1.0 - f32(v[SUGAR]) / 90.0, 0.0, 1.0))); v[CO2] -= drips; v[SUGAR] += drips; v[OXYGEN] += drips;
+      let flakes = spare(v[CO2], whole(0.06 * sun * stride * clamp(1.0 - f32(v[DEBRIS_C]) / 90.0, 0.0, 1.0))); v[CO2] -= flakes; v[DEBRIS_C] += flakes; v[OXYGEN] += flakes;
+    }
     // Where many shells pile up in the light, they grow together to a reef. The ground changes in world.rs.
     if (v[CHALK] > 40 && y > 4u && closed(gb) && shade_of(g) > 0.2 && roll() < 0.00004 * stride * f32(min(v[CHALK], 400)) / 100.0) {
       let n_ = atomicAdd(&stats[S_DUG], 1u);

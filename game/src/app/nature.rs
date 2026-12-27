@@ -316,7 +316,7 @@ impl App {
         k.words(pos2(mid + 428.0, 628.0 + low), LEFT, tr("Planet"), jost(28.0), BONE);
         for (n, p) in Planet::ALL.into_iter().enumerate() {
             let words = p.words();
-            let r = Rect::from_min_size(pos2(mid + 412.0 + 124.0 * (n % 3) as f32, 644.0 + 35.0 * (n / 3) as f32 + low), vec2(118.0, 32.0));
+            let r = Rect::from_min_size(pos2(mid + 412.0 + 124.0 * (n % 3) as f32, 644.0 + 30.0 * (n / 3) as f32 + low), vec2(118.0, 27.0));
             if k.button(("planet", n), r, None, tr(words.0), !before.classic && before.planet == p).on_hover_text(tr(words.1)).clicked() {
                 (self.map.planet, self.map.classic) = (p, false);
             }

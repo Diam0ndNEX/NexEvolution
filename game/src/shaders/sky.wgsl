@@ -61,6 +61,7 @@ const FALL = 7.0;
 // The other planets, see planet.rs.
 const ICE_MOON = 1u; const HAZE = 2u; const RED_SUN = 3u; const TWINS = 4u; const FIRE = 5u; const MOONS = 6u;
 const YOUNG = 7u; const WANDERER = 8u; const SNOWBALL = 9u; const HOTHOUSE = 10u; const SOUR = 11u; const PULSAR = 12u; const THICK = 13u; const WHITE = 14u;
+const SLOW = 15u; const HYDROGEN = 16u; const FLARES = 17u;
 // A moon that is `size` large, `at` this place, seen at `q`: its brightness, with craters and a shaded side.
 fn small_moon(q: vec2f, at: vec2f, size: f32) -> f32 {
   let d = (q - at) / size;
@@ -102,6 +103,9 @@ fn sky(p: vec2f) -> vec3f {
   if (planet == PULSAR) { low = mix(low, vec3f(0.14, 0.07, 0.3), 0.7); top = mix(top, vec3f(0.02, 0.008, 0.07), 0.7); }
   if (planet == THICK) { low = mix(low, vec3f(0.04, 0.2, 0.36), 0.8); top = mix(top, vec3f(0.004, 0.05, 0.19), 0.8); }
   if (planet == WHITE) { low = mix(low, vec3f(0.26, 0.31, 0.42), 0.7); top = mix(top, vec3f(0.02, 0.06, 0.2), 0.6); }
+  if (planet == SLOW) { low = mix(low, vec3f(0.2, 0.1, 0.24), 0.65); top = mix(top, vec3f(0.03, 0.014, 0.08), 0.6); }
+  if (planet == HYDROGEN) { low = mix(low, vec3f(0.07, 0.24, 0.2), 0.8); top = mix(top, vec3f(0.012, 0.06, 0.07), 0.75); }
+  if (planet == FLARES) { low = mix(low, vec3f(0.3, 0.06, 0.11), 0.75); top = mix(top, vec3f(0.06, 0.008, 0.035), 0.7); }
   var c = mix(top, low, exp(-3.2 * t)) * (0.03 + 0.72 * lit) * thin;
   c += vec3f(0.0008, 0.0014, 0.0045) + vec3f(0.001, 0.004, 0.009) * exp(-4.0 * t);
 
@@ -112,9 +116,11 @@ fn sky(p: vec2f) -> vec3f {
   let away = length(vec2f(from_middle, up) - sun_at) / reach;
   var warm = mix(vec3f(1.0, 0.36, 0.1), vec3f(1.0, 0.86, 0.62), smoothstep(0.0, 0.5, high));
   if (planet == RED_SUN) { warm = vec3f(0.95, 0.2, 0.06); }
+  // The flare star flickers.
+  if (planet == FLARES) { warm = vec3f(1.0, 0.24, 0.09) * (1.0 + 0.6 * pow(max(sin(C.time * 0.37) * sin(C.time * 0.113), 0.0), 4.0)); }
   if (planet == PULSAR || planet == WHITE) { warm = mix(warm, vec3f(0.7, 0.85, 1.25), 0.85); }
   // How large its disc is.
-  let wide_ = array(1.0, 0.45, 0.9, 2.6, 0.85, 1.0, 1.0, 0.9, 0.0, 0.8, 1.2, 0.95, 0.12, 1.0, 1.9)[min(planet, 14u)];
+  let wide_ = array(1.0, 0.45, 0.9, 2.6, 0.85, 1.0, 1.0, 0.9, 0.0, 0.8, 1.2, 0.95, 0.12, 1.0, 1.9, 1.15, 0.7, 1.5)[min(planet, 17u)];
   c += vec3f(0.42, 0.12, 0.035) * dusk * exp(-5.0 * t) * (0.35 + 0.65 * exp(-pow((from_middle - sun_at.x) / view.x * 3.0, 2.0)));
   if (planet == ICE_MOON) {
     // The giant planet always hangs in the same place. Storms run around it, and it has a ring.

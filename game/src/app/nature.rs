@@ -111,7 +111,9 @@ pub(super) fn call_about(call: u32) -> String {
 pub(super) fn call_icon(call: u32) -> crate::ui::icons::Icon {
     use crate::ui::icons::*;
     if let Some((i, _)) = Happen::of(call) {
-        return [HEAT, COOL, OXYGEN, SOUR, WIND, FEED, SUN, VIRUS, GRAIN, SEA, ICE, SUN, VENT, FEED, STORM, SEA, GRAIN, WIND][i];
+        // Its length is that of the list of events, so that nobody can add one without an icon.
+        const ICONS: [Icon; happen::ALL.len()] = [HEAT, COOL, OXYGEN, SOUR, WIND, FEED, SUN, VIRUS, GRAIN, SEA, ICE, SUN, VENT, FEED, STORM, SEA, GRAIN, WIND, HEAT, VENT];
+        return ICONS[i];
     }
     match call {
         tree::CALL_STORM => STORM,

@@ -88,8 +88,8 @@ const ROWS: &[Row] = &[
         ["Sugar from light without chloroplasts, best for small cells", "Little for large cells. Together with a mouth, both work much worse"],
         ["Zucker aus Licht ohne Chloroplasten, am besten für kleine Zellen", "Wenig für große Zellen. Zusammen mit einem Mund arbeitet beides viel schlechter"]),
     ("Vent skin",
-        ["Sugar in total darkness, and sulfide no longer chokes the cell", "Only works near hot vents. Together with a mouth, both work much worse"],
-        ["Zucker in völliger Dunkelheit, und Sulfid nimmt der Zelle nicht mehr den Atem", "Wirkt nur nahe heißen Quellen. Zusammen mit einem Mund arbeitet beides viel schlechter"]),
+        ["Sugar in total darkness, and sulfide no longer chokes the cell. Without a nucleus, the cell tastes the oxygen and drifts to the edge where it meets the food from below", "Only works near hot vents. Together with a mouth, both work much worse"],
+        ["Zucker in völliger Dunkelheit, und Sulfid nimmt der Zelle nicht mehr den Atem. Ohne Kern schmeckt die Zelle den Sauerstoff und treibt zur Grenze, wo er auf die Nahrung von unten trifft", "Wirkt nur nahe heißen Quellen. Zusammen mit einem Mund arbeitet beides viel schlechter"]),
     // Moving.
     ("Flagella",
         ["The fastest way to swim. Swimmers also keep reaching fresh water with more food in it. In cells without a nucleus the voltage of the skin turns them, so they go on when energy is short", "Swimming with them burns more energy than anything else a cell does"],

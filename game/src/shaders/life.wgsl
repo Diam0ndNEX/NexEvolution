@@ -1758,15 +1758,17 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // A long step follows the middle of the curve that the cell swims.
   let heading = c.angle + 0.5 * bend * (1.0 - 1.0 / P.stride);
   let fwd = vec2f(cos(heading), sin(heading));
-  // Those that live from iron build a chain of tiny magnets out of it, as bacteria of the mud do, which lines them up with the field of the planet. So they
-  // only have to try up and down to find the edge where the food from below meets oxygen from above. In a solar storm the
-  // field shakes, and the compass leads them anywhere.
+  // Bacteria that live from chemicals taste how much oxygen they get and drift toward the edge where the food from below meets
+  // the oxygen from above. Those that live from iron also build a chain of tiny magnets out of it, as bacteria of the mud
+  // do. It lines them up with the field of the planet, so they get there straight. In a solar storm the field shakes, and
+  // the compass leads them anywhere.
   let mine_ = species[TABLE + id.x];
-  if (c.org[NUCLEUS] == 0 && f32(c.iron) >= 0.008 * b && mine_.bond.w > 0.1) {
+  if (c.org[NUCLEUS] == 0 && mine_.skin_vent + mine_.bond.y + mine_.bond.z + mine_.bond.w > 0.2) {
+    let chain = f32(c.iron) >= 0.008 * b && mine_.bond.w > 0.1;
     let air_ = f32(c.o2) / max(c.volume, 1.0);
     let down = smoothstep(0.2, 0.5, air_) - smoothstep(0.08, 0.02, air_);
-    let north = 1.5707963 + P.more.y * 3.0 * sin(P.time * 0.7 + c.pos.x * 0.02);
-    turn += min(P.dt, 0.5) * awake * strong * (sin(north) * cos(c.angle) - cos(north) * sin(c.angle)) * down;
+    let north = 1.5707963 + f32(chain) * P.more.y * 3.0 * sin(P.time * 0.7 + c.pos.x * 0.02);
+    turn += min(P.dt, 0.5) * awake * strong * (sin(north) * cos(c.angle) - cos(north) * sin(c.angle)) * down * select(0.4, 1.0, chain);
   }
   let hit = push[id.x * 3u];
   let felt = unpack4x8unorm(bitcast<u32>(hit.z));

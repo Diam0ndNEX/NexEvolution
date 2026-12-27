@@ -837,7 +837,7 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
   let ready = f32(cells[id].org[NUCLEUS] == 0) * smoothstep(1.3, 1.9, f32(cells[id].dna) / 24.0) * (1.0 - t) * smoothstep(0.0, 0.1, shown[id].energy);
   if (ready > 0.0) {
     let side = sin(C.time * 1.3 + sf);
-    o += vec3f(0.2, 1.0, 0.45) * ready * exp(-deep * 14.0) * smoothstep(0.15, 0.9, in.p.x * sign(side)) * abs(side) * 0.4 * g;
+    o += vec3f(0.2, 1.0, 0.35) * ready * exp(-deep * 5.0) * smoothstep(0.15, 0.9, in.p.x * sign(side)) * abs(side) * 1.1 * g;
   }
   // The first cells catch light, or the chemicals of vents, with folds of their own skin.
   let sp = TABLE + id;

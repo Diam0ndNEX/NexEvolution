@@ -78,7 +78,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) group
       heat = out.y - out.x;
       s.pad = mix(s.pad, out.w - out.z, glide);
     }
-    case 15u: { heat = clamp((f32(water[a + SALT]) - 200.0) / 600.0, 0.0, 1.0); }
+    case 15u: { heat = clamp((f32(water[a + SALT]) * (1.0 + C.sky.w) - 200.0) / 600.0, 0.0, 1.0); }
     case 16u: { heat = clamp((f32(water[a + CO2]) - 0.5 * f32(min(water[a + CHALK], 400))) / 1000.0, 0.0, 1.0); }
     case 17u: { heat = part(water[a + PHOSPHATE], 20.0); }
     case 18u: { heat = part(water[a + NITRATE], 20.0); }

@@ -198,12 +198,14 @@ fn nature(s: &Studio, mut w: World, only: &str, size: [u32; 2], dir: &Path) -> R
 
 /// Each event of happen.rs at its height, and the sickest cells after an outbreak.
 fn befalls(s: &Studio, new: impl Fn() -> World, only: &str, size: [u32; 2], dir: &Path) -> Result<(), String> {
-    use crate::happen::{ALL, PLAGUE};
+    use crate::happen::{ALL, DROUGHT, PLAGUE};
     for (i, h) in ALL.iter().enumerate().filter(|(_, h)| only.is_empty() || only.contains(h.name[0])) {
         let mut w = new();
         s.soak.steps(&mut w, 900, 8);
         w.call_up(crate::tree::calling(i), 0.7);
-        s.soak.steps(&mut w, (h.lasts.min(90.0) * 12.0) as u32 + 300, 8);
+        // Salt builds up slowly in a drought.
+        let wait = if i >= DROUGHT { h.lasts * 16.0 } else { h.lasts.min(90.0) * 12.0 + 300.0 };
+        s.soak.steps(&mut w, wait as u32, 8);
         let name = h.name[0].replace(' ', "-");
         let shoot = |at: [f32; 2], zoom: f32, place: &str| {
             let v = View::new(&s.soak.device, &s.pipes, &w);

@@ -111,7 +111,7 @@ fn decide(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_in
   signs[14u * 64u + me] = select(sin(P.time * 1.7 + f32(c.seed & 1023u) * 0.0061), sin(P.time * (6.2831853 / 180.0) + 0.5), mind.x > 0.3);
   signs[15u * 64u + me] = roll() * 2.0 - 1.0;
   signs[32u * 64u + me] = clamp((look(here, HEAT) / 1000.0 - 1.0) * 1.5, -1.0, 1.0);
-  signs[33u * 64u + me] = clamp(look(here, SALT) / 300.0 - 1.0, -1.0, 1.0);
+  signs[33u * 64u + me] = clamp(look(here, SALT) * (1.0 + P.more.x) / 300.0 - 1.0, -1.0, 1.0);
   // Carbon dioxide makes water sour.
   signs[34u * 64u + me] = clamp(look(here, CO2) / 450.0 - 1.0, -1.0, 1.0);
   signs[35u * 64u + me] = clamp(look(here, OXYGEN) / 400.0 - 1.0, -1.0, 1.0);

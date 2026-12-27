@@ -254,6 +254,12 @@ fn hills(p: vec2f, far: f32) -> f32 {
     // Right under the surface the light is strongest.
     c += vec3f(0.006, 0.03, 0.036) * tint * bright * exp(-uv.y * C.world.y / 26.0) * e.z;
   }
+  // In a drought the sea turns pale and milky with salt, and white crystals glitter below its surface.
+  if (C.sky.w > 0.02) {
+    let brine = min(C.sky.w, 2.0) * exp(-4.0 * uv.y);
+    c = mix(c, vec3f(0.05, 0.062, 0.06) * (0.2 + 0.8 * bright), 0.4 * brine);
+    c += vec3f(0.5, 0.48, 0.42) * smoothstep(0.72, 0.9, cloud(in.p * 0.9 + vec2f(C.time * 0.15, -C.time * 0.1))) * brine * 0.12 * (0.2 + 0.8 * bright) * smoothstep(1.5, 5.0, C.zoom);
+  }
   if (C.food == 0u) {
     c += vec3f(0.02, 0.015, 0.003) * w.y;
     c += vec3f(0.0, 0.014, 0.012) * w.x;

@@ -49,6 +49,8 @@ pub const FIELD: usize = 22;
 pub const CHOKE: usize = 23;
 pub const WEEDS: usize = 24;
 pub const INVADER: usize = 25;
+pub const DROUGHT: usize = 26;
+pub const DRYING: usize = 27;
 
 /// The places of a moment as the shaders want them, in world units: the middle, the reach and the spin, then heat, methane,
 /// sulfide and food. Food below 0 is oil.
@@ -94,7 +96,7 @@ pub fn about(h: &Happen) -> String {
 }
 
 #[rustfmt::skip]
-pub const ALL: [Happen; 26] = [
+pub const ALL: [Happen; 28] = [
     Happen { every: 3100.0, lasts: 420.0, whole: false, color: [240, 132, 74],
         name: ["Heat wave", "Hitzewelle"],
         about: ["Click where the upper water shall get up to 10 degrees warmer. A real one in the Pacific, called the Blob, lasted for years", "Klicke, wo das obere Wasser bis zu 10 Grad wärmer werden soll. Eine echte im Pazifik, der Blob, dauerte Jahre"],
@@ -329,6 +331,24 @@ pub const ALL: [Happen; 26] = [
         told: ["Someone from far away has arrived, hungry, and without a single enemy.", "Jemand von weit her ist angekommen, hungrig und ohne einen einzigen Feind."],
         head: ["Tourists plan to stay", "Touristen wollen bleiben"],
         news: ["They came with a ship nobody saw and asked for the menu. Asked how long they would stay, they divided.", "Sie kamen mit einem Schiff, das niemand sah, und fragten nach der Karte. Auf die Frage, wie lange sie bleiben, teilten sie sich."] },
+    Happen { every: 5400.0, lasts: 540.0, whole: true, color: [222, 196, 130],
+        name: ["Drought", "Dürre"],
+        about: ["No rain falls, no river flows, and the sun steams the sea away, so what is left gets more than twice as salty", "Kein Regen fällt, kein Fluss fließt, und die Sonne lässt das Meer verdampfen, also wird der Rest mehr als doppelt so salzig"],
+        good: ["Whoever stands salt gets the sea to themselves, and salty water lifts cells into the light", "Wer Salz verträgt, hat das Meer für sich, und salziges Wasser hebt Zellen ins Licht"],
+        bad: ["Salt draws the water out of cells, so they shrink, grow slowly and dry out", "Salz zieht das Wasser aus den Zellen, also schrumpfen sie, wachsen langsam und trocknen aus"],
+        deed: ["A drought makes the sea salty", "Eine Dürre macht das Meer salzig"], called: ["You bring a drought", "Du bringst eine Dürre"],
+        told: ["Not a cloud for weeks. The sea is thirsty, and so is everyone in it.", "Seit Wochen keine Wolke. Das Meer hat Durst, und alle darin auch."],
+        head: ["Rain forgets appointment", "Regen vergisst Termin"],
+        news: ["The rain did not come and has not called. Residents complain of a salty taste and tight skin. Those who like it salty call it a spa.", "Der Regen kam nicht und hat nicht angerufen. Bewohner klagen über salzigen Geschmack und spannende Haut. Wer es salzig mag, nennt es Kur."] },
+    Happen { every: 26800.0, lasts: 640.0, whole: true, color: [240, 226, 196],
+        name: ["Great drying", "Große Austrocknung"],
+        about: ["The way to the ocean closes and the sea almost dries up, then the water breaks back in. This happened to the Mediterranean about 6 million years ago", "Der Weg zum Ozean schließt sich, und das Meer trocknet fast aus, dann bricht das Wasser wieder herein. So erging es dem Mittelmeer vor etwa 6 Millionen Jahren"],
+        good: ["Those who live through the brine find an empty sea when the water returns", "Wer die Lake übersteht, findet ein leeres Meer vor, wenn das Wasser zurückkehrt"],
+        bad: ["The water gets five times as salty, which kills many who can't sleep or keep salt out", "Das Wasser wird fünfmal so salzig, und das tötet viele, die nicht schlafen oder das Salz abwehren können"],
+        deed: ["The sea begins to dry up", "Das Meer beginnt auszutrocknen"], called: ["You cut the sea off from the ocean", "Du schneidest das Meer vom Ozean ab"],
+        told: ["The door to the ocean has closed. What remains is brine. One day the water will come back, all at once.", "Die Tür zum Ozean ist zu. Was bleibt, ist Lake. Eines Tages kommt das Wasser zurück, alles auf einmal."],
+        head: ["Who pulled the plug?", "Wer hat den Stöpsel gezogen?"],
+        news: ["Most of the sea has left without saying where it is going. The rest can be used for cooking. Experts expect it back suddenly and advise holding on to something.", "Der größte Teil des Meeres ist gegangen, ohne zu sagen, wohin. Den Rest kann man zum Kochen nehmen. Fachleute erwarten es plötzlich zurück und raten, sich festzuhalten."] },
 ];
 
 #[cfg(test)]

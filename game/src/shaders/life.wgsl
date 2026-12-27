@@ -593,10 +593,8 @@ fn move_in(guest: u32, host: u32, pos: vec2f) -> bool {
   let g = species[TABLE + guest];
   if (cells[host].alive == 0u) { return false; }
   // A green guest in a cell that already lives from light is of more use for its breathing. The ancestors of
-  // mitochondria may well have been bacteria that could do both. In a pure eater the lot decides, mostly for breathing, since
-  // that gets several times as much out of each meal. In a young world nearly all bacteria are green, so without this
-  // eaters there would hardly ever come to mitochondria.
-  let breather = g.want[0].z == 0.0 && species[e].want[2].x == 0.0 && (species[e].skin_light > 0.1 || pcg(cells[guest].seed ^ 0x9e37u) % 3u != 0u);
+  // mitochondria may well have been bacteria that could do both.
+  let breather = g.want[0].z == 0.0 && species[e].skin_light > 0.1 && species[e].want[2].x == 0.0;
   if (!breather && (g.want[2].y > 0.02 || g.skin_light > 0.1) && species[e].want[2].y == 0.0) {
     // One in three of the green bacteria keeps more of its own ways and becomes a chromatophore, as in Paulinella.
     species[e].want[2].y = 0.08;

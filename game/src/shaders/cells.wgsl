@@ -31,7 +31,7 @@ const HALO = 2.2;
   let id = in_list(n, 0u);
   let r = shown[id].radius;
   // Bacteria that shine together light up the water around them, so a crowd of them looks milky.
-  let wide = 1.0 + 5.0 * f32(species[TABLE + id].kind == 3u) * smoothstep(0.5, 1.0, cells[id].flash);
+  let wide = 1.0 + 8.0 * f32(species[TABLE + id].kind == 3u) * smoothstep(0.5, 1.0, cells[id].flash);
   let q = corner(v) * HALO * wide;
   // Whom the player looks for is easy to find, also from far away.
   let glow = select(0.0, C.lit, spotted(id));
@@ -48,7 +48,9 @@ const HALO = 2.2;
   let d = dot(in.uv, in.uv);
   let a = 1.0 - smoothstep(0.5, 1.25, d);
   let halo = max(exp(-d * 1.1 / (in.wide * in.wide)) - 0.0048, 0.0);
-  return vec4f(in.color * (0.62 * a + 0.16 * halo / in.wide) + vec3f(0.05, 0.09, 0.1) * halo * f32(in.wide > 1.5) + in.core * a, a * 0.7) * in.there;
+  // The milky light covers what is behind it a little, so a dense crowd settles at a dim glow instead of adding up to white.
+  let milk = halo * f32(in.wide > 1.5);
+  return vec4f(in.color * (0.62 * a + 0.16 * halo / (in.wide * in.wide)) + vec3f(0.008, 0.026, 0.034) * milk + in.core * a, max(a * 0.7, 0.13 * milk)) * in.there;
 }
 // The sea is joined at its sides, so a cell is drawn at whichever of its places is nearer.
 fn place_at(p: vec2f) -> vec2f {
@@ -505,7 +507,9 @@ fn mitochondrion(q0: vec2f, r0: f32, p: f32, part: Part) -> Ink {
 }
 // Stacks of green plates that catch light.
 fn chloroplast(q: vec2f, r0: f32, p: f32, part: Part) -> Ink {
-  let e = q / vec2f(1.0, 0.64);
+  // They still divide by themselves, as the bacteria did that they come from. So one in six has a waist.
+  let waist = 1.0 - 0.5 * f32((part.seed >> 7u) % 6u == 0u) * exp(-18.0 * q.x * q.x);
+  let e = q / vec2f(1.0, 0.64 * waist);
   let r = length(e);
   let z = sqrt(max(1.0 - r * r, 0.0));
   let s = f32(part.seed & 31u);

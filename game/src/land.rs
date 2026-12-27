@@ -557,16 +557,16 @@ impl Maker {
             }
         });
     }
-    /// A wide bowl with a raised rim and a peak in its middle, cracked all through, with hot springs along the ring.
+    /// A wide bowl with a raised rim and a peak in its middle, crumbly all through, with hot springs along the ring.
     fn crater(&mut self, x: f32, wide: f32, floor: &[f32]) {
         let h = self.h as f32;
         let ground = h * floor[(x.max(0.0) as usize).min(self.w - 1)].clamp(0.68, 0.76);
         let shape = |t: f32| {
             let t = t.abs();
-            let bowl = 0.17 * smooth((0.74 - t) / 0.2);
+            let bowl = 0.14 * smooth((0.72 - t) / 0.3);
             // Steep toward the bowl, and gentle on the outside.
-            let rim = 0.17 * if t < 0.78 { smooth((t - 0.6) / 0.18) } else { smooth((1.02 - t) / 0.24) };
-            let peak = 0.16 * (-(t / 0.17).powi(2)).exp();
+            let rim = 0.12 * if t < 0.76 { smooth((t - 0.5) / 0.26) } else { smooth((1.04 - t) / 0.28) };
+            let peak = 0.11 * (-(t / 0.14).powi(2)).exp();
             // As wide as real ones: never a pit between two towers.
             h.min(wide * 2.4) * (bowl - rim - peak)
         };
@@ -574,13 +574,9 @@ impl Maker {
             let t = m.across(px, x) / wide;
             let top = ground + shape(t) + 5.0 * (m.grain(190, px, 0.0, 9.0) - 0.5);
             if py > top {
-                let bx = px + 5.0 * (m.grain(191, px, py, 9.0) - 0.5);
-                let crack = (m.grain(192, bx, py, 13.0) - 0.5).abs().min((m.grain(193, bx, py, 19.0) - 0.5).abs());
-                m.rock[i] = crack > 0.03 || py < top + 9.0 || py > top + h * 0.12 || py > h * 0.95;
+                // Its broken rock is crumbly, but holds no caves, so the bowl stays closed.
+                m.rock[i] = true;
                 m.soft[i] = py < top + h * 0.12;
-                if !m.rock[i] {
-                    m.zone[i] = CAVES as u8;
-                }
             } else if py > h * (0.36 + 0.3 * t.abs().powi(3)) + 14.0 * (m.grain(194, px, py, 20.0) - 0.5) {
                 // The blast left nothing standing above it.
                 m.rock[i] = false;

@@ -433,6 +433,9 @@ impl App {
             if close.genes.want[9] > 0.0 && c.idle > 0.05 {
                 more.push((tr("Machines for light"), fill("{} taken down", &[&percent(c.idle)]), tr("It takes them down at night. At dawn it takes half a minute until all of them run again")));
             }
+            if close.genes.want[9] <= 0.0 && c.idle > 0.05 {
+                more.push((tr("Rowers"), tr("Yes").into(), tr("Bacteria that hold on to its skin row it along with their tails. It feeds them for that")));
+            }
             if c.stuck > 0.03 {
                 more.push((tr("Hardened drops"), percent(c.stuck), tr("Long heat, cold or poison made protein set in dark crumbs with a pale rim. It grows more slowly until helper proteins and proteasomes dissolve them. When it divides, most of them stay in one half")));
             }

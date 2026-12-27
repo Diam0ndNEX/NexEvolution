@@ -631,6 +631,8 @@ fn trade_with_partner(me: u32) {
     if (dot(off, off) <= reach * reach) { who = other; break; }
   }
   if (who == me) { return; }
+  // Bacteria that sit on a much larger partner row it along with their tails.
+  if (cells[who].org[NUCLEUS] == 0 && cells[who].org[FLAGELLA] > 1 && cells[me].radius > 1.5 * cells[who].radius && species[TABLE + me].want[2].y <= 0.0) { cells[me].idle = 1.0; }
   // Whole numbers from here on, so that what leaves one cell is what reaches the other.
   let mine = vec3i(species[TABLE + me].pact.xyz * 16.0);
   let theirs = vec3i(species[TABLE + who].pact.xyz * 16.0);
@@ -662,7 +664,7 @@ fn build_bridge(me: u32) {
   if (c.habit > 0.0) { who = min(u32(c.habit) - 1u, P.capacity - 1u); }
   else {
     let pressed = c.venom > 0.05 || holes_of(me) > 0.02;
-    if (roll() >= P.dt * select(0.01, 0.05, pressed)) { return; }
+    if (roll() >= P.dt * select(0.0015, 0.05, pressed)) { return; }
     for (var t = 0; t < 3 && (who == me || cells[who].org[NUCLEUS] > 0); t++) { who = neighbour(me, c.pos); }
     let from_ = species[TABLE + who]; let own = species[TABLE + me];
     if (who == me || cells[who].org[NUCLEUS] > 0 || cells[who].rest > 0.0 || cells[who].host != 0u || max(from_.arms.z - own.arms.z, from_.ill.y - own.ill.y) < 0.1) { return; }
@@ -980,6 +982,17 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let o_diff = look(at, OXYGEN) / PATCH_VOLUME - f32(c.o2) / vol;
   let seep = dt * 1.6 * bf;
   if (o_diff > 0.0) { c.o2 += take(at, OXYGEN, whole(seep * o_diff)); } else { let out_o2 = some(c.o2, whole(-seep * o_diff)); c.o2 -= out_o2; give(at, OXYGEN, out_o2); }
+  // In a mat, bacteria that live from chemicals join up to living wires. Those in the airless mud pass their electrons along to
+  // the ones above, where there is oxygen. So it is used up there, and not where they are.
+  if (sp.skin_vent > 0.2 && sp.sea.w > 0.2 && c.kin > 0.3 && c.rest == 0.0 && f32(c.o2) / vol < 0.12) {
+    for (var k = 1; k < 4; k++) {
+      let top = c.pos - vec2f(0.0, 8.0 * f32(k));
+      if (top.y < 4.0) { break; }
+      let there = spot(top);
+      let more_ = look(there, OXYGEN) / PATCH_VOLUME - f32(c.o2) / vol;
+      if (more_ > 0.1) { c.o2 += take(there, OXYGEN, whole(0.6 * seep * more_)); break; }
+    }
+  }
   let c_diff = look(at, CO2) / PATCH_VOLUME - f32(c.co2) / vol;
   if (c_diff > 0.0) { c.co2 += take(at, CO2, whole(seep * c_diff)); } else { let out_co2 = some(c.co2, whole(-seep * c_diff)); c.co2 -= out_co2; give(at, CO2, out_co2); }
 
@@ -1051,6 +1064,16 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let drunk = take(at, BROTH, whole(dt * (1.0 + 9.0 * sp.leftover) * skin * open * broth / (30.0 + broth) * clamp(1.0 - f32(c.pyruvate) / (0.12 * bf), 0.0, 1.0)));
   c.pyruvate += drunk;
   ate_a.w += f32(drunk);
+  // Soft cells with a mouth throw up folds of skin with threads of actin, and swallow whole gulps of water with what is in it.
+  // It is a small meal for a hunter between two prey.
+  if (c.org[FOOD_VACUOLES] > 0 && c.org[NUCLEUS] > 0 && c.rest == 0.0) {
+    let folds_ = min(20.0 * f32(c.org[ACTIN]) / bf, 1.0) * (1.0 - min(12.0 * f32(c.org[WALL]) / bf, 1.0));
+    let sip = take(at, BROTH, whole(dt * 0.03 * bf * folds_ * open * power * broth / (60.0 + broth) * clamp(1.0 - f32(c.pyruvate) / (0.12 * bf), 0.0, 1.0)));
+    let sweet = look(at, SUGAR);
+    let sip2 = take(at, SUGAR, whole(dt * 0.03 * bf * folds_ * open * power * sweet / (60.0 + sweet) * clamp(1.0 - f32(c.sugar) / (0.5 * bf), 0.0, 1.0)));
+    c.pyruvate += sip; c.sugar += sip2; ate_a.w += f32(sip); ate_a.z += f32(sip2);
+    spent += f32(sip + sip2) * 0.15;
+  }
 
   // Methane is food for those who have the enzyme for it, but only together with oxygen.
   // A plain membrane catches only what falls on the outside, which is little for a large cell.
@@ -1101,8 +1124,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   
   // Chromatophores make more of dim light, but bright light is wasted on them.
   // At night the machines for light are taken down and their parts are used elsewhere. At dawn it takes half a minute until they run.
-  if (c.rest == 0.0) { c.idle = clamp(c.idle + P.dt * select(-0.02 - 0.03 * power, 0.01, light < 0.04), 0.0, 0.6); }
-  let caught_light = (1.0 - 0.6 * c.idle) * green * light + f32(c.org[CHLOROPLASTS]) * sp.guest.y * (0.95 * light / (0.5 + light) - light);
+  // In cells that never build any, the same number tells how hard partners outside row them along.
+  if (sp.want[2].y <= 0.0) { c.idle = max(c.idle - P.dt * 0.3, 0.0); }
+  else if (c.rest == 0.0) { c.idle = clamp(c.idle + P.dt * select(-0.02 - 0.03 * power, 0.01, light < 0.04), 0.0, 0.6); }
+  let caught_light = (1.0 - 0.6 * c.idle * f32(sp.want[2].y > 0.0)) * green * light + f32(c.org[CHLOROPLASTS]) * sp.guest.y * (0.95 * light / (0.5 + light) - light);
   // Viruses of the first family bring genes for photosynthesis with them, so the light goes on working for them until the end.
   let lent = 1.0 + 0.5 * max(c.virus, 0.0) * f32(family(c.strain) == THIEF);
   let shone = select(1.0, 0.1, nurse) * lent * caught_light * (1.0 + 0.25 * dim) * (1.0 - dazed) * (0.4 + 0.6 * min(f32(c.iron) / (0.004 * (1.0 + dim) * bf), 1.0)) * (1.0 - 0.85 * torn);
@@ -1113,7 +1138,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // In an alga with plenty of chloroplasts, that enzyme gathers in dense drops, where carbon dioxide is pumped to. So it works
   // on when there is little of it. A third of all carbon that life on Earth takes up goes through such drops.
   let drops = pyrenoid(f32(c.org[CHLOROPLASTS]) / bf, c.org[NUCLEUS]);
-  let fixed = 1.7 * (1.0 - 0.3 * sp.kinds[4].y) * (1.0 - fooled * (1.0 - sp.kinds[4].y)) * green_warm * work * co2 / (0.12 * (1.0 - 0.4 * drops) * (1.0 - 0.75 * sp.kinds[4].y) + co2);
+  // Peroxisomes and mitochondria side by side with the chloroplasts win back much of what that mistake costs.
+  let rescue = min(60.0 * f32(c.org[PEROXISOMES]) / bf, 1.0) * min(25.0 * f32(c.org[MITOCHONDRIA]) / bf, 1.0);
+  let fixed = 1.7 * (1.0 - 0.3 * sp.kinds[4].y) * (1.0 - fooled * (1.0 - sp.kinds[4].y) * (1.0 - 0.6 * rescue)) * green_warm * work * co2 / (0.12 * (1.0 - 0.4 * drops) * (1.0 - 0.75 * sp.kinds[4].y) + co2);
   let could = some(c.co2, whole(dt * fixed * lit * (1.0 - full * full)));
   var made = could;
   if (by_stone > 0.0) {
@@ -1221,7 +1248,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Much sulfide kills whoever breathes, within minutes, as in a sewer. Large bodies hold out longer.
   let gassed = clamp(sulfide / 250.0 - 0.8, 0.0, 1.2) * (1.0 - min(sp.skin_vent, 1.0)) * (1.0 - 0.8 * sp.kinds[3].y) * (1.0 - 0.8 * c.rest) * (1.0 - 0.7 * sp.guest.z);
   c.health -= dt * 0.014 * gassed * min(sqrt(250.0 / bf), 1.0) * f32(c.org[MITOCHONDRIA] > 0);   // cause of death: poison
-  let split = some(c.sugar, whole(dt * 0.14 * bf * need * clamp(1.3 - f32(c.pyruvate) / (0.1 * bf), 0.0, 1.0)));
+  // For a sprint, animals split sugar three times as fast and don't wait for oxygen. That can't last, and it leaves acid behind.
+  let sprint = 1.0 + 2.0 * c.spark * f32(animal);
+  let split = some(c.sugar, whole(dt * 0.14 * bf * need * sprint * clamp(1.3 - f32(c.pyruvate) / (0.1 * bf), 0.0, 1.0)));
   c.sugar -= split;
   c.pyruvate += split; c.atp += f32(split);
   // Fat becomes fuel in the peroxisomes when sugar is short.
@@ -1240,7 +1269,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // They are fast and wasteful, or slow and thrifty.
   let thrift = sp.kinds[2].x * f32(stoves > 0.0);
   // The calcium of an alarm also wakes the mitochondria, so the energy to flee or fight is there within a moment.
-  let roused = 1.0 + 1.5 * c.spark * f32(stoves > 0.0);
+  // It comes out of the smooth ER, so a cell with little of that is slow to wake.
+  let roused = 1.0 + 1.5 * c.spark * f32(stoves > 0.0) * (0.3 + 0.7 * min(30.0 * f32(c.org[SMOOTH_ER]) / bf, 1.0));
   let burn = min(whole(dt * 1.1 * (1.0 - 0.55 * thrift) * roused * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
   c.pyruvate -= burn; c.o2 -= burn; c.co2 += burn;
   // A hungry cell joins its mitochondria to long tubes that share what they have and waste less. It takes tubes to pull them together.
@@ -1635,7 +1665,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   // Parasites take their share, one after the other. Too many of them tear their host apart.
   if (lodger != 0u) {
-    let share_ = min(P.dt * 0.02 * lodgers, 0.2);
+    // A bacterium has no lysosomes to defend itself. Whoever gets into one eats it empty from within and leaves the shell.
+    let small_host = f32(c.org[NUCLEUS] == 0);
+    let share_ = min(P.dt * (0.02 + 0.1 * small_host) * lodgers, 0.2);
     // Amino acids count as the sugar and the ammonium they are made of.
     let meat_ = sure(id.x, some(c.amino, whole(f32(c.amino) * share_)));
     c.amino -= meat_; c.sugar += meat_; c.ammonium += meat_;
@@ -1643,7 +1675,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.sugar -= gift.x; c.ammonium -= gift.y; c.phosphate -= gift.z;
     let to = (lodger - 1u) * 8u;
     atomicAdd(&meals[to], gift.x); atomicAdd(&meals[to + 1u], gift.y); atomicAdd(&meals[to + 2u], gift.z);
-    c.health -= P.dt * (0.002 * min(lodgers, 8.0) + 0.04 * max(lodgers - 8.0, 0.0));   // cause of death: parasites
+    c.health -= P.dt * (0.025 * small_host + 0.002 * min(lodgers, 8.0) + 0.04 * max(lodgers - 8.0, 0.0));   // cause of death: parasites
   }
   let used = spent + dt * pace * (upkeep + c.thrust * strokes);
   c.atp -= used; c.burnt += max(used, 0.0);
@@ -1860,7 +1892,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let hairs = 0.5 * (1.0 + 0.7 * k0.z) * (1.0 - 0.6 * k0.w);
   // The tail of a bacterium is a motor that ions turn on their way in, so a good voltage drives it even when energy is short.
   let spins = select(strong, max(strong, clamp(-c.voltage / 70.0, 0.0, 0.8)), c.org[NUCLEUS] == 0);
-  let speed = (1.0 + 0.2 * shape_of.x - 0.25 * shape_of.y * (0.6 + 0.8 * shape_of.z) - 0.12 * shape_of.w) * (1.0 - 0.2 * front) * (1.0 - 0.8 * heavy) * thick * (1.0 - 0.6 * clamp(c.virus, 0.0, 1.0)) * 26.0 * sqrt((f32(c.org[FLAGELLA]) * tail * tail + hairs * f32(c.org[CILIA])) / b) * c.thrust * spins * (1.0 - 0.25 * species[TABLE + id.x].spikes - 0.15 * species[TABLE + id.x].skin.w - 0.2 * species[TABLE + id.x].sea.w + 0.35 * f32(job_of(c.seed, species[TABLE + id.x].sea.w, c.kin) == JOB_SCOUT)) * (1.0 - 0.7 * min(c.divide * 4.0, 1.0)) * (1.0 + 0.15 * long) * (1.0 - clamp(-c.stress, 0.0, 0.7)) * (1.0 - 0.6 * min(c.venom, 1.0));
+  let speed = (1.0 + 0.2 * shape_of.x - 0.25 * shape_of.y * (0.6 + 0.8 * shape_of.z) - 0.12 * shape_of.w) * (1.0 - 0.2 * front) * (1.0 - 0.8 * heavy) * thick * (1.0 - 0.6 * clamp(c.virus, 0.0, 1.0)) * 26.0 * sqrt((f32(c.org[FLAGELLA]) * tail * tail + hairs * f32(c.org[CILIA])) / b + 0.03 * c.idle * f32(species[TABLE + id.x].want[2].y <= 0.0)) * c.thrust * spins * (1.0 - 0.25 * species[TABLE + id.x].spikes - 0.15 * species[TABLE + id.x].skin.w - 0.2 * species[TABLE + id.x].sea.w + 0.35 * f32(job_of(c.seed, species[TABLE + id.x].sea.w, c.kin) == JOB_SCOUT)) * (1.0 - 0.7 * min(c.divide * 4.0, 1.0)) * (1.0 + 0.15 * long) * (1.0 - clamp(-c.stress, 0.0, 0.7)) * (1.0 - 0.6 * min(c.venom, 1.0));
   // Snap muscles: the body shortens in a blink and shoots forward.
   let g_at = TABLE + id.x;
   let form = species[g_at].form; let coat = species[g_at].coat; let rear = species[g_at].rear;
@@ -2475,7 +2507,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   if (g.want[0].z == 0.0 && roll() < P.mutation * (1.0 - 0.8 * g.ill.y) * (0.8 + 0.8 * min(look(spot(mid), DEBRIS_N) / 30.0, 1.0))) { let who = neighbour(id.x, mid); if (who != id.x) { pick_up(&g, who); } }
   // A small ring of DNA sometimes stays behind in one half, so a gene that nobody needs is lost again. Who brews venom can't
   // lose the antidote and live.
-  if (g.want[0].z == 0.0 && g.arms.z > 0.0 && g.arms.y < 0.05 && c.venom < 0.05 && roll() < 0.05) { g.arms.z = 0.0; }
+  if (g.want[0].z == 0.0 && g.arms.z > 0.0 && g.arms.y < 0.05 && c.venom < 0.05 && roll() < 0.12) { g.arms.z = 0.0; }
   species[TABLE + slot] = g;
   d.species = sort_out(&g, c.species);
   cells[id.x] = c;

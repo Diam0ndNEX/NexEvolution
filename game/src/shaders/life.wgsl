@@ -1137,7 +1137,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.lactate -= acid;
   give(at, BROTH, acid);
   // Too much of it harms everyone who isn't made for it.
-  c.health -= dt * 0.03 * clamp(stale - 0.8, 0.0, 2.0) * (1.0 - 0.9 * max(odd.z, sp.leftover)) * (1.0 - 0.8 * c.rest);   // cause of death: acid
+  c.health -= dt * 0.03 * clamp(stale - 0.8, 0.0, 2.0) * (1.0 - 0.9 * max(odd.z, sp.leftover)) * (1.0 - 0.8 * c.rest) * min(sqrt(250.0 / bf), 1.0);   // cause of death: acid
 
   // Breathing leaves peroxide behind. Peroxisomes destroy it before it does damage.
   // In warm water their membranes leak more of it.
@@ -1166,7 +1166,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.harm += dt * at_risk * 0.02 * rays * (1.0 - 0.8 * sp.coat.z);
   c.atp += dt * bf * 0.06 * rays * sp.coat.z * (1.0 - c.rest);
   c.harm += dt * at_risk * (0.025 * burnt + 0.4 * max(poison - 0.025, 0.0));
-  let mend = min(c.harm, dt * pace * power * (0.004 + 0.05 * sp.repair));
+  // One of the repair enzymes runs on light itself, so harm heals faster by day.
+  let mend = min(c.harm, dt * pace * power * (0.004 + 0.05 * sp.repair) * (0.7 + 0.8 * min(light, 1.0)));
   c.harm = min(c.harm - mend, 2.0);
   spent += mend * bf * 0.3 + dt * pace * bf * (0.001 * sp.repair + 0.002 * sp.helper);
   c.health -= dt * 0.05 * max(c.harm - 1.0, 0.0);   // cause of death: broken DNA
@@ -1397,9 +1398,15 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   spent += dt * awake * bf * (0.03 * f32(c.flash > 0.5) + 0.003 * abs(act_a.y) + 0.004 * abs(act_a.z));
 
   // Everything costs energy: staying alive, and swimming most of all.
-  let strokes = f32(c.org[FLAGELLA]) * (0.8 + 0.2 * k0.x + 0.1 * k0.y) + f32(c.org[CILIA]) * 0.5 * (1.0 + 0.4 * k0.z) + 0.6 * f32(c.org[ACTIN]) * c.grab;
+  // The tail of a bacterium is driven by salt that flows in, not by fuel, so salty water carries a part of the cost.
+  let salt_drive = 1.0 - 0.4 * f32(c.org[NUCLEUS] == 0) * min(na_out / 0.6, 1.0);
+  let strokes = salt_drive * f32(c.org[FLAGELLA]) * (0.8 + 0.2 * k0.x + 0.1 * k0.y) + f32(c.org[CILIA]) * 0.5 * (1.0 + 0.4 * k0.z) + 0.6 * f32(c.org[ACTIN]) * c.grab;
   // Whoever is attacked smells of it, and its kin nearby notice.
-  if (sp.sea.z > 0.05 && awake > 0.0 && (eater_of(id.x) != 0u || hurt > 0.1 || holes > 0.1)) { give(at, ALARM, whole(P.dt * 25.0 * sp.sea.z)); }
+  if (sp.sea.z > 0.05 && awake > 0.0 && (eater_of(id.x) != 0u || hurt > 0.1 || holes > 0.1)) {
+    give(at, ALARM, whole(P.dt * 25.0 * sp.sea.z));
+    // The smell of bitten algae also leads hunters to whoever is grazing there.
+    if (!animal) { give(at, SCENT_GRAZER, whole(P.dt * 12.0 * sp.sea.z)); }
+  }
   // Parasites take their share, one after the other. Too many of them tear their host apart.
   if (lodger != 0u) {
     let share_ = min(P.dt * 0.02 * lodgers, 0.2);
@@ -1424,6 +1431,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   c.atp = min(c.atp, atp_max);
   // Viruses. They hold on to a mark on the skin, and only fit those whose mark is like their own.
+  // Slime holds many of them back before they reach the skin.
   // Eaters digest most viruses that they swallow, as the small grazers of real seas do.
   let catching = viruses_at(at);
   if (c.virus <= 0.0 && catching.x > 0.0) {
@@ -1431,7 +1439,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // Real algae that are a little too warm no longer let viruses in, and giant viruses need a large host.
     let fits = (1.0 - 9.0 * abs(catching.y - sp.ill.x)) * (1.0 - 0.7 * smoothstep(0.02, 0.15, c.stress)) * select(1.0, 1.5 * smoothstep(70.0, 200.0, bf), clan == GIANT);
     let held = c.virus < 0.0 && abs(c.strain - catching.y) < 0.15;       // a sleeping virus keeps out others like it
-    let reached = 1.0 - exp(-P.dt * SPREAD * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w) * select(1.0, 0.15, fauna));
+    let reached = 1.0 - exp(-P.dt * SPREAD * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w) * (1.0 - 0.35 * sp.sea.w) * select(1.0, 0.15, fauna));
     if (fits > 0.0 && !held && roll() < reached * fits) {
       let known = sp.ill.y > 0.05 && sp.ill.z > 0.0 && abs(sp.ill.z - catching.y) < 0.07;
       if (known || roll() < 0.75 * sp.ill.y) {

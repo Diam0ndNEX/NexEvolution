@@ -92,14 +92,17 @@ impl Planet {
     /// Light, hour and season there, before the weather.
     pub fn sky(self, age: f64) -> crate::world::Sky {
         let turn = self.traits().turn;
-        let year = crate::world::Sky::at(age);
+        let mut year = crate::world::Sky::at(age);
+        // Stars brighten as they grow old. The young sun gave about a third less light than ours does today.
+        let grown = 0.96 + 0.08 * (1.0 - (-age / 72_000.0).exp()) as f32;
+        year.day *= grown;
         if turn == 1.0 {
             return year;
         }
         // The hours run faster, but the seasons don't. A world always begins on a spring morning.
         let fast = crate::world::Sky::at(age * turn);
         let mean = crate::world::Sky::sunny(age) / crate::world::Sky::sunny(age * turn);
-        crate::world::Sky { day: fast.day * mean, hour: fast.hour, night: fast.night, date: fast.date, ..year }
+        crate::world::Sky { day: fast.day * mean * grown, hour: fast.hour, night: fast.night, date: fast.date, ..year }
     }
     /// Whether the sun always stands over the same place.
     pub fn still(self) -> bool {

@@ -591,11 +591,14 @@ impl App {
                 if cysts[n] > 0 {
                     k.plain(pos2(r.left() + 26.0, y + 32.0), LEFT, fill("{} in cysts", &[&thousands(cysts[n])]), text(15.5), SOFT);
                 }
-                let g = Rect::from_min_size(pos2(r.left() + 150.0, y + 4.0), vec2(130.0, 32.0));
+                let g = Rect::from_min_size(pos2(r.left() + 150.0, y + 4.0), vec2(94.0, 32.0));
                 k.plate(g.expand(3.0), 6.0);
                 k.graph(g, &values, KINDS[n]);
-                k.plain(pos2(r.right() - 6.0, y + 20.0), RIGHT, thousands(s.kinds[n]), bold(18.0), BONE);
-                if k.press(("kind", n), Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 44.0))).clicked() {
+                k.plain(pos2(r.right() - 6.0, y + 11.0), RIGHT, thousands(s.kinds[n]), bold(18.0), BONE);
+                let share = s.weight[n] as f32 * 100.0 / s.weight.iter().map(|w| *w as f32).sum::<f32>().max(1.0);
+                k.plain(pos2(r.right() - 6.0, y + 32.0), RIGHT, fill("{}% by weight", &[&if share > 0.0 && share < 1.0 { "<1".into() } else { format!("{share:.0}") }]), text(15.5), SOFT);
+                let a = k.press(("kind", n), Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 44.0))).on_hover_text(tr("How many there are, and their part of all living weight. Simple cells are tiny, so there can be many that weigh little"));
+                if a.clicked() {
                     open = Some(Some(["Plants", "Grazers", "Hunters", "Simple cells"][n]));
                 }
                 y += 52.0;

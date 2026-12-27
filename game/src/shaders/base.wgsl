@@ -26,7 +26,7 @@ const GRIP = 25u; const GROW = 26u; const REST = 27u; const SPLIT_NOW = 31u;
 const LINKS = 128u;
 const HAD_ENERGY = 45u; const HAD_DANGER = 46u;
 // Counts: 0 to 10 matter, 11 to 14 kinds, and from S_BORN on what lasts for the whole life of a world.
-const S_KINDS = 11u;
+const S_KINDS = 11u; const S_WEIGHT = 16u; // how many, and how many parts their bodies have
 const S_BORN = 528u; const S_STARVED = 529u; const S_EATEN = 530u; const S_OLD = 531u; const S_JOINED = 532u; const S_MATED = 533u;
 // Cells that no longer fit their species: how many, then the slot of the old species and the genes.
 const S_STRAYS = 536u; const STRAYS = 6u; const S_STRAY_GENES = 15400u;

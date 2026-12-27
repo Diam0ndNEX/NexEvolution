@@ -2940,6 +2940,7 @@ fn add_room() { atomicAdd(&free[0], i32(P.pick.x)); }
 @compute @workgroup_size(256)
 fn stats_clear(@builtin(global_invocation_id) id: vec3u) {
   // The rest lasts for the whole life of a world.
+  if (id.x < 4u) { atomicStore(&stats[S_WEIGHT + id.x], 0u); }
   if (id.x < 16u) { atomicStore(&stats[id.x], select(0u, 0xffffffffu, id.x == 4u)); atomicStore(&stats[S_SEA + id.x], 0u); }
   if (id.x == 16u) { atomicStore(&stats[S_SILICA], 0u); atomicStore(&stats[S_LODGERS], 0u); atomicStore(&stats[S_SILICA + 2u], 0u); }
   let row = row_of(id.x);
@@ -2972,7 +2973,8 @@ fn stats_cells(@builtin(global_invocation_id) id: vec3u, @builtin(subgroup_invoc
   sum_up(15, u32(c.iron));
   sum_up(S_SILICA, u32(c.glass)); sum_up(S_LODGERS, u32(c.host != 0u));
   atomicAdd(&stats[row_of(c.species)], 1u);
-  for (var k = 0u; k < 4u; k++) { sum_up(S_KINDS + k, u32(species[TABLE + id.x].kind == k)); }
+  let kind = species[TABLE + id.x].kind; let weight = u32(max(body(&c), 0));
+  for (var k = 0u; k < 4u; k++) { sum_up(S_KINDS + k, u32(kind == k)); sum_up(S_WEIGHT + k, select(0u, weight, kind == k)); }
   if (c.rest > 0.0) { sum_up(7, 1u); atomicAdd(&stats[row_of(c.species) + 1u], 1u); }
   // The cell nearest to where the player clicked.
   let d = distance(c.pos, P.pick) - c.radius;

@@ -853,7 +853,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Glass walls can't grow. So in each division one daughter gets the smaller half of the box, and diatoms shrink until
   // they build a new large one. Here that is every tenth time.
   let boxed = 1.0 - 0.04 * f32(c.generation % 10u) * sp.walls.w * clamp(f32(c.org[WALL]) / (0.05 * sp.size), 0.0, 1.0);
-  let aim = sp.size * boxed * clamp(1.0 + 0.5 * (1.0 - warmth), 0.65, 1.4);
+  // Well fed bacteria divide at a larger size than hungry ones.
+  let plump = select(1.0, 0.92 + 0.16 * min(f32(c.sugar + c.amino) / (0.4 * f32(max(body(&c), 1))), 1.0), c.org[NUCLEUS] == 0);
+  let aim = sp.size * boxed * plump * clamp(1.0 + 0.5 * (1.0 - warmth), 0.65, 1.4);
   let heat = max(c.stress, 0.0);
   let cold = max(-c.stress, 0.0);
   let animal = sp.kind == 1u || sp.kind == 2u;
@@ -1310,6 +1312,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // The DNA fills a small cell and leaves less room for ribosomes. In a large one everything has further to go. Eaters make
     // up for that with what they swallow.
     // Loose DNA takes more room than DNA that a nucleus packs.
+    // In a giant everything has far to go, unless threads of actin keep its fluid streaming in circles.
+    slow *= 1.0 - 0.2 * smoothstep(500.0, 1200.0, bf) * (1.0 - min(20.0 * f32(c.org[ACTIN]) / bf, 1.0));
     // When salt draws the water out, everything inside gets so crowded that hardly anything finds its partner.
     slow *= clamp(1.0 - 1.5 * (0.85 - swell), 0.4, 1.0);
     let spare_room = max(1.0 - f32(genome) * select(1.5, 1.0, c.org[NUCLEUS] > 0) / bf, 0.3);
@@ -1323,7 +1327,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.mrna += tr; spent += f32(tr) * 0.3;
     // RNA to protein: ribosomes string amino acids together.
     // Building pauses while finished proteins wait for fat to be delivered with.
-    let queue = clamp(1.5 - f32(c.raw + c.packed + c.folded) / (0.1 * bf), 0.0, 1.0);
+    // When spoilt protein piles up, the cell stops building and tidies up first.
+    let queue = clamp(1.5 - f32(c.raw + c.packed + c.folded) / (0.1 * bf), 0.0, 1.0) * (1.0 - 0.6 * smoothstep(0.05, 0.12, f32(c.waste) / bf));
     let message = 1.2 * f32(c.mrna) / (f32(c.mrna) + 0.045 * bf);
     let tl = some(c.amino, whole(dt * 1.8 * f32(c.org[RIBOSOMES]) * message * slow * stalled * power * queue));
     c.amino -= tl;
@@ -1388,7 +1393,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let w = min(whole(dt * 0.0011 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison + 6.0 * heat + strain)), c.org[old] - 3);
     c.org[old] -= w; c.waste += w; c.lipid += w * 2;
   }
-  let out_waste = some(c.waste, whole(dt * f32(c.waste) * (0.008 + 12.0 * f32(c.org[PROTEASOMES]) / bf)));
+  let out_waste = some(c.waste, whole(dt * f32(c.waste) * (0.008 + 12.0 * f32(c.org[PROTEASOMES]) / bf) * (1.0 + smoothstep(0.05, 0.12, f32(c.waste) / bf))));
   c.waste -= out_waste;
   c.amino += out_waste;
   // What piles up clumps together and gets in the way of everything, as in the nerve cells of old people.
@@ -1533,7 +1538,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.health -= dt * 0.05 * packed * (0.35 + hungry) * max(pace, 0.5) * select(1.0, 0.2, fauna);
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
-  if (c.divide > 0.0) { c.divide += dt / 5.0 * (1.0 + 0.9 * k5.z - 0.4 * k5.y) * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)) * tubes; }
+  if (c.divide > 0.0) { c.divide += dt / 5.0 * (1.0 + 0.9 * k5.z - 0.4 * k5.y) * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)) * tubes
+    // A ring of actin pulls the two halves apart.
+    * (0.8 + 0.3 * min(25.0 * f32(c.org[ACTIN]) / bf, 1.0)); }
   // Most algae divide at night, when no harsh light can break the DNA that they pull apart.
   else if (bf >= aim * (1.0 + 0.1 * leafy * smoothstep(0.5, 1.1, P.day)) * (1.0 - 0.2 * clamp(act_b.w, 0.0, 1.0)) && act_b.w > -0.6 && c.dna >= 2 * genome && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0
     // Cells with a nucleus check their DNA first and wait until it is mended. Those that skip this divide with broken genes.
@@ -2251,6 +2258,8 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   // Broken DNA is copied wrongly, so cells that divide before they have mended it make more mistakes.
   // Without a nucleus DNA is copied less carefully.
   if (roll() < P.mutation * select(1.25, 0.9, g.want[0].z > 0.0) * (1.0 + 3.0 * d.harm + 2.0 * min(abs(d.stress), 1.0)) * (1.0 + 1.5 * g.kinds[5].z - 0.7 * g.kinds[5].y) * (1.0 + g.ill.w)) { mutate(&g); mutate(&g); }
+  // Without a centrosome, chromosomes now and then end up on the wrong side. Most such daughters are misfits, and a few win.
+  if (g.want[0].z > 0.0 && g.want[4].y > 0.0 && d.org[CENTROSOME] == 0 && roll() < 0.02 * P.mutation) { for (var n = 0; n < 5; n++) { mutate(&g); } }
   // Where many have just died, loose DNA lies around.
   if (g.want[0].z == 0.0 && roll() < P.mutation * (1.0 - 0.8 * g.ill.y) * (0.8 + 0.8 * min(look(spot(mid), DEBRIS_N) / 30.0, 1.0))) { let who = neighbour(id.x, mid); if (who != id.x) { pick_up(&g, who); } }
   species[TABLE + slot] = g;

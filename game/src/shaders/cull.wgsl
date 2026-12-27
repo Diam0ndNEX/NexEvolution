@@ -246,7 +246,7 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
 
   if (c.org[CENTROSOME] > 0) { put(Part(NUCLEUS_AT + way(0.35) * (nuc + 0.075), 0.05, 0.6, K_CENTRO, 1.0 - smoothstep(0.0, 0.5, mitosis), energy, s)); }
   // Vesicles carry finished proteins from the Golgi to the places where parts are missing.
-  let trips = i32(clamp(f32(c.packed + c.folded) / b * 90.0, 0.0, 8.0)) * i32(c.org[GOLGI] > 0);
+  let trips = i32(clamp(f32(c.packed + c.folded) / b * 90.0, 0.0, 8.0) * clamp(energy * 4.0, 0.0, 1.0)) * i32(c.org[GOLGI] > 0);
   let from_at = way(-1.95) * min(er_out + 0.2, 0.68);
   for (var i = 0; i < trips; i++) {
     let when = C.time * 0.16 + f32(i) / 8.0 + rnd(s + u32(i));

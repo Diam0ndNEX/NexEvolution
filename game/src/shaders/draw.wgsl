@@ -520,7 +520,7 @@ fn hills(p: vec2f, far: f32) -> f32 {
     if (C.sky.w > 0.05) {
       let reach = 0.07 * C.sky.w * (0.6 + 0.8 * cloud(vec2f(in.p.x * 0.06, 2.0)));
       let crust = smoothstep(reach, 0.4 * reach, uv.y) * smoothstep(0.42, 0.75, 0.45 * cloud(in.p * 0.35) + 0.35 * cloud(in.p * 1.4) + 0.12 * min(C.sky.w, 4.0));
-      stone = mix(stone, vec3f(0.27, 0.255, 0.22) * (0.15 + 0.85 * bright) * (0.18 + 1.1 * smoothstep(0.0, 0.09, dot(stone, vec3f(0.33)))) * (0.7 + 0.5 * cloud(in.p * 0.9 + 5.0)), 0.8 * crust);
+      stone = mix(stone, vec3f(0.27, 0.255, 0.22) * (0.15 + 0.85 * bright) * (0.18 + 1.1 * smoothstep(0.0, 0.09, dot(stone, vec3f(0.33)))) * (0.7 + 0.5 * cloud(in.p * 0.9 + 5.0)), 0.8 * (1.0 - 0.8 * icy) * crust);
     }
     c = mix(c, stone, cover);
   }

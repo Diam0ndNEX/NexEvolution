@@ -482,7 +482,7 @@ impl Nature {
                     // It drifts slowly, melts and leaves a trail.
                     ICEBERG => Zone { at: [(x + (t / h.lasts) as f32 * 0.35).rem_euclid(1.0), 0.03], heat: -0.4 * much, food: 0.7 * much, ..zone(0.07, 0.0) },
                     OIL => Zone { food: -much, methane: 0.3 * much, ..zone(0.1, 0.75) },
-                    RICH => Zone { heat: -0.2 * much, food: 1.2 * much, spin: 3.0 * much, ..zone(0.17, 0.1) },
+                    RICH => Zone { heat: -0.2 * much, food: 0.8 * much, spin: 1.6 * much, ..zone(0.17, 0.1) },
                     HURRICANE => {
                         w.storm = w.storm.max(0.95 * much);
                         w.rain = w.rain.max(much);
@@ -499,7 +499,7 @@ impl Nature {
                             FLOOD => {
                                 w.rain = w.rain.max(much);
                                 if w.river > 0.0 {
-                                    w.river += 2.5 * much;
+                                    w.river += 1.6 * much;
                                 }
                             }
                             CALM => {

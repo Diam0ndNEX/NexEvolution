@@ -15,6 +15,7 @@ fn breathe(what: u32, n: i32) -> i32 {
   return got;
 }
 // What gases that come from elsewhere are made of: the carbon dioxide of the water around, since the air holds very little.
+// Their oxygen stays in that water, or burning them later would drain the sea and fill the air.
 fn spare(have: i32, want: i32) -> i32 { return clamp(have - 60, 0, max(want, 0)); }
 const PAIRS = CHANNELS / 2u;
 
@@ -278,7 +279,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
         let off = zone_off(vec2f(f32(x), f32(y)) * 2.0, i);
         let near = exp(-dot(off, off));
         if (near > 0.02) {
-          let gas = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride * clamp(1.5 - f32(v[METHANE]) / 200.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas; puff(OXYGEN, gas);
+          let gas = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride * clamp(1.5 - f32(v[METHANE]) / 200.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas; v[OXYGEN] += gas;
           v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride * clamp(1.5 - f32(v[SULFIDE]) / 400.0, 0.0, 1.0));
           // Oil is made of carbon that was buried for ages, and has no nitrogen in it.
           let oil = spare(v[CO2], whole(-1.2 * P.brews[i].w * near * stride)); v[CO2] -= oil; v[DEBRIS_C] += oil; puff(OXYGEN, oil);
@@ -290,14 +291,14 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     }
     // Pieces of a comet melt near the surface: food from far away, which is the air as far as this sea is concerned.
     if (P.sky.x > 0.0 && depth_of(2.0 * f32(y)) < 0.3) {
-      let made = spare(v[CO2], whole(0.35 * P.sky.x * stride)); v[CO2] -= made; v[SUGAR] += made; puff(OXYGEN, made);
+      let made = spare(v[CO2], whole(0.16 * P.sky.x * stride)); v[CO2] -= made; v[SUGAR] += made; v[OXYGEN] += made;
       v[NITROGEN] += breathe(NITROGEN, whole(0.07 * P.sky.x * stride));
     }
     // A dead giant falls apart: its flesh comes from far away, which is the air as far as this sea is concerned.
     if (P.giant.z > 0.0) {
       let off = vec2f(f32(x) * 2.0 - P.giant.x - P.world.x * round((f32(x) * 2.0 - P.giant.x) / P.world.x), f32(y) * 2.0 - P.giant.y + 6.0) / vec2f(34.0, 11.0);
       if (dot(off, off) < 1.0) {
-        let meat = spare(v[CO2], whole(0.5 * P.giant.z * stride)); v[CO2] -= meat; v[DEBRIS_C] += meat; puff(OXYGEN, meat);
+        let meat = spare(v[CO2], whole(0.5 * P.giant.z * stride)); v[CO2] -= meat; v[DEBRIS_C] += meat; v[OXYGEN] += meat;
         v[DEBRIS_N] += breathe(NITROGEN, whole(0.12 * P.giant.z * stride));
       }
     }
@@ -306,14 +307,14 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let off = f32(x) * 2.0 - P.river.x - P.world.x * round((f32(x) * 2.0 - P.river.x) / P.world.x);
       if (abs(off) < 0.4 * P.river.w) {
         let much = 0.2 * abs(P.river.z) * stride;
-        let leaves = spare(v[CO2], whole(0.3 * much)); v[CO2] -= leaves; v[DEBRIS_C] += leaves; puff(OXYGEN, leaves);
+        let leaves = spare(v[CO2], whole(0.3 * much)); v[CO2] -= leaves; v[DEBRIS_C] += leaves; v[OXYGEN] += leaves;
         v[NITROGEN] += breathe(NITROGEN, whole(0.12 * much));
       }
     }
     // Cold seeps: old methane bubbles out of the seabed, with some sulfide.
     let note = ground[n + id.x];
     if ((note & SEEP) != 0u) {
-      let gas = spare(v[CO2], whole(0.5 * stride * clamp(1.0 - f32(v[METHANE]) / 120.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas; puff(OXYGEN, gas);
+      let gas = spare(v[CO2], whole(0.5 * stride * clamp(1.0 - f32(v[METHANE]) / 120.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas; v[OXYGEN] += gas;
       v[NITROGEN] += breathe(NITROGEN, whole(0.02 * stride));
       v[SULFIDE] += whole(0.5 * stride);
     }

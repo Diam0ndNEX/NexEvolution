@@ -1226,7 +1226,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let gone = some(c.shell, whole(dt * 0.01 * sour * f32(c.shell)));
   c.shell -= gone; c.co2 += gone;
   spent += dt * pace * bf * 0.006 * sour;
-  c.health -= dt * 0.02 * max(sour - 1.0, 0.0);   // cause of death: acid
+  // A large body holds more against it.
+  c.health -= dt * 0.016 * max(sour - 1.0, 0.0) * min(sqrt(250.0 / bf), 1.0);   // cause of death: acid
 
   if (awake > 0.0 && c.atp > 0.12 * atp_max && c.divide <= 0.0) {
     // Chalk grows from carbon dioxide until the shell is as thick as the genes ask for.

@@ -664,7 +664,7 @@ fn build_bridge(me: u32) {
   if (c.habit > 0.0) { who = min(u32(c.habit) - 1u, P.capacity - 1u); }
   else {
     let pressed = c.venom > 0.05 || holes_of(me) > 0.02;
-    if (roll() >= P.dt * select(0.01, 0.05, pressed)) { return; }
+    if (roll() >= P.dt * select(0.0015, 0.05, pressed)) { return; }
     for (var t = 0; t < 3 && (who == me || cells[who].org[NUCLEUS] > 0); t++) { who = neighbour(me, c.pos); }
     let from_ = species[TABLE + who]; let own = species[TABLE + me];
     if (who == me || cells[who].org[NUCLEUS] > 0 || cells[who].rest > 0.0 || cells[who].host != 0u || max(from_.arms.z - own.arms.z, from_.ill.y - own.ill.y) < 0.1) { return; }
@@ -2507,7 +2507,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   if (g.want[0].z == 0.0 && roll() < P.mutation * (1.0 - 0.8 * g.ill.y) * (0.8 + 0.8 * min(look(spot(mid), DEBRIS_N) / 30.0, 1.0))) { let who = neighbour(id.x, mid); if (who != id.x) { pick_up(&g, who); } }
   // A small ring of DNA sometimes stays behind in one half, so a gene that nobody needs is lost again. Who brews venom can't
   // lose the antidote and live.
-  if (g.want[0].z == 0.0 && g.arms.z > 0.0 && g.arms.y < 0.05 && c.venom < 0.05 && roll() < 0.05) { g.arms.z = 0.0; }
+  if (g.want[0].z == 0.0 && g.arms.z > 0.0 && g.arms.y < 0.05 && c.venom < 0.05 && roll() < 0.12) { g.arms.z = 0.0; }
   species[TABLE + slot] = g;
   d.species = sort_out(&g, c.species);
   cells[id.x] = c;

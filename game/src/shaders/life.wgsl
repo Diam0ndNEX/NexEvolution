@@ -1050,7 +1050,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let room = clamp(3.0 - 2.0 * f32(c.starch) / (0.5 * bf + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
   let out_sugar = some(c.sugar, whole(dt * 0.4 * select(room, 1.0, green + by_stone > 0.0) * (f32(c.sugar) - 0.45 * bf)));
   c.sugar -= out_sugar; c.starch += out_sugar;
-  if (f32(c.sugar) < 0.2 * bf) { let out_starch = some(c.starch, whole(dt * 0.25 * bf)); c.starch -= out_starch; c.sugar += out_starch; }
+  if (f32(c.sugar) < 0.2 * bf) { 
+    // With an inner clock it shares out its starch so that it lasts until morning, as plants do almost to the minute.
+    let share = 1.0 - 0.6 * sp.kinds[6].x * leafy * smoothstep(0.7, 0.4, P.day);
+    let out_starch = some(c.starch, whole(dt * 0.25 * share * bf)); c.starch -= out_starch; c.sugar += out_starch; }
 
   // Food vacuoles take in scraps. Lysosomes break food into sugar, fat and amino acids.
   let lyso = f32(c.org[LYSOSOMES]);
@@ -1136,7 +1139,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let breath = (1.0 - tired) * (1.0 - 0.85 * (1.0 - min(sp.skin_vent, 1.0)) * sulfide / (sulfide + 250.0)) * (stoves + 0.2 * outside * (1.0 - min(stoves / (0.1 * bf), 1.0)));
   // They are fast and wasteful, or slow and thrifty.
   let thrift = sp.kinds[2].x * f32(stoves > 0.0);
-  let burn = min(whole(dt * 1.1 * (1.0 - 0.55 * thrift) * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
+  // The calcium of an alarm also wakes the mitochondria, so the energy to flee or fight is there within a moment.
+  let roused = 1.0 + 1.5 * c.spark * f32(stoves > 0.0);
+  let burn = min(whole(dt * 1.1 * (1.0 - 0.55 * thrift) * roused * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
   c.pyruvate -= burn; c.o2 -= burn; c.co2 += burn;
   // A hungry cell joins its mitochondria to long tubes that share what they have and waste less. It takes tubes to pull them together.
   let joined = smoothstep(0.6, 0.85, hungry) * min(20.0 * f32(c.org[MICROTUBULES]) / bf, 1.0) * f32(stoves > 0.0) * (1.0 - min(8.0 * c.peroxide / bf + c.venom, 1.0));
@@ -1297,7 +1302,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let chalk = some(c.co2, whole(dt * 0.02 * bf * clamp(sp.coat.x - 5.0 * f32(c.shell) / bf, 0.0, 1.0) * (1.0 - 0.8 * min(sour, 1.0))));
     c.co2 -= chalk; c.shell += chalk; spent += f32(chalk) * 0.5;
     // Smooth ER turns sugar into lipids for membranes and stores.
-    let fatty = clamp(1.0 - f32(c.lipid) / (0.45 * bf * (1.0 + 0.8 * sp.kinds[2].z) + 3.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
+    // Algae that catch light but find no nitrogen can't build protein, so they turn their sugar into oil. Most crude oil began
+    // that way.
+    let oily = 1.2 * leafy * f32(c.org[NUCLEUS] > 0) * smoothstep(0.05, 0.01, f32(c.ammonium + c.amino) / bf);
+    let fatty = clamp(1.0 - f32(c.lipid) / (0.45 * bf * (1.0 + 0.8 * sp.kinds[2].z + oily) + 3.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
     let lip = some(c.sugar, whole(dt * 0.16 * bf * able(c.org[SMOOTH_ER], 0.05, bf) * fatty * f32(c.sugar) / (f32(c.sugar) + 0.1 * bf)));
     c.sugar -= lip;
     c.lipid += lip; spent += f32(lip) * 0.15;
@@ -1349,7 +1357,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // When spoilt protein piles up, the cell stops building and tidies up first.
     let queue = clamp(1.5 - f32(c.raw + c.packed + c.folded) / (0.1 * bf), 0.0, 1.0) * (1.0 - 0.6 * smoothstep(0.05, 0.12, f32(c.waste) / bf));
     let message = 1.2 * f32(c.mrna) / (f32(c.mrna) + 0.045 * bf);
-    let tl = some(c.amino, whole(dt * 1.8 * f32(c.org[RIBOSOMES]) * message * slow * stalled * power * queue));
+    // Ribosomes only hold together with plenty of potassium, which is why every cell on Earth pumps it in.
+    let held_ = 0.4 + 0.6 * smoothstep(0.02, 0.2, f32(c.k) / bf);
+    let tl = some(c.amino, whole(dt * 1.8 * f32(c.org[RIBOSOMES]) * held_ * message * slow * stalled * power * queue));
     c.amino -= tl;
     c.raw += tl; spent += f32(tl) * 2.0;
     // Rough ER folds them. Some come out wrong and are thrown away.
@@ -1420,7 +1430,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // Without nitrogen it takes its own green apart to live on it, so blooms fade before they end.
     + 5.0 * f32(sp.kind == 0u) * smoothstep(0.02, 0.0, f32(c.ammonium + c.amino) / bf);
   // When building blocks run out, ribosomes are the first to be taken apart: there are thousands, and they have nothing to do.
-  let scarce = 10.0 * smoothstep(0.015, 0.003, f32(c.amino) / bf) * f32(f32(c.org[RIBOSOMES]) > 0.5 * sp.want[1].x * bf);
+  // Bacteria lay most of theirs to sleep in pairs instead, and are the first to grow again when food comes.
+  let scarce = select(10.0, 2.0, c.org[NUCLEUS] == 0) * smoothstep(0.015, 0.003, f32(c.amino) / bf) * f32(f32(c.org[RIBOSOMES]) > 0.5 * sp.want[1].x * bf);
   let strain = select(0.0, scarce, old == RIBOSOMES) + select(0.0, 12.0 * dazed + bleached, old == CHLOROPLASTS) + select(0.0, 2.5 * need * (1.0 - 0.5 * thrift), old == MITOCHONDRIA) + select(0.0, 1.5 * icy, old == MICROTUBULES);
   if (c.org[old] > 3) {
     let w = min(whole(dt * 0.0011 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison + 6.0 * heat + strain)), c.org[old] - 3);
@@ -1516,7 +1527,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.health -= dt * select(0.12, select(0.006, 0.003, fauna), c.rest > 0.0);
     digest_self(&c, whole(dt * bf * 0.006 * pace * pace));
   } else if (c.atp > 0.25 * atp_max) {
-    c.health = min(c.health + dt * 0.02, 1.0);
+    // Wounds close with fat for new skin.
+    c.health = min(c.health + dt * 0.02 * (0.7 + 0.7 * min(4.0 * f32(c.lipid) / bf, 1.0)), 1.0);
   }
   c.atp = min(c.atp, atp_max);
   // Viruses. They hold on to a mark on the skin, and only fit those whose mark is like their own.

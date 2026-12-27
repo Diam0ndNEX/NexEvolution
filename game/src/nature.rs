@@ -254,6 +254,9 @@ pub struct Weather {
     pub dry: f32,
     /// Which event of happen.rs is going on, counted from 1, or 0.
     pub on: u32,
+    /// What the player changed: how much brighter the days are, where 1 is twice as bright, and how many degrees warmer it is.
+    pub sun: f32,
+    pub warm: f32,
 }
 
 fn smooth(t: f64) -> f64 {
@@ -276,6 +279,10 @@ pub struct Nature {
     pull: f32,
     /// What the player called up, in order.
     calls: Vec<Call>,
+    /// The part of rules.rs that is about the weather.
+    sun: f32,
+    warm: f32,
+    pace: Vec<(f64, u8)>,
 }
 /// Something that happens because the player wants it: a `CALL_` of tree.rs.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -313,12 +320,33 @@ const K_FLIP: u32 = 505;
 const K_GIANT: u32 = 506;
 const K_HAPPEN: u32 = 520;
 const K_BERG: u32 = 600;
+/// How far apart the numbers for more events are, and how many times more of them there can be.
+const K_MORE: u32 = 10_000;
+const MORE_DICE: u32 = 3;
 const K_RAFT: u32 = 700;
 const K_ICICLE: u32 = 800;
 
 impl Nature {
     pub fn new(seed: u32, plan: &MapPlan) -> Self {
-        Self { seed, wild: plan.wild, classic: plan.classic, planet: if plan.classic { Planet::Blue } else { plan.planet }, pull: if plan.form == Form::Breathing { 4.0 } else { 1.0 }, calls: Vec::new() }
+        Self { seed, wild: plan.wild, classic: plan.classic, planet: if plan.classic { Planet::Blue } else { plan.planet }, pull: if plan.form == Form::Breathing { 4.0 } else { 1.0 }, calls: Vec::new(), sun: 0.0, warm: 0.0, pace: Vec::new() }
+    }
+    pub fn obey(&mut self, r: &crate::rules::Rules) {
+        (self.sun, self.warm, self.pace) = (r.sun - 1.0, r.warm, r.pace.clone());
+    }
+    /// Whether something that comes by itself at this age does come. The player may want a quiet sea.
+    fn comes(&self, what: u32, age: f64) -> bool {
+        self.pace.is_empty() || matches!(what, K_MOVE..K_QUAKE | K_GIANT) || self.often(age) != crate::rules::QUIET
+    }
+    /// How often things happen at this age, see rules.rs.
+    fn often(&self, age: f64) -> u8 {
+        self.pace.iter().rev().find(|p| p.0 <= age).map_or(crate::rules::AS_MADE, |p| p.1)
+    }
+    /// The events of happen.rs come from several dice, and all but the first only roll while the player wants more of them.
+    /// Returns the numbers of those that count at this age.
+    fn dice(&self, i: usize, age: f64) -> impl Iterator<Item = u32> + '_ {
+        let first = !self.wild.calm() && self.comes(K_HAPPEN, age);
+        let more = match self.often(age) { 2 => 1, 3 => 3, _ => 0 };
+        (0..=MORE_DICE).filter(move |j| if *j == 0 { first } else { *j <= more }).map(move |j| K_HAPPEN + i as u32 + j * K_MORE)
     }
     /// Which of these may happen in this sea when the player wants it.
     pub fn may(&self, sites: &Sites, what: u32, age: f64) -> bool {
@@ -364,17 +392,17 @@ impl Nature {
     }
     /// How many slopes have come down by now, and how many earthquakes a mountain has had.
     fn slides(&self, age: f64) -> i64 {
-        let own = if self.wild.calm() || self.classic { 0 } else { self.count(K_SLIDE, self.every(SLIDES), age).max(0) };
+        let own = if self.wild.calm() || self.classic { 0 } else { self.came(K_SLIDE, self.every(SLIDES), age) };
         own + self.called(tree::CALL_SLIDE, 0, age).count() as i64
     }
     fn quakes(&self, k: usize, age: f64) -> i64 {
-        let own = if self.wild.calm() || self.classic { 0 } else { self.count(K_QUAKE + k as u32, self.every(QUAKES), age).max(0) };
+        let own = if self.wild.calm() || self.classic { 0 } else { self.came(K_QUAKE + k as u32, self.every(QUAKES), age) };
         own + self.called(tree::CALL_QUAKE, k, age).count() as i64
     }
     /// What is to come, for the almanac.
     pub fn outlook(&self, sites: &Sites, age: f64) -> Outlook {
         let to = |phase: f64| (phase - (age / MONTH + 0.2)).rem_euclid(1.0) * MONTH;
-        let next = |what: u32, every: f64| (0..3).map(|k| self.time(what, every, (age / every).floor() as i64 + k)).find(|t| *t > age).map(|t| t - age);
+        let next = |what: u32, every: f64| (0..3).map(|k| self.time(what, every, (age / every).floor() as i64 + k)).find(|t| *t > age && self.comes(what, *t)).map(|t| t - age);
         let least = |all: Vec<Option<f64>>| all.into_iter().flatten().min_by(f64::total_cmp);
         let still = self.wild == Wild::Off;
         let rough = !self.wild.calm() && !self.classic;
@@ -405,8 +433,12 @@ impl Nature {
     }
     /// The last time it happened, and which one that was.
     fn last(&self, what: u32, every: f64, age: f64) -> Option<(i64, f64)> {
-        let n = self.count(what, every, age) - 1;
-        (n >= 0).then(|| (n, self.time(what, every, n)))
+        (0..self.count(what, every, age)).rev().map(|n| (n, self.time(what, every, n))).find(|(_, at)| self.comes(what, *at))
+    }
+    /// How often it has really come by now.
+    fn came(&self, what: u32, every: f64, age: f64) -> i64 {
+        let all = self.count(what, every, age).max(0);
+        if self.pace.is_empty() { all } else { (0..all).filter(|n| self.comes(what, self.time(what, every, *n))).count() as i64 }
     }
     fn every(&self, seconds: f64) -> f64 {
         seconds / self.wild.pace()
@@ -468,8 +500,11 @@ impl Nature {
     }
     /// How long ago an event of happen.rs began, where, and a number of its own, for each that isn't over.
     fn going(&self, i: usize, age: f64) -> impl Iterator<Item = (f64, f32, f32)> + '_ {
-        let k = K_HAPPEN + i as u32;
-        let own = self.last(k, self.every(ALL[i].every), age).filter(|_| !self.wild.calm()).map(|(n, at)| (age - at, self.roll(k, n, 1) as f32, self.roll(k, n, 2) as f32));
+        let own = (0..=if self.pace.is_empty() { 0 } else { MORE_DICE }).filter_map(move |j| {
+            let k = K_HAPPEN + i as u32 + j * K_MORE;
+            let (n, at) = self.last(k, self.every(ALL[i].every), age)?;
+            self.dice(i, at).any(|d| d == k).then(|| (age - at, self.roll(k, n, 1) as f32, self.roll(k, n, 2) as f32))
+        });
         self.called(tree::calling(i), 0, age).map(|(t, c)| (t, c.x, 0.5)).chain(own).filter(move |g| g.0 < ALL[i].lasts)
     }
     /// What the events of happen.rs do, and what eruptions and earthquakes do to the water around them.
@@ -587,7 +622,7 @@ impl Nature {
     /// The weather without what the player called up.
     fn own_weather(&self, sites: &Sites, age: f64) -> Weather {
         let month = (age / MONTH + 0.2).fract();
-        let mut w = Weather { planet: self.planet, moon: month as f32, meteor: -1.0, layer: -1.0, magnet: 1.0, ..Default::default() };
+        let mut w = Weather { planet: self.planet, sun: self.sun, warm: self.warm, moon: month as f32, meteor: -1.0, layer: -1.0, magnet: 1.0, ..Default::default() };
         if self.wild == Wild::Off {
             return w;
         }
@@ -636,10 +671,10 @@ impl Nature {
                 w.quake = w.quake.max((0.8 * (1.0 - (age - at) / 8.0)).max(0.0) as f32);
             }
         }
-        if let Some((n, at)) = self.last(K_FLIP, self.every(FLIPS), age) {
+        if let Some((_, at)) = self.last(K_FLIP, self.every(FLIPS), age) {
             let t = (age - at) / FLIP_LASTS;
             w.magnet = (1.0 - 0.95 * smooth(t / 0.25) * smooth((1.0 - t) / 0.25)) as f32;
-            w.flipped = (n % 2 == 0) == (t > 0.5);
+            w.flipped = (self.came(K_FLIP, self.every(FLIPS), age) % 2 == 1) == (t > 0.5);
         }
         if !sites.ore.is_empty() {
             let t = age.rem_euclid(REACTOR_ON + REACTOR_OFF);
@@ -746,9 +781,9 @@ impl Nature {
         let rough = !self.wild.calm();
         let grown = (0..sites.volcanoes.len()).map(|k| {
             let every = self.every(ERUPTIONS / self.planet.traits().fire);
-            let n = if rough { self.count(K_ERUPT + k as u32, every, age) } else { 0 };
+            let n = if rough { self.came(K_ERUPT + k as u32, every, age) } else { 0 };
             // The last one is still growing while it erupts.
-            let new = if n > 0 { 1.0 - ((age - self.time(K_ERUPT + k as u32, every, n - 1)) / ERUPTION_LASTS).clamp(0.0, 1.0) } else { 0.0 };
+            let new = self.last(K_ERUPT + k as u32, every, age).filter(|_| n > 0).map_or(0.0, |(_, at)| 1.0 - ((age - at) / ERUPTION_LASTS).clamp(0.0, 1.0));
             let called: f64 = self.called(tree::CALL_ERUPTION, k, age).map(|(t, _)| (t / ERUPTION_LASTS).min(1.0)).sum();
             near((n as f64 - new + called) * 1.3, 0.25).min(GROWS)
         });
@@ -896,6 +931,9 @@ impl Nature {
         let mut each = |what: u32, every: f64, f: &mut dyn FnMut(i64, f64) -> Option<(u32, [f32; 2])>| {
             for n in self.count(what, every, from).max(0)..self.count(what, every, to) {
                 let age = self.time(what, every, n);
+                if !self.comes(what, age) {
+                    continue;
+                }
                 if let Some((kind, at)) = f(n, age) {
                     out.push(Event { age, what: kind, species: tree::place(at[0] / size[0], at[1] / size[1]) });
                 }
@@ -911,24 +949,25 @@ impl Nature {
                     });
                 }
             }
+            for (i, one) in ALL.iter().enumerate() {
+                for k in (0..=if self.pace.is_empty() { 0 } else { MORE_DICE }).map(|j| K_HAPPEN + i as u32 + j * K_MORE) {
+                    each(k, self.every(one.every), &mut |n, age| self.dice(i, age).any(|d| d == k).then(|| (tree::happened(i), [self.roll(k, n, 1) as f32 * size[0], 0.0])));
+                }
+            }
             each(K_GIANT, self.every(GIANTS), &mut |n, _| self.grave(sites, n).map(|g| (tree::GIANT, g)));
             if !self.wild.calm() {
                 for (k, v) in sites.volcanoes.iter().enumerate() {
                     each(K_ERUPT + k as u32, self.every(ERUPTIONS / self.planet.traits().fire), &mut |_, _| Some((tree::ERUPTION, v.at)));
                 }
                 for (k, p) in sites.passes.iter().enumerate() {
-                    each(K_QUAKE + k as u32, self.every(QUAKES), &mut |n, age| {
-                        let n = n + self.called(tree::CALL_QUAKE, k, age).count() as i64;
+                    each(K_QUAKE + k as u32, self.every(QUAKES), &mut |_, age| {
+                        let n = self.came(K_QUAKE + k as u32, self.every(QUAKES), age) - 1 + self.called(tree::CALL_QUAKE, k, age).count() as i64;
                         let (old, new) = (Self::ways(n), Self::ways(n + 1));
                         let way = (0..2).find(|i| old[*i] != new[*i]).unwrap_or(0);
                         Some((if new[way] { tree::PASS_OPEN } else { tree::PASS_SHUT }, p.at[way]))
                     });
                 }
-                each(K_SLIDE, self.every(SLIDES), &mut |n, age| sites.slopes.get(n as usize + self.called(tree::CALL_SLIDE, 0, age).count()).map(|s| (tree::SLIDE, s.at)));
-                for (i, one) in ALL.iter().enumerate() {
-                    let k = K_HAPPEN + i as u32;
-                    each(k, self.every(one.every), &mut |n, _| Some((tree::happened(i), [self.roll(k, n, 1) as f32 * size[0], 0.0])));
-                }
+                each(K_SLIDE, self.every(SLIDES), &mut |_, age| sites.slopes.get((self.slides(age) - 1).max(0) as usize).map(|s| (tree::SLIDE, s.at)));
                 each(K_FLIP, self.every(FLIPS), &mut |_, _| Some((tree::FLIP, [0.0, 0.0])));
                 each(K_METEOR, self.every(METEORS), &mut |n, _| Some((tree::METEOR, [self.roll(K_METEOR, n, 1) as f32 * size[0], 0.0])));
                 let at = sites.ice.map_or(0.0, |i| i.0);
@@ -936,7 +975,7 @@ impl Nature {
                 // The end of an age comes a while after its beginning.
                 for n in 0..=(to / self.every(CLIMATES)) as i64 {
                     let end = self.time(K_CLIMATE, self.every(CLIMATES), n) + self.age_of(n).1 + 300.0;
-                    if end > from && end <= to {
+                    if end > from && end <= to && self.comes(K_CLIMATE, self.time(K_CLIMATE, self.every(CLIMATES), n)) {
                         out.push(Event { age: end, what: tree::AGE_OVER, species: tree::place(at / size[0], 0.0) });
                     }
                 }
@@ -1380,6 +1419,12 @@ impl Fresh {
 }
 
 /// How warm the season is and how bright the day, with everything that the weather does to them.
+/// Up to here it is the light of the moon and the stars.
+const NIGHT: f32 = 0.2;
+/// How warm the water is in degrees, as it is shown to the player.
+pub fn degrees(s: &Sky, w: &Weather) -> f32 {
+    20.0 * s.season + 0.4 * w.warm
+}
 pub fn sky(age: f64, w: &Weather) -> Sky {
     let mut s = w.planet.sky(age);
     let t = w.planet.traits();
@@ -1388,7 +1433,10 @@ pub fn sky(age: f64, w: &Weather) -> Sky {
     }
     // A full moon gives a little light, and life takes its time from it.
     let moon = if w.planet.still() { 0.0 } else { 0.14 * (0.5 - 0.5 * (w.moon * std::f32::consts::TAU).cos()).powi(2) * (1.0 - (s.day * 2.0).min(1.0)) };
-    Sky { day: (s.day + moon) * t.sun * Nature::light(w), season: s.season * t.warmth * Nature::warmth(w), ..s }
+    let day = (s.day + moon) * t.sun * Nature::light(w);
+    // Nights stay as dark as they are. And the surface feels a season about one and a half times as strongly.
+    let day = day.min(NIGHT) + (day - NIGHT).max(0.0) * (1.0 + w.sun);
+    Sky { day, season: s.season * t.warmth * Nature::warmth(w) + 0.03 * w.warm, ..s }
 }
 
 /// How brightly lightning flashes at a time on the clock of the picture, as `flash` in sky.wgsl works it out.
@@ -1411,6 +1459,7 @@ pub fn flash(time: f32, storm: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::happen::Happen;
     use crate::map::{generate, Size, Wish};
 
     fn hash(ground: &[u32]) -> u64 {
@@ -1583,5 +1632,34 @@ mod tests {
         let nature = Nature::new(4, &still);
         assert!(nature.events(&m.sites, w, h, 0.0, 50_000.0).is_empty());
         assert_eq!(nature.state(&m.sites, w, 0.0), nature.state(&m.sites, w, 40_000.0));
+    }
+    /// The player can stop what comes by itself, and get more of it, without changing what has been.
+    #[test]
+    fn the_player_decides_how_much_happens() {
+        let plan = MapPlan { wild: Wild::Normal, ..Default::default() };
+        let m = crate::map::generate(300, 150, 5, &plan);
+        let many = |pace: &[(f64, u8)], from: f64, to: f64| {
+            let mut n = Nature::new(5, &plan);
+            n.obey(&crate::rules::Rules { pace: pace.to_vec(), ..Default::default() });
+            n.events(&m.sites, 300, 150, from, to)
+        };
+        let (half, end) = (30_000.0, 60_000.0);
+        let happens = |all: &[Event]| all.iter().filter(|e| Happen::of(e.what).is_some()).count() as f64;
+        let usual = many(&[], half, end);
+        for often in [0, 2, 3] {
+            // What was before the change stays as it was.
+            assert_eq!(many(&[(half, often)], 0.0, half), many(&[], 0.0, half));
+        }
+        assert_eq!(happens(&many(&[(half, 0)], half, end)), 0.0);
+        assert!(many(&[(half, 0)], half, end).iter().all(|e| matches!(e.what, tree::VENT | tree::GIANT | tree::AGE_OVER)));
+        let more = [2, 3].map(|o| happens(&many(&[(half, o)], half, end)) / happens(&usual));
+        assert!((more[0] - 2.0).abs() < 0.25 && (more[1] - 4.0).abs() < 0.4, "{more:?}");
+        let mut quiet = Nature::new(5, &plan);
+        quiet.obey(&crate::rules::Rules { pace: vec![(half, 0)], sun: 0.5, ..Default::default() });
+        // A while after the change even the last ones are over.
+        for t in (0..2000).map(|t| half + 3000.0 + 10.0 * t as f64) {
+            let w = quiet.weather(&m.sites, t);
+            assert!(w.storm == 0.0 && w.on == 0 && w.eruption == 0.0 && w.quake < 0.01, "{t}: {w:?}");
+        }
     }
 }

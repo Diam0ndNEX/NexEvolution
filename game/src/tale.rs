@@ -342,6 +342,8 @@ pub struct Buoy {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tale {
+    /// What the player has changed about this world while it ran.
+    pub rules: crate::rules::Rules,
     /// One for each line of the tree of life, in the same order.
     pub folks: Vec<Folk>,
     /// Meals between two species, all and lately: the number of the eater times 2^32 plus that of the prey.

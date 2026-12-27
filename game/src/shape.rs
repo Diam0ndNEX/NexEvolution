@@ -23,7 +23,7 @@ pub enum Shape {
     Virus,
 }
 /// The place of viruses among the substances. Their count and their mark share one number.
-const VIRUS: usize = 24;
+pub const VIRUS: usize = 24;
 /// A substance of the water, in the order of common.wgsl, and how much of it.
 type Dose = (usize, i32);
 
@@ -77,6 +77,19 @@ impl Shape {
 }
 
 impl World {
+    /// Adds this much of each substance to the water around a place, or with `toward` brings the water closer to it.
+    pub(crate) fn pour_all(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, all: [i32; CHANNELS as usize], at: [f32; 2], radius: f32, toward: bool) {
+        let mut tray = vec![[0u32; 2]; 4 + CHANNELS as usize / 2];
+        tray[0] = [7, toward as u32];
+        tray[2] = at.map(f32::to_bits);
+        tray[3][0] = radius.to_bits();
+        all.chunks(2).zip(&mut tray[4..]).for_each(|(n, t)| *t = [n[0] as u32, n[1] as u32]);
+        self.pour(device, queue, p, &tray);
+    }
+    /// How many patches are water and not rock.
+    pub(crate) fn open_patches(&self) -> usize {
+        self.land.iter().filter(|g| *g & ROCK == 0).count()
+    }
     /// Does one touch of a brush. Only rock, warmth, vents and light leave the amount of matter as it is.
     pub fn shape(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, what: Shape, at: [f32; 2], radius: f32) {
         let [w, h] = self.water_size().map(|n| n as usize);
@@ -84,15 +97,10 @@ impl World {
         let radius = radius.max(1.5);
         let doses = if what.leads().is_empty() { what.adds() } else { what.leads() };
         if !doses.is_empty() {
-            let mut tray = vec![[0u32; 2]; 4 + CHANNELS as usize / 2];
             let toward = !what.leads().is_empty();
-            tray[0] = [7, toward as u32];
-            tray[2] = at.map(f32::to_bits);
-            tray[3][0] = radius.to_bits();
             let mut all = [if toward { -1 } else { 0i32 }; CHANNELS as usize];
             doses.iter().for_each(|d| all[d.0] = if d.0 == VIRUS { d.1 | ((self.strain.clamp(0.0, 1.0) * 1000.0) as i32) << 16 } else { d.1 });
-            all.chunks(2).zip(&mut tray[4..]).for_each(|(n, t)| *t = [n[0] as u32, n[1] as u32]);
-            self.pour(device, queue, p, &tray);
+            self.pour_all(device, queue, p, all, at, radius, toward);
         }
         if what.adds().iter().any(|d| d.0 != 14 && d.0 != 12) || toward_water(what) {
             return;

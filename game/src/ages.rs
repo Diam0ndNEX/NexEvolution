@@ -61,7 +61,7 @@ fn signs(c: &Curves, from: usize, to: usize) -> [f64; KINDS.len()] {
     s[0] = if all < 1.0 { 1e9 } else { 0.0 };
     s[1] = (at("kind.all", from) - all) / at("kind.all", from).max(200.0) / 0.4;
     s[2] = (red(to) - red(from)) / 0.15 * f64::from(red(to) > 0.3);
-    s[3] = more("air.oxygen") / 0.05;
+    s[3] = more("air.oxygen") / 0.02;
     s[4] = now("world.ice") / 0.45;
     s[5] = now("world.vents") / 0.3;
     s[6] = share("died.viruses") / 0.4;

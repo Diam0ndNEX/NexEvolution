@@ -77,7 +77,7 @@ Options: `--cells 100000`, `--planet 3` (0 to 6), `--sea large` (small, large, h
 - Amounts are tracked, not single molecules: that would take days for one cell.
 - Fast speeds use longer steps, each standing for up to 8 normal ones.
 - Energy comes from light and from hot vents, and is lost as cells live. Large bodies need less of it for each part (Kleiber's law).
-- Sulfide, ammonium and dissolved iron hold little energy, so cells that live from them use up much of it (`FUEL` in life.wgsl) and crowd where it comes from.
+- Sulfide, ammonium and dissolved iron hold little energy, so cells that live from them use up much of it (`FUEL` in life.wgsl) and crowd where it comes from. Oxygen uses up sulfide as well, so this way of life is strongest at vents, in the deep and in young seas.
 - Whoever makes its own food and has a mouth as well is worse at both, and a large one also grows more slowly (`torn` in life.wgsl). Whether a cell counts as plant, eater or simple follows from its parts: an eater has twice as much mouth as food makers. `settle` in life.wgsl and `Genes::tidy` have the same rule.
 - Bites work by degrees: a mouth just strong enough often slips, so each bit of bite or defence counts and none makes a cell safe.
 - Genes are lost more easily than won, also those for living from light or sulfide, so an eater can stop being green.
@@ -196,6 +196,7 @@ With `--only book,camera` it only saves the screens whose names contain one of t
 - Methane comes from acids in foul water and from white vents. It rises, burns where it meets oxygen, and warms the sea from the air, as carbon dioxide does.
 - Iron stays dissolved only where oxygen is rare. Elsewhere it rusts and sinks. Foul water, black vents and sunlight dissolve the rust again.
 - Empty shells become chalk on the seabed, which sour water dissolves. Much carbon dioxide makes water sour, and shells grow less there.
+- The air is mostly nitrogen, with about a fifth oxygen in a green world. The sea holds fifty times as much carbon dioxide as the air, but only two and a half times as much oxygen, so the deep runs low on it. Rot uses oxygen up, faster in warm water. Worlds from before this rule get the new air when they are opened (`fresh_air` in world.rs).
 - Oxygen in the air holds back harsh light. Cold water takes up more gas. Salt is heavy and stays in its pools, and no oxygen gets into them.
 - Four genes live from this: eating methane, living from ammonium, living from iron, and making methane. Plants and simple cells take up nitrate as well as ammonium. Too much ammonium poisons, and rust clogs the filters of cells that filter their food.
 - Both sides of a border between two patches must work out the same shares (`ends`), or matter appears from nothing or stripes grow. All shares of a patch together must stay below 65536.

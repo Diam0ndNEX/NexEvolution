@@ -9,7 +9,7 @@
 fn air_now() -> vec3f {
   let n = C.water_w * C.water_h;
   let at = air_start(n);
-  return vec3f(vec3i(max(water[at + OXYGEN], 0), max(water[at + CO2], 0), max(water[at + 3u], 0))) / (vec3f(100.0, 112.0, 20.0) * f32(n));
+  return vec3f(vec3i(max(water[at + OXYGEN], 0), max(water[at + CO2], 0), max(water[at + 3u], 0))) / (vec3f(64.0, 9.5, 20.0) * f32(n));
 }
 // The last row, see `Sea`: what the sky needs to know.
 fn above(x: u32) {

@@ -1997,7 +1997,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Saved {}", "Gespeichert {}"),
     ("Here it is: {}", "Da ist es: {}"),
     ("The next season begins in {} days", "Die nächste Jahreszeit beginnt in {} Tagen"),
-    ("The air: {} oxygen, {} carbon dioxide", "Die Luft: {} Sauerstoff, {} Kohlendioxid"),
+    ("The air: {} nitrogen, {} oxygen, {} carbon dioxide", "Die Luft: {} Stickstoff, {} Sauerstoff, {} Kohlendioxid"),
     ("Planet", "Planet"),
     ("Day {}, {}", "Tag {}, {}"),
     ("Day {}, {}, {}", "Tag {}, {}, {}"),

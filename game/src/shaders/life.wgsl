@@ -62,9 +62,11 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
     for (var t = 0u; t < 40u && species[s].kind != want_kind; t++) { s = u32(roll() * f32(P.species)) % P.species; }
     for (var t = 0u; t < P.species; t++) { if (species[s].kind == want_kind) { break; } s = (s + 1u) % P.species; }
   } else { s = 0u; }
-  let sp = species[s];
+  var sp = species[s];
   var c: Cell;
   c.pos = P.world * vec2f(0.5, 0.12);
+  // The very first cell is one that fits the water it lives in.
+  if (P.founders <= 1u) { sp.warm = climate_at(ground[patch_of(c.pos)], c.pos); }
   if (P.founders > 1u) {
     // Plants start in the light and vent cells at the vents, but nobody inside rock.
     // In a deep sea they all start in one part of it and above the border to the deep, close enough to find each other.
@@ -98,8 +100,8 @@ fn init_water(@builtin(global_invocation_id) id: vec3u) {
   dice = pcg(id.x + 99u);
   let g = ground[id.x];
   if (closed(g)) { return; }
-  atomicStore(&water[a + CO2], i32(420.0 + 60.0 * roll()));
-  atomicStore(&water[a + OXYGEN], i32((380.0 + 40.0 * roll()) * select(1.0, 0.1, area_of(g) == AREA_BRINE)));
+  atomicStore(&water[a + CO2], i32(f32(max(wet(air() + CO2), 0)) / f32(patches()) * (47.0 + 6.0 * roll())));
+  atomicStore(&water[a + OXYGEN], i32(f32(max(wet(air() + OXYGEN), 0)) / f32(patches()) * (2.4 + 0.2 * roll()) * select(1.0, 0.1, area_of(g) == AREA_BRINE)));
   // The deep has little to live on.
   let poor = select(1.0, 0.12, id.x / P.water_w >= P.deep.x);
   atomicStore(&water[a + NITROGEN], i32((85.0 + 20.0 * roll()) * poor));
@@ -553,7 +555,7 @@ fn hand_over(c: ptr<function, Cell>, eater: u32, sorts: u32) {
 // Whether this cell can take pieces of others at all.
 fn tears(who: u32) -> bool { let way = species[TABLE + who].eat; return max(max(way.x, way.z), way.w) > 0.05; }
 // How much sulfide, ammonium and iron one atom of sugar costs.
-const FUEL = vec3f(4.0, 5.0, 2.0);
+const FUEL = vec3f(7.0, 10.0, 5.0);
 // How often a bacterium slips into a cell that it touches, per 1/30 s, and how often it then stays.
 const SLIPS = 0.00003; const STAYS = 0.05;
 // A living guest becomes a part of its host, as mitochondria and chloroplasts once did. There is no other way to
@@ -1256,7 +1258,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.amino -= tl;
     c.raw += tl; spent += f32(tl) * 2.0;
     // Rough ER folds them. Some come out wrong and are thrown away.
-    let fo = some(c.raw, whole(dt * 0.4 * f32(c.raw) * able(c.org[ROUGH_ER], 0.07, bf)));
+    let fo = some(c.raw, whole(dt * 0.6 * f32(c.raw) * able(c.org[ROUGH_ER], 0.07, bf)));
     c.raw -= fo;
     // Heat, cold and salt inside make more of them come out wrong. Helper proteins hold them in shape while they fold.
     let bad = whole(f32(fo) * min(0.06 + 0.5 * heat + 0.2 * cold + 0.15 * max(na_in - 0.3, 0.0), 0.5) * (1.0 - 0.7 * sp.helper));
@@ -1265,7 +1267,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let undone = some(c.folded, whole(dt * 2.0 * heat * f32(c.folded)));
     c.folded -= undone; c.waste += undone;
     // Golgi sorts and packs them into vesicles.
-    let pa = some(c.folded, whole(dt * 0.4 * f32(c.folded) * able(c.org[GOLGI], 0.045, bf)));
+    let pa = some(c.folded, whole(dt * 0.6 * f32(c.folded) * able(c.org[GOLGI], 0.045, bf)));
     c.folded -= pa;
     c.packed += pa; spent += f32(pa) * 0.2;
     // Vesicles travel along microtubules to where parts are missing, and fuse there.

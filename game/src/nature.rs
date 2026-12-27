@@ -1,7 +1,7 @@
 //! What changes in a sea by itself: storms, the moon and its tides, ice, eruptions, hot vents that move, earthquakes,
 //! and very rarely a meteor. All of it follows from the seed and the age of the world, so a world that is rewound meets the
 //! same weather again, and nothing about it has to be saved.
-use crate::happen::{Zone, ALL, BLACK, CALM, CHOKE, COLD, COMET, DUST as SANDS, FLARE, FLOOD, GAS as BURST, EDDY, FIELD, FIRE, HEAT, HURRICANE, ICEBERG, INVADER, NINO, NOVA, OIL, PLAGUE, RICH, SPOUT, WAVE, WEEDS, WHIRL, WINTER, ZONES};
+use crate::happen::{Zone, ALL, BLACK, CALM, CHOKE, COLD, COMET, DROUGHT, DRYING, DUST as SANDS, FLARE, FLOOD, GAS as BURST, EDDY, FIELD, FIRE, HEAT, HURRICANE, ICEBERG, INVADER, NINO, NOVA, OIL, PLAGUE, RICH, SPOUT, WAVE, WEEDS, WHIRL, WINTER, ZONES};
 use crate::map::{light_up, Map, MapPlan, DEEP, ICE, KIND_A, KIND_B, ROCK, VENTS};
 use crate::planet::Planet;
 use crate::species::Dice;
@@ -246,6 +246,8 @@ pub struct Weather {
     pub flare: f32,
     /// Dust from the desert, which feeds the algae and dims the light a little.
     pub desert: f32,
+    /// How much saltier the sea is because water steamed away: 1 is twice as salty.
+    pub dry: f32,
     /// Which event of happen.rs is going on, counted from 1, or 0.
     pub on: u32,
 }
@@ -526,6 +528,19 @@ impl Nature {
                                 w.wind *= 1.0 - 0.92 * much;
                                 w.storm *= 1.0 - much;
                                 w.rain *= 1.0 - much;
+                            }
+                            DROUGHT | DRYING => {
+                                let worst = if i == DRYING { 4.0 } else { 1.4 };
+                                // The brine builds up slowly, so that some can adapt or fall asleep.
+                                let salty = (smooth(t / (0.45 * h.lasts)) * smooth((h.lasts - t) / (0.15 * h.lasts))) as f32;
+                                w.dry = w.dry.max(worst * salty);
+                                w.rain *= 1.0 - much;
+                                w.river *= 1.0 - much;
+                                // At the end of the great drying the ocean breaks back in.
+                                if i == DRYING {
+                                    let back = (smooth((t - 0.82 * h.lasts) / 20.0) * smooth((h.lasts - t) / 40.0)) as f32;
+                                    zones.push((2.0 * back, Zone { at: [x, 0.35], size: 0.12, spin: 30.0 * back, food: 0.6 * back, ..Default::default() }));
+                                }
                             }
                             COMET => w.comet = w.comet.max(much),
                             FLARE => w.flare = w.flare.max(much),

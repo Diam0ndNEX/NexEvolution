@@ -527,7 +527,7 @@ impl View {
         }
         cam.giant = [weather.giant[0] * 2.0, weather.giant[1] * 2.0, weather.giant[2], weather.giant[3]];
         [cam.zones, cam.brews] = crate::happen::laid(&weather.zones, w.size);
-        cam.sky = [weather.comet, weather.flare, weather.desert, 0.0];
+        cam.sky = [weather.comet, weather.flare, weather.desert, weather.dry];
         cam.river = crate::world::river(&w.sites, &weather, w.size[1]);
         cam.slide = [weather.slide_at[0] * 2.0, weather.slide_at[1] * 2.0, weather.slide, (w.size[1] * 0.09).clamp(6.0, 60.0)];
         if weather.quake > 0.0 && cam.day == 0.0 {

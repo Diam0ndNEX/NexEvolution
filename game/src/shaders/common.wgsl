@@ -137,6 +137,7 @@ struct Params {
   brews: array<vec4f, ZONES>,      // how much warmer it is there, and the methane, sulfide and food that come up
   sky: vec4f,                      // comet rain, how strongly the ground shakes, how much spray the storm throws up, and how much sulfide this planet's sea holds
   floats: array<vec4f, FLOATS>,    // what drifts on the sea: its middle, half its width, how deep it is, and how far it moved in this step
+  more: vec4f,                     // how much saltier the sea is in a drought: 1 is twice as salty. The rest is free
 }
 const FLOATS = 8u;
 // The wind right over the water: which way it blows, and how strongly. It meets in some places and parts in others.

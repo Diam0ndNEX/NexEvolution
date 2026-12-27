@@ -878,7 +878,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let vol = max(c.volume, 1.0);
 
   // Ions leak through the membrane down their gradients. Pumps push them back: 3 sodium out, 2 potassium in.
-  let na_out = look(at, SALT) / PATCH_VOLUME; let k_out = look(at, POTASSIUM) / PATCH_VOLUME;
+  // When a sea dries up, its salt stays behind in less water.
+  let na_out = look(at, SALT) / PATCH_VOLUME * (1.0 + P.more.x); let k_out = look(at, POTASSIUM) / PATCH_VOLUME;
   let leak = 0.05 * bf * pace * (1.0 + 0.3 * sp.skin.x) * (1.0 - 0.6 * sp.ether);
   c.na += take(at, SALT, whole(dt * leak * max(na_out - f32(c.na) / vol, 0.0)));
   let out_k = some(c.k, whole(dt * leak * max(f32(c.k) / vol - k_out, 0.0)));
@@ -1761,7 +1762,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Floats lift the cell, a shell drags it down, and with floats it changes depth faster when it wants to.
   let sinking = 1.5 * awake * strong * act_a.z * (1.0 + 1.5 * coat.y) + 9.0 * max(c.virus, 0.0) * f32(family(c.strain) == SINKER) + 5.0 * heavy * (1.0 - 0.5 * species[g_at].spikes) * (1.0 - 0.6 * form.y * (0.4 + 0.6 * form.z))
     // Salty water is heavy, so everyone floats up in it, as bathers do in the Dead Sea.
-    - 1.2 * clamp(look(spot(c.pos), SALT) / 600.0 - 0.8, 0.0, 1.0) * smoothstep(0.03, 0.12, depth_of(c.pos.y))
+    - 1.2 * clamp(look(spot(c.pos), SALT) * (1.0 + P.more.x) / 600.0 - 0.8, 0.0, 1.0) * smoothstep(0.03, 0.12, depth_of(c.pos.y))
     // Fat is lighter than water, starch heavier.
     + clamp(0.8 * f32(c.starch) / b - 0.7 * f32(c.lipid) / b, -0.6, 0.6) - 1.1 * coat.y * awake * smoothstep(0.12, 0.35, depth_of(c.pos.y))
       // The weight of deep water crushes the bubbles.

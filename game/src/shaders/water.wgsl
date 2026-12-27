@@ -282,7 +282,12 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
           let gas = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride * clamp(1.5 - f32(v[METHANE]) / 200.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas;
           // Its oxygen stays, or each burst and eruption would pump the sea empty. Burning the gas uses it up again.
           v[OXYGEN] += gas;
-          v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride * clamp(1.5 - f32(v[SULFIDE]) / 400.0, 0.0, 1.0));
+          // Where the deep turns over, carbon dioxide bubbles up and carries the oxygen off. What rots there uses up more of it.
+          let choke = max(-P.brews[i].y, 0.0) * near * stride;
+          let lost = min(whole(f32(v[OXYGEN]) * min(0.012 * choke, 0.5)), v[OXYGEN]); v[OXYGEN] -= lost; puff(OXYGEN, lost);
+          let foul_ = min(whole(f32(v[DEBRIS_C]) * min(0.004 * choke, 0.5)), min(v[DEBRIS_C], v[OXYGEN])); v[DEBRIS_C] -= foul_; v[OXYGEN] -= foul_; v[CO2] += foul_;
+          v[CO2] += breathe(CO2, whole(1.5 * choke));
+          v[SULFIDE] += whole(5.0 * max(P.brews[i].z, 0.0) * near * stride * clamp(1.5 - f32(v[SULFIDE]) / 400.0, 0.0, 1.0));
           // Oil is made of carbon that was buried for ages, and has no nitrogen in it.
           let oil = spare(v[CO2], whole(-1.2 * P.brews[i].w * near * stride)); v[CO2] -= oil; v[DEBRIS_C] += oil; puff(OXYGEN, oil);
           // Food that wells up or melts out of ice: ammonium, and rust that dissolves again.

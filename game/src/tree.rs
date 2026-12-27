@@ -27,7 +27,7 @@ impl Event {
     }
     /// The player called for it.
     pub fn called(&self) -> bool {
-        (CALLED..=CALL_METEOR).contains(&self.what) || self.what >= CALL_HAPPEN
+        (CALLED..=CALL_METEOR).contains(&self.what) || is_call(self.what)
     }
     /// Its place in `Tree::lines`, if it is about a species.
     pub fn line(&self) -> Option<usize> {
@@ -71,6 +71,14 @@ pub const HATCH: u32 = 22;
 /// From here on the events of happen.rs, first by themselves and then as called by the player.
 pub const HAPPEN: u32 = 40;
 pub const CALL_HAPPEN: u32 = 60;
+/// Room for more of them, since the numbers from 40 on are in saved worlds.
+const MORE: u32 = 100;
+const CALL_MORE: u32 = 140;
+/// The number of the `i`th event of happen.rs when it comes by itself, and when the player calls it.
+pub const fn happened(i: usize) -> u32 { if i < 20 { HAPPEN + i as u32 } else { MORE + i as u32 - 20 } }
+pub const fn calling(i: usize) -> u32 { if i < 20 { CALL_HAPPEN + i as u32 } else { CALL_MORE + i as u32 - 20 } }
+/// Whether it is a call for an event of happen.rs.
+pub const fn is_call(what: u32) -> bool { what >= CALL_HAPPEN && what < MORE || what >= CALL_MORE }
 /// Packs a place, from 0 to 1 across and down, into the room of a species.
 pub fn place(x: f32, y: f32) -> u32 {
     let part = |v: f32| (v.clamp(0.0, 1.0) * 65535.0) as u32;

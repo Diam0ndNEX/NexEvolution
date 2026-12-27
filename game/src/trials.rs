@@ -79,7 +79,7 @@ pub fn powers(recipe: Recipe, first: u32, only: &str, out: Option<&std::path::Pa
         all.push((format!("call: {name}"), Try::Call(call)));
     }
     for (i, h) in crate::happen::ALL.iter().enumerate() {
-        all.push((format!("call: {}", h.name[0]), Try::Call(tree::CALL_HAPPEN + i as u32)));
+        all.push((format!("call: {}", h.name[0]), Try::Call(tree::calling(i))));
     }
     // These last for all of the test, much longer than in a real sea.
     all.push(("weather: no wind".into(), Try::Weather(|w| w.wind = 0.15)));

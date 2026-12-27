@@ -151,13 +151,19 @@ fn solid(p: vec2f) -> bool {
 // How strongly the light burns a cell there. A wall keeps most of it out, and so does any other cover.
 fn burns(p: vec2f, wall: f32, cover: f32) -> f32 {
   // Rust in the water is red and swallows it, and so does the ozone that oxygen makes high up in the air.
-  return ultraviolet(depth_of(p.y), P.day) * P.uv / (1.0 + look(spot(p), RUST) / 12.0) * shade_of(ground[patch_of(p)]) * (1.0 - 0.8 * clamp(wall * 12.0 + cover, 0.0, 1.0));
+  return ultraviolet(depth_of(p.y), P.day) * under_weeds(p) * P.uv / (1.0 + look(spot(p), RUST) / 12.0) * shade_of(ground[patch_of(p)]) * (1.0 - 0.8 * clamp(wall * 12.0 + cover, 0.0, 1.0));
 }
 // How much the acid of carbon dioxide harms here: above 1 it kills. Chalk in the water takes some of the acid away.
 fn sourness(at: u32) -> f32 { return clamp((look(at, CO2) - 0.5 * min(look(at, CHALK), 400.0)) / 350.0 - 1.8, 0.0, 2.0); }
 fn air() -> u32 { return air_start(patches()); }
 const AIR_METHANE = 3u;
-fn sun(p: vec2f) -> f32 { return light_at(p, P.world, P.time) * shade_of(ground[patch_of(p)]) + 0.0001; }
+fn sun(p: vec2f) -> f32 { return light_at(p, P.world, P.time) * shade_of(ground[patch_of(p)]) * under_weeds(p) + 0.0001; }
+// What light a floating meadow lets through.
+fn under_weeds(p: vec2f) -> f32 {
+  var open = 1.0;
+  for (var i = 0u; i < ZONES; i++) { if (P.brews[i].z < 0.0) { let off = around(p.x, P.zones[i].x) / max(P.zones[i].z, 1.0); open -= 0.8 * min(-P.brews[i].z, 1.0) * exp(-off * off * off * off); } }
+  return max(open, 0.15);
+}
 fn look(at: u32, what: u32) -> f32 { return f32(max(wet(at + what), 0)); }
 // How well a mouth with this taste takes plants (x) and animals (y). Who eats both is only about half as good at each.
 fn diet(taste: f32) -> vec2f { let meat = smoothstep(0.35, 0.65, taste); return vec2f(1.0 - meat, meat); }

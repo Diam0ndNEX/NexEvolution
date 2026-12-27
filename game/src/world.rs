@@ -1380,6 +1380,35 @@ impl World {
         }
     }
 
+    /// Strangers from another sea arrive near the surface. Of all that could come, it is one that finds something to eat here.
+    fn invade(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, x: f32) {
+        let all: u32 = self.tree.lines.iter().map(|l| l.now).sum();
+        let mut dice = crate::species::Dice(self.recipe.seed.wrapping_mul(2654435761) ^ (self.age as u32).wrapping_mul(40503));
+        let hungry = 1 + (dice.roll() < 0.5) as usize;
+        for kind in [hungry, 3 - hungry, 0] {
+            let prey: Vec<_> = self.tree.lines.iter().filter(|l| l.alive() && if kind == 1 { matches!(l.genes.kind, 0 | 3) } else { l.genes.kind == 1 }).collect();
+            // Hunters need a sea full of prey.
+            if kind != 0 && prey.iter().map(|l| l.now).sum::<u32>() < all / 8 {
+                continue;
+            }
+            let Some(line) = (0..self.tree.lines.len()).filter(|n| self.tree.lines[*n].genes.kind as usize == kind).max_by_key(|n| self.tree.lines[*n].now) else { continue };
+            let strangers = crate::species::founders(dice.0, crate::species::Start::Full).into_iter().filter(|f| f.genes.kind as usize == kind);
+            let Some((genes, _)) = strangers.map(|f| if kind == 0 { (f.genes, 1.0) } else { fitted(f.genes, &prey) }).map(|(g, luck)| (g, luck * (0.7 + 0.6 * dice.roll()))).max_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+            // Real invaders are tough generalists, larger than others of their kind, and nobody here has a remedy for their venom.
+            let mut genes = crate::species::Genes { size: genes.size * 1.4, helper: 0.75, repair: 0.8, odor: (genes.odor + 0.5).fract(), hue: (genes.hue + 0.5).fract(), arms: [0.5, 0.6, 0.9, genes.arms[3]], ill: [(genes.ill[0] + 0.5).fract(), 0.7, 0.0, genes.ill[3]], ..genes };
+            // Whoever is too much like someone here would count as one of them.
+            for _ in 0..6 {
+                if self.tree.lines.iter().filter(|l| l.slot != NONE).all(|l| crate::species::distance(&l.genes, &genes.tidy()) > 1.3 * crate::species::SPLIT) {
+                    break;
+                }
+                genes.size *= 1.12;
+                genes.life *= 1.2;
+            }
+            let at = [x * self.size[0], 0.12 / f32::from_bits(self.params.deep[1]).max(1.0) * self.size[1]];
+            return self.act(device, queue, p, crate::god::Act::Hatch { genes, line, at, radius: 30.0, count: (all / 100).clamp(100, 800) });
+        }
+    }
+
     /// Lets viruses loose that fit the most common species, in clouds all over the upper sea.
     fn plague(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, seed: u32) {
         let Some(l) = self.tree.lines.iter().filter(|l| l.slot != NONE).max_by_key(|l| l.now) else { return };
@@ -1402,6 +1431,9 @@ impl World {
             self.tree.events.push(e);
             if e.what == crate::tree::HAPPEN + crate::happen::PLAGUE as u32 {
                 self.plague(device, queue, p, e.species);
+            }
+            if let (true, Some(at)) = (e.what == crate::tree::happened(crate::happen::INVADER), e.at()) {
+                self.invade(device, queue, p, at[0]);
             }
             if let (crate::tree::METEOR, Some(at)) = (e.what, e.at()) {
                 let radius = (self.size[1] * 0.17).min(120.0);

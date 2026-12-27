@@ -278,21 +278,6 @@ impl App {
         let before = self.map;
         k.words(pos2(mid - 428.0, 170.0 + low), RIGHT, tr("Shape of the sea"), jost(28.0), BONE);
         k.words(pos2(mid + 428.0, 170.0 + low), LEFT, tr("What happens by itself"), jost(28.0), BONE);
-        let list = |k: &mut Kit, left: bool, n: usize, words: (&'static str, &'static str), on: bool| {
-            let y = 204.0 + 108.0 * n as f32 + low;
-            let wide = 330.0;
-            let r = Rect::from_min_size(pos2(if left { mid - 412.0 - wide } else { mid + 412.0 }, y), vec2(wide, 100.0));
-            let a = k.press(("shape", left, n), r);
-            if on {
-                k.plate(r, 18.0);
-            } else if a.hovered() {
-                k.ui.painter().rect_filled(r, 18.0, faint(BONE, 0.05));
-            }
-            let x = if left { r.right() - 16.0 } else { r.left() + 16.0 };
-            k.words(pos2(x, y + 22.0), if left { RIGHT } else { LEFT }, tr(words.0), bold(20.0), BONE);
-            k.lines(pos2(x, y + 38.0), wide - 32.0, tr(words.1), text(16.0), if on { BONE } else { SOFT }, if left { Align::Max } else { Align::Min });
-            a.clicked()
-        };
         for (n, f) in Form::ALL.into_iter().enumerate() {
             let words = f.words();
             let on = !before.classic && before.form == f;
@@ -305,8 +290,13 @@ impl App {
             }
         }
         for (n, w) in Wild::ALL.into_iter().enumerate() {
-            if list(k, false, n, w.words(), before.wild == w) {
+            let words = w.words();
+            let r = Rect::from_min_size(pos2(mid + 412.0 + 84.0 * n as f32, 206.0 + low), vec2(78.0, 42.0));
+            if k.button(("wild", n), r, None, tr(words.0), before.wild == w).on_hover_text(tr(words.1)).clicked() {
                 (self.map.wild, self.map.classic) = (w, false);
+            }
+            if before.wild == w {
+                k.lines(pos2(mid + 428.0, 264.0 + low), 314.0, tr(words.1), text(18.0), BONE, Align::Min);
             }
         }
         // How large it is, below its shape.
@@ -319,12 +309,15 @@ impl App {
             }
         }
         // Which planet it is on.
-        k.words(pos2(mid + 428.0, 628.0 + low), LEFT, tr("Planet"), jost(28.0), BONE);
+        k.words(pos2(mid + 428.0, 350.0 + low), LEFT, tr("Planet"), jost(28.0), BONE);
         for (n, p) in Planet::ALL.into_iter().enumerate() {
             let words = p.words();
-            let r = Rect::from_min_size(pos2(mid + 412.0 + 124.0 * (n % 3) as f32, 644.0 + 30.0 * (n / 3) as f32 + low), vec2(118.0, 27.0));
+            let r = Rect::from_min_size(pos2(mid + 412.0 + 124.0 * (n % 3) as f32, 374.0 + 34.0 * (n / 3) as f32 + low), vec2(118.0, 30.0));
             if k.button(("planet", n), r, None, tr(words.0), !before.classic && before.planet == p).on_hover_text(tr(words.1)).clicked() {
                 (self.map.planet, self.map.classic) = (p, false);
+            }
+            if !before.classic && before.planet == p {
+                k.lines(pos2(mid + 428.0, 724.0 + low), 350.0, tr(words.1), text(16.0), BONE, Align::Min);
             }
         }
         self.map != before

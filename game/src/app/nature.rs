@@ -2,7 +2,7 @@
 use crate::planet::Planet;
 use super::*;
 use crate::happen::{self, say, Happen};
-use crate::land::{ABOUT_LANDS, LANDS};
+use crate::land::{ABOUT_LANDS, ABOUT_WONDERS, LANDS, WONDERS};
 use crate::map::{Form, Size, Wish, ABOUT, AREAS};
 use crate::nature::Wild;
 use crate::world::DAY;
@@ -132,6 +132,7 @@ pub enum Side {
     #[default]
     Areas,
     Lands,
+    Wonders,
     Shape,
 }
 
@@ -206,7 +207,7 @@ impl App {
         let (mid, low) = (center.x, center.y - 394.0);
         // Which of them, left above the drop.
         let mut x = 56.0;
-        for (side, t) in [(Side::Areas, tr("Areas")), (Side::Lands, tr("Landmarks")), (Side::Shape, tr("Shape and events"))] {
+        for (side, t) in [(Side::Areas, tr("Areas")), (Side::Lands, tr("Landmarks")), (Side::Wonders, tr("Wonders")), (Side::Shape, tr("Shape and events"))] {
             if k.pill(("side", t), pos2(x, 112.0), t, 18.0, self.menus.side == side).clicked() {
                 self.menus.side = side;
             }
@@ -216,13 +217,14 @@ impl App {
             return self.shape_choices(k, mid, low);
         }
         let lands = self.menus.side == Side::Lands;
+        let wonders = self.menus.side == Side::Wonders;
         let Some(d) = &self.menus.draft else { return false };
         let w = &d.world;
         let count = if lands { 8 } else { 6 };
         // Each one gets a place beside the drop, on the side where it lies.
         let spots: Vec<Option<egui::Pos2>> = (0..count)
             .map(|i| {
-                let at = if lands { w.places.iter().find(|p| p.0 == i).map(|p| p.1) } else { w.spots[i].filter(|_| w.has[i]) };
+                let at = if lands || wonders { w.places.iter().find(|p| p.0 == if wonders { i + 8 } else { i }).map(|p| p.1) } else { w.spots[i].filter(|_| w.has[i]) };
                 at.map(|p| crate::drops::place(center, half, turn, p[0], p[1]))
             })
             .collect();
@@ -249,15 +251,15 @@ impl App {
                     k.line(vec![pos2(start, y - 16.0), pos2(knee, y - 16.0), p], 1.4, faint(BONE, 0.85 * grown));
                     k.dot(p, 5.0, faint(BONE, grown));
                 }
-                let (name, about) = if lands { (LANDS[i], ABOUT_LANDS[i]) } else { (AREAS[i], ABOUT[i]) };
+                let (name, about) = if lands { (LANDS[i], ABOUT_LANDS[i]) } else if wonders { (WONDERS[i], ABOUT_WONDERS[i]) } else { (AREAS[i], ABOUT[i]) };
                 let r = k.words(pos2(x, y - 16.0), if left { RIGHT } else { LEFT }, tr(name), jost(26.0), faint(BONE, if to.is_some() { 1.0 } else { 0.5 }));
-                k.ui.interact(r, egui::Id::unique(("about", lands, i)), egui::Sense::hover()).on_hover_text(tr(about));
-                let now = if lands { self.map.lands[i] } else { self.map.areas[i] };
+                k.ui.interact(r, egui::Id::unique(("about", self.menus.side as u8, i)), egui::Sense::hover()).on_hover_text(tr(about));
+                let now = if lands { self.map.lands[i] } else if wonders { self.map.wonders[i] } else { self.map.areas[i] };
                 let choices = [(Wish::Any, tr("Random")), (Wish::Always, tr("Yes")), (Wish::Never, tr("No"))];
                 let widths = choices.map(|c| k.wide(c.1, bold(17.0)) + 17.0 + 5.0);
                 let mut at = if left { x - widths.iter().sum::<f32>() + 5.0 } else { x };
                 for ((w, t), wide) in choices.into_iter().zip(widths) {
-                    if k.pill(("wish", lands, i, t), pos2(at, y + 8.0), t, 17.0, now == w).clicked() && now != w {
+                    if k.pill(("wish", self.menus.side as u8, i, t), pos2(at, y + 8.0), t, 17.0, now == w).clicked() && now != w {
                         wish = Some((i, w));
                     }
                     at += wide;
@@ -268,6 +270,9 @@ impl App {
         if lands {
             self.map.lands[i] = w;
             // Landmarks are only known to seas of today.
+            self.map.classic = false;
+        } else if wonders {
+            self.map.wonders[i] = w;
             self.map.classic = false;
         } else {
             self.map.areas[i] = w;
@@ -288,7 +293,7 @@ impl App {
                 (self.map.form, self.map.classic) = (f, false);
             }
             if on {
-                k.lines(pos2(mid - 428.0, 430.0 + low), 314.0, tr(words.1), text(18.0), BONE, Align::Max);
+                k.lines(pos2(mid - 428.0, 512.0 + low), 314.0, tr(words.1), text(18.0), BONE, Align::Max);
             }
         }
         for (n, w) in Wild::ALL.into_iter().enumerate() {
@@ -386,7 +391,7 @@ impl App {
 #[cfg(test)]
 pub fn texts() -> Vec<&'static str> {
     let both = |w: (&'static str, &'static str)| [w.0, w.1];
-    LANDS.into_iter().chain(ABOUT_LANDS).chain(Form::ALL.iter().flat_map(|f| both(f.words()))).chain(Wild::ALL.iter().flat_map(|f| both(f.words()))).chain(Size::ALL.iter().flat_map(|f| both(f.words()))).chain(crate::planet::Planet::ALL.iter().flat_map(|f| both(f.words()))).collect()
+    LANDS.into_iter().chain(ABOUT_LANDS).chain(WONDERS).chain(ABOUT_WONDERS).chain(Form::ALL.iter().flat_map(|f| both(f.words()))).chain(Wild::ALL.iter().flat_map(|f| both(f.words()))).chain(Size::ALL.iter().flat_map(|f| both(f.words()))).chain(crate::planet::Planet::ALL.iter().flat_map(|f| both(f.words()))).collect()
 }
 #[cfg(test)]
 mod tests {

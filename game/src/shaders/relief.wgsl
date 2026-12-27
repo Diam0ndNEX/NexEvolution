@@ -34,7 +34,7 @@ fn relief(@builtin(global_invocation_id) id: vec3u) {
       let solid = rock_of(g);
       rock += k * solid;
       kinds += k * solid * vec4f(f32(crumbly(g)), f32(mineral(g)), is(g, CHALKY), is(g, MUD));
-      more += k * vec4f(solid * has_note(p + vec2i(x, y), REEF), solid * is(g, ORE), 0.0, is(g, RAYS));
+      more += k * vec4f(solid * has_note(p + vec2i(x, y), REEF), solid * is(g, ORE), has_note(p + vec2i(x, y), KELP), is(g, RAYS));
       cave += k * vec2f(is(g, LAMP), is(g, ICICLE));
       ice += k * solid * f32(area_of(g) == AREA_ICE);
       brine += k * f32(area_of(g) == AREA_BRINE) * (1.0 - solid);
@@ -74,5 +74,5 @@ fn relief(@builtin(global_invocation_id) id: vec3u) {
   textureStore(looks, p, 0, vec4f(heat, cave));
   textureStore(looks, p, 1, kinds / solid);
   textureStore(looks, p, 2, vec4f(more.xy / solid, gas, blue));
-  textureStore(looks, p, 3, vec4f(ice / solid, 0.0, 0.0, 0.0));
+  textureStore(looks, p, 3, vec4f(ice / solid, more.z, 0.0, 0.0));
 }

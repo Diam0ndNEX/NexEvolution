@@ -68,12 +68,12 @@ pub fn code(r: &Recipe) -> Option<String> {
     b.put(rate, 2);
     if !r.map.classic {
         let map = r.map.pack();
-        b.put(map & 0x1ffff, 17);
+        b.put((map & 0x1ffff) as u32, 17);
         // One bit for the largest worlds, and two for how large the sea is.
-        b.put(size >> 2 | (map >> 17 & 3) << 1, 3);
+        b.put(size >> 2 | ((map >> 17 & 3) as u32) << 1, 3);
         // Only other planets and the newer shapes need a longer code.
         if !usual(&r.map) {
-            b.put(map >> 19, 20);
+            b.put((map >> 19) as u32, 20);
         }
     }
     if let Some(p) = picked {
@@ -116,7 +116,7 @@ pub fn decode(text: &str) -> Option<Recipe> {
     } else {
         let (map, more) = (b.take(17), b.take(3));
         let planet = if version > 1 { b.take(20) } else { 0 };
-        (MapPlan::unpack(areas, map | (more >> 1) << 17 | planet << 19), size | (more & 1) << 2)
+        (MapPlan::unpack(areas, (map | (more >> 1) << 17) as u64 | (planet as u64) << 19), size | (more & 1) << 2)
     };
     let scale = *SIZES.get(size as usize)?;
     let start = match start {
@@ -254,7 +254,7 @@ mod tests {
         let mut any = |n: u32| (d.roll() * n as f32) as u32 % n;
         for _ in 0..500 {
             let areas = std::array::from_fn(|_| Wish::ALL[any(3) as usize]);
-            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(7) as usize], size: Size::ALL[any(4) as usize], planet: Planet::ALL[any(32) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
+            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), wonders: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(11) as usize], size: Size::ALL[any(4) as usize], planet: Planet::ALL[any(32) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
             let map = if any(2) == 1 { new } else { MapPlan::classic(areas) };
             let r = Recipe {
                 scale: SIZES[any(if map.classic { 4 } else { 5 }) as usize],

@@ -2382,6 +2382,11 @@ fn mutate(g: ptr<function, Species>) {
     if (lost < 0.25) { (*g).skin_light = 0.0; }
     else if (lost < 0.35) { (*g).skin_vent = 0.0; }
     else if (had < 0.02 || lost < 0.5) { (*g).want[k / 4u][k % 4u] = 0.0; }
+  } else if (what < 0.955 && (*g).want[2].y > 0.02 && (*g).want[3].x > 0.0 && roll() < 0.3) {
+    // Who has got chloroplasts can lose the whole mouth at once. Halfway there it would be good at neither, so few would ever
+    // get across. The ancestors of all algae and plants went this way, and some algae still swallow bacteria today.
+    (*g).want[2].y += 0.5 * (*g).want[3].x; (*g).want[3].x = 0.0; (*g).want[2].z = min((*g).want[2].z, 0.012);
+    (*g).size = max((*g).size * 0.75, 40.0);
   } else if (what < 0.955) {
     // Many that found something better have lost the way to live from light, as parasites and fungi did.
     if ((*g).skin_light > 0.0) { (*g).skin_light = select(min((*g).skin_light * exp((roll() - 0.5) * 0.5), 0.5), 0.0, roll() < 0.35); }

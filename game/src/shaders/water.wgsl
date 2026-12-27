@@ -239,7 +239,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   v[4] -= soft; v[3] += soft;
   let freed = min(whole(f32(v[5]) * 0.004 * help * stride), v[5]);
   v[5] -= freed; v[2] += freed;
-  let burn = min(min(whole(f32(v[4]) * 0.0015 * stride), v[4]), v[1]);
+  // Rot uses up oxygen, faster in warm water. In the cold it takes so long that much reaches the bottom.
+  let warmly = exp2(1.4 * (f32(v[HEAT]) / 1000.0 - 1.0));
+  let burn = min(min(whole(f32(v[4]) * 0.0021 * warmly * stride), v[4]), v[1]);
   v[4] -= burn; v[1] -= burn; v[0] += burn;
   let burn2 = min(min(whole(f32(v[3]) * 0.0008 * stride), v[3]), v[1]);
   v[3] -= burn2; v[1] -= burn2; v[0] += burn2;
@@ -278,7 +280,10 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
         let near = exp(-dot(off, off));
         if (near > 0.02) {
           let own2 = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride)); v[CO2] -= own2; let gas = own2 + breathe(CO2, whole(1.6 * P.brews[i].y * near * stride) - own2); v[METHANE] += gas; puff(OXYGEN, gas);
-          v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride);
+          v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride * clamp(1.5 - f32(v[SULFIDE]) / 400.0, 0.0, 1.0));
+          // Food that wells up or melts out of ice: ammonium, and rust that dissolves again.
+          v[NITROGEN] += breathe(NITROGEN, whole(0.03 * P.brews[i].w * near * stride));
+          let freed = min(whole(f32(v[RUST]) * 0.02 * P.brews[i].w * near * stride), v[RUST]); v[RUST] -= freed; v[IRON] += freed;
         }
       }
     }
@@ -330,21 +335,21 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let gas = min(whole(0.35 * stride), v[0]); v[0] -= gas; v[1] += gas; v[METHANE] += gas;
       v[SULFIDE] += whole(0.5 * stride);
     }
-    v[SULFIDE] -= min(whole(f32(v[SULFIDE]) * 0.008 * stride * (0.1 + f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 70.0))), v[SULFIDE]);
+    // Without oxygen it slowly binds to iron and sinks into the ground as fool's gold, the more of it there is.
+    v[SULFIDE] -= min(whole(f32(v[SULFIDE]) * 0.008 * stride * (0.1 + 0.4 * f32(v[SULFIDE]) / (f32(v[SULFIDE]) + 120.0) + f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 70.0))), v[SULFIDE]);
     // Everywhere in the water live microbes too small to show. With oxygen some of them turn ammonium into nitrate, but
     // not in bright light. Without it others breathe that nitrate, and its nitrogen goes into the air.
     let fresh = f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 70.0);
     let foul = 1.0 - min(f32(v[OXYGEN]) / 60.0, 1.0);
     let dim = 1.0 - 0.8 * shade_of(g) * exp(-3.0 * depth_of(2.0 * f32(y)));
-    let salted = min(min(whole(f32(v[NITROGEN]) * 0.00012 * fresh * dim * stride), v[NITROGEN]), v[OXYGEN]);
+    let salted = min(min(whole(f32(v[NITROGEN]) * (0.00012 + 0.0008 * clamp(f32(v[NITROGEN]) / 100.0 - 0.15, 0.0, 1.0)) * fresh * dim * stride), v[NITROGEN]), v[OXYGEN]);
     v[NITROGEN] -= salted; v[OXYGEN] -= salted; v[NITRATE] += salted;
+    // Others live from ammonium and nitrate together. That sends about a third of what is lost in real seas into the air.
+    let paired = min(min(whole(0.0006 * f32(min(v[NITROGEN], v[NITRATE] * 4)) * foul * stride), v[NITROGEN]), v[NITRATE]);
+    if (paired > 0) { v[NITROGEN] -= paired; v[NITRATE] -= paired; puff(NITROGEN, 2 * paired); v[OXYGEN] += paired; }
     let lost = min(min(whole(f32(v[NITRATE]) * 0.003 * rot * stride), v[NITRATE]), v[DEBRIS_C]);
     if (lost > 0) { v[NITRATE] -= lost; v[DEBRIS_C] -= lost; v[CO2] += lost; puff(NITROGEN, lost); }
-    // With oxygen, rot is far quicker, and it uses that oxygen up. Nearly all that dies in real seas ends this way. So a great
-    // bloom that sinks can choke the water below it, and what plants once took out of the air comes back.
-    let warmly = exp2(1.4 * (f32(v[HEAT]) / 1000.0 - 1.0));
-    let decayed = min(min(whole(f32(v[DEBRIS_C]) * 0.0006 * fresh * warmly * stride), v[DEBRIS_C]), v[OXYGEN]);
-    v[DEBRIS_C] -= decayed; v[OXYGEN] -= decayed; v[CO2] += decayed;
+    // Walls rot too, but slowly.
     let crumbled = min(min(whole(f32(v[FIBER]) * 0.0002 * fresh * warmly * stride), v[FIBER]), v[OXYGEN]);
     v[FIBER] -= crumbled; v[OXYGEN] -= crumbled; v[CO2] += crumbled;
     // Where nothing else is left to breathe, acids turn into methane. It rises, and burns wherever it meets oxygen.
@@ -367,7 +372,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
         // Cold water holds more gas. And the sea holds fifty times as much carbon dioxide as the air, as on Earth.
         let gap = in_air(k) / (select(0.4, 0.02, k == CO2) * f32(n)) * clamp(1.25 - 0.25 * f32(v[HEAT]) / 1000.0, 0.8, 1.2) - f32(v[k]);
         // Waves mix more air into the water.
-        let much = whole(abs(gap) * 0.02 * (1.0 + 2.5 * P.storm) * stride);
+        let much = whole(abs(gap) * 0.035 * (1.0 + 2.5 * P.storm) * stride);
         if (gap > 0.0) { v[k] += breathe(k, much); } else { let out = min(much, v[k]); v[k] -= out; puff(k, out); }
       }
       // Hardly any methane stays in the water.

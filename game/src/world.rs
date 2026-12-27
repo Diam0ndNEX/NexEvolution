@@ -1273,6 +1273,11 @@ impl World {
         let n = (self.params.water_w * self.params.water_h) as f32;
         self.ozone = (2.4 - 1.4 * (oxygen as f32 / (FRESH_AIR * n)).sqrt()).clamp(0.8, 2.2);
         self.params.green = (1.0 + 0.045 * ((co2 as f32 + 0.5 * methane as f32) / (FRESH_CO2 * n)).max(0.05).log2()).clamp(0.9, 1.1);
+        // White ice throws the sunlight back, so ice brings more ice.
+        let wide = self.params.water_w as usize;
+        let top = &self.land[..wide.min(self.land.len())];
+        let ice = top.iter().filter(|g| *g & crate::map::ROCK != 0 && (*g >> 24 & 7) as usize == crate::map::ICE).count() as f32 / wide.max(1) as f32;
+        self.params.green *= 1.0 - 0.08 * ice;
     }
 
     /// The weather, the air and the ground in numbers, for the charts.

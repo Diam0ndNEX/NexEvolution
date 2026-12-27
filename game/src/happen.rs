@@ -32,6 +32,12 @@ pub const FLARE: usize = 6;
 pub const PLAGUE: usize = 7;
 pub const DUST: usize = 8;
 pub const WAVE: usize = 9;
+pub const ICEBERG: usize = 10;
+pub const NOVA: usize = 11;
+pub const WINTER: usize = 12;
+pub const RICH: usize = 13;
+pub const HURRICANE: usize = 14;
+pub const FLOOD: usize = 15;
 
 /// The places of a moment as the shaders want them, in world units: the middle, the reach and the spin, then heat, methane,
 /// sulfide and food.
@@ -78,7 +84,7 @@ pub fn about(h: &Happen) -> String {
 }
 
 #[rustfmt::skip]
-pub const ALL: [Happen; 10] = [
+pub const ALL: [Happen; 16] = [
     Happen { every: 2200.0, lasts: 420.0, whole: false, color: [240, 132, 74],
         name: ["Heat wave", "Hitzewelle"],
         about: ["Click where the upper water shall get up to 12 degrees warmer. A real one in the Pacific, called the Blob, lasted for years", "Klicke, wo das obere Wasser bis zu 12 Grad wärmer werden soll. Eine echte im Pazifik, der Blob, dauerte Jahre"],
@@ -169,6 +175,60 @@ pub const ALL: [Happen; 10] = [
         told: ["The whole sea lifts and falls. When it is calm again, nobody has the same neighbours.", "Das ganze Meer hebt und senkt sich. Als es wieder ruhig ist, hat niemand mehr dieselben Nachbarn."],
         head: ["Everybody moves house", "Alle ziehen um"],
         news: ["A giant wave has given every resident a new address. The old ones are no longer valid. Lost relatives can be collected at the other end of the sea.", "Eine Riesenwelle hat allen Bewohnern eine neue Adresse gegeben. Die alten gelten nicht mehr. Verlorene Verwandte können am anderen Ende des Meeres abgeholt werden."] },
+    Happen { every: 2900.0, lasts: 480.0, whole: false, color: [196, 226, 244],
+        name: ["Iceberg", "Eisberg"],
+        about: ["Click where a mountain of ice shall drift in. Real ones melt slowly and leave a green trail, because they carry iron", "Klicke, wo ein Berg aus Eis hereintreiben soll. Echte schmelzen langsam und hinterlassen eine grüne Spur, weil sie Eisen mitbringen"],
+        good: ["The meltwater feeds algae all along its way", "Das Schmelzwasser ernährt Algen auf seinem ganzen Weg"],
+        bad: ["The water around it is up to 8 degrees colder, too cold for most", "Das Wasser um ihn ist bis zu 8 Grad kälter, zu kalt für die meisten"],
+        deed: ["An iceberg drifts into the sea", "Ein Eisberg treibt ins Meer"], called: ["You send an iceberg", "Du schickst einen Eisberg"],
+        told: ["Something white and very large is coming. It is cold beside it, and green behind it.", "Etwas Weißes, sehr Großes kommt. Neben ihm ist es kalt, und hinter ihm wird es grün."],
+        head: ["Large guest brings own ice", "Großer Gast bringt eigenes Eis mit"],
+        news: ["An iceberg has arrived and refuses to say how long it will stay. Nine tenths of it could not be reached for comment. Algae follow it like a band.", "Ein Eisberg ist da und will nicht sagen, wie lange er bleibt. Neun Zehntel von ihm waren nicht zu sprechen. Algen folgen ihm wie einer Band."] },
+    Happen { every: 16000.0, lasts: 600.0, whole: true, color: [206, 170, 255],
+        name: ["Exploding star", "Supernova"],
+        about: ["A nearby star explodes and thins the ozone. Iron from such stars, millions of years old, lies in the seabed of the real Pacific", "Ein naher Stern explodiert und macht das Ozon dünn. Eisen von solchen Sternen, Millionen Jahre alt, liegt im Grund des echten Pazifiks"],
+        good: ["The deep and all who wear sunscreen take over the world, and children change more", "Die Tiefe und alle mit Sonnenschutz übernehmen die Welt, und Kinder verändern sich stärker"],
+        bad: ["Harsh light burns the surface for days, not only for hours", "Hartes Licht verbrennt die Oberfläche tagelang, nicht nur für Stunden"],
+        deed: ["A star explodes nearby, and the ozone grows thin", "Ein Stern explodiert in der Nähe, und das Ozon wird dünn"], called: ["You blow up a star nearby", "Du sprengst einen Stern in der Nähe"],
+        told: ["There is a second light in the sky. It is beautiful. Stay below.", "Am Himmel steht ein zweites Licht. Es ist schön. Bleibt unten."],
+        head: ["Star quits with a bang", "Stern kündigt mit einem Knall"],
+        news: ["A star has ended its career and wants everyone to know. Flats in the deep are gone within minutes. At the surface you can now read at night, if you survive the day.", "Ein Stern hat seine Laufbahn beendet und will, dass alle es wissen. Wohnungen in der Tiefe sind nach Minuten weg. An der Oberfläche kann man jetzt nachts lesen, wenn man den Tag übersteht."] },
+    Happen { every: 14000.0, lasts: 520.0, whole: true, color: [170, 120, 104],
+        name: ["Volcanic winter", "Vulkanischer Winter"],
+        about: ["A supervolcano far away darkens the sky. After Tambora, 1816 became a year without a summer", "Ein ferner Supervulkan verdunkelt den Himmel. Nach dem Tambora wurde 1816 ein Jahr ohne Sommer"],
+        good: ["Its ash carries iron, and when the sky clears the sea turns green", "Seine Asche bringt Eisen, und wenn der Himmel aufklart, wird das Meer grün"],
+        bad: ["Little light for days and a colder sea, so plants starve first and grazers after them", "Tagelang wenig Licht und ein kälteres Meer, also verhungern erst Pflanzen und nach ihnen Weidegänger"],
+        deed: ["Ash of a supervolcano darkens the sky", "Die Asche eines Supervulkans verdunkelt den Himmel"], called: ["You bring a volcanic winter", "Du bringst einen vulkanischen Winter"],
+        told: ["The summer has been called off. Those with stores of sugar will see the next one.", "Der Sommer fällt aus. Wer Zucker gespart hat, erlebt den nächsten."],
+        head: ["Summer cancelled", "Sommer abgesagt"],
+        news: ["Owing to ash, this summer will not take place. Tickets stay valid for the next one. Plants have asked whether anybody can turn the light back on.", "Wegen Asche findet dieser Sommer nicht statt. Karten gelten für den nächsten. Pflanzen fragen, ob jemand das Licht wieder anmachen kann."] },
+    Happen { every: 2000.0, lasts: 420.0, whole: false, color: [92, 196, 128],
+        name: ["Rich upwelling", "Reicher Auftrieb"],
+        about: ["Click where wind shall draw up cold, rich water. Such coasts are about one percent of the real sea and give a fifth of all fish", "Klicke, wo Wind kaltes, reiches Wasser heraufziehen soll. Solche Küsten sind etwa ein Prozent des echten Meeres und geben ein Fünftel aller Fische"],
+        good: ["The best pasture of the sea, first for algae, then for all who eat them", "Die beste Weide des Meeres, erst für Algen, dann für alle, die sie fressen"],
+        bad: ["It is cold there, and what sinks from the bloom uses up the oxygen below", "Es ist dort kalt, und was aus der Blüte absinkt, verbraucht unten den Sauerstoff"],
+        deed: ["Rich water wells up from the deep", "Reiches Wasser quillt aus der Tiefe"], called: ["You draw up rich water", "Du ziehst reiches Wasser herauf"],
+        told: ["Down there lay the leftovers of a thousand years. Now they are being served.", "Dort unten lagen die Reste von tausend Jahren. Jetzt werden sie serviert."],
+        head: ["Buffet opens near the coast", "Büfett an der Küste eröffnet"],
+        news: ["Cold water full of food has come up. The queue starts at the surface. Guests are asked not to eat the other guests, which nobody has ever obeyed.", "Kaltes Wasser voller Nahrung ist aufgestiegen. Die Schlange beginnt an der Oberfläche. Gäste werden gebeten, andere Gäste nicht zu essen, woran sich noch nie jemand gehalten hat."] },
+    Happen { every: 2600.0, lasts: 150.0, whole: false, color: [142, 168, 190],
+        name: ["Hurricane", "Hurrikan"],
+        about: ["Click where a hurricane shall start. Real ones need water of about 26 degrees and leave a cold, green trail", "Klicke, wo ein Hurrikan beginnen soll. Echte brauchen Wasser von etwa 26 Grad und hinterlassen eine kalte, grüne Spur"],
+        good: ["It pulls food and oxygen through the water, and carries spores through the air", "Er zieht Nahrung und Sauerstoff durchs Wasser und trägt Sporen durch die Luft"],
+        bad: ["Whoever lives at the surface is thrown about, dried out or dragged into the dark", "Wer an der Oberfläche lebt, wird herumgeworfen, ausgetrocknet oder ins Dunkle gezogen"],
+        deed: ["A hurricane crosses the sea", "Ein Hurrikan zieht über das Meer"], called: ["You send a hurricane", "Du schickst einen Hurrikan"],
+        told: ["The sky has begun to turn. In its middle it is quiet, and nobody is there to enjoy it.", "Der Himmel hat begonnen, sich zu drehen. In seiner Mitte ist es still, und niemand ist da, um es zu genießen."],
+        head: ["Wind has strong opinions", "Wind hat eine starke Meinung"],
+        news: ["A hurricane has redecorated the surface. Several residents were last seen in the air. The food it stirred up has been praised by everyone who is still there.", "Ein Hurrikan hat die Oberfläche neu eingerichtet. Mehrere Bewohner wurden zuletzt in der Luft gesehen. Die aufgewirbelte Nahrung wird von allen gelobt, die noch da sind."] },
+    Happen { every: 2400.0, lasts: 260.0, whole: true, color: [168, 134, 88],
+        name: ["Great flood", "Große Flut"],
+        about: ["It rains for days, and the river brings mud and food. Fresh water lies on top of the salty sea like a lid", "Es regnet tagelang, und der Fluss bringt Schlamm und Nahrung. Süßwasser liegt wie ein Deckel auf dem salzigen Meer"],
+        good: ["Nitrogen, phosphate and iron for everyone near the river", "Stickstoff, Phosphat und Eisen für alle nahe am Fluss"],
+        bad: ["Cells made for salt swell in the fresh water, and those without a pump may burst", "Zellen, die Salz gewohnt sind, quellen im Süßwasser auf, und wer keine Pumpe hat, kann platzen"],
+        deed: ["A great flood pours into the sea", "Eine große Flut ergießt sich ins Meer"], called: ["You let it rain for days", "Du lässt es tagelang regnen"],
+        told: ["The land is moving into the sea, one brown river at a time.", "Das Land zieht ins Meer um, mit einem braunen Fluss nach dem anderen."],
+        head: ["Rain forgets to stop", "Regen vergisst aufzuhören"],
+        news: ["It has been raining since anyone can remember, which is about four minutes. The river delivers soil without being asked. Balloons and cells swell alike.", "Es regnet, seit man denken kann, also seit etwa vier Minuten. Der Fluss liefert ungefragt Erde. Ballons und Zellen quellen gleichermaßen auf."] },
 ];
 
 #[cfg(test)]

@@ -279,7 +279,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
         let off = zone_off(vec2f(f32(x), f32(y)) * 2.0, i);
         let near = exp(-dot(off, off));
         if (near > 0.02) {
-          let gas = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride * clamp(1.5 - f32(v[METHANE]) / 200.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas; puff(OXYGEN, gas);
+          let gas = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride * clamp(1.5 - f32(v[METHANE]) / 200.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas;
+          // Most of its oxygen stays, or each burst and eruption would pump the sea empty. A part goes, so burning it still costs some.
+          let gone = min(whole(0.25 * f32(gas)), gas); v[OXYGEN] += gas - gone; puff(OXYGEN, gone);
           v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride * clamp(1.5 - f32(v[SULFIDE]) / 400.0, 0.0, 1.0));
           // Oil is made of carbon that was buried for ages, and has no nitrogen in it.
           let oil = spare(v[CO2], whole(-1.2 * P.brews[i].w * near * stride)); v[CO2] -= oil; v[DEBRIS_C] += oil; puff(OXYGEN, oil);

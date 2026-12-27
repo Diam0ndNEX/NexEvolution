@@ -469,7 +469,9 @@ impl Nature {
         let mut zones: Vec<(f32, Zone)> = Vec::new();
         for (i, h) in ALL.iter().enumerate() {
             for (t, x, own) in self.going(i, age) {
-                let much = (smooth(t / (0.12 * h.lasts).min(30.0)) * smooth((h.lasts - t) / (0.25 * h.lasts))) as f32;
+                // Heat and cold spread slowly enough that some can swim away or get used to it.
+                let rise = if i == HEAT || i == COLD { 0.3 * h.lasts } else { (0.12 * h.lasts).min(30.0) };
+                let much = (smooth(t / rise) * smooth((h.lasts - t) / (0.25 * h.lasts))) as f32;
                 let zone = |size: f32, y: f32| Zone { at: [x, y], size, ..Default::default() };
                 let one = match i {
                     HEAT => Zone { heat: 0.5 * much, ..zone(0.17 + 0.07 * own, 0.0) },
@@ -486,7 +488,7 @@ impl Nature {
                     HURRICANE => {
                         w.storm = w.storm.max(0.9 * much);
                         w.rain = w.rain.max(much);
-                        Zone { at: [(x + (t / h.lasts) as f32 * 0.4).rem_euclid(1.0), 0.08], spin: 18.0 * much, heat: -0.12 * much, food: 0.3 * much, ..zone(0.12, 0.0) }
+                        Zone { at: [(x + (t / h.lasts) as f32 * 0.4).rem_euclid(1.0), 0.08], spin: 12.0 * much, heat: -0.12 * much, food: 0.3 * much, ..zone(0.12, 0.0) }
                     }
                     _ => {
                         match i {

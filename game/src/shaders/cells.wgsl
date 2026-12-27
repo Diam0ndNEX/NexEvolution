@@ -778,6 +778,26 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     o += tone * line(abs(fract(k) - 0.5), 0.17, px * 22.0) * there * catches * smoothstep(0.34, 0.26, deep) * smoothstep(0.07, 0.1, deep) * calm * 0.9;
   }
 
+  // Stored phosphate shines as small golden grains, and spoilt protein clumps to brown lumps at one end.
+  let grain_p = clamp(f32(cells[id].phosphate) / b * 5.0 - 0.45, 0.0, 1.0);
+  let lumps = clamp(f32(cells[id].waste) / b * 9.0 - 0.15, 0.0, 1.0);
+  if (grain_p + lumps > 0.0 && deep > 0.1) {
+    let at_ = in.p * 7.0 + 32.0;
+    let hh = pcg(u32(i32(floor(at_.x))) * 419u + u32(i32(floor(at_.y))) * 2207u + seed);
+    let vv = length(fract(at_) - 0.5 - (vec2f(rnd(hh), rnd(hh + 1u)) - 0.5) * 0.5);
+    let gold = f32(rnd(hh + 2u) < 0.5 * grain_p);
+    o += vec3f(1.1, 0.85, 0.25) * (line(vv, 0.1, px * 7.0) + 0.35 * exp(-vv * 9.0)) * gold * 0.6 * seen(3.0, px);
+    let end_ = smoothstep(0.75, 0.2, length(in.p - vec2f(-0.5, 0.25)) );
+    let lump = smoothstep(0.58, 0.68, cloud(in.p * 7.0 + sf * 3.0)) * end_ * lumps;
+    o = mix(o, vec3f(0.17, 0.09, 0.035) * (0.7 + 0.5 * dome), 0.85 * lump);
+  }
+  // Breaks in the DNA flicker red around the middle until they are mended.
+  let torn_ = clamp(cells[id].harm - 0.25, 0.0, 1.0);
+  if (torn_ > 0.0) {
+    let hh = pcg(u32(i32(floor(turn * 4.0)) + 40) * 77u + u32(C.time * 3.0) + seed);
+    o += vec3f(1.3, 0.12, 0.08) * torn_ * f32(rnd(hh) < 0.35) * exp(-abs(length(in.p) - in.a.y - 0.05) * 22.0) * 0.7;
+  }
+
   // The parts, from the bottom up. Each tile knows which ones can reach it.
   let room = room_of(t);
   let tile = vec2u(clamp(floor((in.p + room) / (2.0 * room) * f32(TILES)), vec2f(0.0), vec2f(f32(TILES) - 1.0)));

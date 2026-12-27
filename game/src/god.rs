@@ -56,7 +56,7 @@ pub enum Act {
     Hatch { genes: Genes, line: usize, at: [f32; 2], radius: f32, count: u32 },
 }
 /// Most cells that one act can add.
-pub const MOST: u32 = 200;
+pub const MOST: u32 = 800;
 /// Numbers before the links in the shader's `tray`.
 pub const TRAY_HEAD: usize = 4 + size_of::<Genes>() / 8;
 

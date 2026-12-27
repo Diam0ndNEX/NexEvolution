@@ -217,11 +217,13 @@ fn scatter(@builtin(global_invocation_id) id: vec3u) {
   let likes = diet(species[g_at].taste);
   // Venom leaks out all the time, and darts carry more of it while the cell fires them.
   let arms = species[g_at].arms;
-  let weapon = (1.0 - c.rest) * (0.05 * arms.y + f32(c.spark > 0.5 && c.packed > 0) * arms.x * (0.25 + 0.75 * arms.y));
+  // Algae of red tides brew most poison where phosphate runs short, since they can't grow anyway.
+  let bitter = 0.6 + 1.2 * clamp(1.0 - f32(c.phosphate) / (0.05 * b), 0.0, 1.0) * f32(c.org[CHLOROPLASTS] > 0);
+  let weapon = (1.0 - c.rest) * (0.05 * bitter * arms.y + f32(c.spark > 0.5 && c.packed > 0) * arms.x * (0.25 + 0.75 * arms.y));
   let slimy = species[g_at].skin.w;
   let defence = 2.5 * c.rest + (1.4 * min(f32(c.org[MEMBRANE]), 0.3 * b) + 1.2 * f32(c.org[FILAMENTS]) + 0.8 * f32(c.shell)) / b + 0.12
     // Long bodies and arms are hard to get into a mouth.
-    + 0.05 * species[g_at].form.x + 0.08 * species[g_at].form.y + 0.25 * species[g_at].spikes
+    + 0.05 * species[g_at].form.x + 0.08 * species[g_at].form.y + 0.25 * species[g_at].spikes * bristling(c.pos)
     // Slime slips away, and stiff skin gives no hold.
     + 0.25 * slimy + 0.12 * species[g_at].skin.y
     // In a mat of slime relatives cover each other.
@@ -640,6 +642,9 @@ fn move_inside(me: u32, host: u32) -> bool {
   for (var k = 0u; k < 3u; k++) { push[me * 3u + k] = vec4f(0.0); }
   return true;
 }
+// Spines grow when the water smells of grazers. Where there are none, they stay short.
+fn bristling(pos: vec2f) -> f32 { return 0.6 + 0.8 * smoothstep(0.0, 40.0, look(spot(pos), SCENT_GRAZER)); }
+fn ate_a_plant(sorts: vec4f) -> bool { return sorts.x > 0.0; }
 // One step inside a host: is it still there, does it digest its guest, and if not, the guest asks for food.
 fn stay_inside(me: u32) {
   let h = cells[me].host - 1u;
@@ -955,7 +960,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Light, sulfide, methane, ammonium and iron all need machines in the same membrane. Who wants all of them has little of each.
   let film = outside / max(2.0 * sp.skin_light + sp.skin_vent + dot(sp.bond.yzw, vec3f(1.0)), 1.0);
   let mouthy = clamp(25.0 * min(f32(c.org[LYSOSOMES]), 1.5 * f32(c.org[FOOD_VACUOLES])) / bf, 0.0, 1.0);
-  let maker = clamp(max((f32(c.org[CHLOROPLASTS]) + sp.skin_light * film) / (0.03 * bf), 2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0))), 0.0, 1.0);
+  let maker = clamp(max((f32(c.org[CHLOROPLASTS]) * f32(sp.want[2].y > 0.0) + sp.skin_light * film) / (0.03 * bf), 2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0))), 0.0, 1.0);
   let torn = maker * mouthy;
   var gassy = 0.0;
   if (sp.bond.y > 0.02) {
@@ -1042,6 +1047,12 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.ammonium += loose_n;
     ate_a.w += f32(loose - loose / 3);
     spent += f32(loose) * 0.03 + dt * pace * bf * 0.005 * sp.outside;
+  }
+  // Who sucks out algae can keep their chloroplasts for a while instead of digesting them, as some hairy one-celled hunters and
+  // a sea slug do. Without the genes to mend them they fade within minutes. Each part is made of protein and fat.
+  if (sp.eat.x > 0.1 && ate_a_plant(ate_b) && f32(c.org[CHLOROPLASTS]) < 0.08 * sp.eat.x * bf && sp.want[2].y <= 0.0) {
+    let kept = min(min(whole(0.15 * sp.eat.x * f32(got_c) / 3.0), c.gut_c / 3), c.gut_n);
+    c.gut_c -= 3 * kept; c.gut_n -= kept; c.org[CHLOROPLASTS] += kept;
   }
   // Enzymes made for protein or fat are quicker with flesh, and get more out of it.
   let flesh = clamp(3.0 * f32(c.gut_n) / f32(max(c.gut_c, 1)), 0.0, 1.0);
@@ -1256,6 +1267,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // Loose DNA takes more room than DNA that a nucleus packs.
     let spare_room = max(1.0 - f32(genome) * select(1.5, 1.0, c.org[NUCLEUS] > 0) / bf, 0.3);
     slow *= spare_room * spare_room * select(min(pow(320.0 / bf, 1.4), 1.15), 1.0, animal);
+    // Half of all algae can't make vitamin B12 and get it from bacteria. Where microbes work on leftovers, there is enough of it.
+    if (sp.kind == 0u && c.org[NUCLEUS] > 0) { slow *= 0.88 + 0.2 * broth / (8.0 + broth); }
     // Animals grow slower where their own kind is crowded.
     if (animal) { slow /= 1.0 + max(mix(look(at, SCENT_GRAZER), look(at, SCENT_HUNTER), meat) - bf * 0.2, 0.0) / mix(P.crowd.x, P.crowd.y, meat); }
     let tr = some(c.nucleo, whole(dt * 0.036 * bf * able(c.org[NUCLEUS], 0.08, bf) * (1.0 + 0.3 * k1.z * min(bf / 400.0, 1.5) + 0.6 * k1.w * min(bf / 500.0, 1.5)) * slow * f32(c.dna) / f32(genome)));
@@ -1313,7 +1326,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Parts wear out. Proteasomes and lysosomes recycle them.
   // Those that work hardest wear out first: chloroplasts in glaring light, and mitochondria when they burn the most.
   let old = u32(roll() * f32(PARTS)) % PARTS;
-  let strain = select(0.0, 12.0 * dazed, old == CHLOROPLASTS) + select(0.0, 2.5 * need * (1.0 - 0.5 * thrift), old == MITOCHONDRIA) + select(0.0, 1.5 * icy, old == MICROTUBULES);
+  // In heat a few degrees above what suits it, a cell throws its chloroplasts out and turns pale, as corals do.
+  let bleached = 14.0 * smoothstep(0.55, 1.2, off / width) + 25.0 * f32(sp.want[2].y <= 0.0);
+  let strain = select(0.0, 12.0 * dazed + bleached, old == CHLOROPLASTS) + select(0.0, 2.5 * need * (1.0 - 0.5 * thrift), old == MITOCHONDRIA) + select(0.0, 1.5 * icy, old == MICROTUBULES);
   if (c.org[old] > 3) {
     let w = min(whole(dt * 0.0011 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison + 6.0 * heat + strain)), c.org[old] - 3);
     c.org[old] -= w; c.waste += w; c.lipid += w * 2;
@@ -1371,7 +1386,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (stuff(ground[patch_of(c.pos)]) == ICICLE) { c.rest = 1.0; c.health -= dt * 0.004; }   // cause of death: heat or cold
 
   // Waves shake those that can glow, and at night a stormy sea lights up.
-  let tossed = sp.glow > 0.05 && P.day < 0.7 && roll() < (1.0 - exp(-P.dt * 1.2 * sp.glow)) * smoothstep(0.15, 0.6, P.storm) * exp(-9.0 * depth_of(c.pos.y));
+  // Bacteria that can glow do it together, once enough of their kind are around. At night they turn whole seas milky.
+  let milky = sp.kind == 3u && sp.glow > 0.05 && P.day < 0.7 && c.kin > 1.5 && roll() < 1.0 - exp(-P.dt * 2.0 * sp.glow);
+  let tossed = milky || sp.glow > 0.05 && P.day < 0.7 && roll() < (1.0 - exp(-P.dt * 1.2 * sp.glow)) * smoothstep(0.15, 0.6, P.storm) * exp(-9.0 * depth_of(c.pos.y));
   // Flashing, changing its smell and floating or sinking on purpose cost energy too.
   c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && (flashes(act_a.w) || (c.spark > 0.5 && sp.glow > 0.05) || tossed));
   spent += dt * awake * bf * (0.03 * f32(c.flash > 0.5) + 0.003 * abs(act_a.y) + 0.004 * abs(act_a.z));

@@ -839,6 +839,8 @@ pub struct World {
     dug: u32,
     /// How much harsh light the air would let through with a strong magnetic field.
     ozone: f32,
+    /// How much light the clouds over living algae keep away, from 0 to 1.
+    clouds: f32,
     /// How the changing parts lie in `land`, and the next ones, which are worked out beside the game.
     pub(crate) state: Option<State>,
     pub(crate) fresh: Option<JoinHandle<Fresh>>,
@@ -1049,6 +1051,7 @@ impl World {
             drifts: Vec::new(),
             dug: 0,
             ozone: 1.0,
+            clouds: 0.0,
             state: None,
             fresh: None,
             laid: (0.0, Instant::now()),
@@ -1240,7 +1243,7 @@ impl World {
             change(&mut self.weather);
         }
         let sky = crate::nature::sky(self.age, &self.weather);
-        (self.params.day, self.params.season) = (sky.day, sky.season);
+        (self.params.day, self.params.season) = (sky.day * (1.0 - self.clouds), sky.season);
         (self.params.storm, self.params.tide, self.params.wind, self.params.wind_at) = (self.weather.storm, self.weather.tide, self.weather.wind, self.weather.wind_at);
         let a = self.weather;
         let [wide, high] = self.size;
@@ -2072,6 +2075,8 @@ impl World {
         let sea: Sea = bytemuck::pod_read_unaligned(bytemuck::cast_slice(&v[S_SEA..S_SEA + size_of::<Sea>() / 4]));
         self.breathe([v[S_BORN + 6], v[S_BORN + 7], sea.air_methane]);
         self.dig(&v[S_DUG..S_DUG + 1 + DUG]);
+        // Algae give off a gas that smells of the sea. Drops form around it, so a large bloom makes its own clouds.
+        self.clouds = 0.14 * (v[11] as f32 / self.recipe.scale.max(1) as f32 / 0.6).clamp(0.0, 1.0);
         Some(Stats {
             tick: self.stats_back.tag,
             alive: v[0],

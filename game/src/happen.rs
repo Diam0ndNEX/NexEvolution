@@ -38,9 +38,11 @@ pub const WINTER: usize = 12;
 pub const RICH: usize = 13;
 pub const HURRICANE: usize = 14;
 pub const FLOOD: usize = 15;
+pub const OIL: usize = 16;
+pub const CALM: usize = 17;
 
 /// The places of a moment as the shaders want them, in world units: the middle, the reach and the spin, then heat, methane,
-/// sulfide and food.
+/// sulfide and food. Food below 0 is oil.
 pub fn laid(zones: &[Zone; ZONES], [wide, high]: [f32; 2]) -> [[[f32; 4]; ZONES]; 2] {
     let at = |z: &Zone| if z.in_patches { z.at.map(|v| v * 2.0) } else { [z.at[0] * wide, z.at[1] * high] };
     [zones.map(|z| [at(&z)[0], at(&z)[1], if z.size > 0.0 { (z.size * wide).max(12.0) } else { 0.0 }, z.spin]), zones.map(|z| [z.heat, z.methane, z.sulfide, z.food])]
@@ -84,7 +86,7 @@ pub fn about(h: &Happen) -> String {
 }
 
 #[rustfmt::skip]
-pub const ALL: [Happen; 16] = [
+pub const ALL: [Happen; 18] = [
     Happen { every: 2200.0, lasts: 420.0, whole: false, color: [240, 132, 74],
         name: ["Heat wave", "Hitzewelle"],
         about: ["Click where the upper water shall get up to 12 degrees warmer. A real one in the Pacific, called the Blob, lasted for years", "Klicke, wo das obere Wasser bis zu 12 Grad wärmer werden soll. Eine echte im Pazifik, der Blob, dauerte Jahre"],
@@ -229,6 +231,24 @@ pub const ALL: [Happen; 16] = [
         told: ["The land is moving into the sea, one brown river at a time.", "Das Land zieht ins Meer um, mit einem braunen Fluss nach dem anderen."],
         head: ["Rain forgets to stop", "Regen vergisst aufzuhören"],
         news: ["It has been raining since anyone can remember, which is about four minutes. The river delivers soil without being asked. Balloons and cells swell alike.", "Es regnet, seit man denken kann, also seit etwa vier Minuten. Der Fluss liefert ungefragt Erde. Ballons und Zellen quellen gleichermaßen auf."] },
+    Happen { every: 5200.0, lasts: 400.0, whole: false, color: [150, 120, 84],
+        name: ["Oil seep", "Ölquelle"],
+        about: ["Click where oil shall rise from the seabed. About half of the oil that gets into real seas comes from such cracks by itself", "Klicke, wo Öl aus dem Meeresgrund steigen soll. Etwa die Hälfte des Öls in echten Meeren kommt von selbst aus solchen Rissen"],
+        good: ["Microbes that live from scraps feast on it. After the great spill of 2010 they ate much of the oil in the Gulf of Mexico", "Mikroben, die von Resten leben, schlemmen. Nach der großen Ölpest von 2010 fraßen sie viel vom Öl im Golf von Mexiko"],
+        bad: ["Eating it uses up the oxygen, and it brings no nitrogen, so little can be built from it", "Beim Fressen geht der Sauerstoff aus, und Stickstoff bringt es keinen mit, also lässt sich wenig daraus bauen"],
+        deed: ["Oil seeps out of the seabed", "Öl quillt aus dem Meeresgrund"], called: ["You open an oil seep", "Du öffnest eine Ölquelle"],
+        told: ["Dark drops rise from a crack. They were algae once, a hundred million years ago. Now they are food again.", "Dunkle Tropfen steigen aus einem Riss. Vor hundert Millionen Jahren waren sie Algen. Jetzt sind sie wieder Nahrung."],
+        head: ["Seabed strikes it rich", "Meeresgrund wird über Nacht reich"],
+        news: ["Oil has been found. Several countries wanted to call at once, but there are none. Bacteria have started eating the economy.", "Es wurde Öl gefunden. Mehrere Länder wollten sofort anrufen, aber es gibt keine. Bakterien haben begonnen, die Wirtschaft aufzufressen."] },
+    Happen { every: 4100.0, lasts: 420.0, whole: true, color: [170, 196, 204],
+        name: ["Dead calm", "Flaute"],
+        about: ["The wind goes to sleep over the whole sea. Sailors once feared the calms near the equator, where ships lay still for weeks", "Der Wind schläft über dem ganzen Meer ein. Seeleute fürchteten einst die Kalmen am Äquator, wo Schiffe wochenlang stilllagen"],
+        good: ["Clear light, no storms, and blue-green algae that make their own nitrogen food take over", "Klares Licht, keine Stürme, und Blaualgen, die ihre Stickstoffnahrung selbst machen, übernehmen"],
+        bad: ["Nothing stirs food up from the deep, and too little oxygen gets down", "Nichts wirbelt Nahrung aus der Tiefe auf, und zu wenig Sauerstoff gelangt hinab"],
+        deed: ["The wind goes to sleep", "Der Wind schläft ein"], called: ["You put the wind to sleep", "Du lässt den Wind einschlafen"],
+        told: ["Not a ripple. The surface lies like glass, and below it the food slowly runs out.", "Keine Welle. Die Oberfläche liegt da wie Glas, und darunter geht langsam die Nahrung aus."],
+        head: ["Nothing happens", "Es passiert nichts"],
+        news: ["Our reporter waited all day. The wind did not come. Experts call this a serious event, but could not say why without yawning.", "Unser Reporter hat den ganzen Tag gewartet. Der Wind kam nicht. Fachleute sprechen von einem ernsten Ereignis, konnten es aber nicht ohne Gähnen erklären."] },
 ];
 
 #[cfg(test)]

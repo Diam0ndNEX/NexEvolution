@@ -1,7 +1,7 @@
 //! What changes in a sea by itself: storms, the moon and its tides, ice, eruptions, hot vents that move, earthquakes,
 //! and very rarely a meteor. All of it follows from the seed and the age of the world, so a world that is rewound meets the
 //! same weather again, and nothing about it has to be saved.
-use crate::happen::{Zone, ALL, BLACK, COLD, COMET, DUST as SANDS, FLARE, FLOOD, GAS as BURST, HEAT, HURRICANE, ICEBERG, NOVA, PLAGUE, RICH, WAVE, WHIRL, WINTER, ZONES};
+use crate::happen::{Zone, ALL, BLACK, CALM, COLD, COMET, DUST as SANDS, FLARE, FLOOD, GAS as BURST, HEAT, HURRICANE, ICEBERG, NOVA, OIL, PLAGUE, RICH, WAVE, WHIRL, WINTER, ZONES};
 use crate::map::{light_up, Map, MapPlan, DEEP, ICE, KIND_A, KIND_B, ROCK, VENTS};
 use crate::planet::Planet;
 use crate::species::Dice;
@@ -481,6 +481,7 @@ impl Nature {
                     WAVE => Zone { at: [(x + (t / h.lasts) as f32).rem_euclid(1.0), 0.4], spin: 48.0 * much, ..zone(0.11, 0.35) },
                     // It drifts slowly, melts and leaves a trail.
                     ICEBERG => Zone { at: [(x + (t / h.lasts) as f32 * 0.35).rem_euclid(1.0), 0.03], heat: -0.4 * much, food: 0.7 * much, ..zone(0.07, 0.0) },
+                    OIL => Zone { food: -much, methane: 0.3 * much, ..zone(0.1, 0.75) },
                     RICH => Zone { heat: -0.2 * much, food: 1.2 * much, spin: 3.0 * much, ..zone(0.17, 0.1) },
                     HURRICANE => {
                         w.storm = w.storm.max(0.95 * much);
@@ -500,6 +501,11 @@ impl Nature {
                                 if w.river > 0.0 {
                                     w.river += 2.5 * much;
                                 }
+                            }
+                            CALM => {
+                                w.wind *= 1.0 - 0.92 * much;
+                                w.storm *= 1.0 - much;
+                                w.rain *= 1.0 - much;
                             }
                             COMET => w.comet = w.comet.max(much),
                             FLARE => w.flare = w.flare.max(much),

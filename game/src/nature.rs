@@ -472,7 +472,7 @@ impl Nature {
                 let much = (smooth(t / (0.12 * h.lasts).min(30.0)) * smooth((h.lasts - t) / (0.25 * h.lasts))) as f32;
                 let zone = |size: f32, y: f32| Zone { at: [x, y], size, ..Default::default() };
                 let one = match i {
-                    HEAT => Zone { heat: 0.6 * much, ..zone(0.17 + 0.07 * own, 0.0) },
+                    HEAT => Zone { heat: 0.5 * much, ..zone(0.17 + 0.07 * own, 0.0) },
                     COLD => Zone { heat: -0.6 * much, ..zone(0.16 + 0.06 * own, 0.05) },
                     BURST => Zone { methane: 2.5 * much, sulfide: 0.8 * much, heat: 0.15 * much, spin: 6.0 * much, ..zone(0.15, 0.6) },
                     BLACK => Zone { sulfide: 4.0 * much, ..zone(0.22, 0.4) },
@@ -484,9 +484,9 @@ impl Nature {
                     OIL => Zone { food: -much, methane: 0.3 * much, ..zone(0.1, 0.75) },
                     RICH => Zone { heat: -0.2 * much, food: 0.8 * much, spin: 1.6 * much, ..zone(0.17, 0.1) },
                     HURRICANE => {
-                        w.storm = w.storm.max(0.95 * much);
+                        w.storm = w.storm.max(0.9 * much);
                         w.rain = w.rain.max(much);
-                        Zone { at: [(x + (t / h.lasts) as f32 * 0.4).rem_euclid(1.0), 0.08], spin: 32.0 * much, heat: -0.12 * much, food: 0.3 * much, ..zone(0.12, 0.0) }
+                        Zone { at: [(x + (t / h.lasts) as f32 * 0.4).rem_euclid(1.0), 0.08], spin: 18.0 * much, heat: -0.12 * much, food: 0.3 * much, ..zone(0.12, 0.0) }
                     }
                     _ => {
                         match i {
@@ -1456,7 +1456,7 @@ mod tests {
         let mut d = Dice(5);
         for seed in 0..60 {
             let mut any = |n: usize| (d.roll() * n as f32) as usize % n;
-            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(4)], size: Size::ALL[any(3)], planet: Planet::ALL[any(15)], wild: Wild::Wild, classic: false };
+            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(7)], size: Size::ALL[any(3)], planet: Planet::ALL[any(15)], wild: Wild::Wild, classic: false };
             let [w, h] = crate::world::sea_size([1000, 3000, 20_000][any(3)], &plan);
             let m = generate(w, h, seed, &plan);
             for land in (0..8).filter(|l| plan.lands[*l] == Wish::Never) {

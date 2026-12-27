@@ -279,7 +279,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
         let off = zone_off(vec2f(f32(x), f32(y)) * 2.0, i);
         let near = exp(-dot(off, off));
         if (near > 0.02) {
-          let gas = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride * clamp(1.5 - f32(v[METHANE]) / 200.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas; v[OXYGEN] += gas;
+          let gas = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride * clamp(1.5 - f32(v[METHANE]) / 200.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas; puff(OXYGEN, gas);
           v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride * clamp(1.5 - f32(v[SULFIDE]) / 400.0, 0.0, 1.0));
           // Oil is made of carbon that was buried for ages, and has no nitrogen in it.
           let oil = spare(v[CO2], whole(-1.2 * P.brews[i].w * near * stride)); v[CO2] -= oil; v[DEBRIS_C] += oil; puff(OXYGEN, oil);
@@ -375,7 +375,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     if (y == 0u) {
       for (var k = CO2; k <= OXYGEN; k++) {
         // Cold water holds more gas. And the sea holds fifty times as much carbon dioxide as the air, as on Earth.
-        let gap = in_air(k) / (select(0.4, 0.02, k == CO2) * f32(n)) * clamp(1.25 - 0.25 * f32(v[HEAT]) / 1000.0, 0.8, 1.2) - f32(v[k]);
+        let gap = in_air(k) / (select(0.6, 0.02, k == CO2) * f32(n)) * clamp(1.25 - 0.25 * f32(v[HEAT]) / 1000.0, 0.8, 1.2) - f32(v[k]);
         // Waves mix more air into the water.
         let much = whole(abs(gap) * 0.035 * (1.0 + 2.5 * P.storm) * stride);
         if (gap > 0.0) { v[k] += breathe(k, much); } else { let out = min(much, v[k]); v[k] -= out; puff(k, out); }
@@ -395,7 +395,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   }
   // In the air methane burns within some hours, faster with much oxygen.
   if (id.x == 0u) {
-    let some_ = in_air(AIR_METHANE) * 0.00001 * stride * min(in_air(OXYGEN) / (32.0 * f32(n)), 2.0);
+    let some_ = in_air(AIR_METHANE) * 0.00001 * stride * min(in_air(OXYGEN) / (48.0 * f32(n)), 2.0);
     let burnt = breathe(AIR_METHANE, min(whole(some_), i32(in_air(OXYGEN) * 0.01)));
     let with_ = breathe(OXYGEN, burnt);
     puff(CO2, with_); puff(AIR_METHANE, burnt - with_);

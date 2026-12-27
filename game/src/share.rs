@@ -1,5 +1,4 @@
 //! Things to give to others: worlds as short codes, and cells as small files. The gene bank keeps its cells in the same form.
-use crate::planet::Planet;
 use crate::{
     map::{MapPlan, Wish},
     species::{Genes, Reactions, Start, LINKS, PARTS, PLAIN},
@@ -60,7 +59,7 @@ pub fn code(r: &Recipe) -> Option<String> {
     if r.map.classic && size > 3 {
         return None;
     }
-    let mut b = Bits(if r.map.classic { 0 } else if r.map.planet == Planet::Blue { 1 } else { VERSION }, 3);
+    let mut b = Bits(if r.map.classic { 0 } else if usual(&r.map) { 1 } else { VERSION }, 3);
     b.put(start, 2);
     b.put(r.seed, 32);
     b.put(Wish::pack(&r.map.areas), 10);
@@ -72,9 +71,9 @@ pub fn code(r: &Recipe) -> Option<String> {
         b.put(map & 0x1ffff, 17);
         // One bit for the largest worlds, and two for how large the sea is.
         b.put(size >> 2 | (map >> 17 & 3) << 1, 3);
-        // Only other planets need a longer code.
-        if r.map.planet != Planet::Blue {
-            b.put(r.map.planet as u32, 20);
+        // Only other planets and the newer shapes need a longer code.
+        if !usual(&r.map) {
+            b.put(map >> 19, 20);
         }
     }
     if let Some(p) = picked {
@@ -84,6 +83,9 @@ pub fn code(r: &Recipe) -> Option<String> {
     let letters: Vec<u8> = (0..b.1 / 5).map(|n| LETTERS[(b.0 >> (5 * n)) as usize & 31]).collect();
     Some(letters.chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("-"))
 }
+
+/// Whether its plan fits into the short code.
+fn usual(map: &MapPlan) -> bool { map.pack() >> 19 == 0 }
 
 /// The world behind a code, however it was typed.
 pub fn decode(text: &str) -> Option<Recipe> {
@@ -114,7 +116,7 @@ pub fn decode(text: &str) -> Option<Recipe> {
     } else {
         let (map, more) = (b.take(17), b.take(3));
         let planet = if version > 1 { b.take(20) } else { 0 };
-        (MapPlan::unpack(areas, map | (more >> 1) << 17 | (planet & 31) << 19), size | (more & 1) << 2)
+        (MapPlan::unpack(areas, map | (more >> 1) << 17 | planet << 19), size | (more & 1) << 2)
     };
     let scale = *SIZES.get(size as usize)?;
     let start = match start {
@@ -244,7 +246,7 @@ pub fn open_folder(folder: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{map::{Form, Size}, nature::Wild};
+    use crate::{map::{Form, Size}, nature::Wild, planet::Planet};
 
     #[test]
     fn a_code_makes_the_same_world() {
@@ -252,7 +254,7 @@ mod tests {
         let mut any = |n: u32| (d.roll() * n as f32) as u32 % n;
         for _ in 0..500 {
             let areas = std::array::from_fn(|_| Wish::ALL[any(3) as usize]);
-            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(4) as usize], size: Size::ALL[any(4) as usize], planet: Planet::ALL[any(15) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
+            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(7) as usize], size: Size::ALL[any(4) as usize], planet: Planet::ALL[any(18) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
             let map = if any(2) == 1 { new } else { MapPlan::classic(areas) };
             let r = Recipe {
                 scale: SIZES[any(if map.classic { 4 } else { 5 }) as usize],
@@ -264,7 +266,7 @@ mod tests {
                 mutation: RATES[any(4) as usize],
             };
             let c = code(&r).unwrap();
-            assert_eq!(c.len(), if matches!(r.start, Start::Pick(_)) { 21 } else { 14 } + if r.map.classic { 0 } else if r.map.planet == Planet::Blue { 5 } else { 10 });
+            assert_eq!(c.len(), if matches!(r.start, Start::Pick(_)) { 21 } else { 14 } + if r.map.classic { 0 } else if usual(&r.map) { 5 } else { 10 });
             assert_eq!(decode(&c), Some(r), "{c}");
             assert_eq!(decode(&format!(" {} ", c.to_lowercase().replace('-', " ").replace('0', "o"))), Some(r));
             // One wrong letter is noticed nearly always, and a missing one always.

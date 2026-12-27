@@ -162,7 +162,7 @@ pub type Balance = [f32; 8];
 /// The chance that a newborn cell carries a changed gene.
 pub const MUTATION: f32 = 0.3;
 /// Oxygen in the air above each patch of the surface in a sea with plants.
-const FRESH_AIR: f32 = 64.0;
+const FRESH_AIR: f32 = 96.0;
 /// Carbon dioxide and nitrogen, too.
 const FRESH_CO2: f32 = 9.5;
 const NITROGEN_AIR: f32 = 380.0;
@@ -945,7 +945,7 @@ impl World {
         // Most of the air is nitrogen, as on Earth. The sea holds two and a half times as much oxygen as the air above
         // it, and fifty times as much carbon dioxide, so blooms and rot change what everyone breathes. Before there are plants,
         // there is hardly any oxygen.
-        let (co2, o2) = if start == Start::Early { (10.0, 16.0) } else { (FRESH_CO2, FRESH_AIR) };
+        let (co2, o2) = if start == Start::Early { (10.0, 24.0) } else { (FRESH_CO2, FRESH_AIR) };
         let t = plan.planet.traits();
         let air = [co2 * t.air[0].sqrt(), o2 * t.air[1], NITROGEN_AIR, 100.0 * t.air[2]].map(|n| (n * w as f32) as i32);
         queue.write_buffer(&water, air_at(w) * 4, bytemuck::cast_slice(&air));

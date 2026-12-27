@@ -432,7 +432,7 @@ pub fn descendant_name(parent: &str, new_life: bool, seed: u32, taken: impl Fn(&
 pub fn distance(a: &Genes, b: &Genes) -> f32 {
     let parts: f32 = a.want.iter().zip(&b.want).map(|(a, b)| (a - b).abs()).sum();
     let life = if a.kind == b.kind { 0.0 } else { 0.15 };
-    let react = a.switches.iter().zip(&b.switches).map(|(a, b)| 0.04 * (a.change - b.change).abs()).sum::<f32>() + 0.15 * (a.warm - b.warm).abs() + 0.06 * ((a.helper - b.helper).abs() + (a.repair - b.repair).abs())
+    let react = a.switches.iter().zip(&b.switches).map(|(a, b)| 0.04 * (a.change - b.change).abs()).sum::<f32>() + 0.25 * (a.warm - b.warm).abs() + 0.06 * ((a.helper - b.helper).abs() + (a.repair - b.repair).abs())
         + 0.06 * (a.arms.iter().zip(&b.arms).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.glow - b.glow).abs())
         + 0.06 * (a.form.iter().chain(&a.coat).zip(b.form.iter().chain(&b.coat)).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.rear - b.rear).abs() + (a.spikes - b.spikes).abs())
         + 0.05 * ([(a.eat, b.eat), (a.walls, b.walls), (a.cut, b.cut), (a.skin, b.skin)].iter().flat_map(|(a, b)| a.iter().zip(b)).map(|(a, b)| (a - b).abs()).sum::<f32>() + 2.0 * (a.ether - b.ether).abs() + (a.outside - b.outside).abs() + (a.leftover - b.leftover).abs() + (a.odor - b.odor).abs() + (a.ill[1] - b.ill[1]).abs() + a.bond.iter().zip(&b.bond).map(|(a, b)| (a - b).abs()).sum::<f32>() + a.guest.iter().zip(&b.guest).chain(a.pact.iter().zip(&b.pact)).chain(a.sea.iter().zip(&b.sea)).chain(a.lodge.iter().zip(&b.lodge)).map(|(a, b)| (a - b).abs()).sum::<f32>())

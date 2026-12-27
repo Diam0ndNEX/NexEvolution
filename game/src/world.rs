@@ -94,15 +94,17 @@ fn home(ground: &[u32], w: usize, scale: usize, deep: Option<f32>) -> [f32; 2] {
 const DIM: f32 = 0.45;
 /// Where the very first cell of a world of one cell begins, from 0 to 1. All life hangs on it, so it needs open water with what it lives
 /// from: sunlight a little below the surface, not in the shade of rock or ice, or else the ground beside a hot vent.
-fn cradle(ground: &[u32], w: usize, vents: bool) -> [f32; 2] {
+fn cradle(ground: &[u32], w: usize, vents: bool, sun: f32) -> [f32; 2] {
     let h = ground.len() / w;
     let good = |x: usize, y: usize| {
         let g = ground[y * w + x % w];
         if g & crate::map::ROCK != 0 { -1.0 } else { (if vents { g >> 16 & 255 } else { g & 255 }) as f32 / 255.0 }
     };
     // Currents carry it about, so the water around counts as well.
-    let (low, high, wide) = if vents { (h / 3, h.saturating_sub(4), 3) } else { ((h / 12).min(10).max(4), (h / 5).min(40).max(8), 14) };
-    let mut best = ([0.5, 0.12], f32::MIN);
+    let (low, high, wide) = if vents { (h / 3, h.saturating_sub(4), 3) } else { ((h / 16).max(4), (h / 4).max(8), 14) };
+    // Under a bright sun it begins further down.
+    let depth = 0.12 + 0.12 * (sun - 1.0).clamp(0.0, 0.7);
+    let mut best = ([0.5, depth], f32::MIN);
     for y in (low..high).step_by(3) {
         for x in (0..w).step_by(3).filter(|x| good(*x, y) > 0.0) {
             let mut sum = 0.0;
@@ -112,7 +114,7 @@ fn cradle(ground: &[u32], w: usize, vents: bool) -> [f32; 2] {
                 }
             }
             // Right below the surface the sun burns, and further down light fades. Of equal places, the one closest to the middle.
-            let sum = if vents { sum } else { sum * (1.0 - 8.0 * (y as f32 / h as f32 - 0.12).abs()) } - 0.5 * (x as f32 / w as f32 - 0.5).abs();
+            let sum = if vents { sum } else { sum * (1.0 - 8.0 * (y as f32 / h as f32 - depth).abs()) } - 0.5 * (x as f32 / w as f32 - 0.5).abs();
             if sum > best.1 { best = ([(x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32], sum); }
         }
     }
@@ -996,8 +998,9 @@ impl World {
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", stats_for(capacity) * 4, st);
         let map = crate::map::generate(water_w, water_h, seed, &plan);
-        let dim = plan.planet.traits().sun < DIM;
-        let cradle = cradle(&map.ground, water_w as usize, dim);
+        let sun = plan.planet.traits().sun;
+        let dim = sun < DIM;
+        let cradle = cradle(&map.ground, water_w as usize, dim, sun);
         let home = if one_cell { cradle } else { home(&map.ground, water_w as usize, scale as usize, plan.size.deep().filter(|_| !plan.classic)) };
         let mut founders = founders;
         if let Some(n) = founders.iter().position(|f| f.genes.skin_vent > 0.2).filter(|_| one_cell && dim) { founders.swap(0, n); }

@@ -90,10 +90,10 @@ fn init_cells(@builtin(global_invocation_id) id: vec3u) {
   species[TABLE + i] = sp;
   c.age = roll() * 60.0;
   if (P.founders <= 1u) {
-    // All life to come hangs on this one, so it brings food for its first days: starch, which sinks, and as much fat, which floats,
+    // All life to come hangs on this one, so it brings food for its first days: starch, which sinks, and fat, which floats,
     // so that it stays in the light.
     let b = body(&c);
-    c.age = 0.0; c.starch = b; c.lipid += b; c.amino += b / 10; c.ammonium += b / 10; c.phosphate += b / 12; c.iron = b / 50;
+    c.age = 0.0; c.starch = 5 * b / 4; c.lipid += 5 * b / 4; c.amino += b / 10; c.ammonium += b / 10; c.phosphate += b / 12; c.iron = b / 50;
   }
   c.radius = radius_of(body(&c));
   cells[i] = c;

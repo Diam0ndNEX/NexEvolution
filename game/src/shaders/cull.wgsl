@@ -231,10 +231,11 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   if (c.org[CONTRACTILE] > 0) {
     // It fills slowly, then squeezes its water out. The fresher the water outside, the more seeps in and the faster it beats.
     // In salty water it stands still.
+    // Both beats run all the time and are mixed, so that nothing jumps when the water changes.
     let swollen = c.volume / b;
-    let beats = select(select(0.3, 0.6, swollen > 1.12), 0.0, swollen < 0.93 || c.rest > 0.0);
-    let turn = fract(C.time * beats + rnd(s + 9u));
-    let fill = select(smoothstep(0.0, 0.82, turn), 1.0 - smoothstep(0.82, 1.0, turn), turn > 0.82);
+    let turn = fract(vec2f(0.3, 0.6) * C.time + rnd(s + 9u));
+    let fills = select(smoothstep(vec2f(0.0), vec2f(0.82), turn), 1.0 - smoothstep(vec2f(0.82), vec2f(1.0), turn), turn > vec2f(0.82));
+    let fill = mix(fills.x, fills.y, smoothstep(1.05, 1.2, swollen)) * smoothstep(0.85, 0.98, swollen) * (1.0 - c.rest);
     put(Part(way(3.25) * 0.72, 0.07 + clamp(sqrt(f32(c.org[CONTRACTILE]) / b) * 0.6, 0.0, 0.13), 0.0, K_PUMP, 1.0, fill, s));
   }
   n = several(K_STARCH, c.starch, b / 8.0, 5u, one * 0.36, 1.0, s, n);

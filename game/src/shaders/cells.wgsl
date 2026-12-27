@@ -805,12 +805,12 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     o += vec3f(1.1, 0.85, 0.25) * (line(vv, 0.1, px * 7.0) + 0.35 * exp(-vv * 9.0)) * gold * 0.6 * seen(3.0, px);
     let end_ = smoothstep(0.75, 0.2, length(in.p - vec2f(-0.5, 0.25)) );
     let lump = smoothstep(0.58, 0.68, cloud(in.p * 7.0 + sf * 3.0)) * end_ * lumps;
-    o = mix(o, vec3f(0.17, 0.09, 0.035) * (0.7 + 0.5 * dome), 0.85 * lump);
+    o = mix(o, vec3f(0.34, 0.17, 0.05) * (0.7 + 0.5 * dome), 0.95 * lump);
   }
   // The ring of actin that pinches a dividing cell in two. We see its front as a rope, and its ends glow at the edge.
   if (t > 0.0 && t < 0.97) {
     let rope = line(abs(in.p.x + 0.003 * sin(in.p.y * 60.0)), 0.016, px) + 0.5 * line(abs(abs(in.p.x) - 0.04), 0.008, px);
-    o += vec3f(1.2, 0.42, 0.62) * rope * (0.3 + 0.9 * exp(-deep * 9.0)) * smoothstep(0.0, 0.12, t) * smoothstep(0.97, 0.8, t);
+    o += vec3f(1.2, 0.42, 0.62) * rope * (0.3 + 0.9 * exp(-deep * 9.0)) * smoothstep(0.0, 0.12, t) * smoothstep(0.97, 0.8, t) * smoothstep(0.0, 0.03, deep);
   }
   // Breaks in the DNA flicker red around the middle until they are mended.
   let torn_ = clamp(cells[id].harm - 0.25, 0.0, 1.0);

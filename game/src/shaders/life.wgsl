@@ -1711,7 +1711,9 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let k0 = species[TABLE + id.x].kinds[0]; let k6 = species[TABLE + id.x].kinds[6];
   let tail = 1.0 + 0.3 * k0.x * clamp((b - 200.0) / 300.0, -1.0, 1.0) - 0.15 * k0.y;
   let hairs = 0.5 * (1.0 + 0.7 * k0.z) * (1.0 - 0.6 * k0.w);
-  let speed = (1.0 + 0.2 * shape_of.x - 0.25 * shape_of.y * (0.6 + 0.8 * shape_of.z) - 0.12 * shape_of.w) * (1.0 - 0.2 * front) * (1.0 - 0.8 * heavy) * thick * (1.0 - 0.6 * clamp(c.virus, 0.0, 1.0)) * 26.0 * sqrt((f32(c.org[FLAGELLA]) * tail * tail + hairs * f32(c.org[CILIA])) / b) * c.thrust * strong * (1.0 - 0.25 * species[TABLE + id.x].spikes - 0.15 * species[TABLE + id.x].skin.w - 0.2 * species[TABLE + id.x].sea.w) * (1.0 - 0.7 * min(c.divide * 4.0, 1.0)) * (1.0 + 0.15 * long) * (1.0 - clamp(-c.stress, 0.0, 0.7)) * (1.0 - 0.6 * min(c.venom, 1.0));
+  // The tail of a bacterium is a motor that ions turn on their way in, so a good voltage drives it even when energy is short.
+  let spins = select(strong, max(strong, clamp(-c.voltage / 70.0, 0.0, 0.8)), c.org[NUCLEUS] == 0);
+  let speed = (1.0 + 0.2 * shape_of.x - 0.25 * shape_of.y * (0.6 + 0.8 * shape_of.z) - 0.12 * shape_of.w) * (1.0 - 0.2 * front) * (1.0 - 0.8 * heavy) * thick * (1.0 - 0.6 * clamp(c.virus, 0.0, 1.0)) * 26.0 * sqrt((f32(c.org[FLAGELLA]) * tail * tail + hairs * f32(c.org[CILIA])) / b) * c.thrust * spins * (1.0 - 0.25 * species[TABLE + id.x].spikes - 0.15 * species[TABLE + id.x].skin.w - 0.2 * species[TABLE + id.x].sea.w) * (1.0 - 0.7 * min(c.divide * 4.0, 1.0)) * (1.0 + 0.15 * long) * (1.0 - clamp(-c.stress, 0.0, 0.7)) * (1.0 - 0.6 * min(c.venom, 1.0));
   // Snap muscles: the body shortens in a blink and shoots forward.
   let g_at = TABLE + id.x;
   let form = species[g_at].form; let coat = species[g_at].coat; let rear = species[g_at].rear;
@@ -1749,7 +1751,9 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
     // Salty water is heavy, so everyone floats up in it, as bathers do in the Dead Sea.
     - 1.2 * clamp(look(spot(c.pos), SALT) / 600.0 - 0.8, 0.0, 1.0) * smoothstep(0.03, 0.12, depth_of(c.pos.y))
     // Fat is lighter than water, starch heavier.
-    + clamp(0.8 * f32(c.starch) / b - 0.7 * f32(c.lipid) / b, -0.6, 0.6) - 1.1 * coat.y * awake * smoothstep(0.12, 0.35, depth_of(c.pos.y));
+    + clamp(0.8 * f32(c.starch) / b - 0.7 * f32(c.lipid) / b, -0.6, 0.6) - 1.1 * coat.y * awake * smoothstep(0.12, 0.35, depth_of(c.pos.y))
+      // The weight of deep water crushes the bubbles.
+      * (1.0 - 0.9 * smoothstep(0.6, 0.85, depth_of(c.pos.y)));
   var p = c.pos + (fwd * (speed + crawl + 4.0 * snap) + current(c.pos) * (1.0 - 0.7 * grab) + rise + vec2f(0.0, sinking + driven)) * P.dt + jitter + hit.xy;
   // A stalk grows where the cell leans on rock or the seabed, and holds it at a distance from there.
   var anchor = vec2f(c.anchor_x, c.anchor_y);
@@ -1758,7 +1762,8 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
     else {
       var away = p - anchor;
       away.x -= P.world.x * round(away.x / P.world.x);
-      let long_ = c.radius * (1.4 + 2.2 * coat.w);
+      // On an alarm it coils up faster than almost anything alive, and pulls the cell away.
+      let long_ = c.radius * (1.4 + 2.2 * coat.w * (1.0 - 0.85 * smoothstep(0.1, 0.5, c.spark)));
       let l = max(length(away), 0.01);
       p -= away / l * max(l - long_, 0.0) * (1.0 - exp(-6.0 * P.dt));
     }

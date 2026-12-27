@@ -332,7 +332,7 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
         }
     }
     // What happens to a cell shows inside it: a virus, old age, a full store, glaring light, an alarm.
-    for (name, kind) in [("state-sick", Kind::Grazer), ("state-old", Kind::Grazer), ("state-fed", Kind::Plant), ("state-glare", Kind::Plant), ("state-alarm", Kind::Hunter)] {
+    for (name, kind) in [("state-sick", Kind::Grazer), ("state-old", Kind::Grazer), ("state-fed", Kind::Plant), ("state-glare", Kind::Plant), ("state-alarm", Kind::Hunter), ("state-hot", Kind::Hunter)] {
         if !name.contains(only) {
             continue;
         }
@@ -344,6 +344,7 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
             "state-old" => (c.waste, c.harm, c.peroxide) = ((body * 0.13) as i32, 1.0, body * 0.06),
             "state-fed" => (c.phosphate, c.mrna, c.light) = ((body * 0.3) as i32, (body * 0.06) as i32, 0.4),
             "state-glare" => c.light = 2.4,
+            "state-hot" => (c.stress, c.age) = (0.4, 5000.0),
             _ => c.spark = 0.55,
         }
         shoot(name, &full, &stage(&full, &[c]), middle, short * 0.36 / c.radius, 3.0)?;

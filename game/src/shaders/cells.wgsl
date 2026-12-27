@@ -749,6 +749,11 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let gap = abs(fract(k) - 0.5 + 0.3 * (rnd(u32(i32(floor(k)) + 64) + seed) - 0.5)) * 6.2831853 / 19.0 * r;
     let dash = 0.75 + 0.25 * sin(r * 190.0) * seen(30.0, px);
     o += vec3f(0.12, 0.62, 0.5) * line(gap, 0.0042, px) * dash * smoothstep(0.03, 0.12, r) * smoothstep(0.05, 0.12, deep) * tubes * 0.42;
+    // Motors walk along them with their loads, some out and some in. Without energy they let go.
+    let lane = u32(i32(floor(k)) + 64) * 37u + seed;
+    let steps_ = r * 2.6 + select(-1.0, 1.0, (lane & 1u) == 0u) * shown[id].beat * 0.1591549 + rnd(lane);
+    let load = length(vec2f((fract(steps_) - 0.5) / 2.6, gap));
+    o += vec3f(0.95, 0.9, 0.45) * line(load, 0.013, px) * f32(rnd(lane + 9u) < 0.6) * smoothstep(0.1, 0.35, shown[id].energy) * smoothstep(0.08, 0.16, r) * smoothstep(0.05, 0.12, deep) * tubes * 0.8;
   }
   let net = clamp(f32(cells[id].org[ACTIN]) / b * 25.0, 0.0, 1.0);
   if (net > 0.0 && deep < 0.24) {
@@ -764,7 +769,9 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     o += vec3f(0.42, 0.40, 0.60) * line(abs(fract(k) - 0.5) / 6.0, 0.0045, px) * there * smoothstep(0.08, 0.2, deep) * calm * ropes * 0.4;
   }
   // Ribosomes, each of a large and a small half, and a few shredders for damaged proteins among them.
-  let grid = in.p * 23.0 + 64.0;
+  // In a large cell with actin the whole fluid streams in circles and carries them along.
+  let streams = smoothstep(450.0, 800.0, b) * clamp(20.0 * f32(cells[id].org[ACTIN]) / b, 0.0, 1.0);
+  let grid = rot(-0.16 * C.time * step(0.5, streams)) * in.p * 23.0 + 64.0;
   let gi = vec2u(vec2i(floor(grid)));
   let h = pcg(gi.x * 131u + gi.y * 1717u + seed);
   let gv = rot(6.28 * rnd(h + 5u)) * (fract(grid) - 0.5 - (vec2f(rnd(h), rnd(h + 1u)) - 0.5) * 0.55);
@@ -787,6 +794,15 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     o += tone * line(abs(fract(k) - 0.5), 0.17, px * 22.0) * there * catches * smoothstep(0.34, 0.26, deep) * smoothstep(0.07, 0.1, deep) * calm * 0.9;
   }
 
+  // Under heat, cold or poison, messages and proteins gather in drops, which melt again when it is over.
+  let harsh = clamp(2.5 * abs(cells[id].stress) + cells[id].venom - 0.2, 0.0, 1.0);
+  if (harsh > 0.0 && deep > 0.12) {
+    let at_ = in.p * 5.0 + 32.0;
+    let hh = pcg(u32(i32(floor(at_.x))) * 311u + u32(i32(floor(at_.y))) * 1741u + seed);
+    let vv = length(fract(at_) - 0.5 - (vec2f(rnd(hh), rnd(hh + 1u)) - 0.5) * 0.5);
+    let wide = (0.10 + 0.14 * rnd(hh + 3u)) * harsh;
+    o += vec3f(0.25, 0.85, 0.75) * (0.35 * edge(vv - wide, px * 5.0) + 0.5 * line(abs(vv - wide), 0.02, px * 5.0)) * f32(rnd(hh + 2u) < 0.4);
+  }
   // An alarm runs through the cell as a wave of calcium, from the front to the back.
   let alarm_ = cells[id].spark;
   if (alarm_ > 0.05) {

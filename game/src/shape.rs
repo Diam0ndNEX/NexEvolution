@@ -23,7 +23,7 @@ pub enum Shape {
     Virus,
 }
 /// The place of viruses among the substances. Their count and their mark share one number.
-pub const VIRUS: usize = 24;
+pub const VIRUS: usize = 26;
 /// A substance of the water, in the order of common.wgsl, and how much of it.
 type Dose = (usize, i32);
 

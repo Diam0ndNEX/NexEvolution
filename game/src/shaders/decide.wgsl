@@ -15,7 +15,7 @@ fn pack_acts(base: u32) -> vec2u {
 // that feeds it half as fast as can be, and for plants the salts they grow from.
 fn usable(at: u32, fuel: vec4f, soup: f32, green: f32) -> f32 {
   let chem = vec4f(look(at, SULFIDE), look(at, METHANE), look(at, NITROGEN), look(at, IRON));
-  return dot(fuel, chem) + soup * look(at, BROTH) + green * (look(at, NITROGEN) + look(at, NITRATE)) / 50.0;
+  return dot(fuel, chem) + soup * (look(at, BROTH) + look(at, HYDROGEN)) + green * (look(at, NITROGEN) + look(at, NITRATE)) / 50.0;
 }
 // How much harms it here: sour water, too much ammonium, viruses, harsh light, warmth it isn't made for, and for those
 // who breathe, water without oxygen. From 1 on it is in real trouble.

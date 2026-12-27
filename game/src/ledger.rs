@@ -85,7 +85,7 @@ const DEATHS: [(usize, &str, &str); 13] = [
     (tale::LYSED, "died.viruses", "Viruses"),
 ];
 /// In the order of `Group::ALL`.
-const WAY: [&str; 14] = ["way.plant", "way.light", "way.chemical", "way.sugar", "way.scavenger", "way.filter", "way.grazer", "way.hunter", "way.top", "way.omnivore", "way.green-grazer", "way.green-hunter", "way.cannibal", "way.unknown"];
+const WAY: [&str; 15] = ["way.plant", "way.light", "way.chemical", "way.sugar", "way.scavenger", "way.filter", "way.grazer", "way.hunter", "way.top", "way.omnivore", "way.green-grazer", "way.green-hunter", "way.cannibal", "way.unknown", "way.mixed"];
 /// In the order of `tale::TRAITS`.
 const TRAIT: [&str; tale::TRAITS] = ["trait.size", "trait.speed", "trait.armor", "trait.depth", "trait.light", "trait.eyes", "trait.energy", "trait.generation"];
 pub const TRAITS: [(&str, &str); tale::TRAITS] = [
@@ -226,7 +226,7 @@ fn measured(world: &World, s: &Stats) -> Vec<(&'static str, f64)> {
     for (n, now) in tale.buoys.iter().enumerate().filter_map(|(n, b)| Some((n, b.as_ref()?.now?))) {
         v.extend(BUOY.iter().zip(now).map(|(keys, v)| (keys[n], v as f64)));
     }
-    let mut ways = [0u32; 14];
+    let mut ways = [0u32; 15];
     for (n, l) in world.tree.lines.iter().enumerate().filter(|l| l.1.now > 0) {
         ways[tale.group(&world.tree, n) as usize] += l.now;
     }

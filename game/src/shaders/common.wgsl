@@ -154,7 +154,7 @@ fn wind_over(x: f32, world: vec2f, wind: f32, at: f32) -> f32 {
 }
 // How deep it drags the water along. `side` is how many times deeper than a small sea this one is.
 fn wind_deep(world: vec2f, side: f32) -> f32 { return 0.1 * world.y / side; }
-// Water channels. Each patch of water holds 26 numbers. After both copies of the water comes the air, which
+// Water channels. Each patch of water holds 28 numbers. After both copies of the water comes the air, which
 // holds carbon dioxide, oxygen and nitrogen in the same order, and methane as the fourth.
 const CO2 = 0u; const OXYGEN = 1u; const NITROGEN = 2u; const SUGAR = 3u;
 const DEBRIS_C = 4u; const DEBRIS_N = 5u; const PHOSPHATE = 6u; const SALT = 7u;
@@ -172,9 +172,11 @@ const SILICA = 23u;               // dissolved glass: counted as matter, only gl
 // Viruses come in families, by which skin they fit, see sick.rs. Copies change a little, so one family can turn into the next.
 const THIEF = 0u; const LEAKER = 1u; const GIANT = 2u; const LANCER = 3u; const SLEEPER = 4u; const SINKER = 5u;
 fn family(strain: f32) -> u32 { return min(u32(max(strain, 0.0) * 6.0), 5u); }
-const VIRUS = 24u;                // free viruses: how many (lower 16 bits), and the sum of their strains (upper 16 bits)
-const WAYS = 25u;                 // how the water moves here, see `ways_at` in life.wgsl
-const CHANNELS = 26u;
+// Hydrogen from vents and from cells that live without oxygen. The sea is made of it, so it isn't counted as matter.
+const HYDROGEN = 24u;             // the one after it is free
+const VIRUS = 26u;                // free viruses: how many (lower 16 bits), and the sum of their strains (upper 16 bits)
+const WAYS = 27u;                 // how the water moves here, see `ways_at` in life.wgsl
+const CHANNELS = 28u;
 // Where the numbers of a patch lie in the water buffer. `code` says on which side the upper water is (bit 0) and the deep
 // (bit 1), and above that where the deep begins, see `water_code` in world.rs.
 fn water_start(patch_id: u32, wide: u32, high: u32, code: u32) -> u32 {

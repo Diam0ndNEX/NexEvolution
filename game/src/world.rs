@@ -32,12 +32,12 @@ fn stats_for(slots: u32) -> u64 {
     (S_ROWS + ROW * kinds_for(slots) as usize) as u64
 }
 /// The number of slots of a saved world that has grown, from the size of its copy.
-pub fn slots_in(recipe: &Recipe, raw: usize) -> Option<u32> { slots_with(recipe, raw, size_of::<Cell>()) }
-/// The same for cells of another size, as in saves of older versions.
-fn slots_with(recipe: &Recipe, raw: usize, cell: usize) -> Option<u32> {
+pub fn slots_in(recipe: &Recipe, raw: usize) -> Option<u32> { slots_with(recipe, raw, size_of::<Cell>(), CHANNELS as usize) }
+/// The same for cells and water of another size, as in saves of older versions.
+fn slots_with(recipe: &Recipe, raw: usize, cell: usize, channels: usize) -> Option<u32> {
     let patches = sea_size(recipe.scale, &recipe.map).map(|n| n as usize).iter().product::<usize>();
     let each = cell + SIGNALS * 4 + LINKS * 8 + 4 + size_of::<Genes>();
-    let rest = 4 + 32 + TABLE * size_of::<Genes>() + AIR as usize + patches * (CHANNELS as usize * 4 + 4);
+    let rest = 4 + 32 + TABLE * size_of::<Genes>() + AIR as usize + patches * (channels * 4 + 4);
     // Seas that change also keep their ground without the changes.
     [rest, rest + patches * 4].into_iter().filter_map(|r| raw.checked_sub(r)).find_map(|all| {
         let n = all / each;
@@ -130,7 +130,9 @@ const SLOT: u64 = 768;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and methane.
 const AIR: u64 = 16;
 /// Numbers in each patch of water.
-pub const CHANNELS: u64 = 26;
+pub const CHANNELS: u64 = 28;
+/// The same in saves of versions 10 to 12, which had no hydrogen in front of the last two numbers.
+pub const CHANNELS_12: usize = 26;
 /// The same in saves of versions 7 to 9, which had no alarm smell and no silica in front of the last two numbers.
 pub const CHANNELS_9: usize = 24;
 /// The same in saves before version 7, which had no nitrate, methane, rust and chalk in front of the last two numbers.
@@ -2035,7 +2037,7 @@ impl World {
         }
         let water = water.chunks_exact(CHANNELS_9 * 4).zip(&ground).flat_map(|(c, g)| {
             let silica = if g & crate::map::ROCK == 0 { 15i32 } else { 0 };
-            [&c[..CHANNELS_9 * 4 - 8], &[0; 4], &silica.to_le_bytes(), &c[CHANNELS_9 * 4 - 8..]].concat()
+            [&c[..CHANNELS_9 * 4 - 8], &[0; 4], &silica.to_le_bytes(), &[0; 8], &c[CHANNELS_9 * 4 - 8..]].concat()
         });
         let water: Vec<u8> = water.collect();
         [bytemuck::cast_slice(&cells), &widen(signals, SIGNALS_9 * 4, &[0; (SIGNALS - SIGNALS_9) * 4]), links, &water, same, bytemuck::cast_slice(&genes), end].concat()
@@ -2066,12 +2068,18 @@ impl World {
 
     /// Makes a world exactly as it was saved. Fails if the copy does not fit the recipe.
     pub fn restore(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, age: f64, tick: u32, tree: Tree, raw: &[u8]) -> Option<Self> {
-        // Cells of versions 10 and 11 only lack what they remember since then.
+        // Worlds of versions 10 to 12 only lack hydrogen in the water, and cells of versions 10 and 11 what they remember since then.
         let longer;
-        let raw = match (slots_in(&recipe, raw.len()), slots_with(&recipe, raw.len(), CELL_11)) {
-            (None, Some(n)) => {
-                let (cells, rest) = raw.split_at(n as usize * CELL_11);
-                longer = [&widen(cells, CELL_11, &[0; size_of::<Cell>() - CELL_11])[..], rest].concat();
+        let old = [size_of::<Cell>(), CELL_11].into_iter().find_map(|cell| Some((slots_with(&recipe, raw.len(), cell, CHANNELS_12)? as usize, cell)));
+        let raw = match (slots_in(&recipe, raw.len()), old) {
+            (None, Some((n, cell))) => {
+                let (cells, rest) = raw.split_at(n * cell);
+                let (minds, rest) = rest.split_at(n * (SIGNALS * 4 + LINKS * 8));
+                let patches = sea_size(recipe.scale, &recipe.map).map(|n| n as usize).iter().product::<usize>();
+                let (water, rest) = rest.split_at(patches * CHANNELS_12 * 4);
+                let last = CHANNELS_12 * 4 - 8;
+                let water: Vec<u8> = water.chunks_exact(CHANNELS_12 * 4).flat_map(|c| [&c[..last], &[0; 8], &c[last..]].concat()).collect();
+                longer = [&widen(cells, cell, &vec![0; size_of::<Cell>() - cell])[..], minds, &water, rest].concat();
                 &longer
             }
             _ => raw,

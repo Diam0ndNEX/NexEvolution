@@ -298,6 +298,10 @@ fn dent(waves: ptr<function, array<vec2f, 4>>, u: vec2f, deep: f32) {
 const TORN = 0x100000u;
 fn eater_of(i: u32) -> u32 { return bitcast<u32>(push[i * 3u].w) & ID; }
 fn is_torn(i: u32) -> bool { return (bitcast<u32>(push[i * 3u].w) & TORN) != 0u; }
+// How near prey is, right in front of the cell: 0 for none, up to 0.9.
+fn prey_ahead(i: u32) -> f32 {
+  return dot(unpack2x16snorm(bitcast<u32>(push[i * 3u + 2u].x)), vec2f(cos(cells[i].angle), sin(cells[i].angle)));
+}
 fn hurt_of(i: u32) -> f32 { return f32((bitcast<u32>(push[i * 3u].w) >> 21u) & 127u) / 63.0; }
 fn holes_of(i: u32) -> f32 { return f32(bitcast<u32>(push[i * 3u].w) >> 28u) / 15.0; }
 const LOOKS = 160u;                // the most neighbours that one cell looks at
@@ -816,7 +820,10 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   // Eaters get practice with what they caught last, and are clumsy with anything else. So whoever is common is eaten more
   // often, and rare species get a chance.
   // A large body is hit more easily than a small one, and more worth the trouble.
-  let bulk = 0.3 + min(c.radius / max(hunter.radius, 0.1), 1.2);
+  // Beating hairs sweep small prey into the mouth, as in the ciliates that live from bacteria, thousands of them each hour.
+  var mouth_of = hunter;
+  let sweeps = 0.8 * min(20.0 * f32(hunter.org[CILIA]) / f32(max(body(&mouth_of), 1)), 1.0) * f32(!animal);
+  let bulk = max(0.3 + min(c.radius / max(hunter.radius, 0.1), 1.2), sweeps);
   let practice = select(select(0.65, 1.5, hunter.habit == f32(c.species + 1u)), 1.0, hunter.habit <= 0.0);
   // Who got sick from a venomous meal avoids everything of that color, until it has caught something else. So harmless cells of the
   // same color are spared, too, as long as there are not too many of them.
@@ -825,7 +832,9 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   // slowly, so neither is best for everyone.
   let torn_grip = select(1.0, select(0.35, 0.6, animal), is_torn(id.x));
   let nimble = select(clamp(pow(500.0 / max(species[TABLE + eater - 1u].size, 40.0), 0.4), 0.6, 1.2), 1.0, animal);
-  if (roll() > P.grip[u32(animal)] * chase * practice * warned * bulk * torn_grip * nimble * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
+  // A hunter that has found one of the few grazers of a young sea doesn't let go just because there are no others.
+  let known = max(crowd * crowd / (1.0 + crowd * crowd), 0.03 * f32(animal));
+  if (roll() > P.grip[u32(animal)] * chase * practice * warned * bulk * torn_grip * nimble * fooled * escape * P.stride * known) { return; }
   let toxic = species[TABLE + id.x].arms.y > 0.25;
   if (toxic || roll() < 0.5) { atomicStore(&meals[(eater - 1u) * 8u + 6u], select(i32(c.species + 1u), -1 - i32(species[TABLE + id.x].hue * 1000.0), toxic)); }
   if (is_torn(id.x)) { lose_a_piece(id.x, &c, eater - 1u, select(select(0u, sort, animal), 3u, cells[eater - 1u].species == c.species)); return; }
@@ -1167,7 +1176,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let fauna = animal && leafy < 0.4;
   // Chloroplasts need a little iron. The other way to live is from the sulfide that comes out of vents.
   let sulfide = look(at, SULFIDE);
-  let by_vent = (1.0 - 0.85 * torn) * sp.skin_vent * film * sulfide / (sulfide + 60.0);
+  // Those who live from it burn hydrogen as well, wherever it comes together with oxygen.
+  let spark_gas = look(at, HYDROGEN) * min(f32(c.o2) / vol / 0.1, 1.0);
+  let by_vent = (1.0 - 0.85 * torn) * sp.skin_vent * film * (sulfide + spark_gas) / (sulfide + spark_gas + 60.0);
   // Two more ways to live from a chemical: with oxygen, ammonium becomes nitrate, or dissolved iron becomes rust.
   let airy = f32(c.o2) / vol / (0.1 + f32(c.o2) / vol);
   let by_salt = (1.0 - 0.85 * torn) * 0.75 * sp.bond.z * film * airy * nit / (nit + 50.0);
@@ -1200,7 +1211,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // is none. That is why such cells crowd around the places where their food comes from.
     let each = f32(could) / max(work, 1e-6);
     var by_dark = 0.0;
-    if (by_vent > 0.0) { by_dark += f32(take(at, SULFIDE, whole(each * by_vent * FUEL.x))) / FUEL.x; }
+    if (by_vent > 0.0) {
+      let burns_gas = spark_gas / max(sulfide + spark_gas, 1.0);
+      by_dark += (f32(take(at, SULFIDE, whole(each * by_vent * (1.0 - burns_gas) * FUEL.x))) + f32(take(at, HYDROGEN, whole(each * by_vent * burns_gas * FUEL.x)))) / FUEL.x;
+    }
     if (by_salt > 0.0) { let turned = take(at, NITROGEN, min(whole(each * by_salt * FUEL.y), c.o2)); c.o2 -= turned; give(at, NITRATE, turned); by_dark += f32(turned) / FUEL.y; }
     if (by_iron > 0.0) { let rusty = take(at, IRON, whole(each * by_iron * FUEL.z)); give(at, RUST, rusty); by_dark += f32(rusty) / FUEL.z; }
     made = sure(id.x, min(whole(each * shone + by_dark), c.co2));
@@ -1328,10 +1342,14 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // A hungry cell joins its mitochondria to long tubes that share what they have and waste less. It takes tubes to pull them together.
   let joined = smoothstep(0.6, 0.85, hungry) * min(20.0 * f32(c.org[MICROTUBULES]) / bf, 1.0) * f32(stoves > 0.0) * (1.0 - min(8.0 * c.peroxide / bf + c.venom, 1.0));
   c.atp += f32(burn) * (4.2 + 0.4 * thrift + 0.4 * joined);
-  // Hydrogenosomes get energy out of food without any oxygen, which even poisons them. What is left goes into the water.
+  // Hydrogenosomes get energy out of food without any oxygen, which even poisons them. They split it into acetate, carbon
+  // dioxide and hydrogen. Where hydrogen piles up they stall, unless someone nearby eats it: methane makers do.
   if (sp.guest.x > 0.02 && sp.guest.z < 0.5) {
-    let split_up = some(c.pyruvate, whole(dt * 0.9 * f32(c.org[MITOCHONDRIA]) * sp.guest.x * need / (1.0 + 12.0 * oxy)));
-    c.pyruvate -= split_up; give(at, BROTH, split_up);
+    let split_up = some(c.pyruvate, whole(dt * 0.9 * f32(c.org[MITOCHONDRIA]) * sp.guest.x * need / (1.0 + 12.0 * oxy) * 1.25 / (1.0 + look(at, HYDROGEN) / 60.0)));
+    // The oxygen in that carbon dioxide was bound in the food, which the matter count keeps in the air.
+    let fumes = take(air(), OXYGEN, whole(f32(split_up) / 3.0));
+    c.co2 += min(fumes, split_up); if (fumes > split_up) { give(air(), OXYGEN, fumes - split_up); }
+    c.pyruvate -= split_up; give(at, BROTH, split_up - min(fumes, split_up)); give(at, HYDROGEN, split_up);
     c.atp += f32(split_up) * 2.0;
   }
   // Where oxygen is missing, some breathe nitrate, which goes into the air as nitrogen, or sulfate, which leaves sulfide.
@@ -1354,11 +1372,12 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let gas = some(c.pyruvate, whole(dt * 0.4 * bf * sp.guest.w * need / (1.0 + 25.0 * oxy)));
     c.pyruvate -= gas; give(at, METHANE, gas);
     c.atp += f32(gas) * 2.4;
-    // At vents, hot rock splits water, and the hydrogen is food: with it, they turn carbon dioxide into methane, and need no
-    // light, no prey and no oxygen. This may be the oldest way to live on Earth.
-    let split_ = min(vent_of(here), 1.0);
-    if (split_ > 0.05) {
-      let made = take(at, CO2, whole(dt * 0.5 * bf * sp.guest.w * split_ / (1.0 + 12.0 * oxy)));
+    // Hydrogen is food for them: with it, they turn carbon dioxide into methane, and need no light, no prey and no oxygen.
+    // This may be the oldest way to live on Earth. It comes from vents, and from hydrogenosomes, which run better for it.
+    let gas_h = look(at, HYDROGEN);
+    if (gas_h > 0.0) {
+      let light_gas = take(at, HYDROGEN, whole(dt * 0.5 * bf * sp.guest.w * gas_h / (gas_h + 30.0) / (1.0 + 12.0 * oxy)));
+      let made = take(at, CO2, light_gas);
       // A part of it becomes part of the cell. The oxygen that is left over stays in the water.
       let own_ = min(some(made, whole(f32(made) * 0.3)), max(i32(0.5 * bf) - c.sugar, 0));
       c.sugar += own_; give(at, METHANE, made - own_); give(at, OXYGEN, made);
@@ -1443,17 +1462,19 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   // An alarm lets calcium flood the cell: when someone tries to swallow it, when darts hit it, when a hunter
   // bumps into a stranger, or when its network wants to.
-  let alarm = awake > 0.0 && c.atp > 0.1 * atp_max && (eater_of(id.x) != 0u || hurt > 0.1 || (hunts && sp.arms.x > 0.05 && c.touched > 0.05 && c.kin <= 0.0) || fires(act_a.w));
+  let alarm = awake > 0.0 && c.atp > 0.1 * atp_max && (eater_of(id.x) != 0u || hurt > 0.1 || (hunts && sp.arms.x > 0.05 && c.touched > 0.05 && c.kin <= 0.0) || fires(act_a.w)
+    // With snap muscles a pure hunter also leaps at prey right in front of it. Plants don't run, so nobody else needs to. After each leap the calcium has to be pumped back first.
+    || (sp.arms.w > 0.05 && c.spark < 0.15 && c.org[FOOD_VACUOLES] > 0 && c.mouth >= 0.0 && prey_ahead(id.x) > 0.6 && diet(sp.taste).y > 0.8));
   c.spark = select(c.spark * exp(-2.5 * P.dt), 1.0, alarm);
   if (c.spark > 0.5) {
     // Darts are made of protein, which stays behind in the water.
     let shot = some(c.packed, whole(P.dt * 0.015 * bf * sp.arms.x));
     c.packed -= shot;
     give(at, DEBRIS_C, shot); give(at, DEBRIS_N, shot);
-    spent += P.dt * bf * 0.02 * (sp.arms.w + sp.glow);
+    spent += P.dt * bf * (0.008 * sp.arms.w + 0.02 * sp.glow);
   }
   // Weapons and defences are paid for every second, whether they are used or not. Staying alive costs 0.045 on this scale.
-  spent += dt * pace * bf * (dot(sp.arms, vec4f(0.004, 0.004, 0.002, 0.010)) + 0.0015 * sp.glow);
+  spent += dt * pace * bf * (dot(sp.arms, vec4f(0.004, 0.004, 0.002, 0.007)) + 0.0015 * sp.glow);
   // Whoever brews venom without an antidote poisons itself a little.
   c.health -= dt * pace * 0.004 * max(sp.arms.y - sp.arms.z - 0.2, 0.0);
 
@@ -1508,7 +1529,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     var slow = clamp(1.4 - bf / aim, 0.0, 1.0) * clamp(1.0 + 0.6 * act_b.y, 0.4, 1.6);
     // Whatever a cell can do besides living takes up ribosomes that could build its body, and the more of it there is, the
     // more they get in each other's way. So nobody can have everything. The same sum as `load` in body.rs.
-    let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.09)) + 0.04 * sp.glow + 0.125 * sp.spikes + 0.02 * (sp.helper + sp.repair)
+    let load = dot(sp.arms, vec4f(0.05, 0.05, 0.03, 0.07)) + 0.04 * sp.glow + 0.125 * sp.spikes + 0.02 * (sp.helper + sp.repair)
       + dot(sp.form.xy, vec2f(0.01, 0.025)) + dot(sp.coat, vec4f(0.18, 0.025, 0.01, 0.02)) + dot(sp.eat, vec4f(0.16, 0.05, 0.15, 0.03))
       + 0.015 * dot(sp.cut, vec4f(1.0)) + dot(sp.skin, vec4f(0.015, 0.008, 0.03, 0.075)) + 0.04 * sp.ether + 0.045 * sp.outside + 0.02 * sp.leftover
       + 0.38 * sp.nitro + 0.03 * sp.ill.y + dot(sp.bond, vec4f(0.01, 0.02, 0.07, 0.06)) + 0.02 * sp.guest.w + dot(sp.pact.xyz, vec3f(0.09, 0.01, 0.01))
@@ -1660,7 +1681,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Hungry cells do what real ones do. First they live on their own body and go on looking for food.
   // Only when they have grown thin, they form a cyst and rest, almost without cost.
   // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
-  // Hunters notice it at half the smell that would feed them well. Any lower, and too few would be left in cysts for a winter.
+  // Hunters notice it at less smell than would feed them well. Any lower, and too few would be left in cysts for a winter.
   let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 0.8, meat) * P.prey_smell;
   // Light, sulfide, dissolved sugar, scraps outside and what fermenting leaves keep others awake, or wake them,
   // where these bring in more than staying alive costs.
@@ -1746,14 +1767,14 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.atp = min(c.atp, atp_max);
   // Viruses. They hold on to a mark on the skin, and only fit those whose mark is like their own.
   // Slime holds many of them back before they reach the skin.
-  // Eaters digest most viruses that they swallow, as the small grazers of real seas do.
+  // Eaters digest most viruses that they swallow, as the small grazers of real seas do. Hunters live too far apart for most of them.
   let catching = viruses_at(at);
   if (c.virus <= 0.0 && catching.x > 0.0) {
     let clan = family(catching.y);
     // Real algae that are a little too warm no longer let viruses in, and giant viruses need a large host.
     let fits = (1.0 - 9.0 * abs(catching.y - sp.ill.x)) * (1.0 - 0.7 * smoothstep(0.02, 0.15, c.stress)) * select(1.0, 1.5 * smoothstep(70.0, 200.0, bf), clan == GIANT);
     let held = c.virus < 0.0 && abs(c.strain - catching.y) < 0.15;       // a sleeping virus keeps out others like it
-    let reached = 1.0 - exp(-P.dt * SPREAD * P.more.z * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w) * (1.0 - 0.35 * sp.sea.w) * select(1.0, 0.15, fauna));
+    let reached = 1.0 - exp(-P.dt * SPREAD * P.more.z * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w) * (1.0 - 0.35 * sp.sea.w) * select(1.0, 0.15 * (1.0 - 0.5 * diet(sp.taste).y), fauna));
     if (fits > 0.0 && !held && roll() < reached * fits) {
       let known = sp.ill.y > 0.05 && sp.ill.z > 0.0 && abs(sp.ill.z - catching.y) < 0.07;
       if (known || roll() < 0.75 * sp.ill.y) {
@@ -1948,7 +1969,8 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // Snap muscles: the body shortens in a blink and shoots forward.
   let g_at = TABLE + id.x;
   let form = species[g_at].form; let coat = species[g_at].coat; let rear = species[g_at].rear;
-  let snap = (1.0 - 0.8 * clamp(f32(c.org[WALL]) / b * 14.0, 0.0, 1.0)) * species[TABLE + id.x].arms.w * f32(eater_of(id.x) != 0u || hurt_of(id.x) > 0.1) * strong * awake;
+  let snap = (1.0 - 0.8 * clamp(f32(c.org[WALL]) / b * 14.0, 0.0, 1.0)) * species[TABLE + id.x].arms.w * strong * awake
+    * max(f32(eater_of(id.x) != 0u || hurt_of(id.x) > 0.1), 2.0 * f32(c.spark > 0.6 && c.org[FOOD_VACUOLES] > 0 && prey_ahead(id.x) > 0.6 && diet(species[TABLE + id.x].taste).y > 0.8));
   let bend = clamp(agile * c.turn * (0.13 + clamp(f32(c.org[CILIA]) / b, 0.0, 0.1)) * strong * P.stride * (1.0 - 0.3 * long), -1.2, 1.2);
   var turn = bend + (roll() - 0.5) * 0.1 * sqrt(P.stride);
   // A long step follows the middle of the curve that the cell swims.
@@ -2416,7 +2438,8 @@ fn settle(g: ptr<function, Species>) {
   // The way of life follows from the parts: eaters need food vacuoles and lysosomes, and twice as much of them as of what makes food.
   let mouth = (*g).want[3].x + (*g).want[2].z;
   let skin = min((*g).want[0].x, 0.4);
-  let makes = max((*g).want[2].y + (*g).skin_light * skin, 0.5 * skin * ((*g).skin_vent + dot((*g).bond.yzw, vec3f(1.0))));
+  // Whoever has the enzymes for the food of the vents lives mostly from that, even with a mouth, so it is no hunter yet.
+  let makes = max((*g).want[2].y + (*g).skin_light * skin, 0.15 * min((*g).skin_vent + dot((*g).bond.yzw, vec3f(1.0)), 1.0));
   if ((*g).want[3].x > 0.015 && (*g).want[2].z > 0.015 && mouth > 2.0 * makes) { (*g).kind = select(1u, 2u, (*g).taste > 0.5); }
   else { (*g).kind = select(3u, 0u, (*g).want[2].y > 0.01); }
 }
@@ -2562,6 +2585,9 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
     let mate = neighbour(id.x, mid);
     if (mate != id.x && cells[mate].species == c.species) { cross_over(&g, TABLE + mate); other_brain = mate; atomicAdd(&stats[S_MATED], 1u); }
   }
+  // Where there is no air to breathe, mitochondria turned into hydrogenosomes again and again, in ciliates alone several
+  // times. With them, eaters reach the bacteria that hide in the dead zones.
+  if (g.want[2].x > 0.0 && g.guest.x + g.guest.z < 0.05 && f32(d.o2) / max(d.volume, 1.0) < 0.05 && roll() < 0.03 * P.mutation) { g.guest.x = 0.3 + 0.4 * roll(); }
   // Jumping genes copy themselves, unless the cell keeps its DNA in good order. Each jump can break something.
   if (g.ill.w > 0.0) { g.ill.w = clamp(g.ill.w + 0.02 * roll() - 0.025 * g.repair * roll(), 0.0, 1.0); }
   // Broken DNA is copied wrongly, so cells that divide before they have mended it make more mistakes.

@@ -239,7 +239,7 @@ const GUARDS: [Gear; 8] = [
     ("Venom", "Leaks out and hurts strangers nearby. Darts carry more of it", "venomous poison poisonous toxic giftig", true, |g| g.arms[1] > SOME),
     ("Antidote", "Takes the venom of others apart", "", false, |g| g.arms[2] > SOME),
     ("Chalk shell", "Strong armour made of carbon dioxide. It is heavy, so the cell sinks", "shell schale kalk chalk", true, |g| g.coat[0] > SOME),
-    ("Snap muscles", "Shorten the body in a blink, to jerk away from an attacker", "muscles muskeln", true, |g| g.arms[3] > SOME),
+    ("Snap muscles", "Shorten the body in a blink, to get away from an attacker or to leap at prey", "muscles muskeln", true, |g| g.arms[3] > SOME),
     ("Alarm light", "Flashes when attacked, which startles the attacker", "flash flashes blitz leuchtet", true, |g| g.glow > SOME),
     ("Sunscreen", "Dark pigment against harsh light. It also catches some useful light", "pigment", false, |g| g.coat[2] > SOME),
 ];

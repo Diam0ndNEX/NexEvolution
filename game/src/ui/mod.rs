@@ -506,6 +506,14 @@ impl<'a> Kit<'a> {
         }
         self.plain(at, align, t, text(size), color)
     }
+    /// The same in any font, from the left and over the open water.
+    pub fn squeezed(&self, at: Pos2, t: &str, font: fn(f32) -> FontId, size: f32, room: f32, color: Color32) -> Rect {
+        let mut size = size;
+        while self.wide(t, font(size)) > room && size > 11.0 {
+            size -= 0.5;
+        }
+        self.words(at, Align2::LEFT_CENTER, t, font(size), color)
+    }
     /// The ground of a line in a list. What it says is drawn over it.
     pub fn row(&mut self, id: impl std::hash::Hash + std::fmt::Debug, r: Rect, on: bool) -> (Response, Color32) {
         self.ground(id, r, 15.0, on, 0.0)

@@ -359,7 +359,7 @@ impl Genes {
         self.skin_vent = number(self.skin_vent).clamp(0.0, 1.0);
         self.taste = number(self.taste).clamp(0.0, 1.0);
         let skin = self.want[0].min(0.4);
-        let makes = (self.want[9] + self.skin_light * skin).max(0.5 * skin * (self.skin_vent + self.bond[1..].iter().map(|v| number(*v).clamp(0.0, 1.0)).sum::<f32>()));
+        let makes = (self.want[9] + self.skin_light * skin).max(0.15 * (self.skin_vent + self.bond[1..].iter().map(|v| number(*v).clamp(0.0, 1.0)).sum::<f32>()).min(1.0));
         self.kind = if self.want[12] > 0.015 && self.want[10] > 0.015 && self.want[12] + self.want[10] > 2.0 * makes {
             if self.taste > 0.5 { 2 } else { 1 }
         } else if self.want[9] > 0.01 {
@@ -530,6 +530,8 @@ fn arms(kind: Kind, n: usize) -> ([f32; 4], f32) {
         (Kind::Plant, 1) => ([0.0; 4], 0.6),
         (Kind::Grazer, 0) => ([0.3, 0.1, 0.2, 0.0], 0.0),
         (Kind::Grazer, _) => ([0.0, 0.0, 0.3, 0.4], 0.0),
+        // Real hunters shoot, and some of them leap as well.
+        (Kind::Hunter, 1) => ([0.35, 0.1, 0.2, 0.25], 0.0),
         (Kind::Hunter, _) => ([0.35, 0.2, 0.2, 0.0], 0.0),
         // A few bacteria stood penicillin long before there was medicine, and others can get that gene from them.
         (Kind::Simple, 2) => ([0.0, 0.0, 0.5, 0.0], 0.0),

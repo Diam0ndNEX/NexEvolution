@@ -376,6 +376,26 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
             say(format!("{}: {} cells of {} species", t.name(), all.iter().map(|l| l.now).sum::<u32>(), all.len()));
         }
     }
+    // Weapons of those who live from animals, and how armed and unarmed ones fare.
+    let hunts = |c: &Cell| { let d = groups::remembered(c.food); d[5] + d[6] + d[7] > 0.5 };
+    let own: Vec<_> = cells.iter().zip(&genes).filter(|(c, _)| c.alive == 1 && hunts(c)).collect();
+    let arm = |what: fn(&crate::species::Genes) -> f32| own.iter().filter(|(_, g)| what(g) > 0.1).count();
+    say(format!("{} cells live mostly from animals. With a nucleus {}, mitochondria {}, asleep {}, mean size {:.0}, darts {}, venom {}, snap muscles {}, piercing {}, bursting {}, biting {}, groups {}, cannibals {}", own.len(), arm(|g| g.want[2] * 100.0), arm(|g| g.want[8] * 100.0),
+        own.iter().filter(|(c, _)| c.rest > 0.0).count(), own.iter().map(|(_, g)| g.size).sum::<f32>() / own.len().max(1) as f32, arm(|g| g.arms[0]), arm(|g| g.arms[1]), arm(|g| g.arms[3]), arm(|g| g.eat[0]), arm(|g| g.eat[1]), arm(|g| g.eat[2]), arm(|g| g.eat[3]), arm(|g| g.cannibal)));
+    // Who hides where nobody can breathe, how much of all life each kind is by weight, and what mouths live from beside vent enzymes.
+    let airless = |c: &Cell| (c.o2 as f32) < 0.05 * c.volume;
+    let kinds: Vec<String> = (0..4).map(|k| {
+        let own: Vec<_> = cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.kind == k).map(|(c, _)| c).collect();
+        format!("{:.0}% ({:.0}% without oxygen)", own.iter().map(|c| c.body() as f32).sum::<f32>() * 100.0 / cells.iter().filter(|c| c.alive == 1).map(|c| c.body() as f32).sum::<f32>().max(1.0), own.iter().filter(|c| airless(c)).count() as f32 * 100.0 / own.len().max(1) as f32)
+    }).collect();
+    say(format!("By weight, plants, grazers, hunters and simple cells are {}. With hydrogenosomes: {}", kinds.join(", "), cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.guest[0] + g.guest[2] > 0.05).count()));
+    for n in 0..6 {
+        let own: Vec<_> = cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.want[10] > 0.015 && g.want[12] > 0.015 && ((((g.skin_vent + g.bond[1..].iter().sum::<f32>()) * 10.0).ceil() as usize).min(5) == n)).map(|(c, g)| (groups::remembered(c.food), g.want[10] + g.want[12])).collect();
+        if !own.is_empty() {
+            let part = |what: fn(&groups::Diet) -> f32| own.iter().map(|(d, _)| what(d)).sum::<f32>() * 100.0 / own.len() as f32;
+            say(format!("With a mouth and vent enzymes up to 0.{n}: {} cells, {:.0}% from chemicals, {:.0}% from prey, {:.0}% from light, mouth {:.3}", own.len(), part(|d| d[1]), part(|d| d[4] + d[5] + d[6] + d[7]), part(|d| d[0]), own.iter().map(|o| o.1).sum::<f32>() / own.len() as f32));
+        }
+    }
     let with = |part: usize| cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.want[part] > 0.0).count();
     say(format!("{} guests moved in for good. Cells with a nucleus: {}, mitochondria: {}, chloroplasts: {}", last.joined, with(2), with(8), with(9)));
     let mean = |what: fn(&crate::species::Genes) -> f32| cells.iter().zip(&genes).filter(|(c, _)| c.alive == 1).map(|(_, g)| what(g)).sum::<f32>() / last.alive as f32;
@@ -430,10 +450,10 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     for band in 0..high.div_ceil(part) {
         let rows = band * part..((band + 1) * part).min(high);
         let n = (rows.len() * wide) as f32;
-        let of = |what: usize| (rows.start * wide..rows.end * wide).map(|p| water[p * 26 + what].max(0) as f32).sum::<f32>() / n;
+        let of = |what: usize| (rows.start * wide..rows.end * wide).map(|p| water[p * crate::world::CHANNELS as usize + what].max(0) as f32).sum::<f32>() / n;
         let living = cells.iter().filter(|c| c.alive == 1 && rows.contains(&((c.pos[1] / w.size[1] * high as f32) as usize))).map(|c| c.body() as f32).sum::<f32>() / n;
-        say(format!("From {:.2} deep: bodies {living:.0}, carbon dioxide {:.0}, oxygen {:.0}, ammonium {:.1}, nitrate {:.1}, phosphate {:.1}, potassium {:.1}, iron {:.2}, rust {:.2}, dead matter {:.0}, sugar {:.0}, plant smell {:.0}",
-            band as f32 * part as f32 / high as f32, of(0), of(1), of(2), of(18), of(6), of(8), of(13), of(20), of(4), of(3), of(9)));
+        say(format!("From {:.2} deep: bodies {living:.0}, carbon dioxide {:.0}, oxygen {:.0}, ammonium {:.1}, nitrate {:.1}, phosphate {:.1}, potassium {:.1}, iron {:.2}, rust {:.2}, dead matter {:.0}, sugar {:.0}, plant smell {:.0}, hydrogen {:.1}, methane {:.1}",
+            band as f32 * part as f32 / high as f32, of(0), of(1), of(2), of(18), of(6), of(8), of(13), of(20), of(4), of(3), of(9), of(24), of(19)));
     }
     // What it dies of, only in this run.
     let died: Vec<[u32; crate::tale::FATES]> = (0..4).map(|k| ends_of(&w, k)).collect();

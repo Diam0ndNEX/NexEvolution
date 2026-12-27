@@ -1452,3 +1452,37 @@ fn grazers_come_back() {
     assert!(back.kinds[1] > 30, "{:?}", back.kinds);
     assert_eq!(gone.matter(), back.matter());
 }
+
+/// What the player changes about a running world works at once, and the sea ends up with as much food as it should.
+#[test]
+fn the_rules_of_a_world_can_change() {
+    use crate::rules::Rules;
+    let s = Soak::new().unwrap();
+    let mut w = world(&s, 2000, false, Start::Full, 7);
+    s.steps(&mut w, 300, 1);
+    let mut feed = |food: f32| {
+        let now = s.count(&mut w);
+        let (before, change) = (now.phosphorus as f64, food / w.tale.rules.food);
+        w.rule(Rules { food, ..w.tale.rules.clone() }, Some(&now));
+        for _ in 0..200 {
+            s.steps(&mut w, 150, 1);
+            let now = s.count(&mut w);
+            w.feed(&s.device, &s.queue, &s.pipes, &now);
+            if w.tale.rules.goal.is_none() {
+                break;
+            }
+        }
+        let now = s.count(&mut w);
+        (now.phosphorus as f64 / before / change as f64, now)
+    };
+    let (more, a) = feed(1.5);
+    assert!((more - 1.0).abs() < 0.06 && a.alive > 500, "{more}");
+    let (less, b) = feed(1.0);
+    assert!((less - 1.0).abs() < 0.06, "{less}");
+    // From then on nothing is added or lost any more.
+    w.rule(Rules { mutation: Some(0.0), virus: 0.0, sun: 0.5, warm: 5.0, life: 0.25, hunger: 2.0, luck: 2.0, harsh: 2.0, salt: 1.5, ..w.tale.rules.clone() }, Some(&b));
+    s.steps(&mut w, 600, 1);
+    let c = s.count(&mut w);
+    assert_eq!(b.matter(), c.matter());
+    assert!(c.old > b.old, "cells die of old age sooner");
+}

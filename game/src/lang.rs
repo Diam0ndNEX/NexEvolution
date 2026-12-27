@@ -261,6 +261,42 @@ const WORDS: &[(&str, &str)] = &[
     ("Births and deaths", "Geburten und Tode"),
     ("Bodies", "Körper"),
     ("Air and water", "Luft und Wasser"),
+    ("Mutations", "Mutationen"),
+    ("More: life changes faster, but more children are born worse than their parents", "Mehr: Das Leben ändert sich schneller, aber mehr Kinder sind schlechter dran als ihre Eltern"),
+    ("Less: species stay as they are, and hardly find new ways", "Weniger: Arten bleiben, wie sie sind, und finden kaum neue Wege"),
+    ("More: the sea slowly fills with nutrients and can feed more cells, which also takes more of your computer", "Mehr: Das Meer füllt sich langsam mit Nährstoffen und kann mehr Zellen ernähren, was auch deinen Computer mehr fordert"),
+    ("Less: nutrients leave the water, and many starve until the rest have enough", "Weniger: Nährstoffe verschwinden aus dem Wasser, und viele verhungern, bis der Rest genug hat"),
+    ("Hunger of eaters", "Hunger der Fresser"),
+    ("More: grazers and hunters need more energy, so fewer of them can live", "Mehr: Weidegänger und Jäger brauchen mehr Energie, also können weniger von ihnen leben"),
+    ("Less: they get by with little, and can eat the plants away", "Weniger: Sie kommen mit wenig aus und können die Pflanzen wegfressen"),
+    ("Luck of hunters", "Jagdglück"),
+    ("More: grazers and hunters catch what they chase, and defence is worth more", "Mehr: Weidegänger und Jäger fangen, was sie verfolgen, und Abwehr lohnt sich mehr"),
+    ("Less: most prey gets away, and eaters go hungry", "Weniger: Die meiste Beute entkommt, und Fresser bleiben hungrig"),
+    ("Length of life", "Lebensdauer"),
+    ("More: cells grow old later", "Mehr: Zellen werden später alt"),
+    ("Less: cells die of old age sooner, and generations follow each other faster", "Weniger: Zellen sterben früher an Altersschwäche, und Generationen folgen schneller aufeinander"),
+    ("More: they get into cells more easily, and outbreaks spread further", "Mehr: Sie dringen leichter in Zellen ein, und Ausbrüche breiten sich weiter aus"),
+    ("Less: fewer fall ill. At 0 nobody catches one any more", "Weniger: Weniger werden krank. Bei 0 steckt sich niemand mehr an"),
+    ("Sunlight", "Sonnenlicht"),
+    ("More: brighter days, and plants grow faster and deeper down", "Mehr: hellere Tage, und Pflanzen wachsen schneller und tiefer unten"),
+    ("Less: dim days. Without sun, only life at the vents makes food", "Weniger: trübe Tage. Ohne Sonne macht nur das Leben an den Schloten Nahrung"),
+    ("Warmer: everything runs faster, but heat harms those who aren't made for it. The deep hardly notices", "Wärmer: Alles läuft schneller, aber Hitze schadet allen, die nicht dafür gemacht sind. Die Tiefe merkt kaum etwas"),
+    ("Colder: life slows down, and cold stiffens the skin of cells", "Kälter: Das Leben wird langsamer, und Kälte macht die Haut der Zellen steif"),
+    ("More: sunburn and broken DNA near the surface", "Mehr: Sonnenbrand und kaputte DNA nahe der Oberfläche"),
+    ("Less: the surface becomes a safe place", "Weniger: Die Oberfläche wird ein sicherer Ort"),
+    ("More: salty water draws water out of cells", "Mehr: Salziges Wasser zieht Wasser aus den Zellen"),
+    ("Less: fresher water, in which cells swell", "Weniger: süßeres Wasser, in dem Zellen anschwellen"),
+    ("As made", "Wie erstellt"),
+    ("Twice as often", "Doppelt so oft"),
+    ("4 times as often", "4-mal so oft"),
+    ("World settings", "Welteinstellungen"),
+    ("Sea and sky", "Meer und Himmel"),
+    ("Changes work at once and are saved with this world. Point at a name to see what it does.", "Änderungen wirken sofort und werden mit dieser Welt gespeichert. Zeig auf einen Namen, um zu sehen, was er bewirkt."),
+    ("Food is still coming in", "Nahrung kommt noch dazu"),
+    ("Food is still leaving the water", "Nahrung verschwindet noch aus dem Wasser"),
+    ("Storms, eruptions and other events", "Stürme, Ausbrüche und andere Ereignisse"),
+    ("This sea was made to stand still, so nothing happens by itself.", "Dieses Meer wurde so gemacht, dass es stillsteht, also passiert nichts von selbst."),
+    ("Everything as it was made", "Alles wie erstellt"),
     ("World", "Welt"),
     ("Living cells", "Lebende Zellen"),
     ("They make sugar from light", "Sie machen Zucker aus Licht"),
@@ -2473,6 +2509,7 @@ mod tests {
             include_str!("narrator.rs"),
             include_str!("library.rs"),
             include_str!("app/library.rs"),
+            include_str!("app/rules.rs"),
             include_str!("lang.rs"),
         );
         // This file holds the table itself, which does not count as a use.
@@ -2499,6 +2536,7 @@ mod tests {
         wanted.extend(crate::types::Type::ALL.map(|t| t.name()));
         wanted.extend(crate::parts::VERSIONS.iter().flat_map(|v| [v.name, v.about]));
         wanted.extend(crate::shape::Shape::ALL.iter().flat_map(|s| [s.words().0, s.words().1]));
+        wanted.extend(crate::app::rules::texts());
         wanted.extend(crate::app::change::texts());
         wanted.extend(crate::ledger::texts());
         wanted.extend(crate::ages::texts());

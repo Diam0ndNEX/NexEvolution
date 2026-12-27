@@ -29,6 +29,7 @@ mod pictures;
 mod planet;
 mod race;
 mod real;
+mod rules;
 mod save;
 mod shape;
 mod share;

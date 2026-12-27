@@ -24,6 +24,7 @@ pub enum Drawer {
     Story,
     View,
     Camera,
+    Rules,
 }
 /// Small windows over the sea. Only one is open at a time.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -151,7 +152,7 @@ impl App {
 
         // The sky.
         let sky = crate::nature::sky(age, &live.world.weather);
-        let (day, weather) = (date(age, live.world.weather.planet), fill("Water {}°, world is {} old", &[&(20.0 * sky.season).round(), &clock(age)]));
+        let (day, weather) = (date(age, live.world.weather.planet), fill("Water {}°, world is {} old", &[&crate::nature::degrees(&sky, &live.world.weather).round(), &clock(age)]));
         let span = k.wide(&day, text(18.0)).max(k.wide(&weather, text(16.0))) + 78.0;
         let r = Rect::from_center_size(pos2(wide / 2.0, EDGE - 2.0 + TOP / 2.0), vec2(span, TOP));
         k.panel(r, TOP / 2.0);
@@ -213,16 +214,17 @@ impl App {
 
     fn places(&mut self, k: &mut Kit) {
         let top = EDGE + TOP + 14.0;
-        let list: [(&str, Option<Drawer>, Icon, &str); 6] = [
+        let list: [(&str, Option<Drawer>, Icon, &str); 7] = [
             ("powers", Some(Drawer::Powers), icons::POWERS, tr("Powers")),
             ("book", None, icons::BOOK, tr("Book")),
             ("life", Some(Drawer::Life), icons::LIFE, tr("Life")),
             ("story", Some(Drawer::Story), icons::CLOCK, tr("Story")),
             ("view", Some(Drawer::View), icons::EYE, tr("View")),
             ("camera", Some(Drawer::Camera), icons::CAMERA, tr("Camera")),
+            ("rules", Some(Drawer::Rules), icons::SEA, tr("World")),
         ];
         const EACH: f32 = 76.0;
-        let r = Rect::from_min_size(pos2(EDGE, top), vec2(RAIL, EACH * 6.0 + 16.0));
+        let r = Rect::from_min_size(pos2(EDGE, top), vec2(RAIL, EACH * list.len() as f32 + 16.0));
         k.panel(r, 25.0);
         let new = self.live.as_ref().map_or(0, |l| crate::paper::newest(l.world.age()) + 1) > self.menus.read;
         for (n, (id, drawer, icon, name)) in list.into_iter().enumerate() {
@@ -246,7 +248,7 @@ impl App {
         let most = k.size.y - DOCK - EDGE - 16.0 - top;
         let high = match d {
             Drawer::Powers => 920.0,
-            Drawer::Life | Drawer::Story => most,
+            Drawer::Life | Drawer::Story | Drawer::Rules => most,
             Drawer::View => 900.0,
             Drawer::Camera => 660.0,
         };
@@ -258,6 +260,7 @@ impl App {
             Drawer::Story => tr("Story"),
             Drawer::View => tr("View"),
             Drawer::Camera => tr("Camera"),
+            Drawer::Rules => tr("World settings"),
         };
         k.plain(pos2(r.left() + 22.0, r.top() + 38.0), LEFT, name, jost(26.0), BONE);
         if k.small("close drawer", pos2(r.right() - 38.0, r.top() + 38.0), 20.0, icons::CLOSE, false, "").clicked() {
@@ -270,6 +273,7 @@ impl App {
             Drawer::Story => self.story_drawer(k, area),
             Drawer::View => self.view_drawer(k, area),
             Drawer::Camera => self.camera_drawer(k, area),
+            Drawer::Rules => self.rule_drawer(k, area),
         }
     }
     pub(super) fn open_drawer(&mut self, d: Drawer) {
@@ -1467,7 +1471,7 @@ impl App {
     }
 
     fn keys_window(&mut self, k: &mut Kit) {
-        let keys: [(&str, &str); 24] = [
+        let keys: [(&str, &str); 25] = [
             (tr("Pause and play"), tr("Space")),
             (tr("Find anything"), "/"),
             (tr("Powers"), "1"),
@@ -1475,6 +1479,7 @@ impl App {
             (tr("Story"), "3"),
             (tr("View"), "4"),
             (tr("Camera"), "5"),
+            (tr("World settings"), "6"),
             (tr("Next heat map"), "H"),
             (tr("Next microscope"), "L"),
             (tr("Visible food"), "E"),
@@ -1493,12 +1498,12 @@ impl App {
             (tr("Sound"), "M"),
             (tr("Full screen"), "F11"),
         ];
-        let r = Rect::from_center_size(k.mid(), vec2(820.0, 12.0 * 41.0 + 118.0));
+        let r = Rect::from_center_size(k.mid(), vec2(820.0, 13.0 * 41.0 + 118.0));
         k.panel(r, 25.0);
         k.plain(r.min + vec2(30.0, 42.0), LEFT, tr("Keys"), jost(27.0), BONE);
         k.plain(r.min + vec2(30.0, 74.0), LEFT, tr("Drag moves the sea, the wheel zooms, a click chooses a cell, and the right button asks the water."), text(16.0), SOFT);
         for (n, (t, key)) in keys.into_iter().enumerate() {
-            let at = pos2(r.left() + 30.0 + 392.0 * (n / 12) as f32, r.top() + 112.0 + 41.0 * (n % 12) as f32);
+            let at = pos2(r.left() + 30.0 + 392.0 * (n / 13) as f32, r.top() + 112.0 + 41.0 * (n % 13) as f32);
             k.plain(at, LEFT, t, text(18.0), BONE);
             let wide = (k.wide(key, bold(16.0)) + 22.0).max(36.0);
             let b = Rect::from_min_size(pos2(at.x + 360.0 - wide, at.y - 15.0), vec2(wide, 30.0));

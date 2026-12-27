@@ -138,6 +138,7 @@ impl App {
             (icons::EYE, tr("Microscope"), To::Drawer(Drawer::View, 0)),
             (icons::CAMERA, tr("Camera"), To::Drawer(Drawer::Camera, 0)),
             (icons::STRIP, tr("Time-lapse"), To::Drawer(Drawer::Camera, 0)),
+            (icons::SEA, tr("World settings"), To::Drawer(Drawer::Rules, 0)),
             (icons::KEYS, tr("Keys"), To::Over(Over::Keys)),
             (icons::FLAG, tr("Run until …"), To::Over(Over::Until)),
             (icons::SUN, tr("Season"), To::Over(Over::Sky)),

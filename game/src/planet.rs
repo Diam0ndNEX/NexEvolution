@@ -121,7 +121,7 @@ impl Planet {
             Self::Salt => Traits { sun: 1.15, warmth: 1.08, water: [2.2, 0.7, 1.0, 0.0, 1.0, 0.0], ..blue },
             Self::Fresh => Traits { warmth: 0.95, tides: 0.2, storms: 0.8, air: [1.0, 1.2, 0.0], water: [0.3, 0.8, 1.0, 0.0, 1.5, 0.0], ..blue },
             Self::Iron => Traits { sun: 0.85, uv: 1.8, fire: 1.8, air: [1.5, 0.3, 0.35], water: [1.0, 1.0, 12.0, 0.0, 1.5, 0.0], ..blue },
-            Self::Purple => Traits { sun: 0.9, uv: 1.5, fire: 2.2, air: [1.3, 0.15, 0.2], water: [1.0, 1.2, 0.5, 170.0, 1.0, 0.0], ..blue },
+            Self::Purple => Traits { sun: 0.9, uv: 1.5, fire: 2.2, air: [1.3, 0.3, 0.2], water: [1.0, 1.2, 0.5, 170.0, 1.0, 0.0], ..blue },
             Self::Glass => Traits { sun: 0.9, warmth: 0.92, storms: 1.5, ice: 0.2, water: [1.0, 1.7, 1.0, 0.0, 8.0, 0.0], ..blue },
             Self::Desert => Traits { sun: 1.15, warmth: 1.05, storms: 0.4, fire: 0.5, water: [1.1, 0.35, 0.5, 0.0, 0.6, 0.0], ..blue },
             Self::Soup => Traits { sun: 0.95, warmth: 1.03, storms: 1.4, water: [0.8, 2.5, 1.6, 0.0, 1.5, 0.0], ..blue },

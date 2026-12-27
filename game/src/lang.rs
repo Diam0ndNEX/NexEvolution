@@ -2327,7 +2327,7 @@ const WORDS: &[(&str, &str)] = &[
     ("Parasites", "Parasiten"),
     ("Pressure", "Druck"),
     ("Hydrogen", "Wasserstoff"),
-    ("Comes from vents, foul mud and cells that live without oxygen. Methane makers and some bacteria live from it", "Kommt aus heißen Quellen, fauligem Schlamm und Zellen, die ohne Sauerstoff leben. Methanmacher und manche Bakterien leben davon"),
+    ("From vents, foul mud and cells without oxygen. Food for methane makers", "Aus heißen Quellen, Schlamm und Zellen ohne Sauerstoff. Nahrung für Methanmacher"),
     ("Prey in sight", "Beute in Sicht"),
     ("Prey in sight ahead", "Beute in Sicht, vorn"),
     ("Prey in sight to one side", "Beute in Sicht, seitlich"),

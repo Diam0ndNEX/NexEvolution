@@ -434,7 +434,7 @@ impl App {
                 more.push((tr("Machines for light"), fill("{} taken down", &[&percent(c.idle)]), tr("It takes them down at night. At dawn it takes half a minute until all of them run again")));
             }
             if c.stuck > 0.03 {
-                more.push((tr("Hardened drops"), percent(c.stuck), tr("Long heat, cold or poison made protein set in amber beads. It grows more slowly until helper proteins and proteasomes dissolve them. When it divides, most of them stay in one half")));
+                more.push((tr("Hardened drops"), percent(c.stuck), tr("Long heat, cold or poison made protein set in dark crumbs with a pale rim. It grows more slowly until helper proteins and proteasomes dissolve them. When it divides, most of them stay in one half")));
             }
             if c.used.abs() > 0.02 {
                 more.push((tr("Used to warmth"), format!("{:+.1}\u{b0}", c.used * 20.0).replace('-', "\u{2212}"), tr("It has rebuilt its skin for warmer or colder water than it was born for. That takes a minute or two")));

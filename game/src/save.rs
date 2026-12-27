@@ -124,15 +124,15 @@ pub fn home() -> PathBuf {
     base.unwrap_or_else(std::env::temp_dir).join("NexEvolution")
 }
 
-/// Where the player's pictures go.
+/// Where the player's pictures go. A test with a home of its own keeps them there.
 pub fn pictures(home: &Path) -> PathBuf {
-    let own = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Pictures")).filter(|p| cfg!(windows) && p.is_dir());
+    let own = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Pictures")).filter(|p| cfg!(windows) && p.is_dir() && home == self::home());
     own.map_or_else(|| home.join("pictures"), |p| p.join("NexEvolution"))
 }
 
 /// Where films go, beside the player's other videos.
 pub fn films(home: &Path) -> PathBuf {
-    let own = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Videos")).filter(|p| cfg!(windows) && p.is_dir());
+    let own = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Videos")).filter(|p| cfg!(windows) && p.is_dir() && home == self::home());
     own.map_or_else(|| home.join("films"), |p| p.join("NexEvolution"))
 }
 

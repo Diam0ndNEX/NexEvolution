@@ -1031,6 +1031,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let job = job_of(c.seed, sp.sea.w, c.kin);
   let effort = select(select(1.0, 0.85, job == JOB_BUILDER || job == JOB_GIVER), 0.3, job == JOB_SLEEPER);
   let dozes = select(1.0, 0.2, job == JOB_SLEEPER);
+  // Every copy of the ring with the antidote has to be paid for, so it only pays off where there is poison.
+  let ringed = 1.0 - 0.12 * sp.arms.z * (1.0 - caged);
   if (sp.nitro > 0.02) {
     let fixed = take(air(), NITROGEN, whole(dt * 0.034 * select(1.0, 5.0, nurse) * bf * sp.nitro * max(exp(-pow((warmth - 1.35) / 0.55, 2.0)), 0.6 * sp.ether) * power / (1.0 + select(5.0, 0.5, nurse) * f32(c.o2) / vol * (1.0 - 0.6 * f32(c.org[NUCLEUS] > 0))) * clamp(1.0 - f32(c.ammonium) / (select(0.08, 0.18, nurse) * bf), 0.0, 1.0)));
     c.ammonium += fixed; spent += f32(fixed) * 5.0 + dt * pace * bf * 0.002 * sp.nitro;
@@ -1461,7 +1463,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let message = 1.2 * f32(c.mrna) / (f32(c.mrna) + 0.045 * bf);
     // Ribosomes only hold together with plenty of potassium, which is why every cell on Earth pumps it in.
     let held_ = 0.4 + 0.6 * smoothstep(0.02, 0.2, f32(c.k) / bf);
-    let tl = some(c.amino, whole(dt * 1.8 * f32(c.org[RIBOSOMES]) * held_ * message * slow * stalled * power * queue * effort));
+    let tl = some(c.amino, whole(dt * 1.8 * f32(c.org[RIBOSOMES]) * held_ * message * slow * stalled * power * queue * effort * ringed));
     c.amino -= tl;
     c.raw += tl; spent += f32(tl) * 2.0;
     // Rough ER folds them. Some come out wrong and are thrown away.
@@ -1607,11 +1609,14 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   // Waves shake those that can glow, and at night a stormy sea lights up.
   // Bacteria that can glow do it together, once enough of their kind are around. At night they turn whole seas milky.
-  let milky = sp.kind == 3u && sp.glow > 0.05 && P.day < 0.7 && c.kin > 0.3 && roll() < 1.0 - exp(-P.dt * 2.0 * sp.glow);
+  // The first ones set off their neighbours, and all of them shine on until it gets light. Their enzyme uses up oxygen that
+  // would turn into peroxide.
+  let milky = sp.kind == 3u && sp.glow > 0.05 && c.org[NUCLEUS] == 0 && c.light < 0.25 && (c.kin > 0.3 || c.seen > 0.3);
+  if (milky) { c.peroxide *= exp(-P.dt * 0.6 * sp.glow); }
   let tossed = milky || sp.glow > 0.05 && P.day < 0.7 && roll() < (1.0 - exp(-P.dt * 1.2 * sp.glow)) * smoothstep(0.15, 0.6, P.storm) * exp(-9.0 * depth_of(c.pos.y));
   // Flashing, changing its smell and floating or sinking on purpose cost energy too.
   c.flash = select(c.flash * exp(-5.0 * P.dt), 1.0, awake > 0.0 && c.atp > 0.2 * atp_max && (flashes(act_a.w) || (c.spark > 0.5 && sp.glow > 0.05) || tossed));
-  spent += dt * awake * bf * (0.03 * f32(c.flash > 0.5) + 0.003 * abs(act_a.y) + 0.004 * abs(act_a.z));
+  spent += dt * awake * bf * (select(0.03, 0.004, milky) * f32(c.flash > 0.5) + 0.003 * abs(act_a.y) + 0.004 * abs(act_a.z));
 
   // Everything costs energy: staying alive, and swimming most of all.
   // The tail of a bacterium is driven by salt that flows in, not by fuel, so salty water carries a part of the cost.
@@ -1836,7 +1841,7 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   let heavy = min(f32(c.shell + c.glass) / b, 0.3);
   // Cold water is thick, warm water thin.
   // A flash nearby makes small swimmers freeze for a moment.
-  let thick = clamp(0.45 + 0.55 * look(spot(c.pos), HEAT) / 1000.0, 0.5, 1.35) * (1.0 - 0.5 * min(c.seen, 1.0) * min(sqrt(150.0 / b), 1.0));
+  let thick = clamp(0.45 + 0.55 * look(spot(c.pos), HEAT) / 1000.0, 0.5, 1.35) * (1.0 - 0.5 * min(c.seen, 1.0) * min(sqrt(150.0 / b), 1.0) * f32(species[TABLE + id.x].kind != 3u));
   let agile = (1.0 + 0.5 * shape_of.w) * (1.0 + 0.4 * species[TABLE + id.x].kinds[0].y) * (1.0 - 0.35 * shape_of.x) * (1.0 + 0.7 * front);
   // Tails spin like a screw, which suits small cells, whip, which suits large ones, or bend the whole skin in waves,
   // which steers well and works between others. Hairs that beat in rows push harder. Fused into legs, they walk.

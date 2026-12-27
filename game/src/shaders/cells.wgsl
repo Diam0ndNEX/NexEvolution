@@ -25,12 +25,14 @@ fn there(id: u32) -> f32 { return select(1.0 - 0.95 * C.lit, 1.0, spotted(id)); 
 fn in_list(n: u32, which: u32) -> u32 { return list[which * C.capacity + n]; }
 
 // ---- far away: one glowing dot ----
-struct Far { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) color: vec3f, @location(2) @interpolate(flat) core: f32, @location(3) @interpolate(flat) there: f32 }
+struct Far { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) color: vec3f, @location(2) @interpolate(flat) core: f32, @location(3) @interpolate(flat) there: f32, @location(4) @interpolate(flat) wide: f32 }
 const HALO = 2.2;
 @vertex fn far_vs(@builtin(vertex_index) v: u32, @builtin(instance_index) n: u32) -> Far {
   let id = in_list(n, 0u);
   let r = shown[id].radius;
-  let q = corner(v) * HALO;
+  // Bacteria that shine together light up the water around them, so a crowd of them looks milky.
+  let wide = 1.0 + 5.0 * f32(species[TABLE + id].kind == 3u) * smoothstep(0.5, 1.0, cells[id].flash);
+  let q = corner(v) * HALO * wide;
   // Whom the player looks for is easy to find, also from far away.
   let glow = select(0.0, C.lit, spotted(id));
   let size = max(r, (0.8 + 1.0 * glow) / C.zoom);
@@ -40,13 +42,13 @@ const HALO = 2.2;
   let heat = shown[id].energy * (0.3 + 0.7 * cover);
   // The light of living things is blue.
   let shine = clamp(2.0 * (shown[id].energy - 1.3), 0.0, 1.0);
-  return Far(clip(place_at(shown[id].pos) + q * size), q, mix(mix(bleach(sickly(body_color(sp), shown[id].health), id), strain_color(cells[id].strain), 0.7 * sick(id)), vec3f(0.12, 0.5, 1.0), 0.7 * shine) * heat * (1.0 + 0.9 * glow), (0.05 + 0.12 * glow) * heat, there(id));
+  return Far(clip(place_at(shown[id].pos) + q * size), q, mix(mix(bleach(sickly(body_color(sp), shown[id].health), id), strain_color(cells[id].strain), 0.7 * sick(id)), vec3f(0.12, 0.5, 1.0), 0.7 * shine) * heat * (1.0 + 0.9 * glow), (0.05 + 0.12 * glow) * heat, there(id), wide);
 }
 @fragment fn far_fs(in: Far) -> @location(0) vec4f {
   let d = dot(in.uv, in.uv);
   let a = 1.0 - smoothstep(0.5, 1.25, d);
-  let halo = max(exp(-d * 1.1) - 0.0048, 0.0);
-  return vec4f(in.color * (0.62 * a + 0.16 * halo) + in.core * a, a * 0.7) * in.there;
+  let halo = max(exp(-d * 1.1 / (in.wide * in.wide)) - 0.0048, 0.0);
+  return vec4f(in.color * (0.62 * a + 0.16 * halo / in.wide) + vec3f(0.05, 0.09, 0.1) * halo * f32(in.wide > 1.5) + in.core * a, a * 0.7) * in.there;
 }
 // The sea is joined at its sides, so a cell is drawn at whichever of its places is nearer.
 fn place_at(p: vec2f) -> vec2f {
@@ -886,7 +888,7 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
   }
 
   // Under heat, cold or poison, messages and proteins gather in drops, which melt again when it is over.
-  // After long stress they set: small, dark amber beads that stay.
+  // After long stress they set: dark, jagged crumbs with a pale rim that stay.
   let set_ = cells[id].stuck;
   let harsh = max(clamp(2.5 * abs(cells[id].stress) + cells[id].venom - 0.2, 0.0, 1.0), smoothstep(0.05, 0.6, set_) * 0.75);
   if (harsh > 0.0 && deep > 0.06) {
@@ -894,7 +896,13 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
     let hh = pcg(u32(i32(floor(at_.x))) * 311u + u32(i32(floor(at_.y))) * 1741u + seed);
     let vv = length(fract(at_) - 0.5 - (vec2f(rnd(hh), rnd(hh + 1u)) - 0.5) * 0.5);
     let wide = (0.10 + 0.14 * rnd(hh + 3u)) * harsh;
-    o += mix(vec3f(0.25, 0.85, 0.75), vec3f(0.9, 0.42, 0.08), smoothstep(0.1, 0.5, set_)) * (0.35 * edge(vv - wide, px * 5.0) + 0.5 * line(abs(vv - wide), 0.02, px * 5.0)) * f32(rnd(hh + 2u) < 0.4) * smoothstep(0.06, 0.2, deep);
+    let firm = smoothstep(0.1, 0.5, set_);
+    let ragged = fract(at_) - 0.5; let turn_ = atan2(ragged.y, ragged.x);
+    let crumb = vv + firm * 0.045 * (abs(fract(turn_ * 0.955 + rnd(hh + 4u)) - 0.5) - 0.25) + firm * 0.03 * sin(turn_ * 7.0 + 9.0 * rnd(hh + 5u));
+    let here_ = f32(rnd(hh + 2u) < 0.4) * smoothstep(0.06, 0.2, deep);
+    o = mix(o, vec3f(0.035, 0.012, 0.02), 0.92 * firm * here_ * edge(crumb - wide, px * 5.0));
+    o += vec3f(1.0, 0.78, 0.7) * line(abs(crumb - wide), 0.022, px * 5.0) * firm * here_ * 0.8;
+    o += (1.0 - firm) * vec3f(0.25, 0.85, 0.75) * (0.35 * edge(vv - wide, px * 5.0) + 0.5 * line(abs(vv - wide), 0.02, px * 5.0)) * f32(rnd(hh + 2u) < 0.4) * smoothstep(0.06, 0.2, deep);
   }
   // An alarm runs through the cell as a wave of calcium, from the front to the back.
   let alarm_ = cells[id].spark;

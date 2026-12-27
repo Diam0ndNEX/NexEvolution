@@ -290,7 +290,7 @@ const WORDS: &[(&str, &str)] = &[
     ("{} taken down", "{} abgebaut"),
     ("It takes them down at night. At dawn it takes half a minute until all of them run again", "Nachts baut sie sie ab. Morgens dauert es eine halbe Minute, bis alle wieder laufen"),
     ("Hardened drops", "Verhärtete Tropfen"),
-    ("Long heat, cold or poison made protein set in amber beads. It grows more slowly until helper proteins and proteasomes dissolve them. When it divides, most of them stay in one half", "Lange Hitze, Kälte oder Gift ließ Eiweiß zu bernsteinfarbenen Perlen erstarren. Sie wächst langsamer, bis Helferproteine und Proteasomen sie auflösen. Bei der Teilung bleiben die meisten in einer Hälfte"),
+    ("Long heat, cold or poison made protein set in dark crumbs with a pale rim. It grows more slowly until helper proteins and proteasomes dissolve them. When it divides, most of them stay in one half", "Lange Hitze, Kälte oder Gift ließ Eiweiß zu dunklen Krümeln mit hellem Rand erstarren. Sie wächst langsamer, bis Helferproteine und Proteasomen sie auflösen. Bei der Teilung bleiben die meisten in einer Hälfte"),
     ("Used to warmth", "An Wärme gewöhnt"),
     ("It has rebuilt its skin for warmer or colder water than it was born for. That takes a minute or two", "Sie hat ihre Haut für wärmeres oder kälteres Wasser umgebaut, als sie geboren wurde. Das dauert ein bis zwei Minuten"),
     ("open", "offen"),

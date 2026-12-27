@@ -403,9 +403,9 @@ fn hills(p: vec2f, far: f32) -> f32 {
     // Crystals: shards that point down from the roof, each with its own glow that swells slowly.
     let q = vec2f(in.p.x * 0.7 + 0.12 * in.p.y, in.p.y * 0.16);
     let shard = rnd(pcg(u32(i32(floor(q.x)) + 9000)));
-    let facet = smoothstep(0.5, 0.05, abs(fract(q.x) - 0.5)) * (0.4 + 0.6 * step(fract(q.x), 0.5));
+    let facet = smoothstep(0.5, 0.05, abs(fract(q.x) - 0.5)) * (0.4 + 0.6 * smoothstep(0.62, 0.38, fract(q.x)));
     let tint = mix(vec3f(0.03, 0.2, 0.24), vec3f(0.14, 0.07, 0.26), smoothstep(0.35, 0.65, cloud(in.p * 0.02 + 11.0)));
-    c += tint * smoothstep(0.1, 0.9, lamp) * (0.55 + 1.5 * facet * smoothstep(0.2, 0.9, lamp + 0.4 * shard)) * (0.8 + 0.2 * sin(C.time * 0.5 + shard * 6.28));
+    c += tint * smoothstep(0.1, 0.9, lamp * (0.55 + 0.75 * cloud(in.p * vec2f(0.11, 0.07)))) * (0.55 + 1.5 * facet * smoothstep(0.2, 0.9, lamp + 0.4 * shard)) * (0.8 + 0.2 * sin(C.time * 0.5 + shard * 6.28));
   }
   // Brine lies like a second, heavier sea: with a skin that shines, slow billows, and dark at its bottom.
   if (e.w > 0.02) {

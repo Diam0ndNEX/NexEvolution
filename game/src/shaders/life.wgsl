@@ -899,6 +899,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let drive = clamp(-c.voltage / 50.0, 0.15, 1.3);
 
   // Osmosis: water flows to the saltier side. A wall pushes back, a contractile vacuole pumps water out.
+  // A storage vacuole swallows the salt, so the fluid around it stays milder, as in the plants of a salt marsh.
+  let mild = 1.0 - 0.6 * min(6.0 * f32(c.org[STORAGE_VACUOLE]) / bf, 1.0);
   let small = f32(c.sugar + c.pyruvate + c.lactate + c.amino + c.ammonium + c.phosphate + c.nucleo);
   let salty_out = na_out + k_out + 0.4 * look(at, SUGAR) / PATCH_VOLUME;
   let salty_own = (f32(c.na + c.k) + 0.4 * (small - max(f32(c.ammonium) - 0.2 * bf, 0.0)) + 0.2 * bf) / vol;   // hoarded nitrogen lies there as grains
@@ -1221,8 +1223,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let genome = genome_of(sp.want, sp.kinds, sp.ill.w);
   // Many nuclei hold spare copies of every gene.
   let at_risk = f32(genome) / 24.0 * (1.0 - 0.5 * sp.kinds[1].w) * (1.0 - 0.7 * min(f32(c.org[NUCLEUS]) / (0.06 * bf), 1.0))
-    // A sleeping cell winds its DNA up tight, where little can reach it.
-    * (1.0 - 0.6 * c.rest);
+    // A sleeping cell winds its DNA up tight, where little can reach it. A starving bacterium packs it into a crystal.
+    * (1.0 - 0.6 * max(c.rest, f32(c.org[NUCLEUS] == 0) * smoothstep(0.75, 0.92, hungry)));
   // The rays of ore break it, too. Dark pigment catches them, and some cells live from that, as fungi in Chernobyl do.
   let rays = f32(stuff(ground[patch_of(c.pos)]) == RAYS) * (0.15 + P.reactor);
   c.harm += dt * at_risk * 0.02 * rays * (1.0 - 0.8 * sp.coat.z);
@@ -1343,7 +1345,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // In a giant everything has far to go, unless threads of actin keep its fluid streaming in circles.
     slow *= 1.0 - 0.2 * smoothstep(500.0, 1200.0, bf) * (1.0 - min(20.0 * f32(c.org[ACTIN]) / bf, 1.0));
     // When salt draws the water out, everything inside gets so crowded that hardly anything finds its partner.
-    slow *= clamp(1.0 - 1.5 * (0.85 - swell), 0.4, 1.0);
+    slow *= clamp(1.0 - 1.5 * mild * (0.85 - swell), 0.4, 1.0);
     // Viruses take over the ribosomes, so hardly anything is built for the cell itself any more.
     slow *= 1.0 - 0.8 * min(2.0 * max(c.virus, 0.0), 1.0);
     let spare_room = max(1.0 - f32(genome) * select(1.5, 1.0, c.org[NUCLEUS] > 0) / bf, 0.3);
@@ -1369,7 +1371,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     let fo = some(c.raw, whole(dt * 0.6 * f32(c.raw) * able(c.org[ROUGH_ER], 0.07, bf)));
     c.raw -= fo;
     // Heat, cold and salt inside make more of them come out wrong. Helper proteins hold them in shape while they fold.
-    let bad = whole(f32(fo) * min(0.06 + 0.5 * heat + 0.2 * cold + 0.15 * max(na_in - 0.3, 0.0), 0.5) * (1.0 - 0.7 * sp.helper));
+    let bad = whole(f32(fo) * min(0.06 + 0.5 * heat + 0.2 * cold + 0.15 * max(na_in * mild - 0.3, 0.0), 0.5) * (1.0 - 0.7 * sp.helper));
     c.folded += fo - min(bad, fo); c.waste += min(bad, fo); spent += f32(fo) * 0.4;
     // Heat unfolds proteins.
     let undone = some(c.folded, whole(dt * 2.0 * heat * f32(c.folded)));
@@ -1432,12 +1434,14 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let bleached = 14.0 * smoothstep(0.55, 1.2, off / width) + 25.0 * f32(sp.want[2].y <= 0.0)
     // Without nitrogen it takes its own green apart to live on it, so blooms fade before they end.
     + 5.0 * f32(sp.kind == 0u) * smoothstep(0.02, 0.0, f32(c.ammonium + c.amino) / bf);
+  // Without energy the fluid sets like glass. Nothing moves in it any more, and so little breaks: yeast outlasts hunger that way.
+  let set_ = 1.0 - 0.4 * smoothstep(0.88, 0.98, hungry) * (1.0 - c.rest);
   // When building blocks run out, ribosomes are the first to be taken apart: there are thousands, and they have nothing to do.
   // Bacteria lay most of theirs to sleep in pairs instead, and are the first to grow again when food comes.
   let scarce = select(10.0, 2.0, c.org[NUCLEUS] == 0) * smoothstep(0.015, 0.003, f32(c.amino) / bf) * f32(f32(c.org[RIBOSOMES]) > 0.5 * sp.want[1].x * bf);
   let strain = select(0.0, scarce, old == RIBOSOMES) + select(0.0, 12.0 * dazed + bleached, old == CHLOROPLASTS) + select(0.0, 2.5 * need * (1.0 - 0.5 * thrift), old == MITOCHONDRIA) + select(0.0, 1.5 * icy, old == MICROTUBULES);
   if (c.org[old] > 3) {
-    let w = min(whole(dt * 0.0011 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison + 6.0 * heat + strain)), c.org[old] - 3);
+    let w = min(whole(dt * 0.0011 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison + 6.0 * heat + strain) * set_), c.org[old] - 3);
     c.org[old] -= w; c.waste += w; c.lipid += w * 2;
   }
   let out_waste = some(c.waste, whole(dt * f32(c.waste) * (0.008 + 12.0 * f32(c.org[PROTEASOMES]) / bf) * (1.0 + smoothstep(0.05, 0.12, f32(c.waste) / bf))));
@@ -1739,6 +1743,16 @@ fn swim(@builtin(global_invocation_id) id: vec3u) {
   // A long step follows the middle of the curve that the cell swims.
   let heading = c.angle + 0.5 * bend * (1.0 - 1.0 / P.stride);
   let fwd = vec2f(cos(heading), sin(heading));
+  // Bacteria of the mud build a chain of tiny magnets out of iron, which lines them up with the field of the planet. So they
+  // only have to try up and down to find the edge where the food from below meets oxygen from above. In a solar storm the
+  // field shakes, and the compass leads them anywhere.
+  let mine_ = species[TABLE + id.x];
+  if (c.org[NUCLEUS] == 0 && f32(c.iron) >= 0.008 * b && mine_.skin_vent + mine_.bond.y + mine_.bond.z + mine_.bond.w > 0.2) {
+    let air_ = f32(c.o2) / max(c.volume, 1.0);
+    let down = smoothstep(0.2, 0.5, air_) - smoothstep(0.08, 0.02, air_);
+    let north = 1.5707963 + P.more.y * 3.0 * sin(P.time * 0.7 + c.pos.x * 0.02);
+    turn += min(P.dt, 0.5) * awake * strong * (sin(north) * cos(c.angle) - cos(north) * sin(c.angle)) * down;
+  }
   let hit = push[id.x * 3u];
   let felt = unpack4x8unorm(bitcast<u32>(hit.z));
   let touch = felt.x * 4.0;
@@ -2056,6 +2070,9 @@ fn invent(g: ptr<function, Species>, part: u32) {
 // Cells without a nucleus take up genes from others around them, alive or not related at all, as bacteria do.
 fn pick_up(g: ptr<function, Species>, who: u32) {
   let from_ = species[TABLE + who];
+  // Genes against poison and viruses lie on small rings of their own, which are handed on most easily. That is how germs
+  // learn to live with medicine.
+  if (roll() < 0.3) { (*g).arms.z = max((*g).arms.z, from_.arms.z); (*g).ill.y = max((*g).ill.y, from_.ill.y); return; }
   if (roll() < 0.25) {
     // Also what others made out of copied genes.
     let v = u32(roll() * 28.0) % 28u;

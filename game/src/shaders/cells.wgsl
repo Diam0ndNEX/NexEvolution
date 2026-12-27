@@ -348,7 +348,14 @@ fn loose_dna(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
   let room = 1.0 - smoothstep(0.45, 1.0, r + 0.5 * (cloud(q * 2.0 + s) - 0.5));
   let k = (1.0 - smoothstep(0.02, 0.055 + p, f1)) + 0.75 * (1.0 - smoothstep(0.015, 0.045 + p, f2)) + 0.25 * exp(-f1 * 9.0);
   let twist = 0.7 + 0.3 * sin((w.x + w.y) * 38.0) * seen(16.0, p);
-  return Ink((vec3f(0.62, 0.32, 1.3) * k * twist * 0.62 + VIOLET * 0.10) * room, room * 0.75, vec3f(0.0));
+  let free = Ink((vec3f(0.62, 0.32, 1.3) * k * twist * 0.62 + VIOLET * 0.10) * room, room * 0.75, vec3f(0.0));
+  if (part.lit <= 0.0) { return free; }
+  // As a crystal: straight rows of it, layer upon layer, with protein between them.
+  let e = max(abs(q.x) * 0.87 + abs(q.y) * 0.5, abs(q.y));
+  let whole = 1.0 - smoothstep(0.80 - p, 0.80 + p, e);
+  let rows = line(abs(fract(q.y * 5.0) - 0.5), 0.16, p * 5.0) * (0.75 + 0.25 * sin(q.x * 44.0 + 3.14159 * floor(q.y * 5.0)) * seen(14.0, p));
+  let solid_ = (vec3f(0.55, 0.30, 1.25) * rows * 0.7 + vec3f(0.16, 0.10, 0.42)) * (1.0 + 0.35 * dot(q, lamp)) + vec3f(0.7, 0.55, 1.3) * line(abs(e - 0.79), 0.025, p) * 0.6;
+  return Ink(mix(free.c, solid_ * whole, part.lit), mix(free.a, whole * 0.95, part.lit), vec3f(0.0));
 }
 // Folded sheets around the nucleus, studded with ribosomes.
 fn rough_er(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
@@ -668,6 +675,15 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   return drop_shape(p, t) - wob * (1.0 - 0.8 * stiff) + stiff * 0.018 * cos(a * 6.0 + s);
 }
 
+// How far a place is from the middle of the nearest blister of a dying cell, in sizes of that blister, and its size. They sit
+// on the edge of the cell and bulge outward.
+fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
+  let k = (turn / 6.2831853 + 0.5) * 11.0;
+  let h = pcg(u32(k) * 57u + seed);
+  let grow = fract(C.time * (0.15 + 0.2 * rnd(h)) + rnd(h + 1u));
+  let size_ = (0.10 + 0.10 * rnd(h + 2u)) * dying * sqrt(grow) * step(grow, 0.96) * step(rnd(h + 3u), 0.8) + 0.001;
+  return vec2f(length(vec2f((fract(k) - 0.5) / 11.0 * 6.2831853 * (1.0 + d), d - 0.35 * size_)) / size_, size_);
+}
 @fragment fn near_fs(raw: Body) -> @location(0) vec4f {
   let in = bent(raw);
   let id = in.id.x;
@@ -689,6 +705,7 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   // Patterns around the edge fade out where the two halves pinch together.
   let calm = select(1.0, smoothstep(0.02, 0.2, abs(in.p.x)), t > 0.0);
 
+  let dying = smoothstep(0.35, 0.05, shown[id].health);
   // Light around the cell, and hairs that beat in waves.
   var rgb = base * exp(-max(d, 0.0) * 7.0) * (1.0 - smoothstep(0.2, 0.45, d)) * 0.085 * g * (1.0 - inside);
   let hairs = f32(cells[id].org[CILIA]) / b;
@@ -711,6 +728,10 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let x = (fract(k) - 0.5) / 22.0 * 6.2831853 * (1.0 + d);
     let rod = line(abs(x), 0.009, px) * smoothstep(fly - 0.16, fly - 0.02, d) * (1.0 - smoothstep(fly, fly + 0.015, d));
     rgb += mix(vec3f(1.1, 0.9, 0.55), vec3f(0.5, 1.3, 0.2), clamp(arms.y * 2.0, 0.0, 1.0)) * rod * step(rnd(h + 1u), 0.3 + arms.x) * min(fires * 4.0, 1.0) * (1.0 - fly * 1.8);
+  }
+  if (dying > 0.0 && d > 0.0 && d < 0.3) {
+    let ball = blister(turn, d, seed, dying);
+    rgb += (base * 0.35 + vec3f(0.22, 0.19, 0.16)) * (0.2 + 1.4 * pow(min(ball.x, 1.0), 4.0)) * edge(ball.x - 1.0, px / ball.y) * calm * g * (1.0 - inside);
   }
   // Slime: a soft, cloudy coat around the skin.
   // In a mat the coats of relatives reach each other and become one film.
@@ -783,6 +804,25 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   } else if (rnd(h + 3u) < f32(cells[id].org[PROTEASOMES]) / b * 5.0) {
     let barrel = edge(max(abs(gv.x) - 0.11, abs(gv.y) - 0.21), gp) * (0.7 + 0.3 * sin(gv.y * 52.0));
     o += vec3f(0.85, 0.32, 0.75) * barrel * smoothstep(0.08, 0.13, deep) * 0.8 * fine;
+  }
+  if (cells[id].org[NUCLEUS] == 0) {
+    // Genes against poison and viruses lie on small rings of DNA of their own.
+    let me = species[TABLE + id];
+    let rings_ = min(2.0 * me.arms.z + 2.0 * me.arms.y + 1.5 * me.ill.y, 4.0);
+    for (var i = 0u; i < 4u; i++) {
+      if (rings_ < f32(i) + 0.4) { break; }
+      let h2 = pcg(seed + i * 733u);
+      let q = in.p - 0.58 * vec2f(cos(6.28 * rnd(h2)), sin(6.28 * rnd(h2))) - 0.03 * vec2f(sin(C.time * 0.3 + f32(i)), cos(C.time * 0.23 + 2.0 * f32(i)));
+      let bent_ = 0.055 * (1.0 + 0.16 * sin(3.0 * atan2(q.y, q.x) + f32(h2 & 7u)));
+      o += vec3f(0.95, 0.35, 1.2) * line(abs(length(q) - bent_), 0.009, px) * (0.75 + 0.25 * sin(24.0 * atan2(q.y, q.x))) * calm * 0.9;
+    }
+    // A chain of iron crystals is their compass.
+    if (f32(cells[id].iron) >= 0.008 * b && me.skin_vent + me.bond.y + me.bond.z + me.bond.w > 0.2) {
+      let x = in.p.x * 15.0;
+      let q = vec2f(abs(fract(x) - 0.5) / 15.0, abs(in.p.y - 0.42 + 0.10 * in.p.x * in.p.x));
+      let bit = edge(max(q.x - 0.024, q.y - 0.027), px) * step(abs(floor(x) + 0.5), 7.0);
+      o = mix(o, vec3f(0.10, 0.10, 0.12) + vec3f(0.75, 0.62, 0.5) * smoothstep(0.012, 0.027, max(q.x, q.y)) * 0.8, bit * calm * 0.95);
+    }
   }
   // The first cells catch light, or the chemicals of vents, with folds of their own skin.
   let sp = TABLE + id;
@@ -886,15 +926,9 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     o += (vec3f(0.22, 0.6, 1.2) * gate + vec3f(1.2, 0.85, 0.35) * spark * sin(beat * 3.14159) * g * smoothstep(0.03, 0.2, cells[id].atp / b)) * seen(8.0, px) * calm * 0.9;
   }
   // Before a cell dies its skin comes loose from the threads below and blisters, and the blisters swell and burst.
-  let dying = smoothstep(0.35, 0.05, shown[id].health);
-  if (dying > 0.0 && deep < 0.45) {
-    let k = (turn / 6.2831853 + 0.5) * 13.0;
-    let h = pcg(u32(k) * 57u + seed);
-    let grow = fract(C.time * (0.15 + 0.2 * rnd(h)) + rnd(h + 1u));
-    let size_ = (0.09 + 0.10 * rnd(h + 2u)) * dying * sqrt(grow) * step(grow, 0.96) + 0.001;
-    let v = vec2f((fract(k) - 0.5) / 13.0 * 6.2831853 * (1.0 - deep), deep - skin_at - size_);
-    let ball = length(v) / size_;
-    o = mix(o, (base * 0.4 + vec3f(0.35, 0.30, 0.26)) * (0.25 + 1.5 * pow(min(ball, 1.0), 4.0)) * shade, edge(ball - 1.0, px / size_) * calm * 0.85 * f32(rnd(h + 3u) < 0.75));
+  if (dying > 0.0 && deep < 0.3) {
+    let ball = blister(turn, -deep, seed, dying);
+    o = mix(o, (base * 0.4 + vec3f(0.35, 0.30, 0.26)) * (0.25 + 1.5 * pow(min(ball.x, 1.0), 4.0)) * shade, edge(ball.x - 1.0, px / ball.y) * calm * 0.85);
   }
   // Darts wait below the skin, and venom in small green drops between them.
   if (arms.x > 0.02 && deep > skin_at + 0.02 && deep < skin_at + 0.19) {

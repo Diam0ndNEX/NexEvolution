@@ -172,7 +172,8 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   let nuc = nucleus_of(c.org[NUCLEUS], b);
   let s = c.seed;
   count = 0u;
-  awake_ = 1.0 - c.rest;
+  // Without energy it sets, too.
+  awake_ = (1.0 - c.rest) * smoothstep(0.0, 0.06, energy);
 
   // Large parts have fixed places around the nucleus.
   let er = clamp(f32(c.org[ROUGH_ER]) / b * 12.0, 0.0, 1.0);
@@ -197,7 +198,11 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   if (c.org[NUCLEUS] > 0) { // Viruses cut the DNA of their host to pieces and use them, so the nucleus shrinks and goes dark.
     let robbed = clamp(c.virus, 0.0, 1.0);
     put(Part(NUCLEUS_AT, nuc * (1.0 - 0.35 * robbed), 0.0, K_NUCLEUS, whole, f32(c.dna) / 24.0 * (1.0 - robbed), (s & 0xffffffu) | (u32(127.0 * clamp(f32(c.mrna) / (0.06 * b), 0.0, 1.0)) << 24u) | select(0u, 0x80000000u, c.org[NUCLEOLUS] > 0))); }
-  else { put(Part(vec2f(0.0), 0.44, f32(s & 7u), K_LOOSE_DNA, whole, f32(c.dna) / 24.0, s)); }
+  else {
+    // A starving bacterium packs its DNA into a small, tight crystal.
+    let tight = smoothstep(0.25, 0.08, energy) * (1.0 - c.rest);
+    put(Part(vec2f(0.0), mix(0.44, 0.25, tight), f32(s & 7u), K_LOOSE_DNA, whole, tight, s));
+  }
   if (c.org[EYESPOT] > 0) { put(Part(way(0.18) * 0.79, 0.075, 0.18, K_EYE, 1.0, c.light, s)); }
   let big = count;
 

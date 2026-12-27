@@ -858,7 +858,11 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
   }
 
   // The skin: two thin layers with gates in it, and light that gathers where it curves away.
-  let skin_at = select(0.022, 0.022 + 0.085 * stiff, stiff > 0.0);
+  // The wall stays where it is when salt draws the water out of a cell, and the skin peels off from it.
+  let wall_at = select(0.022, 0.022 + 0.085 * stiff, stiff > 0.0);
+  let peeled = select(0.0, smoothstep(0.92, 0.65, cells[id].volume / b) * stiff * (1.0 - cells[id].rest), stiff > 0.0);
+  let skin_at = wall_at + 0.13 * peeled * (0.55 + 0.45 * sin(turn * 5.0 + sf) * sin(turn * 3.0 - sf));
+  if (peeled > 0.02) { o = mix(o, vec3f(0.01, 0.03, 0.045) * shade, step(deep, skin_at) * min(peeled * 2.0, 1.0) * 0.9); }
   let below = max(deep - skin_at, 0.0);
   let bilayer = line(abs(deep - skin_at), 0.0065, px) + 0.8 * line(abs(deep - skin_at - 0.026), 0.0055, px);
   let tails_of_fat = (0.6 + 0.4 * sin(turn * 420.0)) * seen(67.0, px) * step(skin_at, deep) * step(deep, skin_at + 0.026);
@@ -879,7 +883,18 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let gate = edge(max(abs(abs(x) - 0.011) - 0.007, abs(y) - 0.026), px);
     let beat = fract(C.time * 0.9 + rnd(ph));
     let spark = 1.0 - smoothstep(0.004, 0.011, length(vec2f(x, y - mix(0.07, -0.07, beat))));
-    o += (vec3f(0.22, 0.6, 1.2) * gate + vec3f(1.2, 0.85, 0.35) * spark * sin(beat * 3.14159) * g) * seen(8.0, px) * calm * 0.9;
+    o += (vec3f(0.22, 0.6, 1.2) * gate + vec3f(1.2, 0.85, 0.35) * spark * sin(beat * 3.14159) * g * smoothstep(0.03, 0.2, cells[id].atp / b)) * seen(8.0, px) * calm * 0.9;
+  }
+  // Before a cell dies its skin comes loose from the threads below and blisters, and the blisters swell and burst.
+  let dying = smoothstep(0.35, 0.05, shown[id].health);
+  if (dying > 0.0 && deep < 0.45) {
+    let k = (turn / 6.2831853 + 0.5) * 13.0;
+    let h = pcg(u32(k) * 57u + seed);
+    let grow = fract(C.time * (0.15 + 0.2 * rnd(h)) + rnd(h + 1u));
+    let size_ = (0.09 + 0.10 * rnd(h + 2u)) * dying * sqrt(grow) * step(grow, 0.96) + 0.001;
+    let v = vec2f((fract(k) - 0.5) / 13.0 * 6.2831853 * (1.0 - deep), deep - skin_at - size_);
+    let ball = length(v) / size_;
+    o = mix(o, (base * 0.4 + vec3f(0.35, 0.30, 0.26)) * (0.25 + 1.5 * pow(min(ball, 1.0), 4.0)) * shade, edge(ball - 1.0, px / size_) * calm * 0.85 * f32(rnd(h + 3u) < 0.75));
   }
   // Darts wait below the skin, and venom in small green drops between them.
   if (arms.x > 0.02 && deep > skin_at + 0.02 && deep < skin_at + 0.19) {
@@ -920,10 +935,10 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     o = mix(o, vec3f(0.20, 0.09, 0.03) * (0.6 + 0.6 * dome), grain_ * coat.z * smoothstep(0.4, 0.1, deep) * smoothstep(0.03, 0.08, deep) * 0.85);
   }
   // Wall: layers of stiff fibres outside the skin.
-  if (stiff > 0.0 && deep < skin_at) {
-    let y = deep / skin_at;
+  if (stiff > 0.0 && deep < wall_at) {
+    let y = deep / wall_at;
     let weave = 0.66 + 0.15 * sin(turn * 60.0 + y * 7.0 + 3.0 * fog) * sin(turn * 47.0 - y * 9.0) * seen(28.0, px) + 0.25 * (cloud(vec2f(turn * 60.0 + 200.0, y * 3.0)) - 0.5) * seen(20.0, px);
-    let layers = 0.72 + 0.28 * sin(y * 25.0) * seen(4.0 / skin_at, px);
+    let layers = 0.72 + 0.28 * sin(y * 25.0) * seen(4.0 / wall_at, px);
     // Cellulose is greenish, the mesh of bacteria bluish, chitin amber, and glass clear, with rows of fine pores.
     let made = wall_kinds(species[TABLE + id].walls);
     let tone = mat4x3f(vec3f(0.10, 0.13, 0.07), vec3f(0.05, 0.12, 0.24), vec3f(0.42, 0.22, 0.05), vec3f(0.30, 0.42, 0.46)) * made;
@@ -931,7 +946,7 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     o = mix(o, c, stiff * (0.95 - 0.35 * made.w - 0.2 * made.y));
     if (made.w > 0.05) {
       let k = turn * 36.0 / 6.2831853;
-      let rows = vec2f((fract(k) - 0.5) / 36.0 * 6.2831853, (fract(y * 2.0) - 0.5) * 0.5 * skin_at);
+      let rows = vec2f((fract(k) - 0.5) / 36.0 * 6.2831853, (fract(y * 2.0) - 0.5) * 0.5 * wall_at);
       let glint = pow(max(dot(normalize(in.p + 1e-5), lamp), 0.0), 6.0);
       o += (vec3f(0.45, 0.75, 0.85) * (edge(abs(length(rows) - 0.016) - 0.004, px) * seen(16.0, px) * 0.5 + 0.10) + vec3f(1.0) * glint * 0.45) * made.w * stiff * g * calm;
     }

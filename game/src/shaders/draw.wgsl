@@ -257,7 +257,7 @@ fn hills(p: vec2f, far: f32) -> f32 {
   // In a drought the sea turns pale and milky with salt, and white crystals glitter below its surface.
   if (C.sky.w > 0.02) {
     let brine = min(C.sky.w, 2.0) * exp(-4.0 * uv.y);
-    c = mix(c, vec3f(0.05, 0.062, 0.06) * (0.2 + 0.8 * bright), 0.4 * brine);
+    c = mix(c, vec3f(0.085, 0.088, 0.07) * (0.15 + 0.85 * bright), 0.45 * brine);
     c += vec3f(0.5, 0.48, 0.42) * smoothstep(0.72, 0.9, cloud(in.p * 0.9 + vec2f(C.time * 0.15, -C.time * 0.1))) * brine * 0.12 * (0.2 + 0.8 * bright) * smoothstep(1.5, 5.0, C.zoom);
   }
   if (C.food == 0u) {
@@ -515,6 +515,12 @@ fn hills(p: vec2f, far: f32) -> f32 {
       stone = mix(stone, vec3f(0.085, 0.066, 0.048) * layers * (0.5 + 0.7 * lumps + 0.2 * speck) * (0.08 + 0.9 * bright), dry);
       stone += vec3f(0.1, 0.085, 0.06) * bright * exp(-under * 0.9);
       stone = mix(stone, vec3f(0.3, 0.36, 0.42) * (0.1 + 0.62 * bright), max(C.climate, 0.0) * exp(-under * 0.35) * 0.9);
+    }
+    // Where water steams away, salt grows on the rock in white crusts, the thicker the longer it lasts.
+    if (C.sky.w > 0.05) {
+      let reach = 0.07 * C.sky.w * (0.6 + 0.8 * cloud(vec2f(in.p.x * 0.06, 2.0)));
+      let crust = smoothstep(reach, 0.4 * reach, uv.y) * smoothstep(0.42, 0.75, 0.45 * cloud(in.p * 0.35) + 0.35 * cloud(in.p * 1.4) + 0.12 * min(C.sky.w, 4.0));
+      stone = mix(stone, vec3f(0.27, 0.255, 0.22) * (0.15 + 0.85 * bright) * (0.18 + 1.1 * smoothstep(0.0, 0.09, dot(stone, vec3f(0.33)))) * (0.7 + 0.5 * cloud(in.p * 0.9 + 5.0)), 0.8 * crust);
     }
     c = mix(c, stone, cover);
   }

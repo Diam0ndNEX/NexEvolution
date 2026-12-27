@@ -459,8 +459,8 @@ const PLANS: [(Kind, usize, f32, [f32; PARTS]); 7] = [
     (Kind::Simple, 2, 100.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
     // Like yeasts and moulds: a nucleus, but no chloroplasts and no mouth.
     (Kind::Simple, 2, 240.0, [ 0.13, 0.11, 0.08, 0.02, 0.14, 0.08, 0.06, 0.06, 0.12, 0.00, 0.00, 0.03, 0.00, 0.05, 0.01, 0.01, 0.01, 0.03, 0.02, 0.02, 0.00, 0.00, 0.00, 0.04]),
-    // Live from methane, ammonium and iron.
-    (Kind::Simple, 3,  95.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
+    // Live from methane, ammonium and iron, and one from what its large partner feeds it.
+    (Kind::Simple, 4,  95.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
 ];
 
 // Signals 0 to 15 are senses, 28 swims, 29 turns, 30 opens the mouth.
@@ -695,7 +695,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             let eats = |n| if brewer && i == n { 0.9 } else { 0.0 };
             // Some sorts can live together, such as algae and fungi in lichens.
             let mat = vents && i % 2 == 0 || kind == Kind::Plant && i == 2;
-            let docks = fungus || brewer && i == 0 || kind == Kind::Plant && matches!(i, 1 | 2) || kind == Kind::Grazer && i == 1;
+            let docks = fungus || brewer && matches!(i, 0 | 3) || kind == Kind::Plant && matches!(i, 1 | 2) || kind == Kind::Grazer && matches!(i, 1 | 3);
             let pact = if docks && start != Start::Early { [0.7, 0.6, 0.5, 0.0] } else if mat && start != Start::Early { [0.0, 0.4, 0.0, 0.0] } else { PLAIN.pact };
             // What it can stand and how it sticks together. Vents lie deep down.
             let sea = if start == Start::Early { [0.0, if vents { 0.8 } else { 0.0 }, 0.0, 0.0] } else {
@@ -721,7 +721,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus && !brewer { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.0 + 0.3 * i as f32 } else if fungus { [1.1, 0.9][i % 2] } else { [1.1, 1.35, 0.8, 1.2, 0.55, 1.0][i % 6] }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) }, ill: [d.roll(), if kind == Kind::Simple { 0.3 } else { 0.05 }, 0.0, if kind == Kind::Simple { 0.0 } else { 0.1 + 0.2 * d.roll() }], bond: [if kind == Kind::Simple { 0.0 } else { 0.3 }, eats(0), eats(1), eats(2)], guest: [0.0, 0.0, 0.0, if vents && i == 1 { 0.6 } else { 0.0 }], pact, sea, lodge: [0.0; 4] },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus && !brewer { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.0 + 0.3 * i as f32 } else if fungus { [1.1, 0.9][i % 2] } else { [1.1, 1.35, 0.8, 1.2, 0.55, 1.0][i % 6] }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: if brewer && i == 3 { 0.6 } else { 0.0 }, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) }, ill: [d.roll(), if kind == Kind::Simple { 0.3 } else { 0.05 }, 0.0, if kind == Kind::Simple { 0.0 } else { 0.1 + 0.2 * d.roll() }], bond: [if kind == Kind::Simple { 0.0 } else { 0.3 }, eats(0), eats(1), eats(2)], guest: [0.0, 0.0, 0.0, if vents && i == 1 { 0.6 } else { 0.0 }], pact, sea, lodge: [0.0; 4] },
                 links,
             });
         }

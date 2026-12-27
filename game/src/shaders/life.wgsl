@@ -615,14 +615,39 @@ fn partners(a: u32, b: u32) -> bool {
 fn mates(a: u32, b: u32) -> bool {
   return species[TABLE + a].sea.w > 0.1 && species[TABLE + b].sea.w > 0.1 && cells[a].species == cells[b].species;
 }
+// Bacteria with tails swim to the nearest large partner that they can reach. Once they sit on it, they push on and row it along.
+fn row_partner(me: u32) {
+  let pos = cells[me].pos;
+  var best = 1e9; var goal = vec2f(0.0); var who = me;
+  for (var k = 0u; k < 25u; k++) {
+    let p = pos + vec2f(f32(k % 5u) - 2.0, f32(k / 5u) - 2.0) * SQUARE;
+    if (p.x < 0.0 || p.y < 0.0 || p.x >= P.world.x || p.y >= P.world.y) { continue; }
+    let at = grid_of(p);
+    let from_ = starts[at]; let many = min(starts[at + 1u] - from_, 4u);
+    for (var n = 0u; n < many; n++) {
+      let other = sorted[from_ + n].z & ID;
+      if (cells[other].alive == 0u || cells[other].rest > 0.0 || cells[other].radius < 1.5 * cells[me].radius || !partners(me, other)) { continue; }
+      let off = cells[other].pos - pos;
+      let gap = length(off) - cells[other].radius;
+      if (gap < best) { best = gap; goal = off; who = other; }
+    }
+  }
+  if (who == me) { return; }
+  cells[me].angle = atan2(goal.y, goal.x);
+  if (best < cells[me].radius + 0.8 && species[TABLE + who].want[2].y <= 0.0) { cells[who].idle = 1.0; }
+}
 fn trade_with_partner(me: u32) {
   dice = pcg(cells[me].seed ^ (P.tick * 39916801u));
   if (cells[me].rest > 0.0) { return; }
   // The first partner that it touches, from a random place in its square on.
-  let at = grid_of(cells[me].pos);
+  // Large cells also look at a random place just outside their skin, since small ones that sit there have their middle in
+  // another square.
+  let way = roll() * 6.2831853;
+  let at = grid_of(cells[me].pos + vec2f(cos(way), sin(way)) * select(0.0, cells[me].radius + 1.5, cells[me].radius > 2.0 && roll() < 0.5));
   let from_ = starts[at]; let many = starts[at + 1u] - from_;
   let first = u32(roll() * f32(many));
   var who = me;
+  if (species[TABLE + me].pact.x > 0.05 && cells[me].org[NUCLEUS] == 0 && cells[me].org[FLAGELLA] > 0) { row_partner(me); }
   for (var n = 0u; n < min(many, 12u); n++) {
     let other = sorted[from_ + (first + n) % many].z & ID;
     if (other == me || cells[other].alive == 0u || !(partners(me, other) || mates(me, other)) || cells[other].rest > 0.0) { continue; }
@@ -631,8 +656,6 @@ fn trade_with_partner(me: u32) {
     if (dot(off, off) <= reach * reach) { who = other; break; }
   }
   if (who == me) { return; }
-  // Bacteria that sit on a much larger partner row it along with their tails.
-  if (cells[who].org[NUCLEUS] == 0 && cells[who].org[FLAGELLA] > 1 && cells[me].radius > 1.5 * cells[who].radius && species[TABLE + me].want[2].y <= 0.0) { cells[me].idle = 1.0; }
   // Whole numbers from here on, so that what leaves one cell is what reaches the other.
   let mine = vec3i(species[TABLE + me].pact.xyz * 16.0);
   let theirs = vec3i(species[TABLE + who].pact.xyz * 16.0);
@@ -640,7 +663,9 @@ fn trade_with_partner(me: u32) {
   let trust = 16 - select(0, 8 + mine.z / 2, theirs.y < 2);
   let dock = select(min(mine.x, theirs.x), i32(16.0 * min(species[TABLE + me].sea.w, species[TABLE + who].sea.w)), cells[me].species == cells[who].species);
   let gives = select(1, 2, cells[me].species == cells[who].species && job_of(cells[me].seed, species[TABLE + me].sea.w, cells[me].kin) == JOB_GIVER);
-  let part = dock * mine.y * trust * clamp(i32(P.stride), 1, 4) * 12 * gives / 4096;     // in 256ths
+  // Who rows gets the best of what its large partner has, since it is seldom found among all that touch that one.
+  let rows = cells[who].org[NUCLEUS] == 0 && cells[who].org[FLAGELLA] > 0 && cells[me].radius > 1.5 * cells[who].radius;
+  let part = min(dock * mine.y * trust * clamp(i32(P.stride), 1, 4) * 12 * gives * select(1, 8, rows) / 4096, 128);     // in 256ths
   if (part <= 0) { return; }
   var size = 1;
   for (var k = 0u; k < PARTS; k++) { size += cells[me].org[k]; }
@@ -1608,8 +1633,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Hungry cells do what real ones do. First they live on their own body and go on looking for food.
   // Only when they have grown thin, they form a cyst and rest, almost without cost.
   // The smell of enough prey keeps them awake, or wakes them. That gives thinned-out prey time to recover.
-  // Hunters are large, so a chase only pays off where prey is plentiful.
-  let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 1.6, meat) * P.prey_smell;
+  // Hunters notice a single one that comes near.
+  let prey = animal && prey_at(at, diet(sp.taste)) > mix(1.0, 0.5, meat) * P.prey_smell;
   // Light, sulfide, dissolved sugar, scraps outside and what fermenting leaves keep others awake, or wake them,
   // where these bring in more than staying alive costs.
   // Large bodies burn less for each part, as in all real life (Kleiber's law).

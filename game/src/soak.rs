@@ -375,6 +375,11 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
     let mean = |what: fn(&crate::species::Genes) -> f32| cells.iter().zip(&genes).filter(|(c, _)| c.alive == 1).map(|(_, g)| what(g)).sum::<f32>() / last.alive as f32;
     let burst: u32 = w.tale.folks.iter().map(|f| f.fates[crate::tale::LYSED]).sum();
     let docked: Vec<usize> = (0..4).map(|k| cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.kind == k && g.pact[0] > 0.05).count()).collect();
+    let sort = |k: u32| cells.iter().zip(&genes).filter(move |(c, g)| c.alive == 1 && g.kind == k);
+    say(format!("Rowed by bacteria: {} grazers, {} hunters. In cysts: {} of {} grazers, {} of {} hunters", sort(1).filter(|(c, g)| c.idle > 0.0 && g.want[9] <= 0.0).count(), sort(2).filter(|(c, g)| c.idle > 0.0 && g.want[9] <= 0.0).count(), sort(1).filter(|(c, _)| c.rest > 0.0).count(), sort(1).count(), sort(2).filter(|(c, _)| c.rest > 0.0).count(), sort(2).count()));
+    let docks = |k: std::ops::RangeInclusive<u32>| cells.iter().zip(&genes).filter(move |(c, g)| c.alive == 1 && c.rest <= 0.0 && k.contains(&g.kind) && g.pact[0] > 0.05);
+    let gaps: Vec<f32> = docks(3..=3).filter(|(c, g)| c.org[20] > 0 && g.want[2] <= 0.0).map(|(c, _)| docks(1..=2).map(|(o, _)| (o.pos[0] - c.pos[0]).hypot(o.pos[1] - c.pos[1]) - o.radius - c.radius).fold(9999.0, f32::min).round()).collect();
+    say(format!("Bacteria with tails that dock, and how far away their nearest large partner is: {gaps:?}"));
     say(format!("Partners gave each other food {} times. Cells that dock: {} plants, {} grazers, {} hunters, {} simple. Of all cells give: {:.3}, remember cheaters: {:.3}", w.tale.trades, docked[0], docked[1], docked[2], docked[3], mean(|g| f32::from(g.pact[1] > 0.05)), mean(|g| f32::from(g.pact[2] > 0.05))));
     let jobs = cells.iter().zip(&genes).filter(|(c, _)| c.alive == 1).fold([0u32; 5], |mut n, (c, g)| { n[c.job(g.sea[3])] += 1; n });
     let simple: Vec<_> = cells.iter().zip(&genes).filter(|(c, g)| c.alive == 1 && g.want[2] == 0.0).collect();

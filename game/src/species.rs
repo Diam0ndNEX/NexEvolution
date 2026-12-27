@@ -347,7 +347,7 @@ impl Genes {
         let number = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
         let skin = self.want[0].min(0.4);
         let makes = (self.want[9] + self.skin_light * skin).max(0.15 * (self.skin_vent + self.bond[1..].iter().map(|v| number(*v)).sum::<f32>()).min(1.0));
-        if self.want[12] > 0.015 && self.want[10] > 0.015 && self.want[12] + self.want[10] > 2.0 * makes {
+        if self.want[12] > 0.015 && self.want[10] > 0.015 && self.want[12] + self.want[10].min(2.5 * self.want[12]) > 2.0 * makes {
             if self.taste > 0.5 { 2 } else { 1 }
         } else if self.want[9] > 0.01 {
             0

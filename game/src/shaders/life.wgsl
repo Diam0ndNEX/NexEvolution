@@ -2421,7 +2421,9 @@ fn mutate(g: ptr<function, Species>) {
   settle(g);
 }
 fn lose_mouth(g: ptr<function, Species>) {
-  (*g).want[2].y += 0.5 * (*g).want[3].x; (*g).want[3].x = 0.0; (*g).want[2].z = min((*g).want[2].z, 0.012);
+  // The chloroplasts take the room of what it ate with, up to what plants have.
+  let room = (*g).want[3].x + max((*g).want[2].z - 0.012, 0.0);
+  (*g).want[2].y = max((*g).want[2].y, min((*g).want[2].y + room, 0.18)); (*g).want[3].x = 0.0; (*g).want[2].z = min((*g).want[2].z, 0.012);
   (*g).size = max((*g).size * 0.75, 40.0);
 }
 // Makes a set of genes whole again after a change.
@@ -2439,7 +2441,8 @@ fn settle(g: ptr<function, Species>) {
   for (var n = 0u; n < 6u; n++) { total += dot((*g).want[n], vec4f(1.0)); }
   for (var n = 0u; n < 6u; n++) { (*g).want[n] /= total; }
   // The way of life follows from the parts: eaters need food vacuoles and lysosomes, and twice as much of them as of what makes food.
-  let mouth = (*g).want[3].x + (*g).want[2].z;
+  // More lysosomes than the food vacuoles can use make nobody an eater.
+  let mouth = (*g).want[3].x + min((*g).want[2].z, 2.5 * (*g).want[3].x);
   let skin = min((*g).want[0].x, 0.4);
   // Whoever has the enzymes for the food of the vents lives mostly from that, even with a mouth, so it is no hunter yet.
   let makes = max((*g).want[2].y + (*g).skin_light * skin, 0.15 * min((*g).skin_vent + dot((*g).bond.yzw, vec3f(1.0)), 1.0));
@@ -2593,7 +2596,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   if (g.want[2].x > 0.0 && g.guest.x + g.guest.z < 0.05 && f32(d.o2) / max(d.volume, 1.0) < 0.05 && roll() < 0.03 * P.mutation) { g.guest.x = 0.3 + 0.4 * roll(); }
   // In good light, a child with green guests that already feed it may never build its mouth. All algae and plants came from eaters
   // that stopped eating. Only few of them make it, since they also have to do without the prey.
-  if (g.want[2].y > 0.02 && g.want[3].x > 0.0 && d.org[CHLOROPLASTS] > 1 && d.light > 0.4 && roll() < 0.15 * P.mutation) { lose_mouth(&g); settle(&g); }
+  if (g.want[2].y > 0.02 && g.want[3].x > 0.0 && d.org[CHLOROPLASTS] > 1 && d.light > 0.25 && roll() < 0.3 * P.mutation) { lose_mouth(&g); settle(&g); }
   // Jumping genes copy themselves, unless the cell keeps its DNA in good order. Each jump can break something.
   if (g.ill.w > 0.0) { g.ill.w = clamp(g.ill.w + 0.02 * roll() - 0.025 * g.repair * roll(), 0.0, 1.0); }
   // Broken DNA is copied wrongly, so cells that divide before they have mended it make more mistakes.

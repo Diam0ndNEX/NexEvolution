@@ -23,11 +23,13 @@ pub enum Group {
     GreenHunter,
     Cannibal,
     Unknown,
+    // Last, since worlds remember these by their place.
+    MixedFeeder,
 }
 impl Group {
-    pub const ALL: [Group; 14] = {
+    pub const ALL: [Group; 15] = {
         use Group::*;
-        [Plant, LightCatcher, ChemicalEater, SugarDrinker, Scavenger, FilterFeeder, Grazer, Hunter, TopHunter, Omnivore, GreenGrazer, GreenHunter, Cannibal, Unknown]
+        [Plant, LightCatcher, ChemicalEater, SugarDrinker, Scavenger, FilterFeeder, Grazer, Hunter, TopHunter, Omnivore, GreenGrazer, GreenHunter, Cannibal, Unknown, MixedFeeder]
     };
     pub fn name(self) -> &'static str {
         match self {
@@ -45,6 +47,7 @@ impl Group {
             Group::GreenHunter => "Green hunter",
             Group::Cannibal => "Cannibal",
             Group::Unknown => "Unknown way of life",
+            Group::MixedFeeder => "Mixed feeder",
         }
     }
     /// What it takes to live like this, for the list of the ways of life.
@@ -64,6 +67,7 @@ impl Group {
             Group::GreenHunter => "Catches light and hunts as well",
             Group::Cannibal => "Eats its own species too",
             Group::Unknown => "It has not eaten enough yet to tell",
+            Group::MixedFeeder => "Lives from a bit of everything: light, chemicals, sugar and scraps",
         }
     }
     /// The group of cells with these genes that live from this.
@@ -108,7 +112,7 @@ impl Group {
         } else if sugar > 0.5 {
             Group::SugarDrinker
         } else {
-            Group::Unknown
+            Group::MixedFeeder
         }
     }
     /// A first guess from the genes, for cells that have not lived yet.
@@ -162,7 +166,7 @@ mod tests {
         assert_eq!(of([0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0]), Group::Omnivore);
         assert_eq!(of([0.5, 0.0, 0.0, 0.0, 0.1, 0.4, 0.0, 0.0]), Group::GreenHunter);
         assert_eq!(of([0.0, 0.0, 0.0, 0.0, 0.3, 0.3, 0.0, 0.4]), Group::Cannibal);
-        assert_eq!(of([0.1, 0.3, 0.3, 0.3, 0.0, 0.0, 0.0, 0.0]), Group::Unknown);
+        assert_eq!(of([0.1, 0.3, 0.3, 0.3, 0.0, 0.0, 0.0, 0.0]), Group::MixedFeeder);
         assert_eq!(remembered([0xff, 0]), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         assert_eq!(remembered([9 << 16, 0]), [0.0; 8], "too little to tell");
     }

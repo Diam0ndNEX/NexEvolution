@@ -2416,7 +2416,8 @@ fn settle(g: ptr<function, Species>) {
   // The way of life follows from the parts: eaters need food vacuoles and lysosomes, and twice as much of them as of what makes food.
   let mouth = (*g).want[3].x + (*g).want[2].z;
   let skin = min((*g).want[0].x, 0.4);
-  let makes = max((*g).want[2].y + (*g).skin_light * skin, 0.5 * skin * ((*g).skin_vent + dot((*g).bond.yzw, vec3f(1.0))));
+  // Whoever has the enzymes for the food of the vents lives mostly from that, even with a mouth, so it is no hunter yet.
+  let makes = max((*g).want[2].y + (*g).skin_light * skin, 0.2 * min((*g).skin_vent + dot((*g).bond.yzw, vec3f(1.0)), 1.0));
   if ((*g).want[3].x > 0.015 && (*g).want[2].z > 0.015 && mouth > 2.0 * makes) { (*g).kind = select(1u, 2u, (*g).taste > 0.5); }
   else { (*g).kind = select(3u, 0u, (*g).want[2].y > 0.01); }
 }

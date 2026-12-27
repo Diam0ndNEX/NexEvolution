@@ -368,7 +368,7 @@ impl Genes {
             3
         };
         self.switches = self.switches.map(Switch::tidy);
-        self.warm = number(self.warm).clamp(0.4, 2.0);
+        self.warm = number(self.warm).clamp(0.1, 2.8);
         self.helper = number(self.helper).clamp(0.0, 1.0);
         self.repair = number(self.repair).clamp(0.0, 1.0);
         self.glow = number(self.glow).clamp(0.0, 1.0);
@@ -432,7 +432,7 @@ pub fn descendant_name(parent: &str, new_life: bool, seed: u32, taken: impl Fn(&
 pub fn distance(a: &Genes, b: &Genes) -> f32 {
     let parts: f32 = a.want.iter().zip(&b.want).map(|(a, b)| (a - b).abs()).sum();
     let life = if a.kind == b.kind { 0.0 } else { 0.15 };
-    let react = a.switches.iter().zip(&b.switches).map(|(a, b)| 0.04 * (a.change - b.change).abs()).sum::<f32>() + 0.15 * (a.warm - b.warm).abs() + 0.06 * ((a.helper - b.helper).abs() + (a.repair - b.repair).abs())
+    let react = a.switches.iter().zip(&b.switches).map(|(a, b)| 0.04 * (a.change - b.change).abs()).sum::<f32>() + 0.25 * (a.warm - b.warm).abs() + 0.06 * ((a.helper - b.helper).abs() + (a.repair - b.repair).abs())
         + 0.06 * (a.arms.iter().zip(&b.arms).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.glow - b.glow).abs())
         + 0.06 * (a.form.iter().chain(&a.coat).zip(b.form.iter().chain(&b.coat)).map(|(a, b)| (a - b).abs()).sum::<f32>() + (a.rear - b.rear).abs() + (a.spikes - b.spikes).abs())
         + 0.05 * ([(a.eat, b.eat), (a.walls, b.walls), (a.cut, b.cut), (a.skin, b.skin)].iter().flat_map(|(a, b)| a.iter().zip(b)).map(|(a, b)| (a - b).abs()).sum::<f32>() + 2.0 * (a.ether - b.ether).abs() + (a.outside - b.outside).abs() + (a.leftover - b.leftover).abs() + (a.odor - b.odor).abs() + (a.ill[1] - b.ill[1]).abs() + a.bond.iter().zip(&b.bond).map(|(a, b)| (a - b).abs()).sum::<f32>() + a.guest.iter().zip(&b.guest).chain(a.pact.iter().zip(&b.pact)).chain(a.sea.iter().zip(&b.sea)).chain(a.lodge.iter().zip(&b.lodge)).map(|(a, b)| (a - b).abs()).sum::<f32>())
@@ -483,6 +483,8 @@ fn wired(kind: usize, d: &mut Dice) -> Vec<[u32; 2]> {
     // Who smells the alarm of others turns away. Eaters go after prey that they see, and everyone else away from enemies.
     links.push(link(73, 29, -0.8 * (0.85 + 0.3 * d.roll())));
     if kind == 1 || kind == 2 {
+        // Like plankton in every real sea, they go down where it is bright and come up again in the dark.
+        links.push(link(1, 24, 0.5 * (0.85 + 0.3 * d.roll())));
         links.push(link(64, 29, 1.2 * (0.85 + 0.3 * d.roll())));
         links.push(link(65, 28, 0.3 * (0.85 + 0.3 * d.roll())));
     }
@@ -709,7 +711,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus && !brewer { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 0.9 + 0.25 * i as f32 } else { 0.94 }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) }, ill: [d.roll(), if kind == Kind::Simple { 0.3 } else { 0.05 }, 0.0, if kind == Kind::Simple { 0.0 } else { 0.1 + 0.2 * d.roll() }], bond: [if kind == Kind::Simple { 0.0 } else { 0.3 }, eats(0), eats(1), eats(2)], guest: [0.0, 0.0, 0.0, if vents && i == 1 { 0.6 } else { 0.0 }], pact, sea, lodge: [0.0; 4] },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus && !brewer { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.0 + 0.3 * i as f32 } else { [1.1, 1.35, 0.8, 1.2, 0.55, 1.0][i % 6] }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) }, ill: [d.roll(), if kind == Kind::Simple { 0.3 } else { 0.05 }, 0.0, if kind == Kind::Simple { 0.0 } else { 0.1 + 0.2 * d.roll() }], bond: [if kind == Kind::Simple { 0.0 } else { 0.3 }, eats(0), eats(1), eats(2)], guest: [0.0, 0.0, 0.0, if vents && i == 1 { 0.6 } else { 0.0 }], pact, sea, lodge: [0.0; 4] },
                 links,
             });
         }

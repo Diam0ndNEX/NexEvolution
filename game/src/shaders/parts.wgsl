@@ -47,6 +47,9 @@ struct Camera {
   more: vec4f,                     // how many times deeper than a small sea it is, the planet, its noon, and the first row of water in view
   giant: vec4f,                    // a dead giant: where it is, how much of it is left, and a number of its own
   river: vec4f,                    // the mouth of a river: where, how strongly it pushes to the right, and how far
+  zones: array<vec4f, ZONES>,      // where something goes on in the sea, as in `Params`
+  brews: array<vec4f, ZONES>,
+  sky: vec4f,                      // comet rain, a solar storm, and dust from the desert
 }
 // A dead cell that is falling to pieces, see food.wgsl.
 struct Scrap { pos: vec2f, radius: f32, angle: f32, color: vec3f, born: f32, seed: u32, green: f32, pad: vec2f }
@@ -71,7 +74,8 @@ fn energy_of(c_atp: f32, rest: f32) -> f32 { return (0.35 + 0.65 * clamp(c_atp /
 // After the patches comes one entry for each column, with how thick the ice or rock at the surface is (`heat`) and
 // whether it is ice (`pad`, or below 0 how high an island of rock rises there), and then one for the air, with its oxygen
 // (`shown.x`), carbon dioxide (`shown.y`) and methane (`heat`): 1 is as much as in a green world.
-struct Sea { half: vec2f, shown: vec2f, heat: f32, pad: f32 }
+// `germs` is how thick the viruses are, and `mark` which skin they fit.
+struct Sea { half: vec2f, shown: vec2f, heat: f32, pad: f32, germs: f32, mark: f32 }
 fn wave(soft: vec2u) -> vec4f { return vec4f(unpack2x16snorm(soft.x), unpack2x16snorm(soft.y)); }
 // Turns a place in a soft body into the same place in a round one.
 fn soften(p: vec2f, a: vec4f, b: vec4f) -> vec2f {

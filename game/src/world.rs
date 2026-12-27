@@ -1,4 +1,5 @@
 //! The living world on the graphics card.
+use crate::happen::ZONES;
 use crate::god::TRAY_HEAD;
 use crate::map::MapPlan;
 use crate::nature::{FLOATS, Fresh, Nature, Sites, State, Weather, Wild};
@@ -52,12 +53,15 @@ const SLOTS: u32 = 2;
 /// How much room each cell gets. The seas of today hold more rock and deep dark water, so they are larger.
 const ROOM: f32 = 13.0;
 const MORE_ROOM: f32 = 1.5;
+const MOST_WATER: f32 = 4.0 * 9_000_000.0;
 /// Seconds of the world, and of the player, that pass at least before the ground is laid out anew.
 const LAY_EVERY: f64 = 4.0;
 const LAY_WAIT: f32 = 0.25;
 /// Width and height of a sea in patches.
 pub fn sea_size(scale: u32, plan: &MapPlan) -> [u32; 2] {
     let area = scale as f32 * ROOM * if plan.classic { 1.0 } else { MORE_ROOM * plan.size.side().powi(2) };
+    // More water than this doesn't fit into one piece of the card's memory.
+    let area = if plan.size == crate::map::Size::Ocean { area.min(MOST_WATER) } else { area };
     // Wide like an ocean, with a seam where left meets right.
     let wide = plan.form.wide();
     [((area * wide).sqrt() / 2.0).ceil() as u32, ((area / wide).sqrt() / 2.0).ceil() as u32]
@@ -88,7 +92,7 @@ pub fn river(sites: &Sites, w: &Weather, high: f32) -> [f32; 4] {
     sites.river.map_or([0.0, 0.0, 0.0, far], |([x, y], side)| [(x + side * far * 0.25) * 2.0, y * 2.0, 5.0 * side * w.river, far])
 }
 /// Uniform data must start at multiples of this.
-const SLOT: u64 = 512;
+const SLOT: u64 = 768;
 /// Bytes for the air above the sea: carbon dioxide, oxygen, nitrogen and methane.
 const AIR: u64 = 16;
 /// Numbers in each patch of water.
@@ -141,6 +145,14 @@ struct Params {
     deep: [u32; 4],
     giant: [f32; 4],
     river: [f32; 4],
+    /// Where the cold end of the world is, how much warmer the other one is, how cold the deep is, how strongly seasons are felt.
+    climes: [f32; 4],
+    /// Where something goes on: place, reach and how fast it turns. Then how much warmer it is there, and the methane,
+    /// sulfide and food that come up. See `Zone` in happen.rs.
+    zones: [[f32; 4]; ZONES],
+    brews: [[f32; 4]; ZONES],
+    /// Comet rain, how strongly the ground shakes, how much spray the storm throws up.
+    sky: [f32; 4],
     floats: [[f32; 4]; FLOATS],
 }
 
@@ -161,6 +173,18 @@ const SINK: f32 = 0.28;
 /// What share of a patch moves on in a normal step where the water streams one patch a second.
 const DRIFT: f32 = 1.0 / STEPS_PER_SECOND as f32;
 
+/// Where the cold end of the world lies, in world units, how much warmer the other end is, how cold the deep is, and how
+/// strongly seasons are felt. The cold end is where the ice is. See `climate_at` in base.wgsl.
+fn climes(sites: &Sites, plan: MapPlan, seed: u32, water: [u32; 2]) -> [f32; 4] {
+    let wide = water[0] as f32 * 2.0;
+    if plan.planet.still() {
+        // The sun stands over the middle for ever.
+        return [0.0, 0.5, 0.35, 0.6];
+    }
+    let cold = sites.ice.map_or_else(|| crate::species::Dice(seed ^ 0xc01d).roll() * wide, |i| i.0 * 2.0);
+    [cold, 0.3, 0.42, 1.5]
+}
+
 /// Light and warmth at one moment. Both are 1 on average, so the sea gets as much energy as without them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sky {
@@ -177,6 +201,10 @@ pub struct Sky {
     pub night: bool,
 }
 impl Sky {
+    /// How much brighter the season makes a day than the average.
+    pub fn sunny(age: f64) -> f32 {
+        (1.0 + 0.4 * ((age / DAY / YEAR).fract() * std::f64::consts::TAU).sin()) as f32
+    }
     pub fn at(age: f64) -> Self {
         // A world begins on a spring morning.
         let days = age / DAY + 0.25;
@@ -186,11 +214,10 @@ impl Sky {
             0.06 + t * t * (3.0 - 2.0 * t)
         };
         let year = (age / DAY / YEAR).fract();
-        let wave = (year * std::f64::consts::TAU).sin();
         // The average of `shine` over a whole day.
         const MEAN: f64 = 0.5352;
         Self {
-            day: (shine(height) / MEAN * (1.0 + 0.22 * wave)) as f32,
+            day: (shine(height) / MEAN * Self::sunny(age) as f64) as f32,
             hour: days.fract() as f32,
             // Water warms up and cools down later than the light changes.
             season: (1.0 + 0.14 * ((year - 0.06) * std::f64::consts::TAU).sin()) as f32,
@@ -417,7 +444,13 @@ pub fn storage(binding: u32, read_only: bool, vis: wgpu::ShaderStages) -> wgpu::
 pub fn uniform(vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry { binding: 0, visibility: vis, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None }
 }
-pub fn shader(device: &wgpu::Device, label: &str, text: String) -> wgpu::ShaderModule {
+/// Pieces of the shaders that a test replaces, with what stands there instead. See `rules` in trials.rs.
+pub static SWAPS: std::sync::RwLock<Vec<(&str, &str)>> = std::sync::RwLock::new(Vec::new());
+
+pub fn shader(device: &wgpu::Device, label: &str, mut text: String) -> wgpu::ShaderModule {
+    for (old, new) in SWAPS.read().expect("the swaps").iter() {
+        text = text.replace(old, new);
+    }
     device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(text.into()) })
 }
 pub fn bind(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, bufs: &[&wgpu::Buffer]) -> wgpu::BindGroup {
@@ -832,6 +865,8 @@ pub struct World {
     pub tale: Tale,
     /// The mark of the viruses that the player brings in.
     pub strain: f32,
+    /// Weather that a test holds on to.
+    pub force: Option<fn(&mut Weather)>,
 }
 
 impl Stats {
@@ -951,6 +986,10 @@ impl World {
             fall: [0.0, 0.0, 1.0, 0.0],
             giant: [0.0; 4],
             river: [0.0; 4],
+            climes: climes(&map.sites, plan, seed, [water_w, water_h]),
+            zones: [[0.0; 4]; ZONES],
+            brews: [[0.0; 4]; ZONES],
+            sky: [0.0; 4],
             deep: [plan.size.deep().filter(|_| !plan.classic).map_or(4 * water_h, |d| (d * water_h as f32) as u32), side.to_bits(), home[0].to_bits(), home[1].to_bits()],
             floats: [[0.0; 4]; FLOATS],
         };
@@ -1016,6 +1055,7 @@ impl World {
             tree: Tree::new(lines, Vec::new()),
             tale: Tale::default(),
             strain: 0.5,
+            force: None,
         };
         world.breathe([co2, o2, 0].map(|n| n as u32 * w as u32));
         world
@@ -1173,6 +1213,10 @@ impl World {
     pub fn water_code(&self) -> u32 {
         self.params.deep[0] << 2 | self.params.water_side & 3
     }
+    /// The event of happen.rs that goes on now.
+    pub fn going_on(&self) -> Option<(usize, u32)> {
+        self.weather.on.checked_sub(1).map(|i| (i as usize, self.weather.on))
+    }
     /// Seconds that have passed inside the world.
     pub fn age(&self) -> f64 {
         self.age
@@ -1181,6 +1225,9 @@ impl World {
     /// Finds out how bright and warm it is now.
     fn look_up(&mut self) {
         self.weather = self.nature.weather(&self.sites, self.age);
+        if let Some(change) = self.force {
+            change(&mut self.weather);
+        }
         let sky = crate::nature::sky(self.age, &self.weather);
         (self.params.day, self.params.season) = (sky.day, sky.season);
         (self.params.storm, self.params.tide, self.params.wind, self.params.wind_at) = (self.weather.storm, self.weather.tide, self.weather.wind, self.weather.wind_at);
@@ -1189,14 +1236,16 @@ impl World {
         (self.params.reactor, self.params.magnet) = (a.reactor, a.magnet);
         // The magnetic field keeps the wind of the sun away. While its poles change places, more of that reaches the sea.
         let bare = 1.0 - a.magnet;
-        self.params.uv = self.ozone * (1.0 + 0.8 * bare) * a.planet.traits().uv;
-        self.params.mutation = self.recipe.mutation * (1.0 + bare);
-        self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 9.0 * a.slide, (high * 0.09).clamp(6.0, 60.0)];
+        self.params.uv = self.ozone * (1.0 + 1.5 * bare) * (1.0 + 9.0 * a.flare) * a.planet.traits().uv;
+        self.params.mutation = (self.recipe.mutation * (1.0 + 1.5 * bare) * (1.0 + 4.0 * a.flare) * a.planet.traits().rays).min(1.0);
+        [self.params.zones, self.params.brews] = crate::happen::laid(&a.zones, self.size);
+        self.params.sky = [a.comet, a.quake, a.storm * a.storm, 0.0];
+        self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 20.0 * a.slide, (high * 0.15).clamp(8.0, 100.0)];
         let since = a.meteor - crate::nature::FALL as f32;
         let hot = if a.meteor >= 0.0 && since > 0.0 { (1.0 - since / 30.0).max(0.0) } else { 0.0 };
         self.params.giant = [a.giant[0] * 2.0, a.giant[1] * 2.0, a.giant[2], a.giant[3]];
         self.params.river = river(&self.sites, &a, high);
-        self.params.fall = [a.meteor_at * wide, hot, (wide * 0.05).max(12.0), 0.0];
+        self.params.fall = [a.meteor_at * wide, hot, (wide * 0.05).max(12.0), Nature::ash(&a)];
         let now = self.nature.drifting(&self.sites, self.params.water_w as usize, self.age);
         self.params.floats = [[0.0; 4]; FLOATS];
         for (to, (id, [x, half, deep])) in self.params.floats.iter_mut().zip(&now) {
@@ -1311,12 +1360,29 @@ impl World {
         }
     }
 
+    /// Lets viruses loose that fit the most common species, in clouds all over the upper sea.
+    fn plague(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, seed: u32) {
+        let Some(l) = self.tree.lines.iter().filter(|l| l.slot != NONE).max_by_key(|l| l.now) else { return };
+        let before = std::mem::replace(&mut self.strain, l.genes.ill[0]);
+        let mut dice = crate::species::Dice(seed ^ self.age as u32);
+        for _ in 0..24 {
+            let at = [dice.roll() * self.size[0], (0.02 + 0.5 * dice.roll()) / f32::from_bits(self.params.deep[1]).max(1.0) * self.size[1]];
+            for _ in 0..3 {
+                self.shape(device, queue, p, crate::shape::Shape::Virus, at, 16.0);
+            }
+        }
+        self.strain = before;
+    }
+
     /// Lets the sea change by itself, as far as it has not yet at this age. With `wait`, all of it is done at once.
     pub fn change(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, wait: bool) {
         let [w, h] = self.water_size().map(|n| n as usize);
         let from = std::mem::replace(&mut self.told, self.age);
         for e in self.nature.events(&self.sites, w, h, from, self.age) {
             self.tree.events.push(e);
+            if e.what == crate::tree::HAPPEN + crate::happen::PLAGUE as u32 {
+                self.plague(device, queue, p, e.species);
+            }
             if let (crate::tree::METEOR, Some(at)) = (e.what, e.at()) {
                 let radius = (self.size[1] * 0.17).min(120.0);
                 self.act(device, queue, p, crate::god::Act::Remove(crate::god::Cells::Around { at: [at[0] * self.size[0], 0.0], radius }));

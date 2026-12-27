@@ -40,7 +40,7 @@ const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES 
 // The seeds of the watched cells. After those of the player come the pet and its children, which the card enters itself.
 const S_WATCHED = 15376u; const PET = 8u; const WATCHED = 16u;
 // How easily viruses find a cell: large ones more easily, and all of them more easily where many live close together.
-const SPREAD = 0.04;
+const SPREAD = 0.05;
 // Behind everything else, a row for every species: how many cells, how many of them in cysts, how its cells died and how
 // many were born, then the first species that came from it and the next one with the same parent, each as its number + 1.
 const S_ROWS = 22433u; const ROW = 20u; const FIRST_CHILD = 18u; const NEXT_CHILD = 19u;
@@ -84,6 +84,30 @@ fn radius_of(b: i32) -> f32 { return clamp(0.045 * sqrt(f32(max(b, 1))), 0.25, 1
 // wind and waves reach as deep in every sea.
 fn sea_side() -> f32 { return bitcast<f32>(P.deep.y); }
 fn depth_of(y: f32) -> f32 { return y / P.world.y * sea_side(); }
+// How warm the water of a patch wants to be: warm at the top and icy in the deep, tropical on one side of the world and
+// polar on the other, and hot where the ground is. Seasons and weather reach the surface most, and the poles more than
+// the tropics. 1 is 20 degrees, and each 0.05 is one more.
+fn climate_at(g: u32, p: vec2f) -> f32 {
+  let deep = depth_of(p.y);
+  let top = exp(-3.5 * deep);
+  let pole = cos(6.2831853 * (p.x - P.climes.x) / P.world.x);
+  let place = warmth_of(g) - P.climes.y * pole * top - P.climes.z * (1.0 - top) + 0.9 * vent_of(g);
+  let felt = P.climes.w * (P.season * P.green - 1.0) * (0.12 + top * (1.0 + 0.6 * pole));
+  var more = 0.0;
+  for (var i = 0u; i < ZONES; i++) { if (P.brews[i].x != 0.0) { let off = zone_off(p, i); more += P.brews[i].x * exp(-dot(off, off)); } }
+  // Where a meteor just fell, the water boils.
+  if (P.fall.y > 0.0) { let off = around(p.x, P.fall.x) / P.fall.z; more += 6.0 * P.fall.y * exp(-off * off - 6.0 * deep); }
+  return clamp(place + felt + more, 0.02, 3.9);
+}
+// How far a place lies to the right of another one, the short way around the world.
+fn around(x: f32, from_: f32) -> f32 { return x - from_ - P.world.x * round((x - from_) / P.world.x); }
+fn zone_off(p: vec2f, i: u32) -> vec2f { return vec2f(around(p.x, P.zones[i].x), p.y - P.zones[i].y) / max(P.zones[i].z, 1.0); }
+// How the water runs around the middle of such places, as the same hills as `hill` in water.wgsl.
+fn whirls(p: vec2f) -> vec2f {
+  var v = vec2f(0.0);
+  for (var i = 0u; i < ZONES; i++) { if (P.zones[i].w != 0.0) { let off = zone_off(p, i); v += 2.0 * P.zones[i].w * exp(-dot(off, off)) * vec2f(off.y, -off.x); } }
+  return v;
+}
 fn patches() -> u32 { return P.water_w * P.water_h; }
 fn patch_of(p: vec2f) -> u32 {
   // The left and right edges of the sea are joined.
@@ -154,7 +178,7 @@ fn swirls() -> vec4f {
   return vec4f(lap * max(round(0.045 / lap), 1.0), 0.045, lap * max(round(0.0167 / lap), 1.0), 0.0184);
 }
 // Storms stir the upper water. Tides move all of it to and fro in two large rings.
-fn stirred(y: f32) -> f32 { return 0.9 * (1.0 + 1.8 * P.storm * exp(-7.0 * depth_of(y))); }
+fn stirred(y: f32) -> f32 { return 0.9 * (1.0 + 5.0 * P.storm * exp(-7.0 * depth_of(y))); }
 fn tides() -> vec2f { return vec2f(12.5663706 / P.world.x, 3.1415927 / P.world.y); }
 // The swirls as hills and valleys: water runs along lines of equal height, so as much flows into any place as
 // flows out. The hills end at rock and at the seabed. The second half of `ground` says how near those are.

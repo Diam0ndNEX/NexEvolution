@@ -1,11 +1,18 @@
 //! What speaks for each gene and what against it, in English and German. Shown wherever a gene or a part is explained.
 use crate::lang::german;
-use crate::ui::{GOOD, TROUBLE};
+use crate::ui::{BLUE, GOLD, GOOD, TROUBLE};
 use egui::Color32;
 
-/// The good and the bad as lines with their colours, to be shown below what a gene does.
+/// The good and the bad as lines with their colours, to be shown below what a gene does. Then the warmth it works best in,
+/// and what is known about it from real life.
 pub fn lines(name: &str) -> impl Iterator<Item = (String, Color32)> {
-    why(name).into_iter().flat_map(|[good, bad]| [(format!("+  {good}"), GOOD), (format!("\u{2212}  {bad}"), TROUBLE)])
+    let warm = crate::real::best(name).map(|t| (format!("{} {t}", if german() { "Wärme:" } else { "Warmth:" }), GOLD));
+    let real = crate::real::fact(name).map(|t| (format!("{} {t}", if german() { "In echt:" } else { "In real life:" }), BLUE));
+    why(name).into_iter().flat_map(|[good, bad]| [(format!("+  {good}"), GOOD), (format!("\u{2212}  {bad}"), TROUBLE)]).chain(warm).chain(real)
+}
+#[cfg(test)]
+pub fn names() -> impl Iterator<Item = &'static str> {
+    ROWS.iter().map(|r| r.0)
 }
 
 /// The name of a gene or part, what it is good for, what is bad about it, and the same two in German.
@@ -166,11 +173,11 @@ const ROWS: &[Row] = &[
     ("Learns quickly", ["Adapts its brain within one life", "Forgets good instincts faster, and costs growth and energy"], ["Passt ihr Gehirn in einem einzigen Leben an", "Verlernt gute Instinkte schneller und kostet Wachstum und Energie"]),
     ("Own smell", ["Prey that smells like its hunter often gets away", "A hunter that smells like its prey catches it less often"], ["Beute, die wie ihr Jäger riecht, kommt oft davon", "Ein Jäger, der wie seine Beute riecht, fängt sie seltener"]),
     // Parts of the inside.
-    ("Mitochondria", ["More than four times the energy out of the same sugar", "Need oxygen, are choked by sulfide, and leave peroxide behind"], ["Mehr als viermal so viel Energie aus demselben Zucker", "Brauchen Sauerstoff, werden von Sulfid erstickt und hinterlassen Peroxid"]),
+    ("Mitochondria", ["More than four times the energy out of the same sugar", "Need oxygen, are choked by sulfide, leave peroxide behind, and wear out when they work hard"], ["Mehr als viermal so viel Energie aus demselben Zucker", "Brauchen Sauerstoff, werden von Sulfid erstickt, hinterlassen Peroxid und nutzen sich bei harter Arbeit ab"]),
     ("Thrifty mitochondria", ["More energy from each sugar and much less peroxide", "Only half as fast"], ["Mehr Energie aus jedem Zucker und viel weniger Peroxid", "Nur halb so schnell"]),
     ("Hydrogenosomes", ["Energy where there is no oxygen", "Only half as much from each sugar, and oxygen stops them"], ["Energie, wo es keinen Sauerstoff gibt", "Nur halb so viel aus jedem Zucker, und Sauerstoff hält sie an"]),
     ("Mitosomes", ["Safe from sulfide and peroxide, since they no longer breathe", "Give no energy at all"], ["Sicher vor Sulfid und Peroxid, weil sie nicht mehr atmen", "Geben überhaupt keine Energie"]),
-    ("Chloroplasts", ["Sugar and oxygen from light alone. The guest they come from also brings the gene for a wall of cellulose", "Useless in the dark, need iron, and crowded plants shade each other. Together with a mouth, both work much worse"], ["Zucker und Sauerstoff allein aus Licht. Der Gast, aus dem sie entstehen, bringt auch das Gen für eine Wand aus Zellulose mit", "Im Dunkeln nutzlos, brauchen Eisen, und dicht stehende Pflanzen beschatten einander. Zusammen mit einem Mund arbeitet beides viel schlechter"]),
+    ("Chloroplasts", ["Sugar and oxygen from light alone. The guest they come from also brings the gene for a wall of cellulose", "Useless in the dark, damaged by the glare of noon near the surface, need iron, and crowded plants shade each other. Together with a mouth, both work much worse"], ["Zucker und Sauerstoff allein aus Licht. Der Gast, aus dem sie entstehen, bringt auch das Gen für eine Wand aus Zellulose mit", "Im Dunkeln nutzlos, vom grellen Mittagslicht nahe der Oberfläche beschädigt, brauchen Eisen, und dicht stehende Pflanzen beschatten einander. Zusammen mit einem Mund arbeitet beides viel schlechter"]),
     ("Chromatophores", ["More sugar in dim light", "Less in bright light"], ["Mehr Zucker in schwachem Licht", "Weniger in hellem Licht"]),
     ("Nitroplasts", ["The cell grows even where the water holds no ammonium", "Slow growth a lot and use much energy, and oxygen hinders them"], ["Die Zelle wächst auch, wo kein Ammonium im Wasser ist", "Bremsen das Wachstum stark und brauchen viel Energie, und Sauerstoff stört sie"]),
     ("Exact sugar maker", ["Makes sugar even when carbon dioxide is rare", "Up to a third slower where there is plenty"], ["Macht auch Zucker, wenn Kohlendioxid selten ist", "Bis zu ein Drittel langsamer, wo es reichlich gibt"]),
@@ -193,13 +200,13 @@ const ROWS: &[Row] = &[
     ("Smooth ER", ["Makes the fat for new membranes faster in large cells", "Small cells hardly need it"], ["Macht in großen Zellen schneller Fett für neue Membranen", "Kleine Zellen brauchen es kaum"]),
     ("Golgi", ["Packs proteins faster in large cells", "Small cells hardly need it"], ["Verpackt Eiweiße in großen Zellen schneller", "Kleine Zellen brauchen ihn kaum"]),
     ("Peroxisomes", ["Destroy the peroxide that breathing leaves, and burn fat when sugar runs out", "A little is enough, unless the cell breathes a lot"], ["Zerstören das Peroxid, das beim Atmen entsteht, und verbrennen Fett, wenn Zucker fehlt", "Ein wenig genügt, wenn die Zelle nicht viel atmet"]),
-    ("Proteasomes", ["Turn broken proteins into new building blocks", "A little is enough, except in heat"], ["Machen aus kaputten Eiweißen neue Bausteine", "Ein wenig genügt, außer in der Hitze"]),
+    ("Proteasomes", ["Turn broken proteins into new building blocks before they clump together and do harm", "A little is enough, except in heat, cold and glaring light"], ["Machen aus kaputten Eiweißen neue Bausteine, bevor sie verklumpen und schaden", "Ein wenig genügt, außer in Hitze, Kälte und grellem Licht"]),
     ("Microtubules", ["Bring new parts to their place faster in large cells", "Small cells hardly need them"], ["Bringen neue Teile in großen Zellen schneller an ihren Platz", "Kleine Zellen brauchen sie kaum"]),
     ("Centrosome", ["Divides faster", "Small cells hardly need it"], ["Teilt sich schneller", "Kleine Zellen brauchen es kaum"]),
     ("Ion pumps", ["Get salt out and make the voltage that pulls food in", "Use energy all the time"], ["Schaffen Salz hinaus und machen die Spannung, die Nahrung hereinzieht", "Brauchen ständig Energie"]),
     // Hard places.
-    ("Likes warmth", ["At its own warmth, a cell grows best", "The further the water is from it, the slower it grows, until heat or cold kills"], ["Bei ihrer eigenen Wärme wächst eine Zelle am besten", "Je weiter das Wasser davon entfernt ist, desto langsamer wächst sie, bis Hitze oder Kälte tötet"]),
-    ("Helper proteins", ["Stands twice as much heat and cold", "Costs growth and energy, so in mild water others are faster"], ["Hält doppelt so viel Hitze und Kälte aus", "Kosten Wachstum und Energie, also sind in mildem Wasser andere schneller"]),
+    ("Likes warmth", ["At its own warmth, a cell grows best", "The further the water is from it, the slower it grows, until heat or cold kills. Daughters only get used to new water step by step"], ["Bei ihrer eigenen Wärme wächst eine Zelle am besten", "Je weiter das Wasser davon entfernt ist, desto langsamer wächst sie, bis Hitze oder Kälte tötet. Töchter gewöhnen sich nur Schritt für Schritt an neues Wasser"]),
+    ("Helper proteins", ["Stands twice as much heat and cold, and far fewer proteins fold wrongly", "Costs growth and energy, so in mild water others are faster"], ["Hält doppelt so viel Hitze und Kälte aus, und viel weniger Eiweiße falten sich falsch", "Kosten Wachstum und Energie, also sind in mildem Wasser andere schneller"]),
     ("DNA repair", ["Fewer mistakes, and safe from harsh light, peroxide and rays", "Costs growth and energy, and fewer changes also mean slower evolution"], ["Weniger Fehler, und sicher vor hartem Licht, Peroxid und Strahlen", "Kostet Wachstum und Energie, und weniger Änderungen heißen auch langsamere Evolution"]),
     ("Tough spore", ["Sleeps through heat, cold, acid and hunger", "Costs energy while awake, and only helps those who sleep"], ["Verschläft Hitze, Kälte, Säure und Hunger", "Kostet im Wachen Energie und hilft nur denen, die schlafen"]),
     ("Breathes nitrate", ["Lives on where oxygen runs out, if there is nitrate", "Less energy than oxygen gives, and it uses up what plants could grow from"], ["Lebt weiter, wo der Sauerstoff ausgeht, wenn es Nitrat gibt", "Weniger Energie als mit Sauerstoff, und es verbraucht, wovon Pflanzen wachsen könnten"]),
@@ -217,4 +224,12 @@ const ROWS: &[Row] = &[
     ("Shares", ["Partners spare those who give, and give more back", "Cheaters take and give nothing"], ["Partner verschonen, wer gibt, und geben mehr zurück", "Betrüger nehmen und geben nichts"]),
     ("Remembers cheaters", ["Wastes little on those who give nothing", "Costs a little even among honest partners"], ["Verschwendet wenig an die, die nichts geben", "Kostet auch unter ehrlichen Partnern ein wenig"]),
     ("Jumping genes", ["More changes, so evolution goes faster", "More DNA to copy, more harm, and now and then a new virus breaks free"], ["Mehr Änderungen, also geht die Evolution schneller", "Mehr DNA zu kopieren, mehr Schaden, und ab und zu bricht ein neues Virus aus"]),
+    // What the sky and the ground do.
+    ("Storm", ["Brings food up from the deep, air into the water, and nitrate from lightning", "Less light, and swimmers are thrown about"], ["Holt Nahrung aus der Tiefe, bringt Luft ins Wasser und Nitrat aus Blitzen", "Weniger Licht, und Schwimmer werden umhergeworfen"]),
+    ("Meteor", ["Makes simple food where it falls, and its dust frees iron everywhere", "Its heat kills those nearby, and for days the dust keeps out most of the light"], ["Schafft einfache Nahrung, wo er einschlägt, und sein Staub löst überall Eisen", "Seine Hitze tötet, wer nahe ist, und tagelang hält der Staub das meiste Licht ab"]),
+    ("Eruption", ["More heat and sulfide for the cells at the vents, and ash feeds algae with iron", "Lava buries whoever lives beside the volcano, and sulfide chokes many"], ["Mehr Hitze und Sulfid für die Zellen an den Quellen, und Asche versorgt Algen mit Eisen", "Lava begräbt, wer neben dem Vulkan lebt, und Sulfid nimmt vielen den Atem"]),
+    ("Earthquake", ["Opens a new way, so species from two basins meet", "Closes the old way, and whoever is behind it is cut off"], ["Öffnet einen neuen Weg, und Arten zweier Becken treffen sich", "Schließt den alten Weg, und wer dahinter ist, ist abgeschnitten"]),
+    ("Landslide", ["Its rush stirs up food from the ground", "Its mud smothers cells on the way down, and buries the open water at the foot of the slope for good"], ["Sein Sturz wirbelt Nahrung vom Grund auf", "Sein Schlamm erstickt Zellen auf dem Weg, und er begräbt das offene Wasser am Fuß des Hangs für immer"]),
+    ("Ice age", ["Strong winds stir up food and carry dust with iron, and cold water holds more oxygen", "Ice covers the light, and whoever likes it warm grows slowly"], ["Starker Wind holt Nahrung herauf und bringt Staub mit Eisen, und kaltes Wasser hält mehr Sauerstoff", "Eis verdeckt das Licht, und wer es warm mag, wächst langsam"]),
+    ("Warm age", ["Less ice, so more open water in the sun, and whoever likes warmth grows faster", "Weak winds bring up less food, and warm water holds less oxygen"], ["Weniger Eis, also mehr offenes Wasser in der Sonne, und wer es warm mag, wächst schneller", "Schwacher Wind holt weniger Nahrung herauf, und warmes Wasser hält weniger Sauerstoff"]),
 ];

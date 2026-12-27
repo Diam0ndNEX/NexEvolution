@@ -11,6 +11,7 @@ mod fossils;
 mod god;
 mod groups;
 mod hall;
+mod happen;
 mod land;
 mod lang;
 mod ledger;
@@ -27,9 +28,11 @@ mod pick;
 mod pictures;
 mod planet;
 mod race;
+mod real;
 mod save;
 mod shape;
 mod share;
+mod sick;
 mod soak;
 mod sound;
 mod species;
@@ -81,6 +84,7 @@ pub struct Options {
     /// Try every power and event in a grown world, or every kind of world, after this many minutes.
     powers: Option<u32>,
     worlds: Option<u32>,
+    rules: Option<u32>,
     check_saves: bool,
     /// Save pictures of cells and a world into this folder, without a window.
     pictures: Option<std::path::PathBuf>,
@@ -116,7 +120,7 @@ fn wishes(all: &mut [map::Wish], text: &str) {
     }
 }
 fn options() -> Options {
-    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, from: None, trace: None, hunt: None, count: 0, out: None, bench: None, tune: None, timing: None, weigh: None, powers: None, worlds: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
+    let mut o = Options { cells: 100_000, one_cell: false, plan: species::Start::Full, seed: 1, balance: world::BALANCE, mutation: world::MUTATION, stride: 1, windowed: false, speed: 1, areas: Default::default(), start: false, soak: None, from: None, trace: None, hunt: None, count: 0, out: None, bench: None, tune: None, timing: None, weigh: None, powers: None, worlds: None, rules: None, check_saves: false, pictures: None, only: String::new(), tour: None, sounds: None, size: [1920, 1200], wallpaper: None, through: None, warm: 300 };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
         match k.as_str() {
@@ -154,6 +158,7 @@ fn options() -> Options {
             "--timing" => o.timing = it.next().and_then(|v| v.parse().ok()),
             "--weigh" => o.weigh = it.next().map(|v| { let mut n = v.split(',').filter_map(|v| v.parse().ok()); [n.next().unwrap_or(15), n.next().unwrap_or(10), n.next().unwrap_or(5)] }),
             "--powers" => o.powers = it.next().and_then(|v| v.parse().ok()),
+            "--rules" => o.rules = it.next().and_then(|v| v.parse().ok()),
             "--worlds" => o.worlds = it.next().and_then(|v| v.parse().ok()),
             "--check-saves" => o.check_saves = true,
             "--tune" => o.tune = it.next().and_then(|v| v.parse().ok()),
@@ -206,6 +211,7 @@ fn main() {
         _ if o.hunt.is_some() => Some(soak::hunt(o.recipe(), o.hunt.unwrap(), o.count, o.out.as_deref().unwrap_or("hunt.txt".as_ref()))),
         _ if o.trace.is_some() => Some(soak::trace(o.recipe(), o.trace.unwrap(), o.out.as_deref().unwrap_or("trace.txt".as_ref()))),
         _ if o.weigh.is_some() => { let [first, then, worlds] = o.weigh.unwrap(); Some(weigh::run(o.recipe(), first, then, worlds, &o.only, o.out.as_deref())) }
+        _ if o.rules.is_some() => Some(trials::rules(o.recipe(), o.rules.unwrap(), &o.only, o.out.as_deref())),
         _ if o.powers.is_some() => Some(trials::powers(o.recipe(), o.powers.unwrap(), &o.only, o.out.as_deref())),
         _ if o.worlds.is_some() => Some(trials::worlds(o.recipe(), o.worlds.unwrap(), &o.only, o.out.as_deref())),
         (Some(minutes), _) => Some(soak::timing(o.recipe(), minutes, o.out.as_deref())),

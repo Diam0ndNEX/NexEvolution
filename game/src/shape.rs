@@ -56,17 +56,17 @@ impl Shape {
     /// What it adds to each patch of water with every touch.
     fn adds(self) -> &'static [Dose] {
         match self {
-            Self::Food => &[(3, 30), (4, 24), (5, 5)],
-            Self::Oxygen => &[(1, 90)],
-            Self::Fertilizer => &[(2, 24), (6, 7), (8, 6)],
-            Self::Iron => &[(13, 6)],
-            Self::Salt => &[(7, 60)],
-            Self::Sour => &[(0, 130)],
-            Self::Warm => &[(14, 60)],
-            Self::Cold => &[(14, -60)],
-            Self::Vent => &[(14, 90), (12, 60)],
-            Self::Silica => &[(23, 25)],
-            Self::Virus => &[(VIRUS, 40)],
+            Self::Food => &[(3, 90), (4, 80), (5, 16)],
+            Self::Oxygen => &[(1, 280)],
+            Self::Fertilizer => &[(2, 70), (6, 24), (8, 18)],
+            Self::Iron => &[(13, 20)],
+            Self::Salt => &[(7, 220)],
+            Self::Sour => &[(0, 420)],
+            Self::Warm => &[(14, 260)],
+            Self::Cold => &[(14, -260)],
+            Self::Vent => &[(14, 260), (12, 200)],
+            Self::Silica => &[(23, 80)],
+            Self::Virus => &[(VIRUS, 140)],
             _ => &[],
         }
     }
@@ -171,14 +171,14 @@ fn touch(g: &mut u32, what: Shape, much: f32) {
                 *g &= !(ROCK | KIND_A | KIND_B);
             }
         }
-        Shape::Warm => more(g, 8, 10.0),
+        Shape::Warm => more(g, 8, 28.0),
         Shape::Cold => {
-            more(g, 8, -10.0);
-            more(g, 16, -40.0);
+            more(g, 8, -28.0);
+            more(g, 16, -90.0);
         }
         Shape::Vent => {
-            more(g, 16, 50.0);
-            more(g, 8, 6.0);
+            more(g, 16, 110.0);
+            more(g, 8, 14.0);
         }
         Shape::Light => *g = if *g & SHADE != 0 { *g & !SHADE } else { *g | LAMP },
         Shape::Shade => *g = if *g & LAMP != 0 { *g & !LAMP } else { *g | SHADE },

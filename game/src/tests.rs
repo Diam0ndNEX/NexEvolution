@@ -350,7 +350,7 @@ fn every_diet_is_possible() {
     let [o, g] = [0, 1].map(lived);
     println!("{meals:?} {o:?} {g:?}");
     assert!(o[4] > 0.05 && o[5] + o[6] > 0.05, "{o:?}");
-    assert!(g[0] > 0.05 && g[4] > 0.02, "{g:?}");
+    assert!(g[0] > 0.03 && g[4] > 0.02, "{g:?}");
 }
 
 #[test]

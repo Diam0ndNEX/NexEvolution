@@ -25,16 +25,18 @@ fn hill(x: u32, y: u32) -> f32 {
   let calm = f32(ground[patches() + y * P.water_w + x % P.water_w] & 0xffffu) / 65535.0;
   // Warm water floats on the cold deep, and hardly any stream crosses the border. Only storms break through.
   let to_deep = (f32(y) - f32(P.deep.x)) / 14.0;
-  let border = 1.0 - (0.95 - 0.5 * P.storm) * exp(-to_deep * to_deep);
+  let border = 1.0 - (0.95 - 0.8 * P.storm) * exp(-to_deep * to_deep);
   let far = tides();
   let off = from_slide(p);
   let rush = P.slide.z * P.slide.w * off.x * exp(-dot(off, off));
   // The river pushes fresh water out along the surface.
   let out = vec2f(p.x - P.river.x - P.world.x * round((p.x - P.river.x) / P.world.x), p.y - P.river.y) / P.river.w;
   let push = -P.river.z * P.river.w * out.y * exp(-dot(out, out));
-  return -calm * border * (rush + push + stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
-    + 0.7 * P.tide * sin(p.x * far.x) * sin(p.y * far.y) / max(far.x, far.y)
-    - 0.8 * p.y * exp(-p.y / wind_deep(P.world, sea_side())) * wind_over(p.x, P.world, P.wind, P.wind_at));
+  var turning = 0.0;
+  for (var i = 0u; i < ZONES; i++) { if (P.zones[i].w != 0.0) { let z = zone_off(p, i); turning += P.zones[i].w * P.zones[i].z * exp(-dot(z, z)); } }
+  return -calm * border * (turning + rush + push + stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
+    + 1.4 * P.tide * sin(p.x * far.x) * sin(p.y * far.y) / max(far.x, far.y)
+    - 1.2 * p.y * exp(-p.y / wind_deep(P.world, sea_side())) * wind_over(p.x, P.world, P.wind, P.wind_at));
 }
 // How the water leaves a patch, in one number: 6 bits each for how fast it streams out to the left, right, up
 // and down, up to one patch a second, and 4 bits each for how much it mixes up and down.
@@ -238,9 +240,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   v[4] -= burn; v[1] -= burn; v[0] += burn;
   let burn2 = min(min(whole(f32(v[3]) * 0.0008 * stride), v[3]), v[1]);
   v[3] -= burn2; v[1] -= burn2; v[0] += burn2;
-  // Viruses fall apart, faster in harsh light. Those that are left keep their mean strain.
+  // Viruses fall apart, faster in harsh light and in the warmth. In cold deep water they last long. Those that are left keep their mean strain.
   if (both.x > 0) {
-    let spoilt = min(whole(f32(both.x) * (0.001 + 0.002 * ultraviolet(depth_of(2.0 * f32(y)), P.day) * shade_of(g)) * stride), both.x);
+    let spoilt = min(whole(f32(both.x) * (0.001 * exp2(1.4 * (f32(v[HEAT]) / 1000.0 - 1.0)) + 0.004 * ultraviolet(depth_of(2.0 * f32(y)), P.day) * shade_of(g)) * stride), both.x);
     let last = min(both.x - spoilt, 30000);
     v[VIRUS] = last | (clamp(i32(f32(both.y) * f32(last) / f32(both.x) + roll()), 0, last) << 16u);
   } else { v[VIRUS] = 0; }
@@ -250,8 +252,8 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   for (var k = SCENT_PLANT; k <= SCENT_HUNTER; k++) { v[k] -= min(whole(f32(v[k]) * 0.05 * stride), v[k]); }
   {
     // Heat comes from the sun and the ground, and leaves again.
-    let sunny = 1.0 + 0.06 * (P.day - 1.0) * exp(-12.0 * depth_of(2.0 * f32(y)));
-    v[HEAT] += i32(floor((1000.0 * warmth_of(g) * P.season * P.green * sunny - f32(v[HEAT])) * 0.0015 * stride + roll()));
+    let sunny = 1.0 + 0.16 * (P.day - 1.0) * exp(-9.0 * depth_of(2.0 * f32(y)));
+    v[HEAT] += i32(floor((1000.0 * climate_at(g, vec2f(f32(x), f32(y)) * 2.0) * sunny - f32(v[HEAT])) * 0.0015 * stride + roll()));
     // An icicle of brine is far colder than ice, and ore that works heats the water around it.
     let more = stuff(g);
     if (more == ICICLE) { v[HEAT] -= whole(max(f32(v[HEAT]) - 200.0, 0.0) * 0.03 * min(stride, 8.0)); }
@@ -265,6 +267,22 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
         v[NITROGEN] += breathe(NITROGEN, whole(1.2 * near * stride));
       }
       let bare = min(whole(f32(v[RUST]) * 0.02 * near * stride), v[RUST]); v[RUST] -= bare; v[IRON] += bare;
+    }
+    // Events that fill a place with gas or food, see happen.rs.
+    for (var i = 0u; i < ZONES; i++) {
+      if (dot(P.brews[i].yzw, vec3f(1.0)) > 0.0) {
+        let off = zone_off(vec2f(f32(x), f32(y)) * 2.0, i);
+        let near = exp(-dot(off, off));
+        if (near > 0.02) {
+          let gas = breathe(CO2, whole(1.6 * P.brews[i].y * near * stride)); v[METHANE] += gas; puff(OXYGEN, gas);
+          v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride);
+        }
+      }
+    }
+    // Pieces of a comet melt near the surface: food from far away, which is the air as far as this sea is concerned.
+    if (P.sky.x > 0.0 && depth_of(2.0 * f32(y)) < 0.3) {
+      let made = breathe(CO2, whole(0.35 * P.sky.x * stride)); v[SUGAR] += made; puff(OXYGEN, made);
+      v[NITROGEN] += breathe(NITROGEN, whole(0.07 * P.sky.x * stride));
     }
     // A dead giant falls apart: its flesh comes from far away, which is the air as far as this sea is concerned.
     if (P.giant.z > 0.0) {
@@ -328,7 +346,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     // sunlight dissolve the rust again, so the plants near the surface don't run out of it.
     let holds = 6.0 + 60.0 * foul;
     let rusting = min(whole(max(f32(v[IRON]) - holds, 0.0) * 0.0008 * fresh * stride), v[IRON]);
-    let thawed = min(whole(f32(v[RUST]) * (0.0004 * max(1.0 - f32(v[IRON]) / holds, 0.0) + 0.002 * foul + 0.003 * shade_of(g) * exp(-6.0 * depth_of(2.0 * f32(y))) + 0.01 * vent_of(g) * f32(!white(g))) * stride), v[RUST]);
+    let thawed = min(whole(f32(v[RUST]) * (0.0004 * max(1.0 - f32(v[IRON]) / holds, 0.0) + 0.002 * foul + (0.003 * shade_of(g) + 0.008 * P.fall.w) * exp(-6.0 * depth_of(2.0 * f32(y))) + 0.01 * vent_of(g) * f32(!white(g))) * stride), v[RUST]);
     v[IRON] += thawed - rusting; v[RUST] += rusting - thawed;
     // Chalk lies on the bottom for ages, unless the water is sour or a black vent melts it.
     let etched = min(whole(f32(v[CHALK]) * (0.00004 + 0.0006 * clamp(f32(v[CO2]) / 350.0 - 1.2, 0.0, 2.0) + 0.004 * vent_of(g) * f32(!white(g))) * stride), v[CHALK]);
@@ -345,6 +363,8 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       // Hardly any methane stays in the water.
       let bubble = min(whole(f32(v[METHANE]) * 0.04 * (1.0 + P.storm) * stride), v[METHANE]);
       v[METHANE] -= bubble; puff(AIR_METHANE, bubble);
+      // Ash and dust bring nitrogen with them, and their acid dissolves the rust below, see `thawed`.
+      v[NITROGEN] += breathe(NITROGEN, whole(0.012 * P.fall.w * stride));
       // Lightning burns the nitrogen of the air to nitrate, and rain washes it into the sea.
       if (P.storm > 0.3) {
         let struck = min(whole(0.015 * P.storm * stride), v[OXYGEN]);

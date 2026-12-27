@@ -103,6 +103,7 @@ struct Species {
 }
 // The first entries of the species buffer are the table of species. After it come the genes of every cell.
 const TABLE = 512u;
+const ZONES = 4u;
 struct Params {
   capacity: u32, grid_w: u32, grid_h: u32, water_w: u32,
   water_h: u32, water_side: u32, tick: u32, time: f32,
@@ -127,10 +128,14 @@ struct Params {
   reactor: f32,                    // how hard the reactor in the ore works, from 0 to 1
   magnet: f32,                     // how strong the magnetic field is, from 0 to 1
   slide: vec4f,                    // a landslide: where it is now, how strongly it rushes down, and how far it reaches
-  fall: vec4f,                     // where a meteor just came down, how strongly it still works there, and how far
+  fall: vec4f,                     // where a meteor just came down, how strongly it still works there, how far, and how much ash falls everywhere
   deep: vec4u,                     // x: the first row of the deep water, which hardly mixes with what lies above
   giant: vec4f,                    // a dead giant: where it is, how much of it is left, and a number of its own
   river: vec4f,                    // the mouth of a river: where, how strongly it pushes to the right, and how far
+  climes: vec4f,                   // where the cold end of the world is, how much warmer the other end is, how cold the deep is, and how strongly seasons are felt
+  zones: array<vec4f, ZONES>,      // where something goes on: its middle, how far it reaches, and how fast the water turns around it
+  brews: array<vec4f, ZONES>,      // how much warmer it is there, and the methane, sulfide and food that come up
+  sky: vec4f,                      // comet rain, how strongly the ground shakes, and how much spray the storm throws up
   floats: array<vec4f, FLOATS>,    // what drifts on the sea: its middle, half its width, how deep it is, and how far it moved in this step
 }
 const FLOATS = 8u;
@@ -157,6 +162,9 @@ const ODOR = 17u;                 // all scents here, each times the `odor` of i
 const NITRATE = 18u; const METHANE = 19u; const RUST = 20u; const CHALK = 21u;
 const ALARM = 22u;                // the smell of cells that are attacked
 const SILICA = 23u;               // dissolved glass: counted as matter, only glass walls take it in
+// Viruses come in families, by which skin they fit, see sick.rs. Copies change a little, so one family can turn into the next.
+const THIEF = 0u; const LEAKER = 1u; const GIANT = 2u; const LANCER = 3u; const SLEEPER = 4u; const SINKER = 5u;
+fn family(strain: f32) -> u32 { return min(u32(max(strain, 0.0) * 6.0), 5u); }
 const VIRUS = 24u;                // free viruses: how many (lower 16 bits), and the sum of their strains (upper 16 bits)
 const WAYS = 25u;                 // how the water moves here, see `ways_at` in life.wgsl
 const CHANNELS = 26u;

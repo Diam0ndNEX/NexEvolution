@@ -1,6 +1,7 @@
 //! What the sea does by itself, in words: news, the history, the search and the choices for a new world.
 use crate::planet::Planet;
 use super::*;
+use crate::happen::{self, say, Happen};
 use crate::land::{ABOUT_LANDS, LANDS};
 use crate::map::{Form, Size, Wish, ABOUT, AREAS};
 use crate::nature::Wild;
@@ -10,6 +11,9 @@ use egui::{pos2, vec2, Align, Rect};
 
 /// What happened, in a few words.
 pub(super) fn deed(what: u32) -> &'static str {
+    if let Some((_, h)) = Happen::of(what) {
+        return say(if what >= tree::CALL_HAPPEN { h.called } else { h.deed });
+    }
     match what {
         tree::ERUPTION => tr("An undersea volcano erupts"),
         tree::PASS_SHUT => tr("An earthquake closes the way between two basins"),
@@ -33,6 +37,9 @@ pub(super) fn deed(what: u32) -> &'static str {
     }
 }
 pub(super) fn deed_color(what: u32) -> Color32 {
+    if let Some((_, h)) = Happen::of(what) {
+        return Color32::from_rgb(h.color[0], h.color[1], h.color[2]);
+    }
     match what {
         tree::ERUPTION | tree::METEOR | tree::CALL_ERUPTION | tree::CALL_METEOR => Color32::from_rgb(232, 116, 62),
         tree::FLIP => Color32::from_rgb(120, 214, 160),
@@ -50,18 +57,31 @@ pub(super) fn deed_weight(what: u32) -> u32 {
         tree::PASS_SHUT | tree::PASS_OPEN | tree::CALL_QUAKE => 900,
         tree::FLIP => 20_000,
         tree::HATCH => 5_000,
+        tree::HAPPEN.. => 1_500,
         tree::ERUPTION | tree::SLIDE | tree::CALL_ERUPTION | tree::CALL_SLIDE | tree::CALL_STORM => 500,
         _ => 100,
     }
 }
 /// What the player can call up, in the order of the powers.
-pub const CALLS: [u32; 7] = [tree::CALL_STORM, tree::CALL_METEOR, tree::CALL_ERUPTION, tree::CALL_QUAKE, tree::CALL_SLIDE, tree::CALL_ICE, tree::CALL_WARM];
+pub const CALLS: [u32; 7 + happen::ALL.len()] = {
+    let mut all = [tree::CALL_STORM; 7 + happen::ALL.len()];
+    let old = [tree::CALL_STORM, tree::CALL_METEOR, tree::CALL_ERUPTION, tree::CALL_QUAKE, tree::CALL_SLIDE, tree::CALL_ICE, tree::CALL_WARM];
+    let mut n = 0;
+    while n < all.len() {
+        all[n] = if n < 7 { old[n] } else { tree::CALL_HAPPEN + n as u32 - 7 };
+        n += 1;
+    }
+    all
+};
 /// Calls that change the whole sea, so that there is no place to choose.
 pub(super) fn for_all(call: u32) -> bool {
-    matches!(call, tree::CALL_STORM | tree::CALL_ICE | tree::CALL_WARM)
+    matches!(call, tree::CALL_STORM | tree::CALL_ICE | tree::CALL_WARM) || Happen::of(call).is_some_and(|h| h.1.whole)
 }
 /// The name of a call, and what it does.
 pub(super) fn call_words(call: u32) -> (&'static str, &'static str) {
+    if let Some((_, h)) = Happen::of(call) {
+        return (say(h.name), say(h.about));
+    }
     match call {
         tree::CALL_STORM => (tr("Storm"), tr("Wind and waves stir the sea, bring food up from below and throw cells about")),
         tree::CALL_METEOR => (tr("Meteor"), tr("Click where a stone from the sky shall fall. It brings metals and simple food, and its dust hides the sun")),
@@ -72,8 +92,27 @@ pub(super) fn call_words(call: u32) -> (&'static str, &'static str) {
         _ => (tr("Warm age"), tr("For about eight days, the ice draws back and the sea grows warm")),
     }
 }
+/// What a call does, with what is good and what is bad about it.
+pub(super) fn call_about(call: u32) -> String {
+    if let Some((_, h)) = Happen::of(call) {
+        return happen::about(h);
+    }
+    let name = match call {
+        tree::CALL_STORM => "Storm",
+        tree::CALL_METEOR => "Meteor",
+        tree::CALL_ERUPTION => "Eruption",
+        tree::CALL_QUAKE => "Earthquake",
+        tree::CALL_SLIDE => "Landslide",
+        tree::CALL_ICE => "Ice age",
+        _ => "Warm age",
+    };
+    std::iter::once(call_words(call).1.to_string()).chain(crate::why::lines(name).map(|l| l.0)).collect::<Vec<_>>().join("\n")
+}
 pub(super) fn call_icon(call: u32) -> crate::ui::icons::Icon {
     use crate::ui::icons::*;
+    if let Some((i, _)) = Happen::of(call) {
+        return [HEAT, COOL, OXYGEN, SOUR, WIND, FEED, SUN, VIRUS, GRAIN, SEA][i];
+    }
     match call {
         tree::CALL_STORM => STORM,
         tree::CALL_METEOR => METEOR,
@@ -268,7 +307,7 @@ impl App {
         k.words(pos2(mid - 428.0, 660.0 + low), RIGHT, tr("Size of the sea"), jost(28.0), BONE);
         for (n, s) in Size::ALL.into_iter().enumerate() {
             let words = s.words();
-            let r = Rect::from_min_size(pos2(mid - 742.0 + 112.0 * n as f32, 684.0 + low), vec2(106.0, 42.0));
+            let r = Rect::from_min_size(pos2(mid - 742.0 + 84.0 * n as f32, 684.0 + low), vec2(78.0, 42.0));
             if k.button(("size", n), r, None, tr(words.0), !before.classic && before.size == s).on_hover_text(tr(words.1)).clicked() {
                 (self.map.size, self.map.classic) = (s, false);
             }
@@ -277,9 +316,7 @@ impl App {
         k.words(pos2(mid + 428.0, 628.0 + low), LEFT, tr("Planet"), jost(28.0), BONE);
         for (n, p) in Planet::ALL.into_iter().enumerate() {
             let words = p.words();
-            let (row, place) = if n < 3 { (0, n) } else { (1 + (n - 3) / 2, (n - 3) % 2) };
-            let wide = if row == 0 { 106.0 } else { 162.0 };
-            let r = Rect::from_min_size(pos2(mid + 412.0 + (wide + 6.0) * place as f32, 650.0 + 46.0 * row as f32 + low), vec2(wide, 42.0));
+            let r = Rect::from_min_size(pos2(mid + 412.0 + 124.0 * (n % 3) as f32, 644.0 + 35.0 * (n / 3) as f32 + low), vec2(118.0, 32.0));
             if k.button(("planet", n), r, None, tr(words.0), !before.classic && before.planet == p).on_hover_text(tr(words.1)).clicked() {
                 (self.map.planet, self.map.classic) = (p, false);
             }
@@ -319,6 +356,8 @@ impl App {
             tr("Eclipse")
         } else if a.dust > 0.15 {
             tr("Dust hides the sun")
+        } else if let Some((i, _)) = w.going_on() {
+            say(happen::ALL[i].name)
         } else if a.storm > 0.35 {
             tr("Storm")
         } else if a.rain > 0.1 {

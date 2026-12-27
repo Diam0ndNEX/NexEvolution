@@ -81,7 +81,7 @@ impl App {
             add(icons::ONE_CELL, KINDS[l.genes.kind as usize % 4], l.name(), format!("{}, {about}", tr("Species")), To::Species(n), if l.now > 0 { 40 + size } else { 5 });
         }
         let power = tr("Power");
-        for (icon, name, hand) in [(icons::CARE, tr("Heal"), Hand::Heal), (icons::DIVIDE, tr("Divide"), Hand::Breed), (icons::REMOVE, tr("Remove"), Hand::Remove)] {
+        for (hand, icon, name, _) in super::powers::deeds() {
             add(icon, BONE, name, power.into(), To::Power(hand), 60);
         }
         for s in Shape::ALL {

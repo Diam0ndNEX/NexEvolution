@@ -145,6 +145,17 @@ fn arrows(p: vec2f) -> f32 {
   let head = smoothstep(wide, 0.0, abs(v.y) - 0.45 * (long + 0.1 - v.x)) * smoothstep(long - 0.07 - wide, long - 0.07, v.x) * smoothstep(long + 0.1, long + 0.1 - wide, v.x);
   return max(shaft, head) * sin(3.1415927 * go) * (0.35 + 0.65 * min(fast, 1.0));
 }
+// How thick the viruses are here, and which skin they fit.
+fn germs_at(p: vec2f) -> vec3f {
+  let f = p * 0.5 - 0.5;
+  let i = vec2i(floor(f)); let t = fract(f);
+  let a = sea[patch_id(i.x, i.y)]; let b = sea[patch_id(i.x + 1, i.y)]; let c = sea[patch_id(i.x, i.y + 1)]; let d = sea[patch_id(i.x + 1, i.y + 1)];
+  let nearest = select(select(a.mark, b.mark, t.x > 0.5), select(c.mark, d.mark, t.x > 0.5), t.y > 0.5);
+  let thick = mix(mix(a.germs, b.germs, t.x), mix(c.germs, d.germs, t.x), t.y);
+  // The last number is the mean of all four, so that a veil has no edges.
+  let mean = mix(mix(a.germs * a.mark, b.germs * b.mark, t.x), mix(c.germs * c.mark, d.germs * d.mark, t.x), t.y) / max(thick, 0.0001);
+  return vec3f(thick, nearest, mean);
+}
 // The drawn water between four patches: how much sugar and dead matter show, from 0 to 1, then the two numbers of the map.
 fn sea_at(p: vec2f) -> vec4f {
   let f = p * 0.5 - 0.5;
@@ -282,6 +293,27 @@ fn hills(p: vec2f, far: f32) -> f32 {
   // An icicle of brine: a white crust around a thin stream.
   let icicle = plain_cave.w;
   if (icicle > 0.02) { c = mix(c, vec3f(0.16, 0.26, 0.3) * (0.35 + 0.5 * bright) * (0.7 + 0.5 * cloud(in.p * vec2f(1.6, 0.35))), smoothstep(0.25, 0.6, icicle)); }
+  // Events that fill a place: heat glows red, cold water is pale and still, gas bubbles up, sulfide clouds the water,
+  // and around a whirlpool the water runs in long arms.
+  var fizz = 0.0;
+  for (var i = 0u; i < ZONES; i++) {
+    let zone = C.zones[i];
+    if (zone.z <= 0.0) { continue; }
+    let off = vec2f(in.p.x - zone.x - C.world.x * round((in.p.x - zone.x) / C.world.x), in.p.y - zone.y) / zone.z;
+    let near = exp(-dot(off, off));
+    if (near < 0.02) { continue; }
+    let brew = C.brews[i];
+    let haze = cloud(in.p * 0.06 + vec2f(C.time * 0.05, C.time * 0.12)) * 0.6 + 0.6;
+    c += (vec3f(0.24, 0.05, 0.008) * max(brew.x, 0.0) + vec3f(0.03, 0.1, 0.17) * max(-brew.x, 0.0)) * near * haze;
+    c = mix(c, vec3f(0.03, 0.036, 0.022) * (0.4 + sun), 0.75 * clamp(brew.z * near * haze, 0.0, 1.0));
+    fizz = max(fizz, brew.y * near);
+    if (zone.w != 0.0) {
+      let r = length(off);
+      let arm = sin(atan2(off.y, off.x) * 3.0 + sign(zone.w) * (r * 7.0 - C.time * 1.3) + 1.5 * cloud(in.p * 0.08));
+      c += vec3f(0.03, 0.12, 0.14) * smoothstep(0.2, 1.0, arm) * near * smoothstep(0.03, 0.25, r) * min(abs(zone.w) / 14.0, 1.3);
+      c *= 1.0 - 0.45 * near * min(abs(zone.w) / 14.0, 1.0);
+    }
+  }
   // A landslide drags a cloud of mud along.
   if (C.slide.z > 0.01) {
     let off = vec2f(in.p.x - C.slide.x - C.world.x * round((in.p.x - C.slide.x) / C.world.x), in.p.y - C.slide.y) / C.slide.w;
@@ -290,7 +322,7 @@ fn hills(p: vec2f, far: f32) -> f32 {
   }
   // Bubbles of methane from a cold seep, larger near the surface.
   // They thin out towards the sides and the top.
-  let gas = extra.z;
+  let gas = max(extra.z, min(fizz, 1.0));
   if (gas > 0.01) {
     let size = 0.55;
     let q = vec2f(in.p.x + 0.8 * sin(in.p.y * 0.35 + C.time), in.p.y + C.time * 5.0) * size;
@@ -344,7 +376,7 @@ fn hills(p: vec2f, far: f32) -> f32 {
   }
   // Scraps of dead matter drift as faint specks when you look closely.
   let near = smoothstep(6.0, 16.0, C.zoom);
-  if (C.food == 1u) { if (cover < 1.0) { c += food_light(in.p, w); } }
+  if (C.food == 1u) { if (cover < 1.0) { c += food_light(in.p, w); let germs = germs_at(place); c += germ_light(in.p, germs); } }
   else if (near > 0.0) {
     let g = in.p * 1.6 + vec2f(sin(C.time * 0.1 + in.p.y * 0.2), cos(C.time * 0.08 + in.p.x * 0.2)) * 0.25;
     let id = vec2u(vec2i(floor(g)) + 4096);

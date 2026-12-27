@@ -419,6 +419,28 @@ impl App {
                 k.plain(pos2(r.right() - 6.0, r.center().y), RIGHT, v, text(18.0), BONE);
             }
             y += 30.0 * 8.0 + 14.0;
+            // What makes it ill, how one sees that, and what is known about it.
+            if c.virus != 0.0 {
+                use crate::sick::{color, family, say};
+                let f = family(c.strain);
+                let mark = color(c.strain);
+                let mut spot = super::facts::Spot { x: r.left() + 4.0, wide: r.width() - 10.0, y };
+                spot.title(k, if c.virus > 0.0 { tr("Its illness") } else { tr("The virus asleep in it") });
+                k.dot(pos2(spot.x + 7.0, spot.y), 7.0, mark);
+                k.plain(pos2(spot.x + 24.0, spot.y), LEFT, say(&f.name), bold(19.0), BONE);
+                if c.virus > 0.0 {
+                    k.plain(pos2(r.right() - 6.0, spot.y), RIGHT, percent(c.virus.min(1.0)), text(18.0), BONE);
+                    k.meter(Rect::from_min_size(pos2(spot.x, spot.y + 16.0), vec2(spot.wide, 8.0)), c.virus, mark);
+                    spot.y += 14.0;
+                }
+                spot.y += 26.0;
+                if c.virus > 0.0 {
+                    spot.words(k, format!("{} {}", tr("Signs:"), say(&f.signs)));
+                }
+                spot.words(k, say(&f.about));
+                spot.words(k, format!("{} {}", tr("In real life:"), say(&f.fact)));
+                y = spot.y + 6.0;
+            }
             let tale = &live.world.tale;
             let mut spot = super::facts::Spot { x: r.left() + 4.0, wide: r.width() - 10.0, y };
             spot.title(k, tr("Its life"));

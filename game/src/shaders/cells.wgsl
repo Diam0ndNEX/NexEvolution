@@ -40,7 +40,7 @@ const HALO = 2.2;
   let heat = shown[id].energy * (0.3 + 0.7 * cover);
   // The light of living things is blue.
   let shine = clamp(2.0 * (shown[id].energy - 1.3), 0.0, 1.0);
-  return Far(clip(place_at(shown[id].pos) + q * size), q, mix(sickly(body_color(sp), shown[id].health), vec3f(0.12, 0.5, 1.0), 0.7 * shine) * heat * (1.0 + 0.9 * glow), (0.05 + 0.12 * glow) * heat, there(id));
+  return Far(clip(place_at(shown[id].pos) + q * size), q, mix(mix(sickly(body_color(sp), shown[id].health), strain_color(cells[id].strain), 0.7 * sick(id)), vec3f(0.12, 0.5, 1.0), 0.7 * shine) * heat * (1.0 + 0.9 * glow), (0.05 + 0.12 * glow) * heat, there(id));
 }
 @fragment fn far_fs(in: Far) -> @location(0) vec4f {
   let d = dot(in.uv, in.uv);
@@ -231,9 +231,23 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
 fn sickly(c: vec3f, health: f32) -> vec3f {
   return mix(c, vec3f(dot(c, vec3f(0.33))) * vec3f(0.75, 0.68, 0.5), clamp(0.5 - health, 0.0, 0.5) * 1.5);
 }
+// How far a virus has taken over a cell, from 0 to 1. One that sleeps can't be seen.
+fn sick(id: u32) -> f32 { return clamp(cells[id].virus, 0.0, 1.0) * f32(cells[id].health > 0.0); }
+// A sick cell goes pale, spots in the colour of the virus spread over its skin, and shortly before it bursts it glows and quivers.
+fn ill(o: vec4f, p: vec2f, id: u32, pix: f32) -> vec4f {
+  let far = sick(id);
+  if (far <= 0.0 || o.a <= 0.0) { return o; }
+  let c = strain_color(cells[id].strain);
+  let pale = mix(o.rgb, vec3f(dot(o.rgb, vec3f(0.33))) * vec3f(1.05, 0.95, 0.85), 0.75 * smoothstep(0.1, 0.8, far));
+  let seed = f32(cells[id].seed & 255u);
+  let spots = smoothstep(0.62 - 0.32 * far, 0.72 - 0.25 * far, cloud(p * 3.4 + seed)) * smoothstep(0.05, 0.4, far);
+  let last = smoothstep(0.75, 1.0, far) * (0.6 + 0.4 * sin(C.time * 9.0 + seed));
+  let rim = smoothstep(0.7, 0.95, length(p)) * (0.25 * far + last);
+  return vec4f(pale * (1.0 - 0.6 * spots) + c * (0.5 * spots + 0.7 * rim) * o.a, o.a);
+}
 // The chosen cell gets a ring.
 fn tint(in: Body, c: vec4f) -> vec4f {
-  var o = c;
+  var o = ill(c, in.p, in.id.x, 1.0 / in.c.x);
   o = vec4f(sickly(o.rgb, shown[in.id.x].health), o.a);
   if (C.lit > 0.0) { o = select(o * there(in.id.x), vec4f(o.rgb * (1.0 + 0.3 * C.lit), o.a), spotted(in.id.x)); }
   // Whoever has parasites is easier to look through, so that they can be seen.

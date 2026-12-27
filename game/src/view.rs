@@ -15,7 +15,7 @@ const COLORS: &str = include_str!("shaders/colors.wgsl");
 const MAX_NEAR: u64 = 2048;
 const PART_BYTES: u64 = 96 * 32;
 pub const SHOWN_BYTES: u64 = 80;
-pub const SEA_BYTES: u64 = 24;
+pub const SEA_BYTES: u64 = 32;
 /// Dead cells that are falling to pieces at the same time.
 const SCRAPS: u32 = 2048;
 const SCRAP_BYTES: u64 = 48;
@@ -95,6 +95,10 @@ pub struct Camera {
     /// A dead giant and the mouth of the river, as the simulation knows them.
     pub giant: [f32; 4],
     pub river: [f32; 4],
+    /// Where something goes on in the sea, see `laid` in happen.rs, and comet rain, a solar storm and desert dust.
+    pub zones: [[f32; 4]; crate::happen::ZONES],
+    pub brews: [[f32; 4]; crate::happen::ZONES],
+    pub sky: [f32; 4],
 }
 
 /// How the microscope shows the world.
@@ -522,6 +526,8 @@ impl View {
             cam.hour = (0.5 + noon * 2.0 / w.size[0] - cam.center[0] / w.size[0]).rem_euclid(1.0);
         }
         cam.giant = [weather.giant[0] * 2.0, weather.giant[1] * 2.0, weather.giant[2], weather.giant[3]];
+        [cam.zones, cam.brews] = crate::happen::laid(&weather.zones, w.size);
+        cam.sky = [weather.comet, weather.flare, weather.desert, 0.0];
         cam.river = crate::world::river(&w.sites, &weather, w.size[1]);
         cam.slide = [weather.slide_at[0] * 2.0, weather.slide_at[1] * 2.0, weather.slide, (w.size[1] * 0.09).clamp(6.0, 60.0)];
         if weather.quake > 0.0 && cam.day == 0.0 {

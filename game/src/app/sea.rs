@@ -12,7 +12,7 @@ use crate::planet::Planet;
 use crate::shape::Shape;
 use crate::species::Genes;
 use crate::ui::{bold, faint, icons, icons::Icon, italic, jost, pale, text, way, BLUE, BONE, GOLD, GOOD, KINDS, LEFT, MID, RIGHT, TROUBLE};
-use crate::world::{Sky, CHANNELS, DAY, YEAR};
+use crate::world::{CHANNELS, DAY, YEAR};
 use egui::{pos2, vec2, Align, Mesh, Pos2, Rect, Stroke};
 use std::f32::consts::TAU;
 
@@ -289,20 +289,19 @@ impl App {
             let spot = |n: usize, y: f32| Rect::from_min_size(pos2(r.left() + (each + 7.0) * (n % 5) as f32, y + 81.0 * (n / 5) as f32), vec2(each, 74.0));
             k.head(pos2(r.left() + 2.0, y), tr("Cells"));
             y += 18.0;
-            let list = [(Hand::Heal, icons::CARE, tr("Heal"), tr("Full health and energy, without poison. Old cells become young again")), (Hand::Breed, icons::DIVIDE, tr("Divide"), tr("It divides right away, whether it is ready or not")), (Hand::Remove, icons::REMOVE, tr("Remove"), tr("It dies, and its matter goes back into the water"))];
-            for (n, (h, icon, name, about)) in list.into_iter().enumerate() {
+            for (n, (h, icon, name, about)) in powers::deeds().into_iter().enumerate() {
                 if k.tile(("power", n), spot(n, y), icon, name, hand.as_ref() == Some(&h), None).on_hover_text(about).clicked() {
                     pick = Some(h);
                 }
             }
             let placing = matches!(hand, Some(Hand::Place(_) | Hand::Copy(_)));
-            bank = k.tile("power bank", spot(3, y), icons::GENES, tr("Gene bank"), placing, None).on_hover_text(tr("Choose genes, then click in the water to put new cells there.")).clicked();
-            y += 74.0;
+            bank = k.tile("power bank", spot(6, y), icons::GENES, tr("Gene bank"), placing, None).on_hover_text(tr("Choose genes, then click in the water to put new cells there.")).clicked();
+            y += 81.0 + 74.0;
             y += 22.0;
             k.head(pos2(r.left() + 2.0, y), tr("Events"));
             y += 18.0;
             for (n, c) in nature::CALLS.into_iter().enumerate() {
-                let (name, about) = nature::call_words(c);
+                let (name, about) = (nature::call_words(c).0, nature::call_about(c));
                 if k.tile(("call", n), spot(n, y), nature::call_icon(c), name, hand == Some(Hand::Call(c)), Some(nature::deed_color(c))).on_hover_text(about).clicked() {
                     call = Some(c);
                 }
@@ -1317,7 +1316,7 @@ impl App {
         // The day, and how fast it goes.
         let left = r.right() + 20.0;
         let room = dock.right() - left - 14.0;
-        let sky = Sky::at(at);
+        let sky = self.live.as_ref().map_or(Planet::Blue, |l| l.world.weather.planet).sky(at);
         k.fitted(pos2(left, dock.top() + 32.0), LEFT, &fill("Day {}", &[&sky.date]), 24.0, room, BONE);
         let y = dock.top() + 58.0;
         if self.writer.is_some() {
@@ -1678,7 +1677,7 @@ fn ring_button(k: &mut Kit, id: impl std::hash::Hash + std::fmt::Debug, at: Pos2
 
 /// The day of the world with its season and time of day.
 pub(super) fn date(age: f64, planet: Planet) -> String {
-    let sky = Sky::at(age);
+    let sky = planet.sky(age);
     let season = [tr("spring"), tr("summer"), tr("autumn"), tr("winter")][sky.quarter];
     if planet.still() {
         return fill("Day {}, {}", &[&sky.date, &season]);

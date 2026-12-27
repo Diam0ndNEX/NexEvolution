@@ -62,6 +62,44 @@ fn food_light(p: vec2f, dim: vec2f) -> vec3f {
   return c;
 }
 
+// ---- viruses ----
+// Each strain has a colour of its own, the same in the water, in a sick cell and on its page.
+fn strain_color(mark: f32) -> vec3f { return mix(hue(fract(mark * 0.83 + 0.72)), vec3f(0.9, 0.35, 0.75), 0.35); }
+// One layer of free viruses, on squares that drift and jitter: a head with six sides, a neck and thin legs, as many real ones have.
+fn germ_layer(p: vec2f, thick: f32, fine: f32, seed: u32) -> vec2f {
+  let around_ = max(round(C.world.x * fine), 1.0);
+  var g = vec2f(p.x * around_ / C.world.x, p.y * fine) + vec2f(0.3 * sin(C.time * 0.4 + p.y * 0.3), 0.25 * sin(C.time * 0.33 + p.x * 0.3));
+  g.x += rnd(pcg(u32(i32(floor(g.y)) + 40000) + seed * 977u));
+  let at = vec2i(floor(g)); let w = i32(around_);
+  let h = pcg(u32((at.x % w + w) % w) * 6211u + u32(at.y + 40000) + seed * 88007u);
+  if (rnd(h) > thick) { return vec2f(0.0); }
+  // They shiver, since water knocks small things about.
+  let shiver = 0.03 * vec2f(sin(C.time * 9.0 + 6.28 * rnd(h + 1u)), cos(C.time * 11.0 + 6.28 * rnd(h + 2u)));
+  let v = rot(6.28 * rnd(h + 3u) + C.time * (rnd(h + 4u) - 0.5)) * (fract(g) - 0.5 - 0.5 * (vec2f(rnd(h + 5u), rnd(h + 6u)) - 0.5) + shiver);
+  let size = 0.12;
+  let px = max(fine / C.zoom, 0.004);
+  let a = abs(v - vec2f(0.0, -0.07));
+  let head = max(a.x * 0.866 + a.y * 0.5, a.y) - size;
+  var body = edge(head, px) * 0.45 + line(abs(head + 0.02), 0.018, px);
+  body += line(abs(v.x), 0.016, px) * f32(v.y > 0.05 && v.y < 0.2) * 0.8;
+  let leg = abs(abs(v.x) - (v.y - 0.1) * 0.9);
+  body += line(leg, 0.009, px) * f32(v.y > 0.12 && v.y < 0.27) * 0.6;
+  return vec2f(body, exp(-dot(a, a) * 40.0));
+}
+fn germ_light(p: vec2f, germs: vec3f) -> vec3f {
+  let thick = germs.x;
+  if (thick < 0.01) { return vec3f(0.0); }
+  let c = strain_color(germs.y);
+  // From far away a cloud of them is a veil in their colour.
+  var o = strain_color(germs.z) * 0.05 * thick * (0.4 + 0.9 * cloud(p * 0.11 + vec2f(C.time * 0.03, 0.0)));
+  let near = smoothstep(7.0, 16.0, C.zoom) * C.detail;
+  if (near > 0.0) {
+    let one = germ_layer(p, thick * 0.8, 0.9, 5u) + germ_layer(p + vec2f(2.3, 5.1), thick * 0.7, 1.35, 6u);
+    o += near * (c * 0.75 + 0.15) * one.x * 0.7 + near * c * one.y * 0.12;
+  }
+  return o;
+}
+
 // ---- oxygen ----
 struct Bubble { @builtin(position) clip: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) look: vec2f }
 const BUBBLES = 5u;

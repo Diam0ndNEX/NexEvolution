@@ -179,7 +179,7 @@ const GENES: [Gene; 92] = [
     version!(7, COPIES + 11, |g| g.kinds[11]),
     part!(7, 14),
     version!(7, COPIES + 9, |g| g.kinds[9]),
-    Gene { group: 8, name: "Likes warmth", about: "The warmth in which it lives best. The sea is about 20 degrees warm on average", get: |g| scale(g.warm, 0.4, 2.0), set: |g, v| g.warm = back(v, 0.4, 2.0) },
+    Gene { group: 8, name: "Likes warmth", about: "The warmth in which it lives best. The sea is about 20 degrees warm on average", get: |g| scale(g.warm, 0.1, 2.8), set: |g, v| g.warm = back(v, 0.1, 2.8) },
     gene!(8, "Helper proteins", "Keep other proteins in shape in heat and cold", |g| g.helper),
     gene!(8, "DNA repair", "Mends broken DNA, which takes energy", |g| g.repair),
     version!(8, COPIES + 20, |g| g.kinds[20]),

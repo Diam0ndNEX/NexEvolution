@@ -157,6 +157,13 @@ impl Desk<'_> {
 
     /// The sea itself did something.
     fn upheaval(&mut self, what: u32) {
+        if let Some((i, h)) = crate::happen::Happen::of(what) {
+            // An outbreak makes the news when it arrives.
+            if what != tree::CALL_HAPPEN + crate::happen::PLAGUE as u32 {
+                self.plain(62.0 + i as f32, crate::happen::say(h.head), crate::happen::say(h.news));
+            }
+            return;
+        }
         let (weight, head, text) = match what {
             tree::CALL_STORM => (52.0, tr("Storm arrives on request"), tr("Somebody up there ordered a storm, and it was delivered at once. The sea has been stirred, not shaken. Several cells have asked to be put back where they were.")),
             tree::CALL_QUAKE => (60.0, tr("Ground moved by unknown hand"), tr("A mountain between two basins has been rearranged from above. One way is closed, another one may be open. Maps printed before today are now good for wrapping lunch.")),

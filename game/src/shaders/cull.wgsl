@@ -172,7 +172,8 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   let nuc = nucleus_of(c.org[NUCLEUS], b);
   let s = c.seed;
   count = 0u;
-  awake_ = 1.0 - c.rest;
+  // Without energy it sets, too.
+  awake_ = (1.0 - c.rest) * smoothstep(0.0, 0.06, energy);
 
   // Large parts have fixed places around the nucleus.
   let er = clamp(f32(c.org[ROUGH_ER]) / b * 12.0, 0.0, 1.0);
@@ -181,8 +182,11 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   let ser = clamp(f32(c.org[SMOOTH_ER]) / b * 16.0, 0.0, 1.0);
   put(Part(way(-0.85) * 0.6, 0.27 * sqrt(ser), 0.3, K_SMOOTH, smoothstep(0.0, 0.2, ser), energy, s));
   let stored = clamp(f32(c.lipid + c.starch) / b, 0.0, 1.0);
-  let store = sqrt(f32(c.org[STORAGE_VACUOLE]) / b) * (0.75 + 0.5 * stored);
-  put(Part(way(2.45) * min(er_out + store * 0.85, 0.84 - store), store, 0.0, K_STORE, f32(c.org[STORAGE_VACUOLE] > 0), stored, s));
+  // Salt outside draws the water out of a cell with a wall. Its skin peels off, everything moves inward, and the vacuole
+  // shrinks first, since it holds the most water.
+  let peeled = smoothstep(0.92, 0.65, c.volume / b) * f32(c.org[WALL] > 3) * (1.0 - c.rest);
+  let store = sqrt(f32(c.org[STORAGE_VACUOLE]) / b) * (0.75 + 0.5 * stored) * (1.0 - 0.4 * peeled);
+  put(Part(way(2.45) * min(er_out + store * 0.85, 0.84 - 0.12 * peeled - store), store, 0.0, K_STORE, f32(c.org[STORAGE_VACUOLE] > 0), stored, s));
   // Swallowed food shrinks as it is digested.
   let meal = sqrt(clamp(f32(c.gut_c) / (b * 2.6), 0.0, 0.06));
   let bite = bites[list[2u * C.capacity + id.x]];
@@ -194,7 +198,11 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   if (c.org[NUCLEUS] > 0) { // Viruses cut the DNA of their host to pieces and use them, so the nucleus shrinks and goes dark.
     let robbed = clamp(c.virus, 0.0, 1.0);
     put(Part(NUCLEUS_AT, nuc * (1.0 - 0.35 * robbed), 0.0, K_NUCLEUS, whole, f32(c.dna) / 24.0 * (1.0 - robbed), (s & 0xffffffu) | (u32(127.0 * clamp(f32(c.mrna) / (0.06 * b), 0.0, 1.0)) << 24u) | select(0u, 0x80000000u, c.org[NUCLEOLUS] > 0))); }
-  else { put(Part(vec2f(0.0), 0.44, f32(s & 7u), K_LOOSE_DNA, whole, f32(c.dna) / 24.0, s)); }
+  else {
+    // A starving bacterium packs its DNA into a small, tight crystal.
+    let tight = smoothstep(0.25, 0.08, energy) * (1.0 - c.rest);
+    put(Part(vec2f(0.0), mix(0.44, 0.25, tight), f32(s & 7u), K_LOOSE_DNA, whole, tight, s));
+  }
   if (c.org[EYESPOT] > 0) { put(Part(way(0.18) * 0.79, 0.075, 0.18, K_EYE, 1.0, c.light, s)); }
   let big = count;
 
@@ -256,7 +264,7 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
         if (gap < 0.0) { at -= (d + vec2f(1e-4, 0.0)) / (length(d) + 1e-4) * gap * select(0.5, 0.9, j < big); }
       }
       let far = length(at);
-      bag[i].at = at * min(1.0, max(0.85 - mine, 0.1) / max(far, 1e-4));
+      bag[i].at = at * min(1.0, max(0.85 - 0.12 * peeled - mine, 0.1) / max(far, 1e-4));
     }
   }
 

@@ -334,11 +334,11 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
         }
     }
     // What happens to a cell shows inside it: a virus, old age, a full store, glaring light, an alarm.
-    for (name, kind) in [("state-sick", Kind::Grazer), ("state-old", Kind::Grazer), ("state-fed", Kind::Plant), ("state-glare", Kind::Plant), ("state-alarm", Kind::Hunter), ("state-hot", Kind::Hunter), ("state-oil", Kind::Plant), ("state-dry", Kind::Plant), ("state-dying", Kind::Grazer)] {
+    for (name, kind) in [("state-sick", Kind::Grazer), ("state-old", Kind::Grazer), ("state-fed", Kind::Plant), ("state-glare", Kind::Plant), ("state-alarm", Kind::Hunter), ("state-hot", Kind::Hunter), ("state-oil", Kind::Plant), ("state-dry", Kind::Plant), ("state-dying", Kind::Grazer), ("state-starved", Kind::Simple), ("state-magnet", Kind::Simple)] {
         if !name.contains(only) {
             continue;
         }
-        let k = find(&full, kind, 1);
+        let k = find(&full, kind, if name == "state-magnet" { 0 } else { 1 });
         let mut c = grown(&full.tree.lines[k], k as u32, 12 * 7919, middle, 0.35, 0.95);
         let body = c.org.iter().sum::<i32>() as f32;
         match name {
@@ -349,6 +349,8 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
             "state-oil" => (c.lipid, c.ammonium, c.amino) = ((body * 1.1) as i32, 0, 0),
             "state-dry" => c.volume = body * 0.62,
             "state-dying" => c.health = 0.08,
+            "state-starved" => c.atp = 0.0,
+            "state-magnet" => c.iron = (body * 0.02) as i32 + 1,
             "state-hot" => (c.stress, c.age) = (0.4, 5000.0),
             _ => c.spark = 0.55,
         }

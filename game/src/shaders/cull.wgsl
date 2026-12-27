@@ -212,7 +212,13 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
     n = several(K_MITO, c.org[MITOCHONDRIA] - hydro, unit * piece, 14u, one * sqrt(piece), clamp(energy, 0.15, 1.0), s, n);
     // In a fast swimmer they gather where the tail needs them.
     let tail = select(-1.0, 1.0, g.rear > 0.5) * 0.45 * clamp(c.thrust, 0.0, 1.0) * f32(c.org[FLAGELLA] > 0) * (1.0 - t);
-    for (var i = from_n; i < count; i++) { bag[i].at.x += tail; }
+    // In old cells that don't clear them away, the worn-out ones flicker.
+    let worn = smoothstep(0.5, 1.1, c.age / max(g.life, 60.0)) * (1.0 - clamp((8.0 * f32(c.org[LYSOSOMES]) + 25.0 * f32(c.org[PROTEASOMES])) / b, 0.0, 0.8));
+    for (var i = from_n; i < count; i++) {
+      bag[i].at.x += tail;
+      let h = bag[i].seed;
+      if (rnd(h + 41u) < worn) { bag[i].lit *= 0.25 + 0.75 * step(0.45, rnd(h + u32(C.time * 5.0))); }
+    }
     n = several(K_HYDRO, hydro, unit, 8u, one * 0.72, clamp(energy, 0.15, 1.0), s, n);
   }
   // In bacteria the enzymes for the nitrogen of the air float freely. Only a guest has a body of its own.

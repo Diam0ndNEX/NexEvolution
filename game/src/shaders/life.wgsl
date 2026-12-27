@@ -711,13 +711,17 @@ fn swallow(@builtin(global_invocation_id) id: vec3u) {
   // often, and rare species get a chance.
   // A large body is hit more easily than a small one, and more worth the trouble.
   let bulk = 0.3 + min(c.radius / max(hunter.radius, 0.1), 1.2);
-  let practice = select(select(0.65, 1.5, hunter.habit == f32(c.species + 1u)), 1.0, hunter.habit == 0.0);
+  let practice = select(select(0.65, 1.5, hunter.habit == f32(c.species + 1u)), 1.0, hunter.habit <= 0.0);
+  // Who got sick from a venomous meal avoids everything of that color, until it has caught something else. So harmless cells of the
+  // same color are spared, too, as long as there are not too many of them.
+  let warned = select(1.0, 0.25, hunter.habit < 0.0 && abs(fract(species[TABLE + id.x].hue - (-hunter.habit - 1.0) * 0.001 + 1.5) - 0.5) < 0.07);
   // Holes and pieces are easier to get out of soft bodies than out of plants, and a large grazer turns to each plant more
   // slowly, so neither is best for everyone.
   let torn_grip = select(1.0, select(0.35, 0.6, animal), is_torn(id.x));
   let nimble = select(clamp(pow(500.0 / max(species[TABLE + eater - 1u].size, 40.0), 0.4), 0.6, 1.2), 1.0, animal);
-  if (roll() > P.grip[u32(animal)] * chase * practice * bulk * torn_grip * nimble * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
-  if (roll() < 0.5) { atomicStore(&meals[(eater - 1u) * 8u + 6u], i32(c.species + 1u)); }
+  if (roll() > P.grip[u32(animal)] * chase * practice * warned * bulk * torn_grip * nimble * fooled * escape * P.stride * crowd * crowd / (1.0 + crowd * crowd)) { return; }
+  let toxic = species[TABLE + id.x].arms.y > 0.25;
+  if (toxic || roll() < 0.5) { atomicStore(&meals[(eater - 1u) * 8u + 6u], select(i32(c.species + 1u), -1 - i32(species[TABLE + id.x].hue * 1000.0), toxic)); }
   if (is_torn(id.x)) { lose_a_piece(id.x, &c, eater - 1u, select(select(0u, sort, animal), 3u, cells[eater - 1u].species == c.species)); return; }
   atomicAdd(&stats[S_EATEN], 1u);
   let winner = cells[eater - 1u].species;
@@ -792,6 +796,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   if (prey_sorts == 0u) { c.sugar += got_c; c.ammonium += got_n; c.phosphate += got_p; }
   else { c.gut_c += got_c; c.gut_n += got_n; c.gut_p += got_p; }
   if (caught_kind != 0) { c.habit = f32(caught_kind); }
+  // A venomous meal makes sick, unless the eater has the antidote.
+  if (caught_kind < 0) { c.venom = min(c.venom + 0.5 * (1.0 - species[TABLE + id.x].arms.z), 1.5); }
   c.lodgers = mix(c.lodgers, lodgers, min(0.1 * P.stride, 1.0));
   if (got_c > 0 && prey_sorts != 0u) { c.meals += 1.0; }     // meals in its life
   // Spikes of its prey hurt, but alone they don't kill.
@@ -1179,7 +1185,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.venom = min((c.venom + P.dt * 0.5 * hurt * min(sqrt(400.0 / bf), 2.0)) * exp(-P.dt * (0.4 + 0.6 * sp.arms.z)), 1.5);
   c.health -= P.dt * 0.12 * max(c.venom - 0.15, 0.0);   // cause of death: poison
   // Some poisons make holes. What leaks out feeds whoever is near. A second membrane and a wall keep them out.
-  let holes = holes_of(id.x) * (1.0 - 0.7 * sp.skin.z) * (1.0 - 0.6 * clamp(f32(c.org[WALL]) * 8.0 / bf, 0.0, 1.0)) * (1.0 - 0.8 * c.rest);
+  let holes = holes_of(id.x) * (1.0 - 0.7 * sp.skin.z) * (1.0 - 0.6 * clamp(f32(c.org[WALL]) * 8.0 / bf, 0.0, 1.0)) * (1.0 - 0.8 * c.rest)
+    // Fat stores patch holes within seconds.
+    * (1.0 - 0.5 * clamp(4.0 * f32(c.lipid) / bf - 0.4, 0.0, 1.0));
   if (holes > 0.02) {
     let part = P.dt * 0.35 * holes;
     let leak_s = some(c.sugar, whole(f32(c.sugar) * part)); let leak_a = some(c.amino, whole(f32(c.amino) * part)); let leak_l = some(c.lipid, whole(f32(c.lipid) * part));
@@ -2185,7 +2193,8 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   // Broken DNA is copied wrongly, so cells that divide before they have mended it make more mistakes.
   // Without a nucleus DNA is copied less carefully.
   if (roll() < P.mutation * select(1.25, 0.9, g.want[0].z > 0.0) * (1.0 + 3.0 * d.harm + 2.0 * min(abs(d.stress), 1.0)) * (1.0 + 1.5 * g.kinds[5].z - 0.7 * g.kinds[5].y) * (1.0 + g.ill.w)) { mutate(&g); mutate(&g); }
-  if (g.want[0].z == 0.0 && roll() < P.mutation * (1.0 - 0.8 * g.ill.y)) { let who = neighbour(id.x, mid); if (who != id.x) { pick_up(&g, who); } }
+  // Where many have just died, loose DNA lies around.
+  if (g.want[0].z == 0.0 && roll() < P.mutation * (1.0 - 0.8 * g.ill.y) * (0.8 + 0.8 * min(look(spot(mid), DEBRIS_N) / 30.0, 1.0))) { let who = neighbour(id.x, mid); if (who != id.x) { pick_up(&g, who); } }
   species[TABLE + slot] = g;
   d.species = sort_out(&g, c.species);
   cells[id.x] = c;

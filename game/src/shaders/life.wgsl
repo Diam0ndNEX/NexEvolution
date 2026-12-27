@@ -1148,7 +1148,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let mouthy = clamp(25.0 * min(f32(c.org[LYSOSOMES]), 1.5 * f32(c.org[FOOD_VACUOLES])) / bf, 0.0, 1.0);
   // A few chloroplasts are guests that hardly get in the way of a mouth, as in the many real plankton cells that do both. A cell full
   // of them has no room to eat.
-  let maker = clamp(max((0.25 * f32(c.org[CHLOROPLASTS]) * f32(sp.want[2].y > 0.0) + sp.skin_light * film) / (0.03 * bf), 2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0))), 0.0, 1.0);
+  let maker = clamp(max((0.35 * f32(c.org[CHLOROPLASTS]) * f32(sp.want[2].y > 0.0) + sp.skin_light * film) / (0.03 * bf), 2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0))), 0.0, 1.0);
   let torn = maker * mouthy;
   var gassy = 0.0;
   if (sp.bond.y > 0.02) {
@@ -2426,6 +2426,8 @@ fn lose_mouth(g: ptr<function, Species>) {
   // The chloroplasts take the room of what it ate with, up to what plants have.
   let room = (*g).want[3].x + max((*g).want[2].z - 0.012, 0.0);
   (*g).want[2].y = max((*g).want[2].y, min((*g).want[2].y + room, 0.18)); (*g).want[3].x = 0.0; (*g).want[2].z = min((*g).want[2].z, 0.012);
+  // Who no longer swallows can afford a stiff skin. The gene for cellulose came with the guest, see `move_in`.
+  (*g).want[0].y = max((*g).want[0].y, 0.08); (*g).walls.x = max((*g).walls.x, 0.6);
   (*g).size = max((*g).size * 0.75, 40.0);
 }
 // Makes a set of genes whole again after a change.

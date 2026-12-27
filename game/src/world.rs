@@ -2117,7 +2117,19 @@ impl World {
         let patches = (w.params.water_w * w.params.water_h) as usize;
         // Until the third balance update the air was three quarters oxygen. Worlds from then get the air of today.
         let of_today = Self::fresh_air(&w, raw, patches);
-        let raw = of_today.as_deref().unwrap_or(raw);
+        let mut raw = of_today.unwrap_or_else(|| raw.to_vec());
+        // Cells only get their kind when their genes change, so many in old worlds still have the one that older rules gave them:
+        // green cells that count as hunters, for one.
+        let genes = raw.len() - patches * 4 - AIR as usize - (TABLE + w.params.capacity as usize) * size_of::<Genes>();
+        for g in raw[genes..][..(TABLE + w.params.capacity as usize) * size_of::<Genes>()].chunks_exact_mut(size_of::<Genes>()) {
+            let mut own: Genes = bytemuck::pod_read_unaligned(g);
+            if own.size <= 0.0 {
+                continue;
+            }
+            own.kind = own.way();
+            g.copy_from_slice(bytemuck::bytes_of(&own));
+        }
+        w.tree.lines.iter_mut().filter(|l| l.now > 0).for_each(|l| l.genes.kind = l.genes.way());
         let parts = w.parts();
         let mut at = 0;
         for (to, start, size) in parts {

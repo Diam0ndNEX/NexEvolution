@@ -106,7 +106,7 @@ fn init_water(@builtin(global_invocation_id) id: vec3u) {
   let g = ground[id.x];
   if (closed(g)) { return; }
   atomicStore(&water[a + CO2], i32(f32(max(wet(air() + CO2), 0)) / f32(patches()) * (47.0 + 6.0 * roll())));
-  atomicStore(&water[a + OXYGEN], i32(f32(max(wet(air() + OXYGEN), 0)) / f32(patches()) * (2.4 + 0.2 * roll()) * select(1.0, 0.1, area_of(g) == AREA_BRINE)));
+  atomicStore(&water[a + OXYGEN], i32(f32(max(wet(air() + OXYGEN), 0)) / f32(patches()) * (1.6 + 0.13 * roll()) * select(1.0, 0.1, area_of(g) == AREA_BRINE)));
   // The deep has little to live on.
   let poor = select(1.0, 0.12, id.x / P.water_w >= P.deep.x);
   atomicStore(&water[a + NITROGEN], i32((85.0 + 20.0 * roll()) * poor));

@@ -231,7 +231,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   // Tough fibers fall apart slowly, and what fermenting left burns wherever there is oxygen.
   let frayed = min(whole(f32(v[FIBER]) * 0.0006 * stride), v[FIBER]);
   v[FIBER] -= frayed; v[4] += frayed;
-  let stale = min(min(whole(f32(v[BROTH]) * 0.002 * stride), v[BROTH]), v[1]);
+  let stale = min(min(whole(f32(v[BROTH]) * 0.004 * stride), v[BROTH]), v[1]);
   v[BROTH] -= stale; v[1] -= stale; v[0] += stale;
   // On rock full of minerals it goes faster.
   let help = select(1.0, 4.0, mineral(gl) || mineral(gr) || mineral(ga) || mineral(gb));

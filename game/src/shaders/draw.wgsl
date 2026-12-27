@@ -304,7 +304,7 @@ fn hills(p: vec2f, far: f32) -> f32 {
     if (near < 0.02) { continue; }
     let brew = C.brews[i];
     let haze = cloud(in.p * 0.06 + vec2f(C.time * 0.05, C.time * 0.12)) * 0.6 + 0.6;
-    c += (vec3f(0.24, 0.05, 0.008) * max(brew.x, 0.0) + vec3f(0.03, 0.1, 0.17) * max(-brew.x, 0.0)) * near * haze;
+    c += (vec3f(0.13, 0.055, 0.012) * max(brew.x, 0.0) + vec3f(0.03, 0.1, 0.17) * max(-brew.x, 0.0)) * near * haze;
     c = mix(c, vec3f(0.03, 0.036, 0.022) * (0.4 + sun), 0.75 * clamp(brew.z * near * haze, 0.0, 1.0));
     fizz = max(fizz, brew.y * near);
     if (zone.w != 0.0) {

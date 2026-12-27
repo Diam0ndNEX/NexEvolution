@@ -263,7 +263,7 @@ pub const ALL: [Happen; 20] = [
     Happen { every: 5200.0, lasts: 300.0, whole: true, color: [206, 96, 52],
         name: ["Wildfires", "Waldbrände"],
         about: ["The land burns, and its smoke drifts over the sea. In 2020 smoke from Australia made algae bloom in the ocean thousands of kilometers away", "Das Land brennt, und sein Rauch zieht über das Meer. 2020 ließ Rauch aus Australien Tausende Kilometer entfernt im Ozean Algen blühen"],
-        good: ["Ash brings iron, which most of the open sea lacks", "Asche bringt Eisen, das dem offenen Meer meist fehlt"],
+        good: ["Ash brings iron and nitrogen, which most of the open sea lacks", "Asche bringt Eisen und Stickstoff, die dem offenen Meer meist fehlen"],
         bad: ["The smoke dims the sun for days", "Der Rauch verdunkelt tagelang die Sonne"],
         deed: ["Smoke from burning land drifts over the sea", "Rauch von brennendem Land zieht über das Meer"], called: ["You set the land on fire", "Du setzt das Land in Brand"],
         told: ["Somewhere beyond the horizon a forest is burning. Down here its ashes are lunch.", "Irgendwo hinter dem Horizont brennt ein Wald. Hier unten ist seine Asche das Mittagessen."],

@@ -35,7 +35,7 @@ fn hill(x: u32, y: u32) -> f32 {
   var turning = 0.0;
   for (var i = 0u; i < ZONES; i++) { if (P.zones[i].w != 0.0) { let z = zone_off(p, i); turning += P.zones[i].w * P.zones[i].z * exp(-dot(z, z)); } }
   return -calm * border * (turning + rush + push + stirred(p.y) * (sin(p.x * k.x + t) * sin(p.y * k.y) / k.y + sin(p.x * k.z - t) * sin(p.y * k.w) / k.w)
-    + 0.7 * P.tide * sin(p.x * far.x) * sin(p.y * far.y) / max(far.x, far.y)
+    + 1.4 * P.tide * sin(p.x * far.x) * sin(p.y * far.y) / max(far.x, far.y)
     - 1.2 * p.y * exp(-p.y / wind_deep(P.world, sea_side())) * wind_over(p.x, P.world, P.wind, P.wind_at));
 }
 // How the water leaves a patch, in one number: 6 bits each for how fast it streams out to the left, right, up
@@ -252,7 +252,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   for (var k = SCENT_PLANT; k <= SCENT_HUNTER; k++) { v[k] -= min(whole(f32(v[k]) * 0.05 * stride), v[k]); }
   {
     // Heat comes from the sun and the ground, and leaves again.
-    let sunny = 1.0 + 0.1 * (P.day - 1.0) * exp(-12.0 * depth_of(2.0 * f32(y)));
+    let sunny = 1.0 + 0.16 * (P.day - 1.0) * exp(-9.0 * depth_of(2.0 * f32(y)));
     v[HEAT] += i32(floor((1000.0 * climate_at(g, vec2f(f32(x), f32(y)) * 2.0) * sunny - f32(v[HEAT])) * 0.0015 * stride + roll()));
     // An icicle of brine is far colder than ice, and ore that works heats the water around it.
     let more = stuff(g);

@@ -211,7 +211,7 @@ impl Sky {
         // The average of `shine` over a whole day.
         const MEAN: f64 = 0.5352;
         Self {
-            day: (shine(height) / MEAN * (1.0 + 0.22 * wave)) as f32,
+            day: (shine(height) / MEAN * (1.0 + 0.4 * wave)) as f32,
             hour: days.fract() as f32,
             // Water warms up and cools down later than the light changes.
             season: (1.0 + 0.14 * ((year - 0.06) * std::f64::consts::TAU).sin()) as f32,

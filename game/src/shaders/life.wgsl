@@ -257,6 +257,8 @@ fn bites(bite: vec3f, size: f32, prey: u32, prey_size: f32, defence: f32) -> boo
   return select(bite.x, bite.y, prey == 1u || prey == 2u) > defence && size > prey_size * 1.1;
 }
 fn times(a: vec2f, b: vec2f) -> vec2f { return vec2f(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+// How bright the moon is in the night, from 0 to 1. Corals and many others spawn around a full moon.
+fn moonlit() -> f32 { return smoothstep(0.16, 0.22, P.day) * (1.0 - smoothstep(0.27, 0.32, P.day)); }
 // Presses a flat side into a round body: `deep` radii deep, on the side that `u` points to.
 // The shape is kept as waves around the body, so this adds the waves that make up such a dent.
 fn dent(waves: ptr<function, array<vec2f, 4>>, u: vec2f, deep: f32) {
@@ -956,6 +958,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let shining = P.day * shade_of(here) * rays_at(c.pos / P.world, P.time);
   let light = shining * caught(depth, rosy(sp.hue)) * (1.0 - 0.15 * sp.coat.z) / (1.0 + max(look(at, SCENT_PLANT) - select(0.0, 0.25 * min(bf, OWN), sp.kind == 0u), 0.0) / P.shade);
   c.light = light;
+  // Too much light breaks the machines that catch it faster than they are mended. Pigment that screens them helps.
+  let dazed = 0.65 * smoothstep(1.3, 2.4, light) * (1.0 - 0.8 * sp.coat.z);
   let green = f32(c.org[CHLOROPLASTS]) + sp.skin_light * film;
   // Who lives from light shades others and is crowded like a plant, even if it can swallow, too.
   let leafy = clamp(green / (0.12 * bf), 0.0, 1.0);
@@ -973,7 +977,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let caught_light = green * light + f32(c.org[CHLOROPLASTS]) * sp.guest.y * (0.95 * light / (0.5 + light) - light);
   // Viruses of the first family bring genes for photosynthesis with them, so the light goes on working for them until the end.
   let lent = 1.0 + 0.5 * max(c.virus, 0.0) * f32(family(c.strain) == THIEF);
-  let shone = lent * caught_light * (0.4 + 0.6 * min(f32(c.iron) / (0.004 * bf), 1.0)) * (1.0 - 0.85 * torn);
+  let shone = lent * caught_light * (1.0 - dazed) * (0.4 + 0.6 * min(f32(c.iron) / (0.004 * bf), 1.0)) * (1.0 - 0.85 * torn);
   let work = shone + by_stone;
   let co2 = f32(c.co2) / vol;
   let full = clamp(f32(c.sugar + c.starch) / (bf * 0.9 + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
@@ -1121,7 +1125,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // A spore outlasts almost anything.
   let tough = c.rest * sp.kinds[5].x;
   let burnt = (1.0 - inside) * burns(c.pos, f32(c.org[WALL]) / bf, c.rest + 4.0 * tough + 4.0 * f32(c.shell) / bf + sp.coat.z);
-  c.health -= dt * 0.02 * burnt;   // cause of death: sunburn
+  c.health -= dt * 0.04 * burnt;   // cause of death: sunburn
   // Where water is about to freeze, ice crystals pierce the skin of whoever has no proteins against them.
   let crystals = clamp(1.0 - warmth / 0.08, 0.0, 1.0) * clamp(sp.warm * 1.5 - 0.3 - sp.helper, 0.0, 1.0);
   c.health -= dt * (1.0 - 0.85 * tough) * (0.4 * max(heat - 0.05, 0.0) + 0.1 * max(cold - 0.1, 0.0) + 0.06 * crystals);   // cause of death: heat or cold
@@ -1207,7 +1211,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.sugar -= lip;
     c.lipid += lip; spent += f32(lip) * 0.15;
     // Sugar and ammonium become amino acids; with phosphate these become nucleotides.
-    let aa = min(whole(dt * 0.1 * bf * clamp(1.2 - f32(c.amino) / (0.15 * bf), 0.0, 1.0)), min(c.sugar, c.ammonium));
+    // Chloroplasts drive it with light, so plants build by day, and hardly at night or in the dark.
+    let sunny = mix(1.0, 0.2 + 1.6 * light / (0.6 + light) * (1.0 - 0.5 * dazed), leafy);
+    let aa = min(whole(dt * 0.1 * bf * sunny * clamp(1.2 - f32(c.amino) / (0.15 * bf), 0.0, 1.0)), min(c.sugar, c.ammonium));
     c.sugar -= aa; c.ammonium -= aa; c.amino += aa; spent += f32(aa) * 0.4;
     let nt = min(whole(dt * 0.02 * bf * clamp(1.2 - f32(c.nucleo) / (0.08 * bf), 0.0, 1.0)), min(c.amino, c.phosphate));
     c.amino -= nt; c.phosphate -= nt; c.nucleo += nt; spent += f32(nt) * 0.3;
@@ -1428,7 +1434,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   // Division: chromosomes condense, line up on the spindle, are pulled apart, and the cell pinches in two.
   if (c.divide > 0.0) { c.divide += dt / 5.0 * (1.0 + 0.9 * k5.z - 0.4 * k5.y) * (0.6 + 0.4 * able(c.org[CENTROSOME], 0.01, bf)) * tubes; }
-  else if (bf >= aim * (1.0 - 0.2 * clamp(act_b.w, 0.0, 1.0)) && act_b.w > -0.6 && c.dna >= 2 * genome && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
+  // Most algae divide at night, when no harsh light can break the DNA that they pull apart.
+  else if (bf >= aim * (1.0 + 0.25 * leafy * smoothstep(0.5, 1.1, P.day)) * (1.0 - 0.2 * clamp(act_b.w, 0.0, 1.0)) && act_b.w > -0.6 && c.dna >= 2 * genome && c.atp > 0.35 * atp_max && c.health > 0.5 && c.rest == 0.0) { c.divide = 0.001; }
 
   let smell = pace * bf * 0.05 * P.stride * (1.0 + 0.4 * awake * act_a.y);
   give(at, ODOR, whole(smell * sp.odor));
@@ -1447,7 +1454,7 @@ fn current(p: vec2f) -> vec2f {
   let b = vec2f(-sin(p.x * k.z - t) * cos(p.y * k.w), k.z / k.w * cos(p.x * k.z - t) * sin(p.y * k.w));
   let g = ground[patch_of(p)];
   let far = tides();
-  let tide = 0.7 * P.tide * vec2f(-sin(p.x * far.x) * cos(p.y * far.y) * far.y, cos(p.x * far.x) * sin(p.y * far.y) * far.x) / max(far.x, far.y);
+  let tide = 1.4 * P.tide * vec2f(-sin(p.x * far.x) * cos(p.y * far.y) * far.y, cos(p.x * far.x) * sin(p.y * far.y) * far.x) / max(far.x, far.y);
   // The wind drags the upper water along.
   let deep = wind_deep(P.world, sea_side());
   let push = 1.2 * exp(-p.y / deep) * vec2f((1.0 - p.y / deep) * wind_over(p.x, P.world, P.wind, P.wind_at), 0.0)
@@ -2103,7 +2110,7 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   var other_brain = id.x;
   // In hard times it takes over a stretch of the DNA of another cell of its kind, so good ideas can meet.
   let hard = clamp(d.harm + 2.0 * abs(d.stress) + 0.3 * abs(d.virus), 0.0, 1.0);
-  if (g.bond.x > 0.0 && roll() < g.bond.x * (0.1 + 0.6 * hard)) {
+  if (g.bond.x > 0.0 && roll() < g.bond.x * (0.1 + 0.6 * hard) * (1.0 + 3.0 * moonlit())) {
     let mate = neighbour(id.x, mid);
     if (mate != id.x && cells[mate].species == c.species) { cross_over(&g, TABLE + mate); other_brain = mate; atomicAdd(&stats[S_MATED], 1u); }
   }

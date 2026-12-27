@@ -483,6 +483,8 @@ fn wired(kind: usize, d: &mut Dice) -> Vec<[u32; 2]> {
     // Who smells the alarm of others turns away. Eaters go after prey that they see, and everyone else away from enemies.
     links.push(link(73, 29, -0.8 * (0.85 + 0.3 * d.roll())));
     if kind == 1 || kind == 2 {
+        // Like plankton in every real sea, they go down where it is bright and come up again in the dark.
+        links.push(link(1, 24, 0.5 * (0.85 + 0.3 * d.roll())));
         links.push(link(64, 29, 1.2 * (0.85 + 0.3 * d.roll())));
         links.push(link(65, 28, 0.3 * (0.85 + 0.3 * d.roll())));
     }

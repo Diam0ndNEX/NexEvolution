@@ -1305,7 +1305,9 @@ pub fn sky(age: f64, w: &Weather) -> Sky {
     if w.planet.still() {
         (s.day, s.hour, s.night) = (1.1, 0.5, false);
     }
-    Sky { day: s.day * t.sun * Nature::light(w), season: s.season * t.warmth * Nature::warmth(w), ..s }
+    // A full moon gives a little light, and life takes its time from it.
+    let moon = if w.planet.still() { 0.0 } else { 0.14 * (0.5 - 0.5 * (w.moon * std::f32::consts::TAU).cos()).powi(2) * (1.0 - (s.day * 2.0).min(1.0)) };
+    Sky { day: (s.day + moon) * t.sun * Nature::light(w), season: s.season * t.warmth * Nature::warmth(w), ..s }
 }
 
 /// How brightly lightning flashes at a time on the clock of the picture, as `flash` in sky.wgsl works it out.

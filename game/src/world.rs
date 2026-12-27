@@ -936,6 +936,8 @@ pub struct World {
     pub tale: Tale,
     /// The mark of the viruses that the player brings in.
     pub strain: f32,
+    /// The age at which food came into the whole sea last, see `feed`.
+    pub(crate) fed: f64,
     /// Weather that a test holds on to.
     pub force: Option<fn(&mut Weather)>,
 }
@@ -1071,7 +1073,7 @@ impl World {
             sky: [0.0; 4],
             deep: [plan.size.deep().filter(|_| !plan.classic).map_or(4 * water_h, |d| (d * water_h as f32) as u32), side.to_bits(), home[0].to_bits(), home[1].to_bits()],
             floats: [[0.0; 4]; FLOATS],
-            more: [0.0; 4],
+            more: [0.0, 0.0, 1.0, 1.0],
         };
         queue.write_buffer(&params_buf, 0, bytemuck::bytes_of(&params));
         let mut enc = device.create_command_encoder(&Default::default());
@@ -1137,6 +1139,7 @@ impl World {
             tree: Tree::new(lines, Vec::new()),
             tale: Tale::default(),
             strain: 0.5,
+            fed: 0.0,
             force: None,
         };
         world.breathe([air[0], air[1], air[3]].map(|n| n as u32));
@@ -1318,12 +1321,14 @@ impl World {
         (self.params.reactor, self.params.magnet) = (a.reactor, a.magnet);
         // The magnetic field keeps the wind of the sun away. While its poles change places, more of that reaches the sea.
         let bare = 1.0 - a.magnet;
-        self.params.more[1] = a.flare;
-        self.params.uv = self.ozone * (1.0 + 1.5 * bare) * (1.0 + 9.0 * a.flare) * a.planet.traits().uv;
-        self.params.mutation = (self.recipe.mutation * (1.0 + 1.5 * bare) * (1.0 + 4.0 * a.flare) * a.planet.traits().rays).min(1.0);
+        let rules = &self.tale.rules;
+        self.params.uv = rules.harsh * self.ozone * (1.0 + 1.5 * bare) * (1.0 + 9.0 * a.flare) * a.planet.traits().uv;
+        self.params.mutation = (self.mutation() * (1.0 + 1.5 * bare) * (1.0 + 4.0 * a.flare) * a.planet.traits().rays).min(1.0);
         [self.params.zones, self.params.brews] = crate::happen::laid(&a.zones, self.size);
         self.params.sky = [a.comet, a.quake, a.storm * a.storm, a.planet.traits().water[3]];
-        self.params.more = [a.dry, 0.0, 0.0, 0.0];
+        self.params.more = [(1.0 + a.dry) * rules.salt - 1.0, a.flare, rules.virus, rules.life];
+        let b = self.recipe.balance;
+        self.params.balance = [b[0] * rules.hunger, b[1] * rules.hunger, b[2] * rules.luck, b[3] * rules.luck, b[4], b[5], b[6], b[7]];
         self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 20.0 * a.slide, (high * 0.15).clamp(8.0, 100.0)];
         let since = a.meteor - crate::nature::FALL as f32;
         let hot = if a.meteor >= 0.0 && since > 0.0 { (1.0 - since / 30.0).max(0.0) } else { 0.0 };
@@ -2232,6 +2237,11 @@ impl World {
     /// Takes back what was remembered when this world was saved.
     pub fn remember(&mut self, queue: &wgpu::Queue, tale: Tale) {
         self.tale = tale;
+        self.fed = self.age;
+        self.obey();
+        // The ground was laid out without these rules.
+        (self.fresh, self.state) = (None, None);
+        self.look_up();
         for l in &self.tale.lives {
             if let Some(place) = l.place {
                 self.tell_seat(queue, place, l.seed);

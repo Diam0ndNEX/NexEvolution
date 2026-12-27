@@ -23,6 +23,7 @@ mod pet;
 pub mod sea;
 mod sense;
 mod portrait;
+pub mod rules;
 mod powers;
 mod press;
 mod stage;
@@ -991,6 +992,11 @@ impl App {
                     live.history_every *= 2;
                 }
             }
+            // Food on its way into the sea, or out of it, is no mistake in the count.
+            let g = self.gfx.as_ref().unwrap();
+            if live.world.feed(&g.device, &g.queue, &g.life, &s) {
+                live.recount = 2;
+            }
             if live.recount > 0 {
                 live.recount -= 1;
                 live.first = None;
@@ -1608,6 +1614,7 @@ impl ApplicationHandler for App {
                 PhysicalKey::Code(KeyCode::Digit3) if self.page == Page::World => self.open_drawer(sea::Drawer::Story),
                 PhysicalKey::Code(KeyCode::Digit4) if self.page == Page::World => self.open_drawer(sea::Drawer::View),
                 PhysicalKey::Code(KeyCode::Digit5) if self.page == Page::World => self.open_drawer(sea::Drawer::Camera),
+                PhysicalKey::Code(KeyCode::Digit6) if self.page == Page::World => self.open_drawer(sea::Drawer::Rules),
                 PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) if self.page == Page::World => self.do_to_cell("inside"),
                 PhysicalKey::Code(KeyCode::KeyG) if world => self.do_to_cell("change"),
                 PhysicalKey::Code(KeyCode::KeyF) => self.toggle_follow(),

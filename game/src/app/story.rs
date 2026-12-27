@@ -66,7 +66,7 @@ impl App {
             stats,
             tree: &live.world.tree,
             history: &live.history,
-            mutation: live.world.recipe.mutation,
+            mutation: live.world.mutation(),
             vents: live.world.has[2],
             cell: live.looked_at.as_ref().filter(|_| watched),
             ways: &live.world.tale.firsts,

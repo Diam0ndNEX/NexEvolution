@@ -1316,7 +1316,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Each mitochondrion keeps a few genes of its own, which nobody mends, so they tire with age. Lysosomes and shredders clear
   // the broken ones away.
   let cleaned = clamp((8.0 * f32(c.org[LYSOSOMES]) + 25.0 * f32(c.org[PROTEASOMES])) / bf, 0.0, 1.0);
-  let tired = 0.3 * smoothstep(0.4, 1.2, c.age / max(sp.life, 60.0)) * (1.0 - 0.8 * cleaned) * f32(stoves > 0.0);
+  let tired = 0.3 * smoothstep(0.4, 1.2, c.age / max(sp.life * P.more.w, 60.0)) * (1.0 - 0.8 * cleaned) * f32(stoves > 0.0);
   let breath = (1.0 - tired) * (1.0 - 0.85 * (1.0 - min(sp.skin_vent, 1.0)) * sulfide / (sulfide + 250.0)) * (stoves + 0.2 * outside * (1.0 - min(stoves / (0.1 * bf), 1.0)));
   // They are fast and wasteful, or slow and thrifty.
   let thrift = sp.kinds[2].x * f32(stoves > 0.0);
@@ -1753,7 +1753,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     // Real algae that are a little too warm no longer let viruses in, and giant viruses need a large host.
     let fits = (1.0 - 9.0 * abs(catching.y - sp.ill.x)) * (1.0 - 0.7 * smoothstep(0.02, 0.15, c.stress)) * select(1.0, 1.5 * smoothstep(70.0, 200.0, bf), clan == GIANT);
     let held = c.virus < 0.0 && abs(c.strain - catching.y) < 0.15;       // a sleeping virus keeps out others like it
-    let reached = 1.0 - exp(-P.dt * SPREAD * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w) * (1.0 - 0.35 * sp.sea.w) * select(1.0, 0.15, fauna));
+    let reached = 1.0 - exp(-P.dt * SPREAD * P.more.z * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w) * (1.0 - 0.35 * sp.sea.w) * select(1.0, 0.15, fauna));
     if (fits > 0.0 && !held && roll() < reached * fits) {
       let known = sp.ill.y > 0.05 && sp.ill.z > 0.0 && abs(sp.ill.z - catching.y) < 0.07;
       if (known || roll() < 0.75 * sp.ill.y) {
@@ -1768,7 +1768,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     }
   }
   // Jumping genes can break free when the DNA is damaged. That is how new viruses begin.
-  if (c.virus == 0.0 && roll() < P.dt * 0.0004 * (0.02 + sp.ill.w) * (0.1 + min(c.harm, 1.5))) { c.virus = 0.01; c.strain = sp.ill.x; }
+  if (c.virus == 0.0 && roll() < P.dt * 0.0004 * P.more.z * (0.02 + sp.ill.w) * (0.1 + min(c.harm, 1.5))) { c.virus = 0.01; c.strain = sp.ill.x; }
   if (c.virus < 0.0) {
     // It wakes up when its host is in trouble, or gets stuck in the DNA and only jumps around there.
     if (roll() < P.dt * (0.0006 + 0.03 * max(c.harm - 0.3, 0.0) + 0.02 * f32(c.health < 0.4) + 0.03 * smoothstep(0.05, 0.3, abs(c.stress)))) { c.virus = 0.01; }
@@ -1796,7 +1796,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Bacteria and archaea, without a nucleus, keep their few genes in order more easily and wear out half as fast.
   // Whoever eats little clears away its old parts and lives longer, as yeast, worms and mice do.
   c.age += dt * (1.0 - 0.18 * smoothstep(0.4, 0.8, hungry)) * max(pace, 0.25) * select(0.5, 1.0, c.org[NUCLEUS] > 0);
-  if (c.age > sp.life) { c.health -= dt * 0.05; }
+  if (c.age > sp.life * P.more.w) { c.health -= dt * 0.05; }
   // In a sea that is nearly full, waste and touch wear everyone down, and the hungriest first.
   let packed = 1.0 - clamp(f32(atomicLoad(&free[0])) / (0.12 * f32(P.capacity)), 0.0, 1.0);
   // A shell keeps out only half of that, or cysts would be all that is left in the end.
@@ -2650,7 +2650,7 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
   give(at, PHOSPHATE, phosphorus(&c));
   spill(&c, at);
   let b = f32(max(body(&c), 1));
-  let old = c.age > species[TABLE + id.x].life;
+  let old = c.age > species[TABLE + id.x].life * P.more.w;
   if (c.virus >= 1.0) {
     // Its viruses are out. Copies are never perfect, so they slowly come to fit other skins.
     dice = pcg(c.seed ^ (P.tick * 961748941u));

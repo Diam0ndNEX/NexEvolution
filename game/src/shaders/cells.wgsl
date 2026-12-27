@@ -733,6 +733,14 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
     let ball = blister(turn, d, seed, dying);
     rgb += (base * 0.35 + vec3f(0.22, 0.19, 0.16)) * (0.2 + 1.4 * pow(min(ball.x, 1.0), 4.0)) * edge(ball.x - 1.0, px / ball.y) * calm * g * (1.0 - inside);
   }
+  // Moulds sweat out golden drops of penicillin.
+  let mould = species[TABLE + id].outside * f32(cells[id].org[NUCLEUS] > 0 && cells[id].org[CHLOROPLASTS] == 0) * (1.0 - cells[id].rest);
+  if (mould > 0.1 && d > 0.0 && d < 0.42) {
+    let at_ = vec2f(turn * 34.0 / 6.2831853 + 60.0, d * 9.0 - C.time * 0.35 + 40.0);
+    let hh = pcg(u32(floor(at_.x)) % 34u * 331u + u32(i32(floor(at_.y)) + 100000) * 1777u + seed);
+    let vv = (fract(at_) - 0.5 - (vec2f(rnd(hh), rnd(hh + 1u)) - 0.5) * 0.5) * vec2f(0.185, 0.111);
+    rgb += vec3f(1.1, 0.8, 0.2) * line(length(vv), 0.016, px) * f32(rnd(hh + 2u) < 0.45) * smoothstep(0.42, 0.1, d) * mould * (1.0 - inside) * calm * 0.8;
+  }
   // Slime: a soft, cloudy coat around the skin.
   // In a mat the coats of relatives reach each other and become one film.
   let kinds = species[TABLE + id].skin;
@@ -805,6 +813,15 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
     let barrel = edge(max(abs(gv.x) - 0.11, abs(gv.y) - 0.21), gp) * (0.7 + 0.3 * sin(gv.y * 52.0));
     o += vec3f(0.85, 0.32, 0.75) * barrel * smoothstep(0.08, 0.13, deep) * 0.8 * fine;
   }
+  if (cells[id].org[NUCLEUS] > 0) {
+    // Iron waits in cages of protein, small brown balls.
+    let caged = clamp(f32(cells[id].iron) / b * 45.0, 0.0, 1.0);
+    let at_ = in.p * 9.0 + 32.0;
+    let hh = pcg(u32(i32(floor(at_.x))) * 523u + u32(i32(floor(at_.y))) * 1319u + seed);
+    let vv = length(fract(at_) - 0.5 - (vec2f(rnd(hh), rnd(hh + 1u)) - 0.5) * 0.5);
+    let shell_ = line(abs(vv - 0.13), 0.035, px * 9.0) * (0.75 + 0.25 * sin(12.0 * atan2(fract(at_.y) - 0.5, fract(at_.x) - 0.5)));
+    o += (vec3f(0.85, 0.36, 0.14) * shell_ + vec3f(0.55, 0.13, 0.03) * edge(vv - 0.09, px * 9.0)) * f32(rnd(hh + 2u) < 0.22 * caged) * smoothstep(0.08, 0.16, deep) * seen(4.0, px) * 0.8;
+  }
   if (cells[id].org[NUCLEUS] == 0) {
     // Genes against poison and viruses lie on small rings of DNA of their own.
     let me = species[TABLE + id];
@@ -829,7 +846,7 @@ fn blister(turn: f32, d: f32, seed: u32, dying: f32) -> vec2f {
   let ready = f32(cells[id].org[NUCLEUS] == 0) * smoothstep(1.3, 1.9, f32(cells[id].dna) / 24.0) * (1.0 - t) * smoothstep(0.0, 0.1, shown[id].energy);
   if (ready > 0.0) {
     let side = sin(C.time * 1.3 + sf);
-    o += vec3f(0.2, 1.0, 0.45) * ready * exp(-deep * 14.0) * smoothstep(0.15, 0.9, in.p.x * sign(side)) * abs(side) * 0.4 * g;
+    o += vec3f(0.2, 1.0, 0.35) * ready * exp(-deep * 5.0) * smoothstep(0.15, 0.9, in.p.x * sign(side)) * abs(side) * 1.1 * g;
   }
   // The first cells catch light, or the chemicals of vents, with folds of their own skin.
   let sp = TABLE + id;

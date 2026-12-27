@@ -687,7 +687,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
                 (Kind::Grazer, 3) => 0.42,
                 _ => 0.15,
             };
-            let (eat, walls, cut, skin) = if fungus { ([0.0; 4], [0.0, 0.0, 1.0, 0.0], [0.0; 4], [0.0; 4]) } else { outfit(kind, i) };
+            let (eat, walls, cut, skin) = if fungus { ([0.0; 4], [0.0, 0.0, 1.0, 0.0], [0.7, 0.0, 0.4, 0.0], [0.0; 4]) } else { outfit(kind, i) };
             let eats = |n| if brewer && i == n { 0.9 } else { 0.0 };
             // Some sorts can live together, such as algae and fungi in lichens.
             let docks = fungus || brewer && i == 0 || kind == Kind::Plant && matches!(i, 1 | 2) || kind == Kind::Grazer && i == 1;
@@ -715,7 +715,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
             }
             out.push(Founder {
                 name: n,
-                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus && !brewer { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.0 + 0.3 * i as f32 } else { [1.1, 1.35, 0.8, 1.2, 0.55, 1.0][i % 6] }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) }, ill: [d.roll(), if kind == Kind::Simple { 0.3 } else { 0.05 }, 0.0, if kind == Kind::Simple { 0.0 } else { 0.1 + 0.2 * d.roll() }], bond: [if kind == Kind::Simple { 0.0 } else { 0.3 }, eats(0), eats(1), eats(2)], guest: [0.0, 0.0, 0.0, if vents && i == 1 { 0.6 } else { 0.0 }], pact, sea, lodge: [0.0; 4] },
+                genes: Genes { want, size: size * (0.85 + 0.3 * d.roll()), hue, life: 300.0 + 200.0 * d.roll(), kind: k as u32, skin_light: if kind == Kind::Simple && !vents && !fungus && !brewer { 0.45 } else { 0.0 }, skin_vent: if vents { 0.9 } else { 0.0 }, taste, home: -1.0, switches: [reflex(kind, &want), Switch::NONE, Switch::NONE], warm: if vents { 1.0 + 0.3 * i as f32 } else if fungus { [1.1, 0.9][i % 2] } else { [1.1, 1.35, 0.8, 1.2, 0.55, 1.0][i % 6] }, helper: PLAIN.helper, repair: PLAIN.repair, glow, arms, form, coat, rear, spikes: if start == Start::Early { 0.0 } else { thorny(kind, i) }, nitro, cannibal: 0.0, eat, walls, cut, skin, ether: if vents && i == 1 { 1.0 } else { 0.0 }, outside: if fungus { 0.8 } else { 0.0 }, leftover: 0.0, odor: d.roll(), kinds: if start == Start::Early { [0.0; 28] } else { second(kind, i, vents, fungus) }, ill: [d.roll(), if kind == Kind::Simple { 0.3 } else { 0.05 }, 0.0, if kind == Kind::Simple { 0.0 } else { 0.1 + 0.2 * d.roll() }], bond: [if kind == Kind::Simple { 0.0 } else { 0.3 }, eats(0), eats(1), eats(2)], guest: [0.0, 0.0, 0.0, if vents && i == 1 { 0.6 } else { 0.0 }], pact, sea, lodge: [0.0; 4] },
                 links,
             });
         }

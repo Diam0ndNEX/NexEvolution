@@ -176,7 +176,8 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   awake_ = (1.0 - c.rest) * smoothstep(0.0, 0.06, energy);
 
   // Large parts have fixed places around the nucleus.
-  let er = clamp(f32(c.org[ROUGH_ER]) / b * 12.0, 0.0, 1.0);
+  // It swells when proteins wait in it to be folded.
+  let er = clamp(f32(c.org[ROUGH_ER]) / b * 12.0 * (1.0 + 0.7 * smoothstep(0.02, 0.07, f32(c.raw) / b)), 0.0, 1.35);
   let er_out = nuc + 0.06 + 0.17 * er;
   if (c.org[NUCLEUS] > 0) { put(Part(NUCLEUS_AT, er_out, 0.0, K_ROUGH, smoothstep(0.0, 0.2, er), nuc / er_out, s)); }
   let ser = clamp(f32(c.org[SMOOTH_ER]) / b * 16.0, 0.0, 1.0);

@@ -188,7 +188,9 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   let gs = clamp(f32(c.org[GOLGI]) / b * 16.0, 0.0, 1.0);
   put(Part(way(-1.95) * min(er_out + 0.15, 0.62), 0.23 * sqrt(gs) * (1.0 - 0.5 * mitosis), -1.95 - 1.5708, K_GOLGI, smoothstep(0.0, 0.1, gs), clamp(f32(c.packed + c.folded) / b * 20.0, 0.0, 1.0), s));
   let whole = 1.0 - mitosis;
-  if (c.org[NUCLEUS] > 0) { put(Part(NUCLEUS_AT, nuc, 0.0, K_NUCLEUS, whole, f32(c.dna) / 24.0, (s & 0xffffffu) | (u32(127.0 * clamp(f32(c.mrna) / (0.06 * b), 0.0, 1.0)) << 24u) | select(0u, 0x80000000u, c.org[NUCLEOLUS] > 0))); }
+  if (c.org[NUCLEUS] > 0) { // Viruses cut the DNA of their host to pieces and use them, so the nucleus shrinks and goes dark.
+    let robbed = clamp(c.virus, 0.0, 1.0);
+    put(Part(NUCLEUS_AT, nuc * (1.0 - 0.35 * robbed), 0.0, K_NUCLEUS, whole, f32(c.dna) / 24.0 * (1.0 - robbed), (s & 0xffffffu) | (u32(127.0 * clamp(f32(c.mrna) / (0.06 * b), 0.0, 1.0)) << 24u) | select(0u, 0x80000000u, c.org[NUCLEOLUS] > 0))); }
   else { put(Part(vec2f(0.0), 0.44, f32(s & 7u), K_LOOSE_DNA, whole, f32(c.dna) / 24.0, s)); }
   if (c.org[EYESPOT] > 0) { put(Part(way(0.18) * 0.79, 0.075, 0.18, K_EYE, 1.0, c.light, s)); }
   let big = count;

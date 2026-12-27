@@ -1183,6 +1183,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Too much of it harms everyone who isn't made for it.
   c.health -= dt * 0.016 * clamp(stale - 0.8, 0.0, 2.0) * (1.0 - 0.9 * max(odd.z, sp.leftover)) * (1.0 - 0.8 * c.rest) * min(sqrt(250.0 / bf), 1.0);   // cause of death: acid
 
+  // Algae go on catching light while they are digested, and make poisonous oxygen in the stomach. So a green meal in bright
+  // light is hard on its eater.
+  c.peroxide += 0.02 * ate_b.x * smoothstep(0.8, 1.6, light);
   // Breathing leaves peroxide behind. Peroxisomes destroy it before it does damage.
   // In warm water their membranes leak more of it.
   c.peroxide += f32(burn) * 0.055 * (1.0 - 0.6 * thrift) * (1.0 + 0.8 * clamp(warmth - 1.2, 0.0, 1.0));
@@ -1326,6 +1329,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     slow *= 1.0 - 0.2 * smoothstep(500.0, 1200.0, bf) * (1.0 - min(20.0 * f32(c.org[ACTIN]) / bf, 1.0));
     // When salt draws the water out, everything inside gets so crowded that hardly anything finds its partner.
     slow *= clamp(1.0 - 1.5 * (0.85 - swell), 0.4, 1.0);
+    // Viruses take over the ribosomes, so hardly anything is built for the cell itself any more.
+    slow *= 1.0 - 0.8 * min(2.0 * max(c.virus, 0.0), 1.0);
     let spare_room = max(1.0 - f32(genome) * select(1.5, 1.0, c.org[NUCLEUS] > 0) / bf, 0.3);
     slow *= spare_room * spare_room * select(min(pow(320.0 / bf, 1.4), 1.15), 1.0, animal);
     // Half of all algae can't make vitamin B12 and get it from bacteria. Where microbes work on leftovers, there is enough of it.
@@ -1537,7 +1542,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   } else if (c.virus > 0.0) {
     // The cell builds new viruses instead of itself. Everything in it runs faster in the warmth, and so does this.
     let clan = family(c.strain);
-    c.virus += P.dt / 25.0 * (0.4 + 0.6 * power) * pace * select(select(1.0, 1.4, clan == THIEF), 0.4, clan == GIANT);
+    // New viruses need building blocks for their DNA, so in a starving cell they are ready late.
+    let blocks = 0.5 + 0.5 * min(f32(c.nucleo) / (0.03 * bf), 1.0);
+    c.virus += P.dt / 25.0 * blocks * (0.4 + 0.6 * power) * pace * select(select(1.0, 1.4, clan == THIEF), 0.4, clan == GIANT);
     c.atp = max(c.atp - P.dt * bf * select(0.02, 0.008, clan == LEAKER), 0.0);
     if (clan == LEAKER && c.virus > 0.6) {
       // These don't burst their cell. New ones leave through the skin all the time, and it stays weak.

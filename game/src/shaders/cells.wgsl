@@ -785,6 +785,13 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     o += tone * line(abs(fract(k) - 0.5), 0.17, px * 22.0) * there * catches * smoothstep(0.34, 0.26, deep) * smoothstep(0.07, 0.1, deep) * calm * 0.9;
   }
 
+  // An alarm runs through the cell as a wave of calcium, from the front to the back.
+  let spark = cells[id].spark;
+  if (spark > 0.05) {
+    let far = -0.8 * log(spark);
+    let front = length(in.p - vec2f(1.0, 0.0)) - far;
+    o += vec3f(0.45, 0.85, 1.1) * exp(-abs(front) * 9.0) * spark * 0.5 * g;
+  }
   // Stored phosphate shines as small golden grains, and spoilt protein clumps to brown lumps at one end.
   let grain_p = clamp(f32(cells[id].phosphate) / b * 5.0 - 0.45, 0.0, 1.0);
   let lumps = clamp(f32(cells[id].waste) / b * 9.0 - 0.15, 0.0, 1.0);

@@ -35,7 +35,7 @@ pub const FAMILIES: [Family; 6] = [
     Family {
         name: ["Lancers", "Stecher"],
         signs: ["Spots spread, the skin begins to glow and tremble, then it bursts", "Flecken breiten sich aus, die Haut beginnt zu leuchten und zu zittern, dann platzt sie"],
-        about: ["The plain kind: they get in, copy themselves until the cell is full, and burst it", "Die schlichte Art: Sie dringen ein, vermehren sich, bis die Zelle voll ist, und lassen sie platzen"],
+        about: ["The plain kind: they get in, copy themselves until the cell is full, and burst it. They cut up its DNA for that, so its nucleus shrinks and goes dark, and in a starving cell they take longer", "Die schlichte Art: Sie dringen ein, vermehren sich, bis die Zelle voll ist, und lassen sie platzen. Dafür zerschneiden sie ihre DNA, sodass der Kern schrumpft und dunkel wird, und in einer hungernden Zelle brauchen sie länger"],
         fact: ["The virus T4 lands on its legs and injects its DNA like a syringe. It can burst a bacterium after about 25 minutes", "Das Virus T4 landet auf seinen Beinen und spritzt seine DNA ein wie eine Spritze. Nach etwa 25 Minuten kann es ein Bakterium platzen lassen"],
     },
     Family {

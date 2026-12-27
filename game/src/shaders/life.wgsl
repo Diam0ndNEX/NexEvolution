@@ -1297,7 +1297,10 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.peroxide += 0.02 * ate_b.x * smoothstep(0.8, 1.6, light);
   // Breathing leaves peroxide behind. Peroxisomes destroy it before it does damage.
   // In warm water their membranes leak more of it.
-  c.peroxide += f32(burn) * 0.055 * (1.0 - 0.6 * thrift) * (1.0 + 0.8 * clamp(warmth - 1.2, 0.0, 1.0));
+  // When air comes back after a time without it, what piled up burns all at once, and far more leaks. That is what harms a heart
+  // after an attack.
+  let gasp = smoothstep(0.004, 0.03, f32(c.lactate) / bf) * smoothstep(0.06, 0.2, oxy);
+  c.peroxide += f32(burn) * 0.055 * (1.0 + 1.5 * gasp) * (1.0 - 0.6 * thrift) * (1.0 + 0.8 * clamp(warmth - 1.2, 0.0, 1.0));
   c.peroxide -= dt * c.peroxide * (0.05 + 40.0 * f32(c.org[PEROXISOMES]) / bf);
   let poison = c.peroxide / bf;
   if (poison > 0.03) { c.health -= dt * min(poison - 0.03, 0.1) * 0.4; }
@@ -1453,6 +1456,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     if (sp.kind == 0u && c.org[NUCLEUS] > 0) { slow *= 0.88 + 0.2 * broth / (8.0 + broth); }
     // Animals grow slower where their own kind is crowded.
     if (animal) { slow /= 1.0 + max(mix(look(at, SCENT_GRAZER), look(at, SCENT_HUNTER), meat) - bf * 0.2, 0.0) / mix(P.crowd.x, P.crowd.y, meat); }
+    // While its chromosomes are wound up tight for a division, a cell with a nucleus can't read them.
+    slow *= 1.0 - 0.6 * f32(c.divide > 0.0 && c.org[NUCLEUS] > 0);
     let tr = some(c.nucleo, whole(dt * 0.036 * bf * able(c.org[NUCLEUS], 0.08, bf) * (1.0 + 0.3 * k1.z * min(bf / 400.0, 1.5) + 0.6 * k1.w * min(bf / 500.0, 1.5)) * slow * f32(c.dna) / f32(genome)));
     c.nucleo -= tr;
     c.mrna += tr; spent += f32(tr) * 0.3;
@@ -1670,7 +1675,12 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       if (known || roll() < 0.75 * sp.ill.y) {
         // Its enzymes cut the foreign DNA to pieces. Now and then the cell keeps one of them, and knows that virus from then on.
         if (roll() < 0.2) { species[TABLE + id.x].ill.z = max(catching.y, 0.001); }
-      } else { c.strain = clamp(catching.y, 0.0, 1.0); c.virus = select(0.01, -1.0, roll() < select(0.12, 0.8, clan == SLEEPER)); }
+      } else { c.strain = clamp(catching.y, 0.0, 1.0); c.virus = select(0.01, -1.0, roll() < select(0.12, 0.8, clan == SLEEPER));
+        // Some sleepers bring a poison along, and the means to stand it. The poison of cholera came to its bacteria that way.
+        if (c.virus < 0.0 && clan == SLEEPER && c.org[NUCLEUS] == 0 && roll() < 0.3) {
+          species[TABLE + id.x].arms.y = max(sp.arms.y, 0.35); species[TABLE + id.x].arms.z = max(sp.arms.z, 0.4);
+        }
+      }
     }
   }
   // Jumping genes can break free when the DNA is damaged. That is how new viruses begin.
@@ -2547,7 +2557,9 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
     // Its viruses are out. Copies are never perfect, so they slowly come to fit other skins.
     dice = pcg(c.seed ^ (P.tick * 961748941u));
     // A host in poor water has little to build them from.
-    let n = clamp(b * 0.3, 15.0, 250.0) * clamp(0.35 + 8.0 * f32(c.nucleo + c.amino) / b, 0.35, 1.3) * select(1.0, 2.0, family(c.strain) == GIANT);
+    let n = clamp(b * 0.3, 15.0, 250.0) * clamp(0.35 + 8.0 * f32(c.nucleo + c.amino) / b, 0.35, 1.3) * select(1.0, 2.0 * (1.0 - 0.9 * min(2.0 * species[TABLE + id.x].ill.w, 1.0)), family(c.strain) == GIANT);
+    // Some jumping genes are small viruses that live off giant ones. When a giant moves in, they wake up and use its workshop,
+    // so hardly any giants come out. The host still dies, but its relatives are saved.
     let strain = clamp(c.strain + (roll() + roll() - 1.0) * 0.07, 0.0, 1.0);
     atomicAdd(&water[at + VIRUS], i32(n) | (i32(n * strain) << 16u));
   }

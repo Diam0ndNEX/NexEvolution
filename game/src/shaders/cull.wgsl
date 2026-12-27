@@ -194,7 +194,11 @@ fn arrange(@builtin(global_invocation_id) id: vec3u) {
   let has_prey = c.gut_c > 0 && bite.eater == s;
   if (c.org[FOOD_VACUOLES] > 0) { let bag_size = select(0.07 + meal * 0.58, bite_size(c.gut_c, b), has_prey); put(Part(way(0.95) * min(er_out + bag_size * 0.85, 0.84 - bag_size), bag_size, f32(s & 7u), K_FOOD, 1.0, select(clamp(meal * 5.0, 0.0, 1.0), clamp(f32(c.gut_c) / bite.full, 0.0, 1.0), has_prey), s)); }
   let gs = clamp(f32(c.org[GOLGI]) / b * 16.0, 0.0, 1.0);
-  put(Part(way(-1.95) * min(er_out + 0.15, 0.62), 0.23 * sqrt(gs) * (1.0 - 0.5 * mitosis), -1.95 - 1.5708, K_GOLGI, smoothstep(0.0, 0.1, gs), clamp(f32(c.packed + c.folded) / b * 20.0, 0.0, 1.0), s));
+  // For a division it falls to pieces, so that both daughters get their share, and is put together again afterwards.
+  if (mitosis > 0.25 && gs > 0.0) {
+    for (var k = 0; k < 4; k++) { put(Part(way(-1.95 + 1.6 * f32(k)) * 0.6, 0.09 * sqrt(gs), 1.3 * f32(k), K_GOLGI, smoothstep(0.25, 0.4, mitosis), 0.0, s + u32(k))); }
+  }
+  put(Part(way(-1.95) * min(er_out + 0.15, 0.62), 0.23 * sqrt(gs) * (1.0 - smoothstep(0.1, 0.4, mitosis)), -1.95 - 1.5708, K_GOLGI, smoothstep(0.0, 0.1, gs), clamp(f32(c.packed + c.folded) / b * 20.0, 0.0, 1.0), s));
   let whole = 1.0 - mitosis;
   if (c.org[NUCLEUS] > 0) { // Viruses cut the DNA of their host to pieces and use them, so the nucleus shrinks and goes dark.
     let robbed = clamp(c.virus, 0.0, 1.0);

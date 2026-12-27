@@ -40,6 +40,8 @@ pub const HURRICANE: usize = 14;
 pub const FLOOD: usize = 15;
 pub const OIL: usize = 16;
 pub const CALM: usize = 17;
+pub const NINO: usize = 18;
+pub const FIRE: usize = 19;
 
 /// The places of a moment as the shaders want them, in world units: the middle, the reach and the spin, then heat, methane,
 /// sulfide and food. Food below 0 is oil.
@@ -86,7 +88,7 @@ pub fn about(h: &Happen) -> String {
 }
 
 #[rustfmt::skip]
-pub const ALL: [Happen; 18] = [
+pub const ALL: [Happen; 20] = [
     Happen { every: 3100.0, lasts: 420.0, whole: false, color: [240, 132, 74],
         name: ["Heat wave", "Hitzewelle"],
         about: ["Click where the upper water shall get up to 10 degrees warmer. A real one in the Pacific, called the Blob, lasted for years", "Klicke, wo das obere Wasser bis zu 10 Grad wärmer werden soll. Eine echte im Pazifik, der Blob, dauerte Jahre"],
@@ -249,6 +251,24 @@ pub const ALL: [Happen; 18] = [
         told: ["Not a ripple. The surface lies like glass, and below it the food slowly runs out.", "Keine Welle. Die Oberfläche liegt da wie Glas, und darunter geht langsam die Nahrung aus."],
         head: ["Nothing happens", "Es passiert nichts"],
         news: ["Our reporter waited all day. The wind did not come. Experts call this a serious event, but could not say why without yawning.", "Unser Reporter hat den ganzen Tag gewartet. Der Wind kam nicht. Fachleute sprechen von einem ernsten Ereignis, konnten es aber nicht ohne Gähnen erklären."] },
+    Happen { every: 6900.0, lasts: 600.0, whole: false, color: [236, 164, 96],
+        name: ["El Niño", "El-Niño-Jahr"],
+        about: ["Click where warm water shall spread over almost half of the sea and lie on the cold, rich water like a lid. It comes to the real Pacific every two to seven years", "Klicke, wo sich warmes Wasser über fast das halbe Meer legen soll, wie ein Deckel auf dem kalten, reichen Wasser. In den echten Pazifik kommt es alle zwei bis sieben Jahre"],
+        good: ["A long summer for everyone who likes it warm. Species from the tropics move in", "Ein langer Sommer für alle, die es warm mögen. Arten aus den Tropen ziehen ein"],
+        bad: ["Weak wind brings up little food, so the best places are suddenly empty", "Schwacher Wind holt wenig Nahrung herauf, also sind die besten Plätze plötzlich leer"],
+        deed: ["El Niño begins", "Ein El-Niño-Jahr beginnt"], called: ["You bring El Niño", "Du bringst ein El-Niño-Jahr"],
+        told: ["The wind lets go, and warm water rolls back over the sea. Where there was plenty, there is now only a nice view.", "Der Wind lässt nach, und warmes Wasser rollt über das Meer zurück. Wo es alles gab, gibt es jetzt nur noch eine schöne Aussicht."],
+        head: ["Best restaurant in town closed", "Bestes Lokal am Platz geschlossen"],
+        news: ["Warm water has settled on top of the buffet and does not plan to move for a while. Fishermen in Peru gave it its name around Christmas. Nobody here has met one.", "Warmes Wasser hat sich auf das Büfett gelegt und will vorerst nicht weg. Fischer in Peru gaben ihm um Weihnachten seinen Namen. Hier hat noch niemand einen getroffen."] },
+    Happen { every: 5200.0, lasts: 300.0, whole: true, color: [206, 96, 52],
+        name: ["Wildfires", "Waldbrände"],
+        about: ["The land burns, and its smoke drifts over the sea. In 2020 smoke from Australia made algae bloom in the ocean thousands of kilometers away", "Das Land brennt, und sein Rauch zieht über das Meer. 2020 ließ Rauch aus Australien Tausende Kilometer entfernt im Ozean Algen blühen"],
+        good: ["Ash brings iron and nitrogen, which most of the open sea lacks", "Asche bringt Eisen und Stickstoff, die dem offenen Meer meist fehlen"],
+        bad: ["The smoke dims the sun for days", "Der Rauch verdunkelt tagelang die Sonne"],
+        deed: ["Smoke from burning land drifts over the sea", "Rauch von brennendem Land zieht über das Meer"], called: ["You set the land on fire", "Du setzt das Land in Brand"],
+        told: ["Somewhere beyond the horizon a forest is burning. Down here its ashes are lunch.", "Irgendwo hinter dem Horizont brennt ein Wald. Hier unten ist seine Asche das Mittagessen."],
+        head: ["Forest delivered by air", "Wald per Luftpost geliefert"],
+        news: ["The sunsets are beautiful and nobody wants to talk about why. Algae have thanked the trees in a short statement and asked for more.", "Die Sonnenuntergänge sind wunderschön, und niemand will darüber reden, warum. Die Algen dankten den Bäumen in einer kurzen Erklärung und baten um mehr."] },
 ];
 
 #[cfg(test)]

@@ -40,7 +40,7 @@ const HALO = 2.2;
   let heat = shown[id].energy * (0.3 + 0.7 * cover);
   // The light of living things is blue.
   let shine = clamp(2.0 * (shown[id].energy - 1.3), 0.0, 1.0);
-  return Far(clip(place_at(shown[id].pos) + q * size), q, mix(mix(sickly(body_color(sp), shown[id].health), strain_color(cells[id].strain), 0.7 * sick(id)), vec3f(0.12, 0.5, 1.0), 0.7 * shine) * heat * (1.0 + 0.9 * glow), (0.05 + 0.12 * glow) * heat, there(id));
+  return Far(clip(place_at(shown[id].pos) + q * size), q, mix(mix(bleach(sickly(body_color(sp), shown[id].health), id), strain_color(cells[id].strain), 0.7 * sick(id)), vec3f(0.12, 0.5, 1.0), 0.7 * shine) * heat * (1.0 + 0.9 * glow), (0.05 + 0.12 * glow) * heat, there(id));
 }
 @fragment fn far_fs(in: Far) -> @location(0) vec4f {
   let d = dot(in.uv, in.uv);
@@ -231,6 +231,15 @@ fn mid_look(in: Body, p: vec2f) -> vec4f {
 fn sickly(c: vec3f, health: f32) -> vec3f {
   return mix(c, vec3f(dot(c, vec3f(0.33))) * vec3f(0.75, 0.68, 0.5), clamp(0.5 - health, 0.0, 0.5) * 1.5);
 }
+// Who has lost its chloroplasts to heat, glare or hunger turns pale, as bleached corals do.
+fn bleach(c: vec3f, id: u32) -> vec3f {
+  let want = species[TABLE + id].want[2].y;
+  if (want <= 0.03) { return c; }
+  var all = 1;
+  for (var k = 0u; k < PARTS; k++) { all += cells[id].org[k]; }
+  let left = f32(cells[id].org[CHLOROPLASTS]) / (want * f32(all));
+  return mix(c, vec3f(dot(c, vec3f(0.33))) * vec3f(1.25, 1.2, 1.05), 0.75 * smoothstep(0.65, 0.2, left));
+}
 // How far a virus has taken over a cell, from 0 to 1. One that sleeps can't be seen.
 fn sick(id: u32) -> f32 { return clamp(cells[id].virus, 0.0, 1.0) * f32(cells[id].health > 0.0); }
 // A sick cell goes pale, spots in the colour of the virus spread over its skin, and shortly before it bursts it glows and quivers.
@@ -248,7 +257,7 @@ fn ill(o: vec4f, p: vec2f, id: u32, pix: f32) -> vec4f {
 // The chosen cell gets a ring.
 fn tint(in: Body, c: vec4f) -> vec4f {
   var o = ill(c, in.p, in.id.x, 1.0 / in.c.x);
-  o = vec4f(sickly(o.rgb, shown[in.id.x].health), o.a);
+  o = vec4f(bleach(sickly(o.rgb, shown[in.id.x].health), in.id.x), o.a);
   if (C.lit > 0.0) { o = select(o * there(in.id.x), vec4f(o.rgb * (1.0 + 0.3 * C.lit), o.a), spotted(in.id.x)); }
   // Whoever has parasites is easier to look through, so that they can be seen.
   o.a *= 1.0 - 0.6 * min(cells[in.id.x].lodgers, 1.0);

@@ -1,7 +1,7 @@
 //! What changes in a sea by itself: storms, the moon and its tides, ice, eruptions, hot vents that move, earthquakes,
 //! and very rarely a meteor. All of it follows from the seed and the age of the world, so a world that is rewound meets the
 //! same weather again, and nothing about it has to be saved.
-use crate::happen::{Zone, ALL, BLACK, CALM, COLD, COMET, DUST as SANDS, FLARE, FLOOD, GAS as BURST, HEAT, HURRICANE, ICEBERG, NOVA, OIL, PLAGUE, RICH, WAVE, WHIRL, WINTER, ZONES};
+use crate::happen::{Zone, ALL, BLACK, CALM, COLD, COMET, DUST as SANDS, FLARE, FLOOD, GAS as BURST, FIRE, HEAT, HURRICANE, ICEBERG, NINO, NOVA, OIL, PLAGUE, RICH, WAVE, WHIRL, WINTER, ZONES};
 use crate::map::{light_up, Map, MapPlan, DEEP, ICE, KIND_A, KIND_B, ROCK, VENTS};
 use crate::planet::Planet;
 use crate::species::Dice;
@@ -485,10 +485,22 @@ impl Nature {
                     ICEBERG => Zone { at: [(x + (t / h.lasts) as f32 * 0.35).rem_euclid(1.0), 0.03], heat: -0.4 * much, food: 0.7 * much, ..zone(0.07, 0.0) },
                     OIL => Zone { food: -much, methane: 0.3 * much, ..zone(0.1, 0.75) },
                     RICH => Zone { heat: -0.2 * much, food: 0.8 * much, spin: 1.6 * much, ..zone(0.17, 0.1) },
+                    // The trade winds grow weak, and nothing pushes the warm water aside any more.
+                    NINO => {
+                        w.wind *= 1.0 - 0.6 * much;
+                        // Its middle lies above the water, so that only a thin layer on top gets really warm.
+                        Zone { heat: 0.65 * much, ..zone(0.3, -0.5) }
+                    }
+                    // Ash rains down on a wide stretch of the sea, with iron and nitrogen from the burnt trees.
+                    FIRE => {
+                        w.dust = w.dust.max(0.12 * much);
+                        w.desert = w.desert.max(0.45 * much);
+                        Zone { food: 0.9 * much, ..zone(0.26, 0.0) }
+                    }
                     HURRICANE => {
                         w.storm = w.storm.max(0.9 * much);
                         w.rain = w.rain.max(much);
-                        Zone { at: [(x + (t / h.lasts) as f32 * 0.4).rem_euclid(1.0), 0.08], spin: 12.0 * much, heat: -0.12 * much, food: 0.3 * much, ..zone(0.12, 0.0) }
+                        Zone { at: [(x + (t / h.lasts) as f32 * 0.4).rem_euclid(1.0), 0.08], spin: 6.0 * much, heat: -0.06 * much, food: 0.45 * much, ..zone(0.11, 0.0) }
                     }
                     _ => {
                         match i {
@@ -652,7 +664,7 @@ impl Nature {
         let Some((n, at)) = self.last(K_CLIMATE, every, age) else { return usual };
         let (cold, lasts) = self.age_of(n);
         let t = age - at;
-        let much = smooth(t / 300.0) * smooth((lasts + 300.0 - t) / 300.0);
+        let much = smooth(t / 420.0) * smooth((lasts + 300.0 - t) / 300.0);
         usual + if cold { much } else { -much }
     }
     /// Whether this age is a cold one, and how long it lasts.
@@ -675,7 +687,8 @@ impl Nature {
         (1.5 * w.eruption).max(0.5 * w.climate).max(0.8 * w.dust).max(2.0 * w.desert).clamp(0.0, 2.0)
     }
     pub fn warmth(w: &Weather) -> f32 {
-        1.0 - 0.22 * w.climate - 0.3 * w.dust - 0.08 * w.storm
+        // The last ice age was about 6 degrees colder over the whole Earth, but the open sea hardly 2 to 3, so most of the cold lies near the ice.
+        1.0 - w.climate * if w.climate > 0.0 { 0.08 } else { 0.2 } - 0.3 * w.dust - 0.08 * w.storm
     }
 
     /// How the sea itself is at this age. The numbers are rounded, so that nothing is laid out anew for a hair.
@@ -795,9 +808,9 @@ impl Nature {
         // Ice is thickest at the end of winter.
         let cold = -((year - 0.1) * std::f64::consts::TAU).sin();
         let climate = self.climate(age);
-        let half = half as f64 * (1.0 + 0.28 * cold) * if climate > 0.0 { 1.0 + 1.6 * climate } else { 1.0 + 0.8 * climate };
+        let half = half as f64 * (1.0 + 0.28 * cold) * if climate > 0.0 { 1.0 + 0.7 * climate } else { 1.0 + 0.8 * climate };
         let moved = w * 0.1 * (year / 5.0 * std::f64::consts::TAU).sin();
-        Sheet { at: near(at as f64 + moved, 0.5), half: near(half.min(w * 0.4), 0.5), thick: near((1.0 + 0.35 * cold + if climate > 0.0 { 0.9 * climate } else { 0.6 * climate }).max(0.2), 0.04), moved: near(moved, 0.5) }
+        Sheet { at: near(at as f64 + moved, 0.5), half: near(half.min(w * 0.4), 0.5), thick: near((1.0 + 0.35 * cold + if climate > 0.0 { 0.6 * climate } else { 0.6 * climate }).max(0.2), 0.04), moved: near(moved, 0.5) }
     }
     /// Those of this year and of the last one, unless they have melted.
     fn bergs(&self, ice: (f32, f32), w: f64, age: f64) -> Vec<Berg> {

@@ -650,7 +650,7 @@ impl App {
         let alone = world.recipe.one_cell && story.is_none();
         if alone {
             // Start close to the very first cell.
-            self.center[1] = world.size[1] * 0.12;
+            self.center = [world.size[0] * world.cradle[0], world.size[1] * world.cradle[1]];
             self.zoom = 40.0;
             self.goal = 40.0;
         }

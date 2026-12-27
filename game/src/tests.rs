@@ -375,7 +375,7 @@ fn one_cell_fills_the_water() {
 fn a_cell_can_be_picked_and_read() {
     let s = Soak::new().unwrap();
     let mut w = world(&s, 2000, true, Start::Full, 1);
-    let at = [w.size[0] * 0.5, w.size[1] * 0.12];
+    let at = [w.size[0] * w.cradle[0], w.size[1] * w.cradle[1]];
     assert!(w.ask_stats(&s.device, &s.queue, &s.pipes, Some(at)));
     s.wait();
     let slot = w.stats(&s.queue).unwrap().nearest.expect("a cell under the mouse");

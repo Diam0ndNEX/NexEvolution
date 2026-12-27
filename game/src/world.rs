@@ -90,6 +90,34 @@ fn home(ground: &[u32], w: usize, scale: usize, deep: Option<f32>) -> [f32; 2] {
     }
     [((mid + w - half) % w) as f32 / w as f32, (2 * half) as f32 / w as f32]
 }
+/// Planets with less sunlight than this let life begin at a hot vent.
+const DIM: f32 = 0.45;
+/// Where the very first cell of a world of one cell begins, from 0 to 1. All life hangs on it, so it needs open water with what it lives
+/// from: sunlight a little below the surface, not in the shade of rock or ice, or else the ground beside a hot vent.
+fn cradle(ground: &[u32], w: usize, vents: bool) -> [f32; 2] {
+    let h = ground.len() / w;
+    let good = |x: usize, y: usize| {
+        let g = ground[y * w + x % w];
+        if g & crate::map::ROCK != 0 { -1.0 } else { (if vents { g >> 16 & 255 } else { g & 255 }) as f32 / 255.0 }
+    };
+    // Currents carry it about, so the water around counts as well.
+    let (low, high, wide) = if vents { (h / 3, h.saturating_sub(4), 3) } else { ((h / 12).min(10).max(4), (h / 5).min(40).max(8), 14) };
+    let mut best = ([0.5, 0.12], f32::MIN);
+    for y in (low..high).step_by(3) {
+        for x in (0..w).step_by(3).filter(|x| good(*x, y) > 0.0) {
+            let mut sum = 0.0;
+            for j in (0..=2 * wide).step_by(wide / 3) {
+                for i in (0..=2 * wide).step_by(wide / 3) {
+                    sum += good(x + w + i - wide, (y + j).saturating_sub(wide).min(h - 1));
+                }
+            }
+            // Right below the surface the sun burns, and further down light fades. Of equal places, the one closest to the middle.
+            let sum = if vents { sum } else { sum * (1.0 - 8.0 * (y as f32 / h as f32 - 0.12).abs()) } - 0.5 * (x as f32 / w as f32 - 0.5).abs();
+            if sum > best.1 { best = ([(x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32], sum); }
+        }
+    }
+    best.0
+}
 /// The mouth of the river: where the middle of its stream is, how strongly it pushes to the right, and how far it reaches.
 pub fn river(sites: &Sites, w: &Weather, high: f32) -> [f32; 4] {
     let far = (high * 0.03).clamp(8.0, 40.0);
@@ -847,6 +875,8 @@ pub struct World {
     pub counts: wgpu::Buffer,
     pub water: wgpu::Buffer,
     pub species: wgpu::Buffer,
+    /// Where the first cell of a world of one cell begins, from 0 to 1.
+    pub cradle: [f32; 2],
     pub ground: wgpu::Buffer,
     /// The ground as the player has shaped it, see map.rs.
     pub land: Vec<u32>,
@@ -966,7 +996,11 @@ impl World {
         let free = buf("free slots", (n + 1) * 4, st);
         let stats = buf("stats", stats_for(capacity) * 4, st);
         let map = crate::map::generate(water_w, water_h, seed, &plan);
-        let home = home(&map.ground, water_w as usize, scale as usize, plan.size.deep().filter(|_| !plan.classic));
+        let dim = plan.planet.traits().sun < DIM;
+        let cradle = cradle(&map.ground, water_w as usize, dim);
+        let home = if one_cell { cradle } else { home(&map.ground, water_w as usize, scale as usize, plan.size.deep().filter(|_| !plan.classic)) };
+        let mut founders = founders;
+        if let Some(n) = founders.iter().position(|f| f.genes.skin_vent > 0.2).filter(|_| one_cell && dim) { founders.swap(0, n); }
         let ground = buf("ground", w * 8, st);
         queue.write_buffer(&ground, 0, bytemuck::cast_slice(&map.ground));
         queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::nature::notes(&map.ground, &map.base, &map.sites, water_w as usize)));
@@ -1070,6 +1104,7 @@ impl World {
             ground,
             spots: crate::map::Map::spots(&map.ground, water_w),
             fields: crate::map::fields(&map.ground, water_w),
+            cradle,
             land: map.ground,
             side,
             has: map.has,

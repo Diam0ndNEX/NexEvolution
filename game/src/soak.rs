@@ -323,6 +323,12 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
             ill[0],
             ill[1],
         ));
+        // A world of one cell hangs on it, so say how it is. It began at `cradle`.
+        if last.alive == 1 && recipe.one_cell {
+            for c in s.cells(&mut w).iter().filter(|c| c.alive == 1) {
+                say(format!("The only cell, from {:.2?} in {:.0?}: body {}, health {:.2}, atp {:.0}, sugar {}, starch {}, fat {}, amino {}, ammonium {}, phosphate {}, bases {}, dna {}, light {:.2}, shell {:.1}, harm {:.2}, stress {:.2}, virus {:.2}, volume {:.0}, at {:.0?}, division {:.2}", w.cradle, w.size, c.org.iter().sum::<i32>(), c.health, c.atp, c.sugar, c.starch, c.lipid, c.amino, c.ammonium, c.phosphate, c.nucleo, c.dna, c.light, c.rest, c.harm, c.stress, c.virus, c.volume, c.pos, c.divide));
+            }
+        }
         if !same {
             say(format!("{:?} -> {:?}", start.matter(), last.matter()));
             return Ok(false);

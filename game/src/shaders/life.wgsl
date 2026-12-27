@@ -1146,7 +1146,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Light, sulfide, methane, ammonium and iron all need machines in the same membrane. Who wants all of them has little of each.
   let film = outside / max(2.0 * sp.skin_light + sp.skin_vent + dot(sp.bond.yzw, vec3f(1.0)), 1.0);
   let mouthy = clamp(25.0 * min(f32(c.org[LYSOSOMES]), 1.5 * f32(c.org[FOOD_VACUOLES])) / bf, 0.0, 1.0);
-  let maker = clamp(max((f32(c.org[CHLOROPLASTS]) * f32(sp.want[2].y > 0.0) + sp.skin_light * film) / (0.03 * bf), 2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0))), 0.0, 1.0);
+  // A few chloroplasts are guests that hardly get in the way of a mouth, as in the many real plankton cells that do both. A cell full
+  // of them has no room to eat.
+  let maker = clamp(max((0.25 * f32(c.org[CHLOROPLASTS]) * f32(sp.want[2].y > 0.0) + sp.skin_light * film) / (0.03 * bf), 2.0 * sp.skin_vent + 2.0 * dot(sp.bond.yzw, vec3f(1.0))), 0.0, 1.0);
   let torn = maker * mouthy;
   var gassy = 0.0;
   if (sp.bond.y > 0.02) {

@@ -952,8 +952,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Nitroplasts turn nitrogen from the air into ammonium. That costs much energy, so they only work when it is scarce.
   // They work best at about 27 degrees, which is why their kind blooms in the tropics.
   // Oxygen breaks their enzyme. Large cells with a nucleus shield it better.
+  let nurse = is_nurse(c.seed, sp.nitro, sp.sea.w, c.kin);
   if (sp.nitro > 0.02) {
-    let fixed = take(air(), NITROGEN, whole(dt * 0.034 * bf * sp.nitro * max(exp(-pow((warmth - 1.35) / 0.55, 2.0)), 0.6 * sp.ether) * power / (1.0 + 5.0 * f32(c.o2) / vol * (1.0 - 0.6 * f32(c.org[NUCLEUS] > 0))) * clamp(1.0 - f32(c.ammonium) / (0.08 * bf), 0.0, 1.0)));
+    let fixed = take(air(), NITROGEN, whole(dt * 0.034 * select(1.0, 5.0, nurse) * bf * sp.nitro * max(exp(-pow((warmth - 1.35) / 0.55, 2.0)), 0.6 * sp.ether) * power / (1.0 + select(5.0, 0.5, nurse) * f32(c.o2) / vol * (1.0 - 0.6 * f32(c.org[NUCLEUS] > 0))) * clamp(1.0 - f32(c.ammonium) / (select(0.08, 0.18, nurse) * bf), 0.0, 1.0)));
     c.ammonium += fixed; spent += f32(fixed) * 5.0 + dt * pace * bf * 0.002 * sp.nitro;
   }
   // Glass walls take silica, and give back what is too much.
@@ -1001,6 +1002,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let dodge = 0.4 * clamp(30.0 * f32(c.org[ACTIN]) / bf, 0.0, 1.0) * f32(c.org[CHLOROPLASTS] > 0);
   let dazed = 0.65 * smoothstep(1.3, 2.4, light) * (1.0 - 0.8 * sp.coat.z) * (1.0 - dodge);
   let green = f32(c.org[CHLOROPLASTS]) + sp.skin_light * film;
+  // In dim light algae give each of their machines a larger antenna. That takes more iron, and helps little in the dark.
+  let dim = smoothstep(0.02, 0.12, light) * (1.0 - smoothstep(0.2, 0.7, light));
   // Who lives from light shades others and is crowded like a plant, even if it can swallow, too.
   let leafy = clamp(green / (0.12 * bf), 0.0, 1.0);
   let fauna = animal && leafy < 0.4;
@@ -1017,12 +1020,15 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let caught_light = green * light + f32(c.org[CHLOROPLASTS]) * sp.guest.y * (0.95 * light / (0.5 + light) - light);
   // Viruses of the first family bring genes for photosynthesis with them, so the light goes on working for them until the end.
   let lent = 1.0 + 0.5 * max(c.virus, 0.0) * f32(family(c.strain) == THIEF);
-  let shone = lent * caught_light * (1.0 - dazed) * (0.4 + 0.6 * min(f32(c.iron) / (0.004 * bf), 1.0)) * (1.0 - 0.85 * torn);
+  let shone = select(1.0, 0.1, nurse) * lent * caught_light * (1.0 + 0.25 * dim) * (1.0 - dazed) * (0.4 + 0.6 * min(f32(c.iron) / (0.004 * (1.0 + dim) * bf), 1.0)) * (1.0 - 0.85 * torn);
   let work = shone + by_stone;
   let co2 = f32(c.co2) / vol;
   let full = clamp(f32(c.sugar + c.starch) / (bf * 0.9 + 4.0 * f32(c.org[STORAGE_VACUOLE])), 0.0, 1.0);
   // The enzyme that catches carbon dioxide is quick and sloppy, or slow and exact.
-  let fixed = 1.7 * (1.0 - 0.3 * sp.kinds[4].y) * (1.0 - fooled * (1.0 - sp.kinds[4].y)) * green_warm * work * co2 / (0.12 * (1.0 - 0.75 * sp.kinds[4].y) + co2);
+  // In an alga with plenty of chloroplasts, that enzyme gathers in dense drops, where carbon dioxide is pumped to. So it works
+  // on when there is little of it. A third of all carbon that life on Earth takes up goes through such drops.
+  let drops = pyrenoid(f32(c.org[CHLOROPLASTS]) / bf, c.org[NUCLEUS]);
+  let fixed = 1.7 * (1.0 - 0.3 * sp.kinds[4].y) * (1.0 - fooled * (1.0 - sp.kinds[4].y)) * green_warm * work * co2 / (0.12 * (1.0 - 0.4 * drops) * (1.0 - 0.75 * sp.kinds[4].y) + co2);
   let could = some(c.co2, whole(dt * fixed * lit * (1.0 - full * full)));
   var made = could;
   if (by_stone > 0.0) {
@@ -1128,7 +1134,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let thrift = sp.kinds[2].x * f32(stoves > 0.0);
   let burn = min(whole(dt * 1.1 * (1.0 - 0.55 * thrift) * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
   c.pyruvate -= burn; c.o2 -= burn; c.co2 += burn;
-  c.atp += f32(burn) * (4.2 + 0.4 * thrift);
+  // A hungry cell joins its mitochondria to long tubes that share what they have and waste less. It takes tubes to pull them together.
+  let joined = smoothstep(0.6, 0.85, hungry) * min(20.0 * f32(c.org[MICROTUBULES]) / bf, 1.0) * f32(stoves > 0.0) * (1.0 - min(8.0 * c.peroxide / bf + c.venom, 1.0));
+  c.atp += f32(burn) * (4.2 + 0.4 * thrift + 0.4 * joined);
   // Hydrogenosomes get energy out of food without any oxygen, which even poisons them. What is left goes into the water.
   if (sp.guest.x > 0.02 && sp.guest.z < 0.5) {
     let split_up = some(c.pyruvate, whole(dt * 0.9 * f32(c.org[MITOCHONDRIA]) * sp.guest.x * need / (1.0 + 12.0 * oxy)));
@@ -1175,6 +1183,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Too much of it harms everyone who isn't made for it.
   c.health -= dt * 0.016 * clamp(stale - 0.8, 0.0, 2.0) * (1.0 - 0.9 * max(odd.z, sp.leftover)) * (1.0 - 0.8 * c.rest) * min(sqrt(250.0 / bf), 1.0);   // cause of death: acid
 
+  // Algae go on catching light while they are digested, and make poisonous oxygen in the stomach. So a green meal in bright
+  // light is hard on its eater.
+  c.peroxide += 0.02 * ate_b.x * smoothstep(0.8, 1.6, light);
   // Breathing leaves peroxide behind. Peroxisomes destroy it before it does damage.
   // In warm water their membranes leak more of it.
   c.peroxide += f32(burn) * 0.055 * (1.0 - 0.6 * thrift) * (1.0 + 0.8 * clamp(warmth - 1.2, 0.0, 1.0));
@@ -1217,7 +1228,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
 
   // Venom of others comes in, less through a wall, and works weaker in a large body. Antidote takes it apart.
   let hurt = hurt_of(id.x) * (1.0 - 0.6 * clamp((f32(c.org[WALL]) * 12.0 + f32(c.shell) * 6.0) / bf, 0.0, 1.0)) * (1.0 - 0.9 * c.rest) * (1.0 - 0.9 * sp.arms.z) * (1.0 - 0.5 * sp.skin.z) * (1.0 - 0.3 * sp.skin.w);
-  c.venom = min((c.venom + P.dt * 0.5 * hurt * min(sqrt(400.0 / bf), 2.0)) * exp(-P.dt * (0.4 + 0.6 * sp.arms.z)), 1.5);
+  c.venom = min((c.venom + P.dt * 0.5 * hurt * min(sqrt(400.0 / bf), 2.0)) * exp(-P.dt * (0.4 + 0.6 * sp.arms.z
+    // Smooth ER takes poisons apart, as in the cells of a liver.
+    + 0.4 * min(12.0 * f32(c.org[SMOOTH_ER]) / bf, 1.0))), 1.5);
   c.health -= P.dt * 0.12 * max(c.venom - 0.15, 0.0);   // cause of death: poison
   // Some poisons make holes. What leaks out feeds whoever is near. A second membrane and a wall keep them out.
   let holes = holes_of(id.x) * (1.0 - 0.7 * sp.skin.z) * (1.0 - 0.6 * clamp(f32(c.org[WALL]) * 8.0 / bf, 0.0, 1.0)) * (1.0 - 0.8 * c.rest)
@@ -1316,6 +1329,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     slow *= 1.0 - 0.2 * smoothstep(500.0, 1200.0, bf) * (1.0 - min(20.0 * f32(c.org[ACTIN]) / bf, 1.0));
     // When salt draws the water out, everything inside gets so crowded that hardly anything finds its partner.
     slow *= clamp(1.0 - 1.5 * (0.85 - swell), 0.4, 1.0);
+    // Viruses take over the ribosomes, so hardly anything is built for the cell itself any more.
+    slow *= 1.0 - 0.8 * min(2.0 * max(c.virus, 0.0), 1.0);
     let spare_room = max(1.0 - f32(genome) * select(1.5, 1.0, c.org[NUCLEUS] > 0) / bf, 0.3);
     slow *= spare_room * spare_room * select(min(pow(320.0 / bf, 1.4), 1.15), 1.0, animal);
     // Half of all algae can't make vitamin B12 and get it from bacteria. Where microbes work on leftovers, there is enough of it.
@@ -1353,8 +1368,19 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       var most = -1.0;
       // Gene switches: more or less of some parts while a signal is strong or weak enough.
       let a = switched(sp.switches[0], own); let b = switched(sp.switches[1], own); let d3 = switched(sp.switches[2], own);
+      // A cell rebuilds itself to suit the place where it lives: larger antennas in dim light, more ovens when it is hungry and
+      // there is oxygen, more smooth ER after poison, and more of whatever clears away what has piled up.
+      let bright = 1.0 + 0.3 * dim - 0.2 * dazed;
+      let ovens = select(0.7, 1.0 + 0.3 * smoothstep(0.5, 0.9, hungry), oxy > 0.05);
+      let detox = 1.0 + 0.8 * min(2.0 * c.venom, 1.0);
+      let clears = 1.0 + 0.6 * smoothstep(0.02, 0.05, poison);
+      let shreds = 1.0 + 0.6 * smoothstep(0.04, 0.1, f32(c.waste) / bf);
+      let solves = 1.0 + 0.3 * smoothstep(0.2, 0.6, f32(c.gut_c) / bf);
+      let pumped = 1.0 + 0.4 * smoothstep(0.2, 0.5, na_in);
       for (var k = 0u; k < PARTS; k++) {
-        let want = sp.want[k / 4u][k % 4u] * select(1.0, a.y, a.x == f32(k)) * select(1.0, b.y, b.x == f32(k)) * select(1.0, d3.y, d3.x == f32(k));
+        let suits = select(1.0, bright, k == CHLOROPLASTS) * select(1.0, ovens, k == MITOCHONDRIA) * select(1.0, detox, k == SMOOTH_ER) * select(1.0, clears, k == PEROXISOMES)
+          * select(1.0, shreds, k == PROTEASOMES) * select(1.0, solves, k == LYSOSOMES) * select(1.0, pumped, k == PUMPS);
+        let want = suits * sp.want[k / 4u][k % 4u] * select(1.0, a.y, a.x == f32(k)) * select(1.0, b.y, b.x == f32(k)) * select(1.0, d3.y, d3.x == f32(k));
         let d = want - f32(c.org[k]) / bf + roll() * 0.004;
         // New ribosomes come from the nucleolus.
         if (want > 0.0 && d > most && (k != RIBOSOMES || c.org[NUCLEOLUS] > 0 || sp.want[0].w == 0.0)) { most = d; best = k; }
@@ -1373,7 +1399,8 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
       c.dna += copy; spent += f32(copy);
       c.harm += 0.012 * f32(copy) * max(at_risk - 0.8, 0.0);
       // Harsh light harms DNA most while it lies open to be copied, so many algae wait for the night.
-      c.harm += 0.02 * f32(copy) * min(burnt, 2.0);
+      // With an inner clock it knows when that is.
+      c.harm += 0.02 * (1.0 - 0.7 * k6.x) * f32(copy) * min(burnt, 2.0);
     }
   }
   // In sleep and under heat, messages are packed into grains and kept, so that work can go on at once later.
@@ -1388,7 +1415,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   let bleached = 14.0 * smoothstep(0.55, 1.2, off / width) + 25.0 * f32(sp.want[2].y <= 0.0)
     // Without nitrogen it takes its own green apart to live on it, so blooms fade before they end.
     + 5.0 * f32(sp.kind == 0u) * smoothstep(0.02, 0.0, f32(c.ammonium + c.amino) / bf);
-  let strain = select(0.0, 12.0 * dazed + bleached, old == CHLOROPLASTS) + select(0.0, 2.5 * need * (1.0 - 0.5 * thrift), old == MITOCHONDRIA) + select(0.0, 1.5 * icy, old == MICROTUBULES);
+  // When building blocks run out, ribosomes are the first to be taken apart: there are thousands, and they have nothing to do.
+  let scarce = 10.0 * smoothstep(0.015, 0.003, f32(c.amino) / bf) * f32(f32(c.org[RIBOSOMES]) > 0.5 * sp.want[1].x * bf);
+  let strain = select(0.0, scarce, old == RIBOSOMES) + select(0.0, 12.0 * dazed + bleached, old == CHLOROPLASTS) + select(0.0, 2.5 * need * (1.0 - 0.5 * thrift), old == MITOCHONDRIA) + select(0.0, 1.5 * icy, old == MICROTUBULES);
   if (c.org[old] > 3) {
     let w = min(whole(dt * 0.0011 * f32(PARTS) * f32(c.org[old]) * pace * (1.0 + 20.0 * poison + 6.0 * heat + strain)), c.org[old] - 3);
     c.org[old] -= w; c.waste += w; c.lipid += w * 2;
@@ -1513,7 +1542,9 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   } else if (c.virus > 0.0) {
     // The cell builds new viruses instead of itself. Everything in it runs faster in the warmth, and so does this.
     let clan = family(c.strain);
-    c.virus += P.dt / 25.0 * (0.4 + 0.6 * power) * pace * select(select(1.0, 1.4, clan == THIEF), 0.4, clan == GIANT);
+    // New viruses need building blocks for their DNA, so in a starving cell they are ready late.
+    let blocks = 0.5 + 0.5 * min(f32(c.nucleo) / (0.03 * bf), 1.0);
+    c.virus += P.dt / 25.0 * blocks * (0.4 + 0.6 * power) * pace * select(select(1.0, 1.4, clan == THIEF), 0.4, clan == GIANT);
     c.atp = max(c.atp - P.dt * bf * select(0.02, 0.008, clan == LEAKER), 0.0);
     if (clan == LEAKER && c.virus > 0.6) {
       // These don't burst their cell. New ones leave through the skin all the time, and it stays weak.

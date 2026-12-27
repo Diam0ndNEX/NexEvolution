@@ -247,12 +247,14 @@ fn ill(o: vec4f, p: vec2f, id: u32, pix: f32) -> vec4f {
   let far = sick(id);
   if (far <= 0.0 || o.a <= 0.0) { return o; }
   let c = strain_color(cells[id].strain);
-  let pale = mix(o.rgb, vec3f(dot(o.rgb, vec3f(0.33))) * vec3f(1.05, 0.95, 0.85), 0.75 * smoothstep(0.1, 0.8, far));
+  // Close up the spots lie on the skin like stains on glass, so one can see what goes on inside.
+  let clear = smoothstep(0.014, 0.005, pix) * smoothstep(1.0, 0.75, length(p));
+  let pale = mix(o.rgb, vec3f(dot(o.rgb, vec3f(0.33))) * vec3f(1.05, 0.95, 0.85), (0.75 - 0.4 * clear) * smoothstep(0.1, 0.8, far));
   let seed = f32(cells[id].seed & 255u);
   let spots = smoothstep(0.62 - 0.32 * far, 0.72 - 0.25 * far, cloud(p * 3.4 + seed)) * smoothstep(0.05, 0.4, far);
   let last = smoothstep(0.75, 1.0, far) * (0.6 + 0.4 * sin(C.time * 9.0 + seed));
   let rim = smoothstep(0.7, 0.95, length(p)) * (0.25 * far + last);
-  return vec4f(pale * (1.0 - 0.6 * spots) + c * (0.5 * spots + 0.7 * rim) * o.a, o.a);
+  return vec4f(pale * (1.0 - 0.6 * spots * (1.0 - 0.7 * clear)) + c * (0.5 * spots * (1.0 - 0.8 * clear) + 0.7 * rim) * o.a, o.a);
 }
 // The chosen cell gets a ring.
 fn tint(in: Body, c: vec4f) -> vec4f {
@@ -327,7 +329,8 @@ fn nucleus(q: vec2f, r: f32, p: f32, part: Part) -> Ink {
   let face = walls(q * 5.5 + seed);
   c += vec3f(0.5, 0.45, 1.0) * (1.0 - smoothstep(0.0, 0.06, abs(face.x - 0.75))) * 0.10 * z * seen(20.0, p);
   if ((part.seed & 0x80000000u) != 0u) {
-    let m = (q - vec2f(0.26, -0.22)) / 0.33;
+    // The more it has to build, the larger it is.
+    let m = (q - vec2f(0.26, -0.22)) / mix(0.24, 0.42, f32((part.seed >> 24u) & 127u) / 127.0);
     let mr = length(m) + 0.07 * (cloud(m * 2.0 + seed) - 0.5);
     let grain = 0.75 + 0.5 * cloud(m * 5.0 + seed);
     c = mix(c, vec3f(0.95, 0.16, 0.78) * grain * grain * (0.16 + 0.52 * sqrt(max(1.0 - mr * mr, 0.0))), 1.0 - smoothstep(0.82, 1.0, mr));
@@ -487,6 +490,12 @@ fn chloroplast(q: vec2f, r0: f32, p: f32, part: Part) -> Ink {
   c += vec3f(0.10, 0.95, 0.13) * stack * plates * (0.28 + 0.62 * work);
   c += vec3f(0.12, 0.85, 0.22) * (line(abs(r - 0.965), 0.022, p) + 0.55 * line(abs(r - 0.88), 0.014, p)) * 0.7;
   c += vec3f(0.6, 1.0, 0.6) * shine_at(dot(e, lamp), z, 26.0) * 0.28;
+  // The drop in which the enzyme gathers, with a coat of starch.
+  if ((part.seed & 0x80000000u) != 0u) {
+    let d = length(e - vec2f(0.42, 0.05));
+    c = mix(c, vec3f(0.10, 0.42, 0.14) * (0.7 + 0.5 * work), edge(d - 0.24, p * 1.3));
+    c += vec3f(0.75, 0.95, 0.62) * line(abs(d - 0.26), 0.035, p) * 0.6;
+  }
   return Ink(c, edge(r - 1.0, p * 1.3) * 0.96, around(r, GREEN * 0.24 * (0.4 + work), 4.0) * (1.0 - smoothstep(1.2, 1.5, r0)));
 }
 // Clear water store.
@@ -778,6 +787,13 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     o += tone * line(abs(fract(k) - 0.5), 0.17, px * 22.0) * there * catches * smoothstep(0.34, 0.26, deep) * smoothstep(0.07, 0.1, deep) * calm * 0.9;
   }
 
+  // An alarm runs through the cell as a wave of calcium, from the front to the back.
+  let alarm_ = cells[id].spark;
+  if (alarm_ > 0.05) {
+    let far = -0.8 * log(alarm_);
+    let front = length(in.p - vec2f(1.0, 0.0)) - far;
+    o += vec3f(0.45, 0.85, 1.1) * exp(-abs(front) * 9.0) * alarm_ * 0.5 * g;
+  }
   // Stored phosphate shines as small golden grains, and spoilt protein clumps to brown lumps at one end.
   let grain_p = clamp(f32(cells[id].phosphate) / b * 5.0 - 0.45, 0.0, 1.0);
   let lumps = clamp(f32(cells[id].waste) / b * 9.0 - 0.15, 0.0, 1.0);
@@ -791,11 +807,17 @@ fn outline(p: vec2f, id: u32, t: f32, stiff: f32, a: f32) -> f32 {
     let lump = smoothstep(0.58, 0.68, cloud(in.p * 7.0 + sf * 3.0)) * end_ * lumps;
     o = mix(o, vec3f(0.17, 0.09, 0.035) * (0.7 + 0.5 * dome), 0.85 * lump);
   }
+  // The ring of actin that pinches a dividing cell in two. We see its front as a rope, and its ends glow at the edge.
+  if (t > 0.0 && t < 0.97) {
+    let rope = line(abs(in.p.x + 0.003 * sin(in.p.y * 60.0)), 0.016, px) + 0.5 * line(abs(abs(in.p.x) - 0.04), 0.008, px);
+    o += vec3f(1.2, 0.42, 0.62) * rope * (0.3 + 0.9 * exp(-deep * 9.0)) * smoothstep(0.0, 0.12, t) * smoothstep(0.97, 0.8, t);
+  }
   // Breaks in the DNA flicker red around the middle until they are mended.
   let torn_ = clamp(cells[id].harm - 0.25, 0.0, 1.0);
   if (torn_ > 0.0) {
-    let hh = pcg(u32(i32(floor(turn * 4.0)) + 40) * 77u + u32(C.time * 3.0) + seed);
-    o += vec3f(1.3, 0.12, 0.08) * torn_ * f32(rnd(hh) < 0.35) * exp(-abs(length(in.p) - in.a.y - 0.05) * 22.0) * 0.7;
+    let hh = pcg(u32(i32(floor(turn * 7.0)) + 40) * 77u + u32(C.time * 3.0) + seed);
+    let mid_ = sin(fract(turn * 7.0) * 3.1415927);
+    o += vec3f(1.3, 0.12, 0.08) * torn_ * f32(rnd(hh) < 0.35) * mid_ * mid_ * exp(-abs(length(in.p) - in.a.y - 0.05) * 22.0) * 0.9;
   }
 
   // The parts, from the bottom up. Each tile knows which ones can reach it.

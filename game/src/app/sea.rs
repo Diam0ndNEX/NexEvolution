@@ -286,7 +286,7 @@ impl App {
         k.scroll("powers", area, |k, r| {
             let mut y = r.top() + 8.0;
             let each = (r.width() - 4.0 * 7.0) / 5.0;
-            let spot = |n: usize, y: f32| Rect::from_min_size(pos2(r.left() + (each + 7.0) * (n % 5) as f32, y + 81.0 * (n / 5) as f32), vec2(each, 74.0));
+            let spot = |n: usize, y: f32| Rect::from_min_size(pos2(r.left() + (each + 7.0) * (n % 5) as f32, y + 68.0 * (n / 5) as f32), vec2(each, 61.0));
             k.head(pos2(r.left() + 2.0, y), tr("Cells"));
             y += 18.0;
             for (n, (h, icon, name, about)) in powers::deeds().into_iter().enumerate() {
@@ -296,7 +296,7 @@ impl App {
             }
             let placing = matches!(hand, Some(Hand::Place(_) | Hand::Copy(_)));
             bank = k.tile("power bank", spot(6, y), icons::GENES, tr("Gene bank"), placing, None).on_hover_text(tr("Choose genes, then click in the water to put new cells there.")).clicked();
-            y += 81.0 + 74.0;
+            y += 68.0 + 61.0;
             y += 22.0;
             k.head(pos2(r.left() + 2.0, y), tr("Events"));
             y += 18.0;
@@ -306,7 +306,7 @@ impl App {
                     call = Some(c);
                 }
             }
-            y += 81.0 * nature::CALLS.len().div_ceil(5) as f32 - 7.0;
+            y += 68.0 * nature::CALLS.len().div_ceil(5) as f32 - 7.0;
             for (name, shapes) in SHAPES {
                 y += 22.0;
                 k.head(pos2(r.left() + 2.0, y), tr(name));
@@ -317,7 +317,7 @@ impl App {
                         pick = Some(Hand::Sea(*s));
                     }
                 }
-                y += 81.0 * shapes.len().div_ceil(5) as f32 - 7.0;
+                y += 68.0 * shapes.len().div_ceil(5) as f32 - 7.0;
             }
             y
         });

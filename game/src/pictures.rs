@@ -331,6 +331,23 @@ pub fn run(dir: &Path, map: MapPlan, cells: u32, seed: u32, warm: u32, only: &st
             std::fs::write(dir.join(format!("{name}-parts.txt")), text).map_err(|e| e.to_string())?;
         }
     }
+    // What happens to a cell shows inside it: a virus, old age, a full store, glaring light, an alarm.
+    for (name, kind) in [("state-sick", Kind::Grazer), ("state-old", Kind::Grazer), ("state-fed", Kind::Plant), ("state-glare", Kind::Plant), ("state-alarm", Kind::Hunter)] {
+        if !name.contains(only) {
+            continue;
+        }
+        let k = find(&full, kind, 1);
+        let mut c = grown(&full.tree.lines[k], k as u32, 12 * 7919, middle, 0.35, 0.95);
+        let body = c.org.iter().sum::<i32>() as f32;
+        match name {
+            "state-sick" => (c.virus, c.strain) = (0.75, 0.6),
+            "state-old" => (c.waste, c.harm, c.peroxide) = ((body * 0.13) as i32, 1.0, body * 0.06),
+            "state-fed" => (c.phosphate, c.mrna, c.light) = ((body * 0.3) as i32, (body * 0.06) as i32, 0.4),
+            "state-glare" => c.light = 2.4,
+            _ => c.spark = 0.55,
+        }
+        shoot(name, &full, &stage(&full, &[c]), middle, short * 0.36 / c.radius, 3.0)?;
+    }
     for (i, divide) in [0.08, 0.22, 0.4, 0.52, 0.66, 0.8, 0.94].into_iter().enumerate() {
         let name = format!("division-{}", i + 1);
         if name.contains(only) {

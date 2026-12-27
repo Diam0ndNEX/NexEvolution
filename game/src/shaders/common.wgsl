@@ -178,6 +178,11 @@ fn water_start(patch_id: u32, wide: u32, high: u32, code: u32) -> u32 {
 fn air_start(patches: u32) -> u32 { return (2u * patches * CHANNELS + 63u) & ~63u; }
 const PATCH_VOLUME = 600.0;       // turns amounts in a patch into concentrations
 
+// How much of the enzyme that catches carbon dioxide sits in dense drops, from the share of chloroplasts in the body.
+fn pyrenoid(share: f32, nucleus: i32) -> f32 { return smoothstep(0.08, 0.18, share) * f32(nucleus > 0); }
+// In a mat of relatives that can bind the nitrogen of the air, one in eight gives up catching light and makes ammonium for
+// the others, who feed it with sugar. Chains of cyanobacteria do this.
+fn is_nurse(seed: u32, nitro: f32, mat: f32, kin: f32) -> bool { return (seed & 7u) == 0u && nitro > 0.05 && mat > 0.1 && kin > 0.4; }
 // Which number of `kinds` stands for what, in the order of `VERSIONS` in parts.rs.
 const V_WHIP = 0u; const V_WAVE = 1u; const V_ROWS = 2u; const V_LEGS = 3u;               // tails and hairs
 const V_CUP = 4u; const V_PLATES = 5u; const V_SECOND = 6u; const V_MANY = 7u;            // eye, armour, nuclei

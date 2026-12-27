@@ -289,15 +289,14 @@ impl App {
             let spot = |n: usize, y: f32| Rect::from_min_size(pos2(r.left() + (each + 7.0) * (n % 5) as f32, y + 81.0 * (n / 5) as f32), vec2(each, 74.0));
             k.head(pos2(r.left() + 2.0, y), tr("Cells"));
             y += 18.0;
-            let list = [(Hand::Heal, icons::CARE, tr("Heal"), tr("Full health and energy, without poison. Old cells become young again")), (Hand::Breed, icons::DIVIDE, tr("Divide"), tr("It divides right away, whether it is ready or not")), (Hand::Remove, icons::REMOVE, tr("Remove"), tr("It dies, and its matter goes back into the water"))];
-            for (n, (h, icon, name, about)) in list.into_iter().enumerate() {
+            for (n, (h, icon, name, about)) in powers::deeds().into_iter().enumerate() {
                 if k.tile(("power", n), spot(n, y), icon, name, hand.as_ref() == Some(&h), None).on_hover_text(about).clicked() {
                     pick = Some(h);
                 }
             }
             let placing = matches!(hand, Some(Hand::Place(_) | Hand::Copy(_)));
-            bank = k.tile("power bank", spot(3, y), icons::GENES, tr("Gene bank"), placing, None).on_hover_text(tr("Choose genes, then click in the water to put new cells there.")).clicked();
-            y += 74.0;
+            bank = k.tile("power bank", spot(6, y), icons::GENES, tr("Gene bank"), placing, None).on_hover_text(tr("Choose genes, then click in the water to put new cells there.")).clicked();
+            y += 81.0 + 74.0;
             y += 22.0;
             k.head(pos2(r.left() + 2.0, y), tr("Events"));
             y += 18.0;

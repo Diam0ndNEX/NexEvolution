@@ -18,6 +18,9 @@ pub enum Hand {
     Heal,
     Breed,
     Remove,
+    Evolve,
+    Shock,
+    Sleep,
     Copy(Who),
     /// Genes from the bank, with the name of their species.
     Place(Kept),
@@ -48,6 +51,9 @@ impl Brush {
             Hand::Heal => icons::CARE,
             Hand::Breed => icons::DIVIDE,
             Hand::Remove => icons::REMOVE,
+            Hand::Evolve => icons::GENES,
+            Hand::Shock => icons::POWERS,
+            Hand::Sleep => icons::MOON,
             Hand::Copy(_) => icons::COPY,
             Hand::Place(..) => icons::PLACE,
             Hand::Sea(s) => super::sea::shape_icon(s),
@@ -60,6 +66,17 @@ pub struct Ripple {
     at: [f32; 2],
     radius: f32,
     since: Instant,
+}
+/// What can be done to living cells: the brush, its icon, its name and what it does.
+pub fn deeds() -> [(Hand, Icon, &'static str, &'static str); 6] {
+    [
+        (Hand::Heal, icons::CARE, tr("Heal"), tr("Full health and energy, without poison or viruses, and from then on it knows the virus that it had. Old cells become young again")),
+        (Hand::Breed, icons::DIVIDE, tr("Divide"), tr("It divides right away, whether it is ready or not")),
+        (Hand::Remove, icons::REMOVE, tr("Remove"), tr("It dies, and its matter goes back into the water")),
+        (Hand::Evolve, icons::GENES, tr("Rays"), tr("Changes several genes of each cell at once and breaks some of its DNA. Most changes harm, a few open a new way to live. In real life, breeders have made over 3,000 kinds of plants with rays")),
+        (Hand::Shock, icons::POWERS, tr("Lightning"), tr("Kills whoever is close and stuns the rest. Real lightning spreads out at the surface of the sea, so only the nearest are in danger")),
+        (Hand::Sleep, icons::MOON, tr("Sleep"), tr("The cells shut themselves in as cysts and rest until life outside looks good. Real cysts have woken up after hundreds of years in the mud")),
+    ]
 }
 /// Room that each new cell gets, in world units.
 const ROOM: f32 = 9.0;
@@ -92,7 +109,9 @@ impl App {
         self.hearing.tap(match &act {
             Act::Heal(_) => Tap::Heal,
             Act::Breed(_) => Tap::Breed,
-            Act::Remove(_) => Tap::Remove,
+            Act::Remove(_) | Act::Shock(_) => Tap::Remove,
+            Act::Evolve(_) => Tap::Edit,
+            Act::Sleep(_) => Tap::Pause,
             Act::Copy { .. } => Tap::Copy,
             Act::Place { .. } | Act::Hatch { .. } => Tap::Place,
             Act::Edit(..) | Act::Reform(..) | Act::Rewire(..) => Tap::Edit,
@@ -160,6 +179,9 @@ impl App {
             Hand::Heal => Act::Heal(around),
             Hand::Breed => Act::Breed(around),
             Hand::Remove => Act::Remove(around),
+            Hand::Evolve => Act::Evolve(around),
+            Hand::Shock => Act::Shock(around),
+            Hand::Sleep => Act::Sleep(around),
             Hand::Copy(who) => Act::Copy { who, at, radius, count: crowd(radius) },
             Hand::Place(Kept { name, genes, brain, .. }) => {
                 let parent = live.world.tree.lines.iter().position(|l| l.name() == name);
@@ -208,6 +230,9 @@ impl App {
             Hand::Heal => tr("Click to heal the cells in the ring").to_string(),
             Hand::Breed => tr("Click, and the cells in the ring divide").to_string(),
             Hand::Remove => tr("Click to remove the cells in the ring").to_string(),
+            Hand::Evolve => tr("Click, and the genes of the cells in the ring change").to_string(),
+            Hand::Shock => tr("Click, and lightning strikes the middle of the ring").to_string(),
+            Hand::Sleep => tr("Click, and the cells in the ring shut themselves in and rest").to_string(),
             Hand::Copy(_) | Hand::Place(..) if count == 1 => tr("Click to add 1 cell").to_string(),
             Hand::Copy(_) | Hand::Place(..) => fill("Click to add {} cells", &[&count]),
         };

@@ -33,6 +33,12 @@ pub enum Act {
     Heal(Cells),
     /// They divide right away, whether they are ready or not.
     Breed(Cells),
+    /// Rays change their genes, each cell in its own way, and break some of its DNA.
+    Evolve(Cells),
+    /// Lightning: whoever is close dies, the others are shaken and stunned.
+    Shock(Cells),
+    /// They all shut themselves in as cysts and rest.
+    Sleep(Cells),
     /// They die, and all their matter goes back into the water.
     Remove(Cells),
     /// New genes. The cell rebuilds itself after them by and by, as its old parts wear out.
@@ -65,7 +71,7 @@ impl World {
         let who = |tray: &mut [[u32; 2]], w: Who| (tray[0][1], tray[1]) = (w.slot, [w.seed, w.species]);
         let whole = matches!(act, Act::Reform(..));
         let (op, new) = match act {
-            Act::Heal(c) | Act::Breed(c) | Act::Remove(c) => {
+            Act::Heal(c) | Act::Breed(c) | Act::Remove(c) | Act::Evolve(c) | Act::Shock(c) | Act::Sleep(c) => {
                 match c {
                     Cells::One(w) => who(&mut tray, w),
                     Cells::Around { at, radius } => {
@@ -73,7 +79,15 @@ impl World {
                         place(&mut tray, at, radius, 0);
                     }
                 }
-                (if matches!(act, Act::Heal(_)) { 1 } else if matches!(act, Act::Breed(_)) { 2 } else { 3 }, false)
+                let op = match act {
+                    Act::Heal(_) => 1,
+                    Act::Breed(_) => 2,
+                    Act::Evolve(_) => 9,
+                    Act::Shock(_) => 10,
+                    Act::Sleep(_) => 11,
+                    _ => 3,
+                };
+                (op, false)
             }
             Act::Edit(w, genes) | Act::Reform(w, genes) => {
                 let genes = genes.tidy();

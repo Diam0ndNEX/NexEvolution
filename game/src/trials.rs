@@ -72,6 +72,9 @@ pub fn powers(recipe: Recipe, first: u32, only: &str, out: Option<&std::path::Pa
     all.push(("heal".into(), Try::Act(Act::Heal)));
     all.push(("divide".into(), Try::Act(Act::Breed)));
     all.push(("remove".into(), Try::Act(Act::Remove)));
+    all.push(("evolve".into(), Try::Act(Act::Evolve)));
+    all.push(("lightning".into(), Try::Act(Act::Shock)));
+    all.push(("sleep".into(), Try::Act(Act::Sleep)));
     for (name, call) in [("storm", tree::CALL_STORM), ("eruption", tree::CALL_ERUPTION), ("earthquake", tree::CALL_QUAKE), ("landslide", tree::CALL_SLIDE), ("ice age", tree::CALL_ICE), ("warm age", tree::CALL_WARM), ("meteor", tree::CALL_METEOR)] {
         all.push((format!("call: {name}"), Try::Call(call)));
     }

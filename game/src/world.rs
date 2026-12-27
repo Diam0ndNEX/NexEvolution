@@ -1230,8 +1230,8 @@ impl World {
         (self.params.reactor, self.params.magnet) = (a.reactor, a.magnet);
         // The magnetic field keeps the wind of the sun away. While its poles change places, more of that reaches the sea.
         let bare = 1.0 - a.magnet;
-        self.params.uv = self.ozone * (1.0 + 1.5 * bare) * (1.0 + 3.0 * a.flare) * a.planet.traits().uv;
-        self.params.mutation = (self.recipe.mutation * (1.0 + 1.5 * bare) * (1.0 + 1.5 * a.flare)).min(1.0);
+        self.params.uv = self.ozone * (1.0 + 1.5 * bare) * (1.0 + 9.0 * a.flare) * a.planet.traits().uv;
+        self.params.mutation = (self.recipe.mutation * (1.0 + 1.5 * bare) * (1.0 + 4.0 * a.flare)).min(1.0);
         [self.params.zones, self.params.brews] = crate::happen::laid(&a.zones, self.size);
         self.params.sky = [a.comet, a.quake, a.storm * a.storm, 0.0];
         self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 20.0 * a.slide, (high * 0.09).clamp(6.0, 60.0)];

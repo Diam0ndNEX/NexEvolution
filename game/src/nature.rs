@@ -472,13 +472,13 @@ impl Nature {
                 let much = (smooth(t / (0.12 * h.lasts).min(30.0)) * smooth((h.lasts - t) / (0.25 * h.lasts))) as f32;
                 let zone = |size: f32, y: f32| Zone { at: [x, y], size, ..Default::default() };
                 let one = match i {
-                    HEAT => Zone { heat: 0.5 * much, ..zone(0.13 + 0.05 * own, 0.0) },
-                    COLD => Zone { heat: -0.6 * much, ..zone(0.13 + 0.05 * own, 0.05) },
-                    BURST => Zone { methane: much, sulfide: 0.3 * much, heat: 0.08 * much, ..zone(0.07, 0.9) },
-                    BLACK => Zone { sulfide: 1.6 * much, ..zone(0.12, 0.6) },
+                    HEAT => Zone { heat: 0.6 * much, ..zone(0.17 + 0.07 * own, 0.0) },
+                    COLD => Zone { heat: -0.6 * much, ..zone(0.16 + 0.06 * own, 0.05) },
+                    BURST => Zone { methane: 2.5 * much, sulfide: 0.8 * much, heat: 0.15 * much, spin: 6.0 * much, ..zone(0.15, 0.6) },
+                    BLACK => Zone { sulfide: 4.0 * much, ..zone(0.22, 0.4) },
                     WHIRL => Zone { at: [(x + (t / h.lasts) as f32 * 0.15 * (own - 0.4)).rem_euclid(1.0), 0.35], spin: 15.0 * much * if own > 0.3 { 1.0 } else { -1.0 }, ..zone(0.07, 0.35) },
                     // It runs around the whole sea.
-                    WAVE => Zone { at: [(x + (t / h.lasts) as f32).rem_euclid(1.0), 0.4], spin: 26.0 * much, ..zone(0.06, 0.4) },
+                    WAVE => Zone { at: [(x + (t / h.lasts) as f32).rem_euclid(1.0), 0.4], spin: 48.0 * much, ..zone(0.11, 0.35) },
                     _ => {
                         match i {
                             COMET => w.comet = w.comet.max(much),
@@ -498,7 +498,7 @@ impl Nature {
         for (k, v) in sites.volcanoes.iter().enumerate() {
             let e = self.eruption(k, age) as f32;
             if e > 0.02 {
-                zones.push((2.0 * e, Zone { at: v.at, in_patches: true, size: 0.05, heat: 1.1 * e, sulfide: 1.5 * e, methane: 0.3 * e, spin: 5.0 * e, food: 0.0 }));
+                zones.push((2.0 * e, Zone { at: v.at, in_patches: true, size: 0.12, heat: 1.1 * e, sulfide: 4.0 * e, methane: 0.6 * e, spin: 12.0 * e, food: 0.0 }));
             }
         }
         // An earthquake opens cracks that let out gas for a while, and sends a wave through the water.

@@ -1073,7 +1073,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Hydrogenosomes and mitosomes were mitochondria once, but no longer breathe.
   let changed = min(sp.guest.x + sp.guest.z, 1.0);
   let stoves = f32(c.org[MITOCHONDRIA]) * (1.0 - changed);
-  let breath = (1.0 - 0.6 * (1.0 - min(sp.skin_vent, 1.0)) * sulfide / (sulfide + 400.0)) * (stoves + 0.2 * outside * (1.0 - min(stoves / (0.1 * bf), 1.0)));
+  let breath = (1.0 - 0.85 * (1.0 - min(sp.skin_vent, 1.0)) * sulfide / (sulfide + 250.0)) * (stoves + 0.2 * outside * (1.0 - min(stoves / (0.1 * bf), 1.0)));
   // They are fast and wasteful, or slow and thrifty.
   let thrift = sp.kinds[2].x * f32(stoves > 0.0);
   let burn = min(whole(dt * 1.1 * (1.0 - 0.55 * thrift) * breath * need * oxy / (0.08 + oxy)), min(c.pyruvate, c.o2));
@@ -2232,7 +2232,7 @@ fn die(@builtin(global_invocation_id) id: vec3u) {
 // ---- counting everything ----
 // ---- what the player does, see god.rs ----
 // The tray lies where the links of the first cells were: what to do and to whom, a place, genes, then links.
-const HEAL = 1u; const BREED = 2u; const REMOVE = 3u; const EDIT = 4u; const COPY = 5u; const REWIRE = 8u;
+const HEAL = 1u; const BREED = 2u; const REMOVE = 3u; const EDIT = 4u; const COPY = 5u; const REWIRE = 8u; const EVOLVE = 9u; const SHOCK = 10u; const SLEEP = 11u;
 const TRAY_HEAD = 72u;
 fn tray_genes() -> Species {
   var v: array<f32, GENES>;
@@ -2262,10 +2262,12 @@ fn touch_cells(@builtin(global_invocation_id) id: vec3u) {
   if (cells[i].alive == 0u) { return; }
   let what = founder_links[0].x;
   let slot = founder_links[0].y;
+  var near = 1.0;
   if (slot == 0xffffffffu) {
     var d = cells[i].pos - bitcast<vec2f>(founder_links[2]);
     d.x -= P.world.x * round(d.x / P.world.x);
-    if (length(d) > bitcast<f32>(founder_links[3].x)) { return; }
+    near = 1.0 - length(d) / max(bitcast<f32>(founder_links[3].x), 0.001);
+    if (near < 0.0) { return; }
   } else if (slot == 0xfffffffeu) {
     // Everyone of one species.
     if (cells[i].species != founder_links[1].x) { return; }
@@ -2278,11 +2280,27 @@ fn touch_cells(@builtin(global_invocation_id) id: vec3u) {
     cells[i].peroxide = 0.0;
     cells[i].harm = 0.0;
     cells[i].venom = 0.0;
+    // It learns to know the virus that made it ill, like after a vaccination.
+    if (c.virus != 0.0) { species[TABLE + i].ill.z = max(c.strain, 0.001); species[TABLE + i].ill.y = max(species[TABLE + i].ill.y, 0.2); }
     cells[i].virus = 0.0;
     cells[i].rest = 0.0;
     cells[i].age = min(c.age, 0.3 * species[TABLE + i].life);
   } else if (what == BREED) {
     if (c.divide <= 0.0 && b >= 40) { cells[i].divide = 0.001; cells[i].rest = 0.0; }
+  } else if (what == EVOLVE) {
+    dice = pcg(c.seed ^ (P.tick * 961748941u));
+    var g = species[TABLE + i];
+    for (var n = 0u; n < 4u; n++) { mutate(&g); }
+    species[TABLE + i] = g;
+    cells[i].harm = min(c.harm + 0.35, 0.95);
+  } else if (what == SHOCK) {
+    // Water carries the current away quickly, so only those close to the strike die.
+    cells[i].health = c.health - 1.7 * near;
+    cells[i].spark = 1.0; cells[i].flash = 1.0;
+    cells[i].atp = c.atp * (1.0 - 0.6 * near);
+    cells[i].harm = min(c.harm + 0.5 * near, 2.0);
+  } else if (what == SLEEP) {
+    if (c.divide <= 0.0) { cells[i].rest = 1.0; }
   } else if (what == REMOVE) {
     cells[i].health = -1.0;
   } else if (what == EDIT) {

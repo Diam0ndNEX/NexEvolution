@@ -342,6 +342,19 @@ impl Genes {
         g.lodge = std::array::from_fn(|n| mix(self.lodge[n], to.lodge[n]));
         g
     }
+    /// The kind that follows from the parts, by the same rule as at the end of `settle` in life.wgsl.
+    pub fn way(&self) -> u32 {
+        let number = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+        let skin = self.want[0].min(0.4);
+        let makes = (self.want[9] + self.skin_light * skin).max(0.15 * (self.skin_vent + self.bond[1..].iter().map(|v| number(*v)).sum::<f32>()).min(1.0));
+        if self.want[12] > 0.015 && self.want[10] > 0.015 && self.want[12] + self.want[10] > 2.0 * makes {
+            if self.taste > 0.5 { 2 } else { 1 }
+        } else if self.want[9] > 0.01 {
+            0
+        } else {
+            3
+        }
+    }
     /// Makes genes livable, whatever was asked for: every cell needs a membrane and ribosomes, all shares
     /// together make one body, and the way of life follows from the parts. The end of `mutate` in life.wgsl
     /// does the same.
@@ -358,15 +371,7 @@ impl Genes {
         self.skin_light = number(self.skin_light).clamp(0.0, 0.5);
         self.skin_vent = number(self.skin_vent).clamp(0.0, 1.0);
         self.taste = number(self.taste).clamp(0.0, 1.0);
-        let skin = self.want[0].min(0.4);
-        let makes = (self.want[9] + self.skin_light * skin).max(0.15 * (self.skin_vent + self.bond[1..].iter().map(|v| number(*v).clamp(0.0, 1.0)).sum::<f32>()).min(1.0));
-        self.kind = if self.want[12] > 0.015 && self.want[10] > 0.015 && self.want[12] + self.want[10] > 2.0 * makes {
-            if self.taste > 0.5 { 2 } else { 1 }
-        } else if self.want[9] > 0.01 {
-            0
-        } else {
-            3
-        };
+        self.kind = self.way();
         self.switches = self.switches.map(Switch::tidy);
         self.warm = number(self.warm).clamp(0.1, 2.8);
         self.helper = number(self.helper).clamp(0.0, 1.0);

@@ -1578,8 +1578,8 @@ impl App {
             k.fitted(pos2(r.left() + 24.0, r.top() + 366.0), LEFT, &t, 17.0, r.width() - 48.0, BONE);
         }
         if let Some(s) = &live.now {
-            let oxygen = s.air[1] as f32 / (s.air[0] + s.air[1]).max(1) as f32;
-            k.plain(pos2(r.left() + 24.0, r.top() + 340.0), LEFT, fill("The air: {} oxygen, {} carbon dioxide", &[&super::cell::percent(oxygen), &super::cell::percent(1.0 - oxygen)]), text(17.0), SOFT);
+            let part = |n: u32| super::cell::fine_percent(n as f32 / s.sea.all_air(s.air));
+            k.plain(pos2(r.left() + 24.0, r.top() + 340.0), LEFT, fill("The air: {} nitrogen, {} oxygen, {} carbon dioxide", &[&part(s.sea.air_nitrogen), &part(s.air[1]), &part(s.air[0])]), text(17.0), SOFT);
         }
         let y = r.top() + 404.0;
         k.head(pos2(r.left() + 24.0, y), tr("Almanac"));

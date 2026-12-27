@@ -332,6 +332,9 @@ pub fn run(recipe: Recipe, from: Option<&std::path::Path>, minutes: f64, stride:
             return Ok(false);
         }
     }
+    let [wide, high] = w.water_size().map(|n| n as usize);
+    let events = w.nature.events(&w.sites, wide, high, end - minutes * 60.0, end);
+    say(format!("Events: {}", events.iter().map(|e| format!("{} at {:.0}", crate::happen::Happen::of(e.what).map_or(e.what.to_string(), |(_, h)| h.name[0].into()), e.age / 60.0)).collect::<Vec<_>>().join(", ")));
     // New groups may well appear.
     if start.kinds.iter().zip(last.kinds).any(|(before, now)| *before > 0 && now == 0) {
         say("A whole group of life died out.".into());

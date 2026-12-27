@@ -44,15 +44,21 @@ pub enum Form {
     Broad,
     Endless,
     Abyss,
+    Trench,
+    Lagoon,
+    Murky,
 }
 impl Form {
-    pub const ALL: [Self; 4] = [Self::Grand, Self::Broad, Self::Endless, Self::Abyss];
+    pub const ALL: [Self; 7] = [Self::Grand, Self::Broad, Self::Endless, Self::Abyss, Self::Trench, Self::Lagoon, Self::Murky];
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
             Self::Grand => ("Grand", "Wide and deep, with room for everything. It gets dark far below"),
             Self::Broad => ("Broad", "Wider and not as deep, so more of it is bright"),
             Self::Endless => ("Endless", "Very wide and shallow. A long way around for everyone"),
             Self::Abyss => ("Abyss", "Deeper than wide. Only hot vents, crystals and what sinks down feed life at its black bottom"),
+            Self::Trench => ("Trench", "A crack twice as deep as wide. In the Mariana Trench, giant single cells as large as a fist live 10 kilometers down"),
+            Self::Lagoon => ("Lagoon", "So shallow and clear that light reaches the ground almost everywhere. Wind and heat stir all of it"),
+            Self::Murky => ("Murky", "Brown water swallows the light after a short way, as where the Amazon meets the sea. Plants crowd below the surface"),
         }
     }
     pub fn wide(self) -> f32 {
@@ -61,14 +67,18 @@ impl Form {
             Self::Broad => 2.6,
             Self::Endless => 5.2,
             Self::Abyss => 0.8,
+            Self::Trench => 0.5,
+            Self::Lagoon => 7.5,
+            Self::Murky => 2.2,
         }
     }
     /// How much light the water itself lets through from the surface to the seabed, beyond what every sea does.
     pub fn clear(self) -> f32 {
         match self {
-            Self::Broad | Self::Endless => 1.0,
+            Self::Broad | Self::Endless | Self::Lagoon => 1.0,
             Self::Grand => 0.55,
             Self::Abyss => 0.1,
+            Self::Trench | Self::Murky => 0.04,
         }
     }
 }
@@ -139,10 +149,10 @@ impl MapPlan {
     /// All but the areas in 24 bits, for saved worlds and codes. Older seas have none of it, and the first ones with
     /// landmarks were all small and on a blue planet, so their last five bits are 0.
     pub fn pack(&self) -> u32 {
-        Wish::pack(&self.lands) | (self.form as u32) << 13 | (self.wild as u32) << 15 | (self.size as u32) << 17 | (self.planet as u32) << 19
+        Wish::pack(&self.lands) | (self.form as u32 & 3) << 13 | (self.form as u32 >> 2) << 24 | (self.wild as u32) << 15 | (self.size as u32) << 17 | (self.planet as u32) << 19
     }
     pub fn unpack(areas: [Wish; 6], n: u32) -> Self {
-        Self { areas, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[(n >> 13 & 3) as usize], wild: Wild::ALL[(n >> 15 & 3) as usize], size: Size::ALL[(n >> 17 & 3) as usize], planet: Planet::ALL[(n >> 19 & 31) as usize % Planet::ALL.len()], classic: false }
+        Self { areas, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[((n >> 13 & 3) | (n >> 24 & 1) << 2) as usize % Form::ALL.len()], wild: Wild::ALL[(n >> 15 & 3) as usize], size: Size::ALL[(n >> 17 & 3) as usize], planet: Planet::ALL[(n >> 19 & 31) as usize % Planet::ALL.len()], classic: false }
     }
 }
 

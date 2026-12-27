@@ -1,7 +1,7 @@
 //! What changes in a sea by itself: storms, the moon and its tides, ice, eruptions, hot vents that move, earthquakes,
 //! and very rarely a meteor. All of it follows from the seed and the age of the world, so a world that is rewound meets the
 //! same weather again, and nothing about it has to be saved.
-use crate::happen::{Zone, ALL, BLACK, COLD, COMET, DUST as SANDS, FLARE, GAS as BURST, HEAT, PLAGUE, WAVE, WHIRL, ZONES};
+use crate::happen::{Zone, ALL, BLACK, CALM, COLD, COMET, DUST as SANDS, FLARE, FLOOD, GAS as BURST, HEAT, HURRICANE, ICEBERG, NOVA, OIL, PLAGUE, RICH, WAVE, WHIRL, WINTER, ZONES};
 use crate::map::{light_up, Map, MapPlan, DEEP, ICE, KIND_A, KIND_B, ROCK, VENTS};
 use crate::planet::Planet;
 use crate::species::Dice;
@@ -469,18 +469,46 @@ impl Nature {
         let mut zones: Vec<(f32, Zone)> = Vec::new();
         for (i, h) in ALL.iter().enumerate() {
             for (t, x, own) in self.going(i, age) {
-                let much = (smooth(t / (0.12 * h.lasts).min(30.0)) * smooth((h.lasts - t) / (0.25 * h.lasts))) as f32;
+                // Heat and cold spread slowly enough that some can swim away or get used to it.
+                let rise = if i == HEAT || i == COLD { 0.3 * h.lasts } else { (0.12 * h.lasts).min(30.0) };
+                let much = (smooth(t / rise) * smooth((h.lasts - t) / (0.25 * h.lasts))) as f32;
                 let zone = |size: f32, y: f32| Zone { at: [x, y], size, ..Default::default() };
                 let one = match i {
-                    HEAT => Zone { heat: 0.6 * much, ..zone(0.17 + 0.07 * own, 0.0) },
+                    HEAT => Zone { heat: 0.5 * much, ..zone(0.17 + 0.07 * own, 0.0) },
                     COLD => Zone { heat: -0.6 * much, ..zone(0.16 + 0.06 * own, 0.05) },
                     BURST => Zone { methane: 2.5 * much, sulfide: 0.8 * much, heat: 0.15 * much, spin: 6.0 * much, ..zone(0.15, 0.6) },
                     BLACK => Zone { sulfide: 4.0 * much, ..zone(0.22, 0.4) },
                     WHIRL => Zone { at: [(x + (t / h.lasts) as f32 * 0.15 * (own - 0.4)).rem_euclid(1.0), 0.35], spin: 15.0 * much * if own > 0.3 { 1.0 } else { -1.0 }, ..zone(0.07, 0.35) },
                     // It runs around the whole sea.
                     WAVE => Zone { at: [(x + (t / h.lasts) as f32).rem_euclid(1.0), 0.4], spin: 48.0 * much, ..zone(0.11, 0.35) },
+                    // It drifts slowly, melts and leaves a trail.
+                    ICEBERG => Zone { at: [(x + (t / h.lasts) as f32 * 0.35).rem_euclid(1.0), 0.03], heat: -0.4 * much, food: 0.7 * much, ..zone(0.07, 0.0) },
+                    OIL => Zone { food: -much, methane: 0.3 * much, ..zone(0.1, 0.75) },
+                    RICH => Zone { heat: -0.2 * much, food: 0.8 * much, spin: 1.6 * much, ..zone(0.17, 0.1) },
+                    HURRICANE => {
+                        w.storm = w.storm.max(0.9 * much);
+                        w.rain = w.rain.max(much);
+                        Zone { at: [(x + (t / h.lasts) as f32 * 0.4).rem_euclid(1.0), 0.08], spin: 12.0 * much, heat: -0.12 * much, food: 0.3 * much, ..zone(0.12, 0.0) }
+                    }
                     _ => {
                         match i {
+                            // The ozone is gone for long, but the rays are weaker than those of a solar storm.
+                            NOVA => w.flare = w.flare.max(0.35 * much),
+                            WINTER => {
+                                w.dust = w.dust.max(0.55 * much);
+                                w.desert = w.desert.max(0.4 * much);
+                            }
+                            FLOOD => {
+                                w.rain = w.rain.max(much);
+                                if w.river > 0.0 {
+                                    w.river += 1.6 * much;
+                                }
+                            }
+                            CALM => {
+                                w.wind *= 1.0 - 0.92 * much;
+                                w.storm *= 1.0 - much;
+                                w.rain *= 1.0 - much;
+                            }
                             COMET => w.comet = w.comet.max(much),
                             FLARE => w.flare = w.flare.max(much),
                             SANDS => w.desert = w.desert.max(much),
@@ -1430,7 +1458,7 @@ mod tests {
         let mut d = Dice(5);
         for seed in 0..60 {
             let mut any = |n: usize| (d.roll() * n as f32) as usize % n;
-            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(4)], size: Size::ALL[any(3)], planet: Planet::ALL[any(15)], wild: Wild::Wild, classic: false };
+            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(7)], size: Size::ALL[any(3)], planet: Planet::ALL[any(15)], wild: Wild::Wild, classic: false };
             let [w, h] = crate::world::sea_size([1000, 3000, 20_000][any(3)], &plan);
             let m = generate(w, h, seed, &plan);
             for land in (0..8).filter(|l| plan.lands[*l] == Wish::Never) {

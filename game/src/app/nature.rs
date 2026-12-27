@@ -111,7 +111,7 @@ pub(super) fn call_about(call: u32) -> String {
 pub(super) fn call_icon(call: u32) -> crate::ui::icons::Icon {
     use crate::ui::icons::*;
     if let Some((i, _)) = Happen::of(call) {
-        return [HEAT, COOL, OXYGEN, SOUR, WIND, FEED, SUN, VIRUS, GRAIN, SEA][i];
+        return [HEAT, COOL, OXYGEN, SOUR, WIND, FEED, SUN, VIRUS, GRAIN, SEA, ICE, SUN, VENT, FEED, STORM, SEA, GRAIN, WIND][i];
     }
     match call {
         tree::CALL_STORM => STORM,
@@ -294,8 +294,14 @@ impl App {
             a.clicked()
         };
         for (n, f) in Form::ALL.into_iter().enumerate() {
-            if list(k, true, n, f.words(), !before.classic && before.form == f) {
+            let words = f.words();
+            let on = !before.classic && before.form == f;
+            let r = Rect::from_min_size(pos2(mid - 742.0 + 168.0 * (n % 2) as f32, 206.0 + 50.0 * (n / 2) as f32 + low), vec2(162.0, 44.0));
+            if k.button(("form", n), r, None, tr(words.0), on).on_hover_text(tr(words.1)).clicked() {
                 (self.map.form, self.map.classic) = (f, false);
+            }
+            if on {
+                k.lines(pos2(mid - 428.0, 430.0 + low), 314.0, tr(words.1), text(18.0), BONE, Align::Max);
             }
         }
         for (n, w) in Wild::ALL.into_iter().enumerate() {
@@ -316,7 +322,7 @@ impl App {
         k.words(pos2(mid + 428.0, 628.0 + low), LEFT, tr("Planet"), jost(28.0), BONE);
         for (n, p) in Planet::ALL.into_iter().enumerate() {
             let words = p.words();
-            let r = Rect::from_min_size(pos2(mid + 412.0 + 124.0 * (n % 3) as f32, 644.0 + 35.0 * (n / 3) as f32 + low), vec2(118.0, 32.0));
+            let r = Rect::from_min_size(pos2(mid + 412.0 + 124.0 * (n % 3) as f32, 644.0 + 30.0 * (n / 3) as f32 + low), vec2(118.0, 27.0));
             if k.button(("planet", n), r, None, tr(words.0), !before.classic && before.planet == p).on_hover_text(tr(words.1)).clicked() {
                 (self.map.planet, self.map.classic) = (p, false);
             }

@@ -14,6 +14,9 @@ fn breathe(what: u32, n: i32) -> i32 {
   if (got < n) { atomicAdd(&sky[what], n - got); }
   return got;
 }
+// What gases that come from elsewhere are made of: the carbon dioxide of the water around, since the air holds very little.
+// Their oxygen stays in that water, or burning them later would drain the sea and fill the air.
+fn spare(have: i32, want: i32) -> i32 { return clamp(have - 60, 0, max(want, 0)); }
 const PAIRS = CHANNELS / 2u;
 
 // ---- 3. the water ----
@@ -236,7 +239,9 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   v[4] -= soft; v[3] += soft;
   let freed = min(whole(f32(v[5]) * 0.004 * help * stride), v[5]);
   v[5] -= freed; v[2] += freed;
-  let burn = min(min(whole(f32(v[4]) * 0.0015 * stride), v[4]), v[1]);
+  // Rot uses up oxygen, faster in warm water. In the cold it takes so long that much reaches the bottom.
+  let warmly = exp2(1.4 * (f32(v[HEAT]) / 1000.0 - 1.0));
+  let burn = min(min(whole(f32(v[4]) * 0.0021 * warmly * stride), v[4]), v[1]);
   v[4] -= burn; v[1] -= burn; v[0] += burn;
   let burn2 = min(min(whole(f32(v[3]) * 0.0008 * stride), v[3]), v[1]);
   v[3] -= burn2; v[1] -= burn2; v[0] += burn2;
@@ -263,32 +268,39 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let off = (f32(x) * 2.0 - P.fall.x - P.world.x * round((f32(x) * 2.0 - P.fall.x) / P.world.x)) / P.fall.z;
       let near = P.fall.y * exp(-off * off);
       if (y < 4u && near > 0.02) {
-        let made = breathe(CO2, whole(4.0 * near * stride)); v[SUGAR] += made; v[OXYGEN] += made;
+        let made = spare(v[CO2], whole(4.0 * near * stride)); v[CO2] -= made; v[SUGAR] += made; v[OXYGEN] += made;
         v[NITROGEN] += breathe(NITROGEN, whole(1.2 * near * stride));
       }
       let bare = min(whole(f32(v[RUST]) * 0.02 * near * stride), v[RUST]); v[RUST] -= bare; v[IRON] += bare;
     }
     // Events that fill a place with gas or food, see happen.rs.
     for (var i = 0u; i < ZONES; i++) {
-      if (dot(P.brews[i].yzw, vec3f(1.0)) > 0.0) {
+      if (any(P.brews[i].yzw != vec3f(0.0))) {
         let off = zone_off(vec2f(f32(x), f32(y)) * 2.0, i);
         let near = exp(-dot(off, off));
         if (near > 0.02) {
-          let gas = breathe(CO2, whole(1.6 * P.brews[i].y * near * stride)); v[METHANE] += gas; puff(OXYGEN, gas);
-          v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride);
+          let gas = spare(v[CO2], whole(1.6 * P.brews[i].y * near * stride * clamp(1.5 - f32(v[METHANE]) / 200.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas;
+          // Its oxygen stays, or each burst and eruption would pump the sea empty. Burning the gas uses it up again.
+          v[OXYGEN] += gas;
+          v[SULFIDE] += whole(5.0 * P.brews[i].z * near * stride * clamp(1.5 - f32(v[SULFIDE]) / 400.0, 0.0, 1.0));
+          // Oil is made of carbon that was buried for ages, and has no nitrogen in it.
+          let oil = spare(v[CO2], whole(-1.2 * P.brews[i].w * near * stride)); v[CO2] -= oil; v[DEBRIS_C] += oil; puff(OXYGEN, oil);
+          // Food that wells up or melts out of ice: ammonium, and rust that dissolves again.
+          v[NITROGEN] += breathe(NITROGEN, whole(0.03 * max(P.brews[i].w, 0.0) * near * stride));
+          let freed = min(whole(f32(v[RUST]) * 0.02 * max(P.brews[i].w, 0.0) * near * stride), v[RUST]); v[RUST] -= freed; v[IRON] += freed;
         }
       }
     }
     // Pieces of a comet melt near the surface: food from far away, which is the air as far as this sea is concerned.
     if (P.sky.x > 0.0 && depth_of(2.0 * f32(y)) < 0.3) {
-      let made = breathe(CO2, whole(0.35 * P.sky.x * stride)); v[SUGAR] += made; puff(OXYGEN, made);
+      let made = spare(v[CO2], whole(0.16 * P.sky.x * stride)); v[CO2] -= made; v[SUGAR] += made; v[OXYGEN] += made;
       v[NITROGEN] += breathe(NITROGEN, whole(0.07 * P.sky.x * stride));
     }
     // A dead giant falls apart: its flesh comes from far away, which is the air as far as this sea is concerned.
     if (P.giant.z > 0.0) {
       let off = vec2f(f32(x) * 2.0 - P.giant.x - P.world.x * round((f32(x) * 2.0 - P.giant.x) / P.world.x), f32(y) * 2.0 - P.giant.y + 6.0) / vec2f(34.0, 11.0);
       if (dot(off, off) < 1.0) {
-        let meat = breathe(CO2, whole(0.5 * P.giant.z * stride)); v[DEBRIS_C] += meat; puff(OXYGEN, meat);
+        let meat = spare(v[CO2], whole(0.5 * P.giant.z * stride)); v[CO2] -= meat; v[DEBRIS_C] += meat; v[OXYGEN] += meat;
         v[DEBRIS_N] += breathe(NITROGEN, whole(0.12 * P.giant.z * stride));
       }
     }
@@ -297,14 +309,14 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let off = f32(x) * 2.0 - P.river.x - P.world.x * round((f32(x) * 2.0 - P.river.x) / P.world.x);
       if (abs(off) < 0.4 * P.river.w) {
         let much = 0.2 * abs(P.river.z) * stride;
-        let leaves = breathe(CO2, whole(0.3 * much)); v[DEBRIS_C] += leaves; puff(OXYGEN, leaves);
+        let leaves = spare(v[CO2], whole(0.3 * much)); v[CO2] -= leaves; v[DEBRIS_C] += leaves; v[OXYGEN] += leaves;
         v[NITROGEN] += breathe(NITROGEN, whole(0.12 * much));
       }
     }
     // Cold seeps: old methane bubbles out of the seabed, with some sulfide.
     let note = ground[n + id.x];
     if ((note & SEEP) != 0u) {
-      let gas = breathe(CO2, whole(0.5 * stride)); v[METHANE] += gas; puff(OXYGEN, gas);
+      let gas = spare(v[CO2], whole(0.5 * stride * clamp(1.0 - f32(v[METHANE]) / 120.0, 0.0, 1.0))); v[CO2] -= gas; v[METHANE] += gas; v[OXYGEN] += gas;
       v[NITROGEN] += breathe(NITROGEN, whole(0.02 * stride));
       v[SULFIDE] += whole(0.5 * stride);
     }
@@ -327,21 +339,31 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
       let gas = min(whole(0.35 * stride), v[0]); v[0] -= gas; v[1] += gas; v[METHANE] += gas;
       v[SULFIDE] += whole(0.5 * stride);
     }
-    v[SULFIDE] -= min(whole(f32(v[SULFIDE]) * 0.004 * stride * (0.1 + f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 150.0))), v[SULFIDE]);
+    // Without oxygen it slowly binds to iron and sinks into the ground as fool's gold, the more of it there is.
+    v[SULFIDE] -= min(whole(f32(v[SULFIDE]) * 0.008 * stride * (0.1 + 0.4 * f32(v[SULFIDE]) / (f32(v[SULFIDE]) + 120.0) + f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 70.0))), v[SULFIDE]);
     // Everywhere in the water live microbes too small to show. With oxygen some of them turn ammonium into nitrate, but
     // not in bright light. Without it others breathe that nitrate, and its nitrogen goes into the air.
-    let fresh = f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 150.0);
+    let fresh = f32(v[OXYGEN]) / (f32(v[OXYGEN]) + 70.0);
     let foul = 1.0 - min(f32(v[OXYGEN]) / 60.0, 1.0);
     let dim = 1.0 - 0.8 * shade_of(g) * exp(-3.0 * depth_of(2.0 * f32(y)));
-    let salted = min(min(whole(f32(v[NITROGEN]) * 0.00012 * fresh * dim * stride), v[NITROGEN]), v[OXYGEN]);
+    let salted = min(min(whole(f32(v[NITROGEN]) * (0.00012 + 0.0008 * clamp(f32(v[NITROGEN]) / 100.0 - 0.15, 0.0, 1.0)) * fresh * dim * stride), v[NITROGEN]), v[OXYGEN]);
     v[NITROGEN] -= salted; v[OXYGEN] -= salted; v[NITRATE] += salted;
+    // Others live from ammonium and nitrate together. That sends about a third of what is lost in real seas into the air.
+    let paired = min(min(whole(0.0015 * f32(min(v[NITROGEN], v[NITRATE] * 4)) * foul * stride), v[NITROGEN]), v[NITRATE]);
+    if (paired > 0) { v[NITROGEN] -= paired; v[NITRATE] -= paired; puff(NITROGEN, 2 * paired); v[OXYGEN] += paired; }
     let lost = min(min(whole(f32(v[NITRATE]) * 0.003 * rot * stride), v[NITRATE]), v[DEBRIS_C]);
     if (lost > 0) { v[NITRATE] -= lost; v[DEBRIS_C] -= lost; v[CO2] += lost; puff(NITROGEN, lost); }
+    // Walls rot too, but slowly.
+    let crumbled = min(min(whole(f32(v[FIBER]) * 0.0002 * fresh * warmly * stride), v[FIBER]), v[OXYGEN]);
+    v[FIBER] -= crumbled; v[OXYGEN] -= crumbled; v[CO2] += crumbled;
     // Where nothing else is left to breathe, acids turn into methane. It rises, and burns wherever it meets oxygen.
     let bubbles = min(whole(f32(v[BROTH]) * 0.0006 * foul * stride), v[BROTH]);
     v[BROTH] -= bubbles; v[METHANE] += bubbles;
     let flame = min(min(whole(f32(v[METHANE]) * 0.0012 * fresh * stride), v[METHANE]), v[OXYGEN]);
     v[METHANE] -= flame; v[OXYGEN] -= flame; v[CO2] += flame;
+    // Without oxygen, pairs of microbes eat methane together with sulfate. In real seabeds that stops most of it on its way up.
+    let paired_off = breathe(OXYGEN, min(whole(f32(v[METHANE]) * 0.0006 * foul * stride), v[METHANE]));
+    v[METHANE] -= paired_off; v[CO2] += paired_off;
     // Water with oxygen holds little iron: the rest rusts and sinks. Black vents, foul water and
     // sunlight dissolve the rust again, so the plants near the surface don't run out of it.
     let holds = 6.0 + 60.0 * foul;
@@ -354,10 +376,10 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
     // The surface breathes: gases pass until the water holds as much as fits the air.
     if (y == 0u) {
       for (var k = CO2; k <= OXYGEN; k++) {
-        // Cold water holds more gas.
-        let gap = in_air(k) / (0.25 * f32(n)) * clamp(1.25 - 0.25 * f32(v[HEAT]) / 1000.0, 0.8, 1.2) - f32(v[k]);
+        // Cold water holds more gas. And the sea holds fifty times as much carbon dioxide as the air, as on Earth.
+        let gap = in_air(k) / (select(0.6, 0.02, k == CO2) * f32(n)) * clamp(1.25 - 0.25 * f32(v[HEAT]) / 1000.0, 0.8, 1.2) - f32(v[k]);
         // Waves mix more air into the water.
-        let much = whole(abs(gap) * 0.02 * (1.0 + 2.5 * P.storm) * stride);
+        let much = whole(abs(gap) * 0.035 * (1.0 + 2.5 * P.storm) * stride);
         if (gap > 0.0) { v[k] += breathe(k, much); } else { let out = min(much, v[k]); v[k] -= out; puff(k, out); }
       }
       // Hardly any methane stays in the water.
@@ -375,7 +397,7 @@ fn flow(@builtin(global_invocation_id) id: vec3u) {
   }
   // In the air methane burns within some hours, faster with much oxygen.
   if (id.x == 0u) {
-    let some_ = in_air(AIR_METHANE) * 0.00001 * stride * min(in_air(OXYGEN) / (50.0 * f32(n)), 2.0);
+    let some_ = in_air(AIR_METHANE) * 0.00001 * stride * min(in_air(OXYGEN) / (48.0 * f32(n)), 2.0);
     let burnt = breathe(AIR_METHANE, min(whole(some_), i32(in_air(OXYGEN) * 0.01)));
     let with_ = breathe(OXYGEN, burnt);
     puff(CO2, with_); puff(AIR_METHANE, burnt - with_);

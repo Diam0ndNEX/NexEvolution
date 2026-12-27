@@ -452,7 +452,7 @@ fn link(from: u32, to: u32, w: f32) -> [u32; 2] {
 const PLANS: [(Kind, usize, f32, [f32; PARTS]); 7] = [
     //                          skin  wall  nucl  nlus  ribo  rER   sER   golg  mito  chlo  lyso  pero  food  stor  pump  prot  cent  tubu  acti  fila  flag  cili  eye   ions
     (Kind::Plant,  6, 370.0, [ 0.10, 0.10, 0.08, 0.02, 0.12, 0.06, 0.05, 0.04, 0.06, 0.18, 0.01, 0.02, 0.00, 0.05, 0.01, 0.01, 0.00, 0.02, 0.01, 0.01, 0.03, 0.00, 0.01, 0.03]),
-    (Kind::Grazer, 4, 520.0, [ 0.12, 0.00, 0.08, 0.02, 0.12, 0.07, 0.05, 0.05, 0.11, 0.00, 0.12, 0.02, 0.06, 0.02, 0.03, 0.01, 0.01, 0.03, 0.06, 0.02, 0.04, 0.02, 0.01, 0.04]),
+    (Kind::Grazer, 6, 520.0, [ 0.12, 0.00, 0.08, 0.02, 0.12, 0.07, 0.05, 0.05, 0.11, 0.00, 0.12, 0.02, 0.06, 0.02, 0.03, 0.01, 0.01, 0.03, 0.06, 0.02, 0.04, 0.02, 0.01, 0.04]),
     (Kind::Hunter, 3, 980.0, [ 0.12, 0.00, 0.08, 0.02, 0.12, 0.07, 0.05, 0.05, 0.15, 0.00, 0.07, 0.02, 0.04, 0.02, 0.03, 0.01, 0.01, 0.03, 0.05, 0.03, 0.07, 0.01, 0.01, 0.04]),
     (Kind::Simple, 6,  95.0, [ 0.42, 0.08, 0.00, 0.00, 0.40, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.02, 0.00, 0.00, 0.00, 0.00, 0.03, 0.00, 0.00, 0.05]),
     // Lives at hot vents, in every kind of world.
@@ -565,6 +565,8 @@ fn outfit(kind: Kind, n: usize) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
         // Some eaters crack glass. An amoeba drills holes into algae, as Vampyrella does.
         (Kind::Grazer, 1) => (NO, NO, [0.5, 0.3, 0.0, 0.6], NO),
         (Kind::Grazer, 2) => ([0.7, 0.0, 0.0, 0.0], NO, ENZYMES, NO),
+        // Tiny flagellates that live from bacteria. In real seas they eat most of them. One is at home in the deep.
+        (Kind::Grazer, 4 | 5) => (NO, NO, [0.0, 1.0, 0.0, 0.0], NO),
         // Hunters in packs, one with a poison that makes holes, and an amoeba that bites off pieces.
         (Kind::Hunter, 0) => ([0.0, 0.0, 0.0, 0.6], NO, NO, NO),
         (Kind::Hunter, 1) => ([0.0, 0.3, 0.0, 0.0], NO, ENZYMES, NO),
@@ -698,6 +700,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
                     (Kind::Plant, 4) => [0.6, 0.0, 0.0, 0.0],
                     (Kind::Plant, 1) => [0.0, 0.0, 0.5, 0.0],
                     (Kind::Grazer, 1) => [0.0, 0.0, 0.4, 0.0],
+                    (Kind::Grazer, 4) => [0.1, 0.8, 0.0, 0.0],
                     // One lives from the methane of salty pools, two from what the deep has: ammonium, and what sinks down.
                     _ if brewer && i == 0 => [0.9, 0.0, 0.0, 0.0],
                     _ if brewer && i == 1 => [0.0, 0.6, 0.0, 0.4],
@@ -705,6 +708,7 @@ pub fn founders(seed: u32, start: Start) -> Vec<Founder> {
                     _ => [0.0; 4],
                 }
             };
+            let size = if kind == Kind::Grazer && i > 3 { 300.0 } else { size };
             let mut n = name(&mut d);
             while out.iter().any(|f: &Founder| f.name == n) {
                 n = name(&mut d);

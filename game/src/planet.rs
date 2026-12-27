@@ -18,6 +18,9 @@ pub enum Planet {
     Pulsar,
     Thick,
     White,
+    Slow,
+    Hydrogen,
+    Flares,
 }
 /// What makes a planet different from the blue one, where all of these are 1 and the air is as at the beginning of a world.
 #[derive(Clone, Copy, Debug)]
@@ -39,7 +42,7 @@ pub struct Traits {
     pub rays: f32,
 }
 impl Planet {
-    pub const ALL: [Self; 15] = [Self::Blue, Self::IceMoon, Self::Methane, Self::RedSun, Self::TwinSuns, Self::Fire, Self::Storms, Self::Young, Self::Wanderer, Self::Snowball, Self::Hothouse, Self::Sour, Self::Pulsar, Self::Thick, Self::White];
+    pub const ALL: [Self; 18] = [Self::Blue, Self::IceMoon, Self::Methane, Self::RedSun, Self::TwinSuns, Self::Fire, Self::Storms, Self::Young, Self::Wanderer, Self::Snowball, Self::Hothouse, Self::Sour, Self::Pulsar, Self::Thick, Self::White, Self::Slow, Self::Hydrogen, Self::Flares];
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
             Self::Blue => ("Blue planet", "A sun, a moon and four seasons, much like on Earth"),
@@ -57,6 +60,9 @@ impl Planet {
             Self::Pulsar => ("Pulsar", "Rays from a dead star change genes five times as often. The first planets ever found outside our solar system circle such a star"),
             Self::Thick => ("Thick air", "Twice as much oxygen. Everyone has breath to spare, but it wears cells out faster. With such air, dragonflies on Earth grew as large as crows"),
             Self::White => ("White sun", "A huge hot star. Its harsh light kills near the surface, so life hides in the deep blue"),
+            Self::Slow => ("Slow world", "A day lasts four times as long. Whoever saves sugar for the long night sees the morning. Venus turns so slowly that its day is longer than its year"),
+            Self::Hydrogen => ("Hydrogen sky", "A warm, dim sea under a thick sky of hydrogen, which lets little harsh light through. Astronomers think the planet K2-18 b could be like that"),
+            Self::Flares => ("Flare star", "A small red star that bursts out again and again. Its rays change genes three times as often, and its pull makes strong tides. Our nearest neighbour, Proxima Centauri, does this"),
         }
     }
     pub fn traits(self) -> Traits {
@@ -78,6 +84,9 @@ impl Planet {
             Self::Pulsar => Traits { sun: 0.75, uv: 1.8, rays: 5.0, ..blue },
             Self::Thick => Traits { sun: 1.1, uv: 0.5, air: [0.7, 2.0, 0.0], ..blue },
             Self::White => Traits { sun: 1.6, warmth: 1.03, uv: 5.0, ..blue },
+            Self::Slow => Traits { warmth: 1.02, tides: 0.5, storms: 0.6, turn: 0.25, ..blue },
+            Self::Hydrogen => Traits { sun: 0.55, warmth: 1.14, uv: 0.1, storms: 0.7, ice: -0.5, air: [1.3, 0.5, 0.6], ..blue },
+            Self::Flares => Traits { sun: 0.85, warmth: 0.98, uv: 2.6, tides: 2.2, rays: 3.0, ..blue },
         }
     }
     /// Light, hour and season there, before the weather.

@@ -420,8 +420,7 @@ fn write_raw(folder: &Path, story: &Story, raw: &[u8]) -> io::Result<PathBuf> {
         Start::Full => (1, 0),
         Start::Pick(bits) => (2, bits),
     };
-    let mut areas = r.map.areas.map(|w| w as u32);
-    areas[5] |= if r.map.classic { CLASSIC } else { r.map.pack() << 8 };
+    let areas = pack_map(&r.map);
     let h = Head {
         magic: MAGIC,
         age: story.age,
@@ -482,11 +481,25 @@ fn today(balance: Balance) -> Balance {
     const BEFORE: [Balance; 3] = [[1.5, 1.7, 0.02, 0.008, 130.0, 60.0, 40.0, 150.0], [1.3, 1.3, 0.03, 0.03, 80.0, 40.0, 60.0, 150.0], [1.3, 1.1, 0.03, 0.07, 80.0, 40.0, 60.0, 150.0]];
     if BEFORE.contains(&balance) { crate::world::BALANCE } else { balance }
 }
+/// The plan of the sea. Its first 23 bits stand above the last wish, and the others above the one before.
+fn pack_map(map: &MapPlan) -> [u32; 6] {
+    let mut areas = map.areas.map(|w| w as u32);
+    if map.classic {
+        areas[5] |= CLASSIC;
+    } else {
+        areas[5] |= (map.pack() & 0x7f_ffff) << 8;
+        areas[4] |= (map.pack() >> 23) << 8;
+    }
+    areas
+}
+fn unpack_map(from: [u32; 6], version: u32) -> MapPlan {
+    let areas = from.map(|n| Wish::ALL[(n & 255) as usize % 3]);
+    if version > 5 && from[5] & CLASSIC == 0 { MapPlan::unpack(areas, from[5] >> 8 | (from[4] >> 8) << 23) } else { MapPlan::classic(areas) }
+}
 /// The beginning of a file: what kind of world it holds.
 fn begin(f: &mut impl Read) -> io::Result<(Head, More, Recipe, bool)> {
     let (h, packed) = head(f)?;
-    let areas = h.areas.map(|n| Wish::ALL[(n & 255) as usize % 3]);
-    let map = if h.version > 5 && h.areas[5] & CLASSIC == 0 { MapPlan::unpack(areas, h.areas[5] >> 8) } else { MapPlan::classic(areas) };
+    let map = unpack_map(h.areas, h.version);
     // Worlds from before evolution start to evolve now.
     let mut more = More { lines: 0, mutation: MUTATION };
     if h.version > 1 {
@@ -550,6 +563,17 @@ pub fn delete(folder: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn every_sea_and_planet_survives_saving() {
+        for form in crate::map::Form::ALL {
+            for planet in crate::planet::Planet::ALL {
+                let map = MapPlan { form, planet, ..Default::default() };
+                assert_eq!(unpack_map(pack_map(&map), VERSION), map);
+            }
+        }
+        let old = MapPlan::classic([Wish::Always; 6]);
+        assert_eq!(unpack_map(pack_map(&old), VERSION), old);
+    }
     #[test]
     fn a_story_survives_the_disk() {
         let folder = std::env::temp_dir().join(format!("nex-test-{}", std::process::id()));

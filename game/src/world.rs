@@ -161,6 +161,11 @@ struct Params {
 pub type Balance = [f32; 8];
 /// The chance that a newborn cell carries a changed gene.
 pub const MUTATION: f32 = 0.3;
+/// Oxygen in the air above each patch of the surface in a sea with plants.
+const FRESH_AIR: f32 = 96.0;
+/// Carbon dioxide and nitrogen, too.
+const FRESH_CO2: f32 = 9.5;
+const NITROGEN_AIR: f32 = 380.0;
 pub const BALANCE: Balance = [1.05, 0.75, 0.03, 0.12, 100.0, 60.0, 50.0, 150.0];
 
 /// Seconds from one midnight to the next, and days in a year.
@@ -421,6 +426,10 @@ pub struct Sea {
     pub air_methane: u32,
 }
 impl Sea {
+    /// All that the air holds, of which `air` is the carbon dioxide and the oxygen.
+    pub fn all_air(&self, air: [u32; 2]) -> f32 {
+        (air[0] as f32 + air[1] as f32 + self.air_nitrogen as f32 + self.air_methane as f32).max(1.0)
+    }
     /// How much a patch holds on average, for the reports of `--soak`.
     pub fn words(&self, patches: f32, air: [u32; 2]) -> String {
         let n = self.patches.max(1) as f32;
@@ -830,6 +839,8 @@ pub struct World {
     dug: u32,
     /// How much harsh light the air would let through with a strong magnetic field.
     ozone: f32,
+    /// How much light the clouds over living algae keep away, from 0 to 1.
+    clouds: f32,
     /// How the changing parts lie in `land`, and the next ones, which are worked out beside the game.
     pub(crate) state: Option<State>,
     pub(crate) fresh: Option<JoinHandle<Fresh>>,
@@ -931,10 +942,12 @@ impl World {
         let ground = buf("ground", w * 8, st);
         queue.write_buffer(&ground, 0, bytemuck::cast_slice(&map.ground));
         queue.write_buffer(&ground, w * 4, bytemuck::cast_slice(&crate::nature::notes(&map.ground, &map.base, &map.sites, water_w as usize)));
-        // The air holds a quarter as much as the sea. Before there are plants, it has hardly any oxygen.
-        let (co2, o2) = if start == Start::Early { (120, 20) } else { (112, 100) };
+        // Most of the air is nitrogen, as on Earth. The sea holds two and a half times as much oxygen as the air above
+        // it, and fifty times as much carbon dioxide, so blooms and rot change what everyone breathes. Before there are plants,
+        // there is hardly any oxygen.
+        let (co2, o2) = if start == Start::Early { (10.0, 24.0) } else { (FRESH_CO2, FRESH_AIR) };
         let t = plan.planet.traits();
-        let air = [co2 as f32 * t.air[0], o2 as f32 * t.air[1], 100.0, 100.0 * t.air[2]].map(|n| (n * w as f32) as i32);
+        let air = [co2 * t.air[0].sqrt(), o2 * t.air[1], NITROGEN_AIR, 100.0 * t.air[2]].map(|n| (n * w as f32) as i32);
         queue.write_buffer(&water, air_at(w) * 4, bytemuck::cast_slice(&air));
         let genes: Vec<Genes> = founders.iter().map(|f| f.genes).collect();
         // The table of species, then the genes of each cell, then the rest of the table.
@@ -1038,6 +1051,7 @@ impl World {
             drifts: Vec::new(),
             dug: 0,
             ozone: 1.0,
+            clouds: 0.0,
             state: None,
             fresh: None,
             laid: (0.0, Instant::now()),
@@ -1057,7 +1071,7 @@ impl World {
             strain: 0.5,
             force: None,
         };
-        world.breathe([co2, o2, 0].map(|n| n as u32 * w as u32));
+        world.breathe([air[0], air[1], air[3]].map(|n| n as u32));
         world
     }
 
@@ -1229,7 +1243,7 @@ impl World {
             change(&mut self.weather);
         }
         let sky = crate::nature::sky(self.age, &self.weather);
-        (self.params.day, self.params.season) = (sky.day, sky.season);
+        (self.params.day, self.params.season) = (sky.day * (1.0 - self.clouds), sky.season);
         (self.params.storm, self.params.tide, self.params.wind, self.params.wind_at) = (self.weather.storm, self.weather.tide, self.weather.wind, self.weather.wind_at);
         let a = self.weather;
         let [wide, high] = self.size;
@@ -1257,11 +1271,16 @@ impl World {
     }
 
     /// What the air does to the sea: with oxygen comes ozone, which keeps harsh light out, and carbon dioxide and methane keep
-    /// the warmth in. Twice as much of them adds about a degree and a half.
+    /// the warmth in. Twice as much of them adds about two degrees.
     fn breathe(&mut self, [co2, oxygen, methane]: [u32; 3]) {
         let n = (self.params.water_w * self.params.water_h) as f32;
-        self.ozone = (2.4 - 1.4 * (oxygen as f32 / (100.0 * n)).sqrt()).clamp(0.8, 2.2);
-        self.params.green = (1.0 + 0.03 * ((co2 as f32 + 6.0 * methane as f32) / (112.0 * n)).max(0.05).log2()).clamp(0.9, 1.1);
+        self.ozone = (2.4 - 1.4 * (oxygen as f32 / (FRESH_AIR * n)).sqrt()).clamp(0.8, 2.2);
+        self.params.green = (1.0 + 0.045 * ((co2 as f32 + 0.5 * methane as f32) / (FRESH_CO2 * n)).max(0.05).log2()).clamp(0.9, 1.1);
+        // White ice throws the sunlight back, so ice brings more ice.
+        let wide = self.params.water_w as usize;
+        let top = &self.land[..wide.min(self.land.len())];
+        let ice = top.iter().filter(|g| *g & crate::map::ROCK != 0 && (*g >> 24 & 7) as usize == crate::map::ICE).count() as f32 / wide.max(1) as f32;
+        self.params.green *= 1.0 - 0.08 * ice;
     }
 
     /// The weather, the air and the ground in numbers, for the charts.
@@ -1915,6 +1934,29 @@ impl World {
         [bytemuck::cast_slice(&cells), &widen(signals, SIGNALS_9 * 4, &[0; (SIGNALS - SIGNALS_9) * 4]), links, &water, same, bytemuck::cast_slice(&genes), end].concat()
     }
 
+    /// The same world with less oxygen and more nitrogen, if its air is still the old one.
+    fn fresh_air(w: &Self, raw: &[u8], patches: usize) -> Option<Vec<u8>> {
+        let at = raw.len() - patches * 4 - AIR as usize;
+        let mut air: [i32; 4] = bytemuck::pod_read_unaligned(&raw[at..at + 16]);
+        let n = patches as f32;
+        if air[2] as f32 > 0.5 * NITROGEN_AIR * n {
+            return None;
+        }
+        // Its water held four times as much oxygen as its air, and now it is two and a half times.
+        let keep = (FRESH_AIR * n / air[1].max(1) as f32).min(1.0);
+        air[1] = (air[1] as f32 * keep) as i32;
+        air[2] = (NITROGEN_AIR * n) as i32;
+        let mut raw = raw.to_vec();
+        raw[at..at + 16].copy_from_slice(bytemuck::bytes_of(&air));
+        let count = w.params.capacity as usize;
+        let before = count * (size_of::<Cell>() + SIGNALS * 4 + LINKS * 8);
+        for patch in raw[before..][..patches * CHANNELS as usize * 4].chunks_exact_mut(CHANNELS as usize * 4) {
+            let had = i32::from_le_bytes(patch[4..8].try_into().unwrap());
+            patch[4..8].copy_from_slice(&((had as f32 * keep * 0.6) as i32).to_le_bytes());
+        }
+        Some(raw)
+    }
+
     /// Makes a world exactly as it was saved. Fails if the copy does not fit the recipe.
     pub fn restore(device: &wgpu::Device, queue: &wgpu::Queue, p: &LifePipelines, recipe: Recipe, age: f64, tick: u32, tree: Tree, raw: &[u8]) -> Option<Self> {
         let slots = slots_in(&recipe, raw.len()).unwrap_or(slots(recipe.scale));
@@ -1948,6 +1990,9 @@ impl World {
             return None;
         }
         let patches = (w.params.water_w * w.params.water_h) as usize;
+        // Until the third balance update the air was three quarters oxygen. Worlds from then get the air of today.
+        let of_today = Self::fresh_air(&w, raw, patches);
+        let raw = of_today.as_deref().unwrap_or(raw);
         let parts = w.parts();
         let mut at = 0;
         for (to, start, size) in parts {
@@ -2030,6 +2075,8 @@ impl World {
         let sea: Sea = bytemuck::pod_read_unaligned(bytemuck::cast_slice(&v[S_SEA..S_SEA + size_of::<Sea>() / 4]));
         self.breathe([v[S_BORN + 6], v[S_BORN + 7], sea.air_methane]);
         self.dig(&v[S_DUG..S_DUG + 1 + DUG]);
+        // Algae give off a gas that smells of the sea. Drops form around it, so a large bloom makes its own clouds.
+        self.clouds = 0.14 * (v[11] as f32 / self.recipe.scale.max(1) as f32 / 0.6).clamp(0.0, 1.0);
         Some(Stats {
             tick: self.stats_back.tag,
             alive: v[0],

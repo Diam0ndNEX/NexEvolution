@@ -114,7 +114,7 @@ pub fn decode(text: &str) -> Option<Recipe> {
     } else {
         let (map, more) = (b.take(17), b.take(3));
         let planet = if version > 1 { b.take(20) } else { 0 };
-        (MapPlan::unpack(areas, map | (more >> 1) << 17 | (planet & 7) << 19), size | (more & 1) << 2)
+        (MapPlan::unpack(areas, map | (more >> 1) << 17 | (planet & 31) << 19), size | (more & 1) << 2)
     };
     let scale = *SIZES.get(size as usize)?;
     let start = match start {
@@ -252,7 +252,7 @@ mod tests {
         let mut any = |n: u32| (d.roll() * n as f32) as u32 % n;
         for _ in 0..500 {
             let areas = std::array::from_fn(|_| Wish::ALL[any(3) as usize]);
-            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(4) as usize], size: Size::ALL[any(3) as usize], planet: Planet::ALL[any(7) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
+            let new = MapPlan { areas, lands: std::array::from_fn(|_| Wish::ALL[any(3) as usize]), form: Form::ALL[any(4) as usize], size: Size::ALL[any(4) as usize], planet: Planet::ALL[any(15) as usize], wild: Wild::ALL[any(4) as usize], classic: false };
             let map = if any(2) == 1 { new } else { MapPlan::classic(areas) };
             let r = Recipe {
                 scale: SIZES[any(if map.classic { 4 } else { 5 }) as usize],

@@ -1,11 +1,18 @@
 //! What speaks for each gene and what against it, in English and German. Shown wherever a gene or a part is explained.
 use crate::lang::german;
-use crate::ui::{GOOD, TROUBLE};
+use crate::ui::{BLUE, GOLD, GOOD, TROUBLE};
 use egui::Color32;
 
-/// The good and the bad as lines with their colours, to be shown below what a gene does.
+/// The good and the bad as lines with their colours, to be shown below what a gene does. Then the warmth it works best in,
+/// and what is known about it from real life.
 pub fn lines(name: &str) -> impl Iterator<Item = (String, Color32)> {
-    why(name).into_iter().flat_map(|[good, bad]| [(format!("+  {good}"), GOOD), (format!("\u{2212}  {bad}"), TROUBLE)])
+    let warm = crate::real::best(name).map(|t| (format!("{} {t}", if german() { "Wärme:" } else { "Warmth:" }), GOLD));
+    let real = crate::real::fact(name).map(|t| (format!("{} {t}", if german() { "In echt:" } else { "In real life:" }), BLUE));
+    why(name).into_iter().flat_map(|[good, bad]| [(format!("+  {good}"), GOOD), (format!("\u{2212}  {bad}"), TROUBLE)]).chain(warm).chain(real)
+}
+#[cfg(test)]
+pub fn names() -> impl Iterator<Item = &'static str> {
+    ROWS.iter().map(|r| r.0)
 }
 
 /// The name of a gene or part, what it is good for, what is bad about it, and the same two in German.

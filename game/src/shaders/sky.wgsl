@@ -60,6 +60,7 @@ const FALL = 7.0;
 
 // The other planets, see planet.rs.
 const ICE_MOON = 1u; const HAZE = 2u; const RED_SUN = 3u; const TWINS = 4u; const FIRE = 5u; const MOONS = 6u;
+const YOUNG = 7u; const WANDERER = 8u; const SNOWBALL = 9u; const HOTHOUSE = 10u; const SOUR = 11u; const PULSAR = 12u; const THICK = 13u; const WHITE = 14u;
 // A moon that is `size` large, `at` this place, seen at `q`: its brightness, with craters and a shaded side.
 fn small_moon(q: vec2f, at: vec2f, size: f32) -> f32 {
   let d = (q - at) / size;
@@ -93,6 +94,14 @@ fn sky(p: vec2f) -> vec3f {
   if (planet == TWINS) { low = mix(low, vec3f(0.2, 0.17, 0.13), 0.55); }
   if (planet == FIRE) { low = mix(low, vec3f(0.3, 0.085, 0.03), 0.8); top = mix(top, vec3f(0.05, 0.018, 0.016), 0.8); }
   if (planet == MOONS) { low = mix(low, vec3f(0.05, 0.16, 0.15), 0.7); top = mix(top, vec3f(0.008, 0.045, 0.06), 0.7); }
+  if (planet == YOUNG) { low = mix(low, vec3f(0.26, 0.1, 0.075), 0.6); top = mix(top, vec3f(0.045, 0.02, 0.04), 0.6); }
+  if (planet == WANDERER) { low = vec3f(0.004, 0.007, 0.014); top = vec3f(0.0); }
+  if (planet == SNOWBALL) { low = mix(low, vec3f(0.24, 0.3, 0.36), 0.75); top = mix(top, vec3f(0.05, 0.1, 0.18), 0.6); }
+  if (planet == HOTHOUSE) { low = mix(low, vec3f(0.3, 0.24, 0.12), 0.75); top = mix(top, vec3f(0.05, 0.11, 0.1), 0.6); }
+  if (planet == SOUR) { low = mix(low, vec3f(0.24, 0.26, 0.06), 0.8); top = mix(top, vec3f(0.05, 0.075, 0.015), 0.8); }
+  if (planet == PULSAR) { low = mix(low, vec3f(0.14, 0.07, 0.3), 0.7); top = mix(top, vec3f(0.02, 0.008, 0.07), 0.7); }
+  if (planet == THICK) { low = mix(low, vec3f(0.04, 0.2, 0.36), 0.8); top = mix(top, vec3f(0.004, 0.05, 0.19), 0.8); }
+  if (planet == WHITE) { low = mix(low, vec3f(0.26, 0.31, 0.42), 0.7); top = mix(top, vec3f(0.02, 0.06, 0.2), 0.6); }
   var c = mix(top, low, exp(-3.2 * t)) * (0.03 + 0.72 * lit) * thin;
   c += vec3f(0.0008, 0.0014, 0.0045) + vec3f(0.001, 0.004, 0.009) * exp(-4.0 * t);
 
@@ -103,8 +112,9 @@ fn sky(p: vec2f) -> vec3f {
   let away = length(vec2f(from_middle, up) - sun_at) / reach;
   var warm = mix(vec3f(1.0, 0.36, 0.1), vec3f(1.0, 0.86, 0.62), smoothstep(0.0, 0.5, high));
   if (planet == RED_SUN) { warm = vec3f(0.95, 0.2, 0.06); }
+  if (planet == PULSAR || planet == WHITE) { warm = mix(warm, vec3f(0.7, 0.85, 1.25), 0.85); }
   // How large its disc is.
-  let wide_ = array(1.0, 0.45, 0.9, 2.6, 0.85, 1.0, 1.0)[planet];
+  let wide_ = array(1.0, 0.45, 0.9, 2.6, 0.85, 1.0, 1.0, 0.9, 0.0, 0.8, 1.2, 0.95, 0.12, 1.0, 1.9)[min(planet, 14u)];
   c += vec3f(0.42, 0.12, 0.035) * dusk * exp(-5.0 * t) * (0.35 + 0.65 * exp(-pow((from_middle - sun_at.x) / view.x * 3.0, 2.0)));
   if (planet == ICE_MOON) {
     // The giant planet always hangs in the same place. Storms run around it, and it has a ring.
@@ -128,7 +138,7 @@ fn sky(p: vec2f) -> vec3f {
     c += vec3f(0.62, 0.42, 0.3) * seen * small_moon(q, vec2f(0.75 * cos(slow.x) * view.x / reach * 0.4, 0.52 + 0.2 * sin(slow.x)), 0.115);
     c += vec3f(0.34, 0.55, 0.52) * seen * small_moon(q, vec2f(0.8 * cos(slow.y) * view.x / reach * 0.4, 0.72 + 0.12 * sin(slow.y)), 0.04);
   }
-  let shine = smoothstep(-0.12, 0.05, high) * C.clear * (1.0 - 0.95 * C.storm) * (1.0 - 0.85 * C.dust);
+  let shine = f32(planet != WANDERER) * smoothstep(-0.12, 0.05, high) * C.clear * (1.0 - 0.95 * C.storm) * (1.0 - 0.85 * C.dust);
   // In an eclipse the moon slides over the sun, and its crown of fire comes out.
   let shadow = length((vec2f(from_middle, up) - sun_at) / reach - vec2f(0.15 * (1.0 - C.eclipse), 0.03 * (1.0 - C.eclipse)));
   let covered = select(0.0, 1.0 - smoothstep(0.062, 0.067, shadow), C.eclipse > 0.0);
@@ -140,10 +150,18 @@ fn sky(p: vec2f) -> vec3f {
     let other = length(vec2f(from_middle, up) - sun_at - vec2f(0.3 * cos(turn), 0.09 * sin(turn)) * reach) / reach;
     c += vec3f(1.0, 0.46, 0.16) * shine * (0.13 * exp(-other * 7.0) + 2.0 * (1.0 - smoothstep(0.034, 0.04, other)));
   }
+  if (planet == PULSAR) {
+    // Two beams sweep over the sky like those of a lighthouse.
+    let to = (vec2f(from_middle, up) - sun_at) / reach;
+    let beam = abs(dot(normalize(to + 0.0001), vec2f(cos(C.time * 0.9), sin(C.time * 0.9))));
+    c += vec3f(0.3, 0.4, 0.9) * shine * (0.35 * pow(beam, 90.0) + 0.6 * exp(-length(to) * 14.0)) * thin;
+  }
   c += vec3f(0.75, 0.8, 0.95) * shine * smoothstep(0.75, 1.0, C.eclipse) * ray * exp(-max(away - 0.06, 0.0) * 13.0) * (1.0 - covered) * 0.8;
   let moon_hour = fract(C.hour + 0.5);
   let moon_at = vec2f((moon_hour - 0.5) * 1.5 * view.x, -high * reach);
-  let to_moon = (vec2f(from_middle, up) - moon_at) / reach;
+  // Around the young Earth it was much nearer. The wanderer has none.
+  let near_moon = select(select(1.0, 4.5, planet == YOUNG), 0.0001, planet == WANDERER);
+  let to_moon = (vec2f(from_middle, up) - moon_at) / reach / near_moon;
   let disc = 1.0 - smoothstep(0.047, 0.052, length(to_moon));
   let moonlight = smoothstep(-0.05, 0.1, -high) * C.clear * (1.0 - 0.95 * C.storm) * (1.0 - 0.8 * C.dust);
   // It waxes and wanes. The dark part still shows a little of the light that the sea throws back.

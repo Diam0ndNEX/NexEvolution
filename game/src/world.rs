@@ -53,12 +53,15 @@ const SLOTS: u32 = 2;
 /// How much room each cell gets. The seas of today hold more rock and deep dark water, so they are larger.
 const ROOM: f32 = 13.0;
 const MORE_ROOM: f32 = 1.5;
+const MOST_WATER: f32 = 4.0 * 9_000_000.0;
 /// Seconds of the world, and of the player, that pass at least before the ground is laid out anew.
 const LAY_EVERY: f64 = 4.0;
 const LAY_WAIT: f32 = 0.25;
 /// Width and height of a sea in patches.
 pub fn sea_size(scale: u32, plan: &MapPlan) -> [u32; 2] {
     let area = scale as f32 * ROOM * if plan.classic { 1.0 } else { MORE_ROOM * plan.size.side().powi(2) };
+    // More water than this doesn't fit into one piece of the card's memory.
+    let area = if plan.size == crate::map::Size::Ocean { area.min(MOST_WATER) } else { area };
     // Wide like an ocean, with a seam where left meets right.
     let wide = plan.form.wide();
     [((area * wide).sqrt() / 2.0).ceil() as u32, ((area / wide).sqrt() / 2.0).ceil() as u32]
@@ -198,6 +201,10 @@ pub struct Sky {
     pub night: bool,
 }
 impl Sky {
+    /// How much brighter the season makes a day than the average.
+    pub fn sunny(age: f64) -> f32 {
+        (1.0 + 0.4 * ((age / DAY / YEAR).fract() * std::f64::consts::TAU).sin()) as f32
+    }
     pub fn at(age: f64) -> Self {
         // A world begins on a spring morning.
         let days = age / DAY + 0.25;
@@ -207,11 +214,10 @@ impl Sky {
             0.06 + t * t * (3.0 - 2.0 * t)
         };
         let year = (age / DAY / YEAR).fract();
-        let wave = (year * std::f64::consts::TAU).sin();
         // The average of `shine` over a whole day.
         const MEAN: f64 = 0.5352;
         Self {
-            day: (shine(height) / MEAN * (1.0 + 0.4 * wave)) as f32,
+            day: (shine(height) / MEAN * Self::sunny(age) as f64) as f32,
             hour: days.fract() as f32,
             // Water warms up and cools down later than the light changes.
             season: (1.0 + 0.14 * ((year - 0.06) * std::f64::consts::TAU).sin()) as f32,
@@ -1231,7 +1237,7 @@ impl World {
         // The magnetic field keeps the wind of the sun away. While its poles change places, more of that reaches the sea.
         let bare = 1.0 - a.magnet;
         self.params.uv = self.ozone * (1.0 + 1.5 * bare) * (1.0 + 9.0 * a.flare) * a.planet.traits().uv;
-        self.params.mutation = (self.recipe.mutation * (1.0 + 1.5 * bare) * (1.0 + 4.0 * a.flare)).min(1.0);
+        self.params.mutation = (self.recipe.mutation * (1.0 + 1.5 * bare) * (1.0 + 4.0 * a.flare) * a.planet.traits().rays).min(1.0);
         [self.params.zones, self.params.brews] = crate::happen::laid(&a.zones, self.size);
         self.params.sky = [a.comet, a.quake, a.storm * a.storm, 0.0];
         self.params.slide = [a.slide_at[0] * 2.0, a.slide_at[1] * 2.0, 20.0 * a.slide, (high * 0.09).clamp(6.0, 60.0)];

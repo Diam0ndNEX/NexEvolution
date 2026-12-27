@@ -40,7 +40,7 @@ const FATES = 16u; const S_NOTES = 9232u; const NOTES = 512u; const S_OWN_NOTES 
 // The seeds of the watched cells. After those of the player come the pet and its children, which the card enters itself.
 const S_WATCHED = 15376u; const PET = 8u; const WATCHED = 16u;
 // How easily viruses find a cell: large ones more easily, and all of them more easily where many live close together.
-const SPREAD = 0.07;
+const SPREAD = 0.05;
 // Behind everything else, a row for every species: how many cells, how many of them in cysts, how its cells died and how
 // many were born, then the first species that came from it and the next one with the same parent, each as its number + 1.
 const S_ROWS = 22433u; const ROW = 20u; const FIRST_CHILD = 18u; const NEXT_CHILD = 19u;

@@ -199,8 +199,8 @@ type Rule = (&'static str, &'static [(&'static str, &'static str)]);
 #[rustfmt::skip]
 const RULES: &[Rule] = &[
     ("nothing", &[]), ("nothing again", &[]),
-    ("viruses find cells x0.5", &[("const SPREAD = 0.07", "const SPREAD = 0.035")]),
-    ("viruses find cells x2.5", &[("const SPREAD = 0.07", "const SPREAD = 0.17")]),
+    ("viruses find cells x0.5", &[("const SPREAD = 0.05", "const SPREAD = 0.025")]),
+    ("viruses find cells x2.5", &[("const SPREAD = 0.05", "const SPREAD = 0.12")]),
     ("illness twice as fast", &[("P.dt / 25.0", "P.dt / 12.0")]),
     ("illness half as fast", &[("P.dt / 25.0", "P.dt / 50.0")]),
     ("viruses out of each cell x0.5", &[("clamp(b * 0.3, 15.0, 250.0)", "clamp(b * 0.15, 8.0, 125.0)")]),

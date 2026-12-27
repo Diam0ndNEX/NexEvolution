@@ -1300,7 +1300,7 @@ impl Fresh {
 
 /// How warm the season is and how bright the day, with everything that the weather does to them.
 pub fn sky(age: f64, w: &Weather) -> Sky {
-    let mut s = Sky::at(age);
+    let mut s = w.planet.sky(age);
     let t = w.planet.traits();
     if w.planet.still() {
         (s.day, s.hour, s.night) = (1.1, 0.5, false);
@@ -1430,7 +1430,7 @@ mod tests {
         let mut d = Dice(5);
         for seed in 0..60 {
             let mut any = |n: usize| (d.roll() * n as f32) as usize % n;
-            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(4)], size: Size::ALL[any(3)], planet: Planet::ALL[any(7)], wild: Wild::Wild, classic: false };
+            let plan = MapPlan { areas: std::array::from_fn(|_| Wish::ALL[any(3)]), lands: std::array::from_fn(|_| Wish::ALL[any(3)]), form: Form::ALL[any(4)], size: Size::ALL[any(3)], planet: Planet::ALL[any(15)], wild: Wild::Wild, classic: false };
             let [w, h] = crate::world::sea_size([1000, 3000, 20_000][any(3)], &plan);
             let m = generate(w, h, seed, &plan);
             for land in (0..8).filter(|l| plan.lands[*l] == Wish::Never) {

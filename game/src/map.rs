@@ -79,14 +79,16 @@ pub enum Size {
     Small,
     Large,
     Huge,
+    Ocean,
 }
 impl Size {
-    pub const ALL: [Self; 3] = [Self::Small, Self::Large, Self::Huge];
+    pub const ALL: [Self; 4] = [Self::Small, Self::Large, Self::Huge, Self::Ocean];
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
             Self::Small => ("Small", "Everything lies close together, and light reaches most of it"),
             Self::Large => ("Large", "Twice as much sea, with dark water below"),
             Self::Huge => ("Huge", "Twice as wide and twice as deep. Most of it is dark, cold and nearly empty"),
+            Self::Ocean => ("Ocean", "Almost three times as wide and as deep. Below the sunny skin lies a black abyss, as in the real sea. It needs much memory on the graphics card"),
         }
     }
     /// How many times wider and deeper than a small sea it is.
@@ -95,6 +97,7 @@ impl Size {
             Self::Small => 1.0,
             Self::Large => 1.415,
             Self::Huge => 2.0,
+            Self::Ocean => 2.83,
         }
     }
     /// Where the water of the deep begins, from 0 to 1 down. Streams hardly cross this border, so the food of the sunny
@@ -104,6 +107,7 @@ impl Size {
             Self::Small => None,
             Self::Large => Some(0.4),
             Self::Huge => Some(0.27),
+            Self::Ocean => Some(0.19),
         }
     }
 }
@@ -132,13 +136,13 @@ impl MapPlan {
     pub const fn classic(areas: [Wish; 6]) -> Self {
         Self { areas, lands: [Wish::Never; 8], form: Form::Broad, size: Size::Small, planet: Planet::Blue, wild: Wild::Calm, classic: true }
     }
-    /// All but the areas in 22 bits, for saved worlds and codes. Older seas have none of it, and the first ones with
+    /// All but the areas in 24 bits, for saved worlds and codes. Older seas have none of it, and the first ones with
     /// landmarks were all small and on a blue planet, so their last five bits are 0.
     pub fn pack(&self) -> u32 {
         Wish::pack(&self.lands) | (self.form as u32) << 13 | (self.wild as u32) << 15 | (self.size as u32) << 17 | (self.planet as u32) << 19
     }
     pub fn unpack(areas: [Wish; 6], n: u32) -> Self {
-        Self { areas, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[(n >> 13 & 3) as usize], wild: Wild::ALL[(n >> 15 & 3) as usize], size: Size::ALL[(n >> 17 & 3) as usize % 3], planet: Planet::ALL[(n >> 19 & 7) as usize % 7], classic: false }
+        Self { areas, lands: Wish::unpack(n & 0x1fff), form: Form::ALL[(n >> 13 & 3) as usize], wild: Wild::ALL[(n >> 15 & 3) as usize], size: Size::ALL[(n >> 17 & 3) as usize], planet: Planet::ALL[(n >> 19 & 31) as usize % Planet::ALL.len()], classic: false }
     }
 }
 

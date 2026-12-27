@@ -793,7 +793,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   // Chemistry runs about twice as fast with each ten degrees more, in all that lives: growing, moving and starving.
   let here = ground[patch_of(c.pos)];
   let warmth = clamp(look(at, HEAT) / 1000.0, 0.0, 3.4);
-  let quick = clamp(exp2(1.7 * (warmth - 1.0)), 0.3, 2.4);
+  let quick = clamp(exp2(1.4 * (warmth - 1.0)), 0.4, 2.1);
   // The weight of the water above squeezes proteins out of shape. Those made for the deep are too loose further up.
   let press = clamp(depth_of(c.pos.y) - 0.7, 0.0, 1.0);
   let squeezed = clamp(press - sp.sea.y - 0.25, 0.0, 1.0);
@@ -1128,7 +1128,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   c.health -= dt * 0.04 * burnt;   // cause of death: sunburn
   // Where water is about to freeze, ice crystals pierce the skin of whoever has no proteins against them.
   let crystals = clamp(1.0 - warmth / 0.08, 0.0, 1.0) * clamp(sp.warm * 1.5 - 0.3 - sp.helper, 0.0, 1.0);
-  c.health -= dt * (1.0 - 0.85 * tough) * (0.4 * max(heat - 0.05, 0.0) + 0.1 * max(cold - 0.1, 0.0) + 0.06 * crystals);   // cause of death: heat or cold
+  c.health -= dt * (1.0 - 0.85 * tough) * (0.2 * max(heat - 0.05, 0.0) + 0.03 * max(cold - 0.1, 0.0) + 0.04 * crystals);   // cause of death: heat or cold
   // Harsh light and peroxide break DNA. Mending it costs energy, and what stays broken is copied wrongly.
   // More genes mean more that can break. A nucleus keeps most harm away, so only cells with one can carry many.
   let genome = genome_of(sp.want, sp.kinds, sp.ill.w);
@@ -1212,7 +1212,7 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
     c.lipid += lip; spent += f32(lip) * 0.15;
     // Sugar and ammonium become amino acids; with phosphate these become nucleotides.
     // Chloroplasts drive it with light, so plants build by day, and hardly at night or in the dark.
-    let sunny = mix(1.0, 0.2 + 1.6 * light / (0.6 + light) * (1.0 - 0.5 * dazed), leafy);
+    let sunny = mix(1.0, 0.35 + 2.0 * light / (0.6 + light) * (1.0 - 0.5 * dazed), leafy);
     let aa = min(whole(dt * 0.1 * bf * sunny * clamp(1.2 - f32(c.amino) / (0.15 * bf), 0.0, 1.0)), min(c.sugar, c.ammonium));
     c.sugar -= aa; c.ammonium -= aa; c.amino += aa; spent += f32(aa) * 0.4;
     let nt = min(whole(dt * 0.02 * bf * clamp(1.2 - f32(c.nucleo) / (0.08 * bf), 0.0, 1.0)), min(c.amino, c.phosphate));
@@ -1384,13 +1384,14 @@ fn live(@builtin(global_invocation_id) id: vec3u) {
   }
   c.atp = min(c.atp, atp_max);
   // Viruses. They hold on to a mark on the skin, and only fit those whose mark is like their own.
+  // Eaters digest most viruses that they swallow, as the small grazers of real seas do.
   let catching = viruses_at(at);
   if (c.virus <= 0.0 && catching.x > 0.0) {
     let clan = family(catching.y);
     // Real algae that are a little too warm no longer let viruses in, and giant viruses need a large host.
     let fits = (1.0 - 9.0 * abs(catching.y - sp.ill.x)) * (1.0 - 0.7 * smoothstep(0.02, 0.15, c.stress)) * select(1.0, 1.5 * smoothstep(70.0, 200.0, bf), clan == GIANT);
     let held = c.virus < 0.0 && abs(c.strain - catching.y) < 0.15;       // a sleeping virus keeps out others like it
-    let reached = 1.0 - exp(-P.dt * SPREAD * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w));
+    let reached = 1.0 - exp(-P.dt * SPREAD * catching.x * c.radius * open * (1.0 - 0.5 * sp.skin.w) * select(1.0, 0.4, fauna));
     if (fits > 0.0 && !held && roll() < reached * fits) {
       let known = sp.ill.y > 0.05 && sp.ill.z > 0.0 && abs(sp.ill.z - catching.y) < 0.07;
       if (known || roll() < 0.75 * sp.ill.y) {

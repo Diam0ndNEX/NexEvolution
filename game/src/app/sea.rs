@@ -1677,7 +1677,7 @@ fn ring_button(k: &mut Kit, id: impl std::hash::Hash + std::fmt::Debug, at: Pos2
 
 /// The day of the world with its season and time of day.
 pub(super) fn date(age: f64, planet: Planet) -> String {
-    let sky = Sky::at(age);
+    let sky = planet.sky(age);
     let season = [tr("spring"), tr("summer"), tr("autumn"), tr("winter")][sky.quarter];
     if planet.still() {
         return fill("Day {}, {}", &[&sky.date, &season]);

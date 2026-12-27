@@ -2407,8 +2407,7 @@ fn mutate(g: ptr<function, Species>) {
   } else if (what < 0.955 && (*g).want[2].y > 0.02 && (*g).want[3].x > 0.0 && roll() < 0.3) {
     // Who has got chloroplasts can lose the whole mouth at once. Halfway there it would be good at neither, so few would ever
     // get across. The ancestors of all algae and plants went this way, and some algae still swallow bacteria today.
-    (*g).want[2].y += 0.5 * (*g).want[3].x; (*g).want[3].x = 0.0; (*g).want[2].z = min((*g).want[2].z, 0.012);
-    (*g).size = max((*g).size * 0.75, 40.0);
+    lose_mouth(g);
   } else if (what < 0.955) {
     // Many that found something better have lost the way to live from light, as parasites and fungi did.
     if ((*g).skin_light > 0.0) { (*g).skin_light = select(min((*g).skin_light * exp((roll() - 0.5) * 0.5), 0.5), 0.0, roll() < 0.35); }
@@ -2420,6 +2419,10 @@ fn mutate(g: ptr<function, Species>) {
   // The colour drifts. In plants it is that of the chloroplasts, and now and then it changes more.
   (*g).hue = fract((*g).hue + (roll() - 0.5) * select(0.02, 0.12, (*g).want[2].y > 0.01 && roll() < 0.3) + 1.0);
   settle(g);
+}
+fn lose_mouth(g: ptr<function, Species>) {
+  (*g).want[2].y += 0.5 * (*g).want[3].x; (*g).want[3].x = 0.0; (*g).want[2].z = min((*g).want[2].z, 0.012);
+  (*g).size = max((*g).size * 0.75, 40.0);
 }
 // Makes a set of genes whole again after a change.
 fn settle(g: ptr<function, Species>) {
@@ -2588,6 +2591,9 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
   // Where there is no air to breathe, mitochondria turned into hydrogenosomes again and again, in ciliates alone several
   // times. With them, eaters reach the bacteria that hide in the dead zones.
   if (g.want[2].x > 0.0 && g.guest.x + g.guest.z < 0.05 && f32(d.o2) / max(d.volume, 1.0) < 0.05 && roll() < 0.03 * P.mutation) { g.guest.x = 0.3 + 0.4 * roll(); }
+  // In good light, a child with green guests that already feed it may never build its mouth. All algae and plants came from eaters
+  // that stopped eating. Only few of them make it, since they also have to do without the prey.
+  if (g.want[2].y > 0.02 && g.want[3].x > 0.0 && d.org[CHLOROPLASTS] > 1 && d.light > 0.4 && roll() < 0.15 * P.mutation) { lose_mouth(&g); settle(&g); }
   // Jumping genes copy themselves, unless the cell keeps its DNA in good order. Each jump can break something.
   if (g.ill.w > 0.0) { g.ill.w = clamp(g.ill.w + 0.02 * roll() - 0.025 * g.repair * roll(), 0.0, 1.0); }
   // Broken DNA is copied wrongly, so cells that divide before they have mended it make more mistakes.
